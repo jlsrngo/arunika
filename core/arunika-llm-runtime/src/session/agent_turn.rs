@@ -105,6 +105,11 @@ fn run_agent_turn_inner(
         sys_prompt.push_str(&skills_block);
     }
 
+    if let Some(instr_block) = crate::session::instructions::render_instructions_block(workspace_dir) {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(&instr_block);
+    }
+
     let living_mem = crate::session::memory::get_living_memory_for_workspace(workspace_dir);
     if !living_mem.trim().is_empty() {
         sys_prompt.push_str("\n\n<living_memory source=\".arunika/ARUNIKA.md\">\n");
