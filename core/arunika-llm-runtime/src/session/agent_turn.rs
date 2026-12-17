@@ -135,8 +135,17 @@ fn run_agent_turn_inner(
         sys_prompt.push_str("\n</system-reminder>");
     }
 
+    let mut pruned_history = history.to_vec();
+    let pruned_count = crate::session::compaction::prune_tool_outputs(&mut pruned_history, now_ms());
+    if pruned_count > 0 {
+        arunika_contracts::paths::log_engine(
+            "session",
+            &format!("✂️ Pruned {} old tool outputs to preserve context", pruned_count),
+        );
+    }
+
     let (effective_history, was_compacted) =
-        crate::session::compaction::compact_session_history(history, crate::session::compaction::DEFAULT_CONTEXT_WINDOW);
+        crate::session::compaction::compact_session_history(&pruned_history, crate::session::compaction::DEFAULT_CONTEXT_WINDOW);
     if was_compacted {
         arunika_contracts::paths::log_engine(
             "session",
@@ -362,9 +371,10 @@ fn run_agent_turn_inner(
                 store.messages.get(session_id).cloned().unwrap_or_default()
             });
             if !store_msgs.is_empty() {
-                let prior = &store_msgs[..store_msgs.len().saturating_sub(1)];
+                let mut prior = store_msgs[..store_msgs.len().saturating_sub(1)].to_vec();
+                crate::session::compaction::prune_tool_outputs(&mut prior, now_ms());
                 let (compacted_prior, _) = crate::session::compaction::compact_session_history(
-                    prior,
+                    &prior,
                     crate::session::compaction::DEFAULT_CONTEXT_WINDOW,
                 );
                 let mut rebuilt = build_chat_messages_from_history(&sys_prompt, &compacted_prior);
@@ -1290,15 +1300,18 @@ fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value
                         let cid = p.get("id").and_then(|v| v.as_str()).unwrap_or("call_0");
                         let fn_name = p.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
                         let input_val = p.pointer("/state/input").cloned().unwrap_or_else(|| json!({}));
-                        let out_str = p
-                            .pointer("/state/content/0/text")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string())
-                            .or_else(|| {
-                                p.pointer("/state/structured")
-                                    .map(|v| serde_json::to_string(v).unwrap_or_default())
-                            })
-                            .unwrap_or_else(|| "{}".to_string());
+                        let out_str = if p.pointer("/state/time/compacted").is_some() {
+                            "[Old tool result content cleared]".to_string()
+                        } else {
+                            p.pointer("/state/content/0/text")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                                .or_else(|| {
+                                    p.pointer("/state/structured")
+                                        .map(|v| serde_json::to_string(v).unwrap_or_default())
+                                })
+                                .unwrap_or_else(|| "{}".to_string())
+                        };
 
                         tool_calls.push(json!({
                             "id": cid,
@@ -1523,4 +1536,46 @@ async fn consume_chat_completion_response(
     }
 
     (msg, rsn_part_id, txt_part_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_chat_messages_replaces_pruned_tool_output() {
+        let history = vec![
+            json!({ "type": "user", "text": "check file" }),
+            json!({
+                "type": "assistant",
+                "content": [
+                    {
+                        "type": "tool",
+                        "id": "call_1",
+                        "name": "read",
+                        "state": {
+                            "status": "completed",
+                            "input": { "path": "a.rs" },
+                            "content": [{ "type": "text", "text": "huge file contents" }],
+                            "time": { "compacted": 999 }
+                        }
+                    },
+                    {
+                        "type": "tool",
+                        "id": "call_2",
+                        "name": "read",
+                        "state": {
+                            "status": "completed",
+                            "input": { "path": "b.rs" },
+                            "content": [{ "type": "text", "text": "fresh contents" }]
+                        }
+                    }
+                ]
+            }),
+        ];
+
+        let msgs = build_chat_messages_from_history("sys", &history);
+        assert_eq!(msgs[3]["content"], "[Old tool result content cleared]");
+        assert_eq!(msgs[4]["content"], "fresh contents");
+    }
 }
