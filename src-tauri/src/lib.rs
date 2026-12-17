@@ -26,7 +26,6 @@ pub fn run() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
-            // 1. Core API & Window
             api::desktop_info,
             api::window_minimize,
             api::window_toggle_maximize,
@@ -34,27 +33,22 @@ pub fn run() {
             api::tauri_engine_fetch,
             api::tauri_cli_login,
             api::tauri_cli_status,
-            // 2. Native Dialogs
             dialog::pick_folder,
             dialog::pick_file,
             dialog::show_in_explorer,
             dialog::open_path,
-            // 3. Office COM Companion
             office::open_excel_native,
             office::open_word_native,
             office::open_ppt_native,
             office::check_office_support,
-            // 4. Safe Project Filesystem
             fs::list_project_files,
             fs::read_project_file,
             fs::write_project_file,
-            // 5. System Diagnostics & Telemetry
             system::get_system_telemetry,
             system::detect_cli_binaries,
             system::system_ping
         ])
         .setup(|app| {
-            // 1. Spawn background Axum engine & Local-CLI bridge on localhost (only runs in single active instance)
             let host = "127.0.0.1".to_string();
             let port = 4096;
             std::thread::spawn(move || {
@@ -85,11 +79,8 @@ pub fn run() {
                 });
             });
 
-            // 2. Completely disable all native Microsoft Edge WebView2 browser features
-            // (Print Ctrl+P, Find bar Ctrl+F/F3, Reload F5/Ctrl+R, Context Menu, Autofill, Zoom, DevTools, Status Bar)
             #[cfg(windows)]
             if let Some(main_window) = app.get_webview_window("main") {
-                // Explicitly set window icon so Windows taskbar displays Arunaki logo
                 if let Some(icon) = app.default_window_icon() {
                     let _ = main_window.set_icon(icon.clone());
                 } else if let Ok(icon) = tauri::image::Image::from_icon_resource(1, 32, 32) {
@@ -98,7 +89,6 @@ pub fn run() {
                     let _ = main_window.set_icon(icon);
                 }
 
-                // Ensure Win32 window HWND taskbar icon is set via WM_SETICON
                 unsafe {
                     #[link(name = "user32")]
                     extern "system" {
@@ -165,8 +155,6 @@ pub fn run() {
                 });
             }
 
-            // Bridge engine events to the webview over Tauri IPC, so the UI never needs SSE over
-            // the local HTTP port. Third-party clients still use GET /api/event on :4096.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let mut rx = arunaki_engine::session::get_event_sender().subscribe();
@@ -181,7 +169,6 @@ pub fn run() {
                 }
             });
 
-            // Setup System Tray Icon with Open & Quit menu items safely
             if let Ok(show_i) = MenuItem::with_id(app, "show", "Open Arunaki", true, None::<&str>) {
                 if let Ok(quit_i) = MenuItem::with_id(app, "quit", "Quit Arunaki", true, None::<&str>) {
                     if let Ok(menu) = Menu::with_items(app, &[&show_i, &quit_i]) {

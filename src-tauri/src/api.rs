@@ -1,9 +1,3 @@
-//! Arunaki Native Desktop API Module (Pure Rust)
-//!
-//! Provides native IPC endpoints invoked by the Tauri frontend webview via `window.__TAURI__.invoke(...)`.
-//! All core desktop logic, process orchestration, credential storage, and engine communications
-//! reside here in compiled Rust binary, leaving the React UI strictly as a thin presentation layer.
-
 use std::collections::HashMap;
 
 #[derive(serde::Deserialize, serde::Serialize, Clone, Debug)]
@@ -23,7 +17,6 @@ pub struct TauriEngineResponse {
     pub ok: bool,
 }
 
-/// Provides system metadata and desktop environment status.
 #[tauri::command]
 pub fn desktop_info() -> serde_json::Value {
     serde_json::json!({
@@ -35,7 +28,6 @@ pub fn desktop_info() -> serde_json::Value {
     })
 }
 
-/// Native window controls for custom frameless titlebar.
 #[tauri::command]
 pub fn window_minimize(window: tauri::Window) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
@@ -56,8 +48,6 @@ pub fn window_close(window: tauri::Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
-/// Dispatches an engine API call inside this process through the engine's Axum router.
-/// No loopback socket is involved; the HTTP port stays available for third-party clients.
 #[tauri::command]
 pub async fn tauri_engine_fetch(req: TauriEngineRequest) -> Result<TauriEngineResponse, String> {
     let method_str = req.method.unwrap_or_else(|| "GET".to_string()).to_uppercase();
@@ -89,7 +79,6 @@ pub async fn tauri_engine_fetch(req: TauriEngineRequest) -> Result<TauriEngineRe
     })
 }
 
-/// Spawns native terminal windows or clears credentials for CLI providers.
 #[tauri::command]
 pub async fn tauri_cli_login(target: String) -> Result<serde_json::Value, String> {
     match target.as_str() {
@@ -135,7 +124,6 @@ pub async fn tauri_cli_login(target: String) -> Result<serde_json::Value, String
     }
 }
 
-/// Harvests credentials and builds CLI provider registry directly in Rust memory.
 #[tauri::command]
 pub async fn tauri_cli_status() -> Result<serde_json::Value, String> {
     arunaki_engine::cred_store::harvest_all();

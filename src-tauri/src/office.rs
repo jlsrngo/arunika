@@ -1,9 +1,3 @@
-//! Arunaki Native Office COM Companion Module (Pure Rust)
-//!
-//! Provides direct Win32 COM automation for Microsoft Excel, Word, and PowerPoint,
-//! enabling users to view and control documents in genuine desktop Office windows.
-
-/// Launches Microsoft Excel desktop window for the specified file path or active workbook.
 #[tauri::command]
 pub async fn open_excel_native(path: Option<String>) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
@@ -34,7 +28,6 @@ pub async fn open_excel_native(path: Option<String>) -> Result<serde_json::Value
     .map_err(|e| e.to_string())?
 }
 
-/// Launches Microsoft Word desktop window for the specified file path.
 #[tauri::command]
 pub async fn open_word_native(path: Option<String>) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
@@ -61,7 +54,6 @@ pub async fn open_word_native(path: Option<String>) -> Result<serde_json::Value,
     .map_err(|e| e.to_string())?
 }
 
-/// Launches Microsoft PowerPoint desktop window for the specified file path.
 #[tauri::command]
 pub async fn open_ppt_native(path: Option<String>) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
@@ -87,7 +79,6 @@ pub async fn open_ppt_native(path: Option<String>) -> Result<serde_json::Value, 
     .map_err(|e| e.to_string())?
 }
 
-/// Detects whether Microsoft Office COM applications are installed and available.
 #[tauri::command]
 pub fn check_office_support() -> serde_json::Value {
     #[cfg(windows)]

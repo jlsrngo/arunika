@@ -1,20 +1,13 @@
-//! Arunaki Project File System Module (Pure Rust)
-//!
-//! Provides isolated, safe filesystem access strictly bound to the active project folder.
-//! Agent CANNOT read or write files outside the designated workspace directory.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
 fn resolve_safe_path(base_dir: &str, relative_path: &str) -> Result<PathBuf, String> {
     let base = Path::new(base_dir).canonicalize().map_err(|e| format!("Invalid project directory: {}", e))?;
     let target = base.join(relative_path);
-    
-    // Normalize target path without symlink escapes
+
     let normalized = if target.exists() {
         target.canonicalize().map_err(|e| e.to_string())?
     } else {
-        // If file doesn't exist yet, check its parent
         if let Some(parent) = target.parent() {
             if parent.exists() {
                 parent.canonicalize().map_err(|e| e.to_string())?.join(target.file_name().unwrap_or_default())
@@ -55,8 +48,7 @@ pub fn list_project_files(directory: String) -> Result<Vec<ProjectFileEntry>, St
     for item in read_dir.flatten() {
         let path = item.path();
         let name = item.file_name().to_string_lossy().to_string();
-        
-        // Skip hidden dotfiles and node_modules / target directories for efficiency
+
         if name.starts_with('.') || name == "node_modules" || name == "target" {
             continue;
         }
@@ -110,8 +102,7 @@ mod tests {
         let current_dir = std::env::current_dir().unwrap().to_string_lossy().to_string();
         let files = list_project_files(current_dir.clone()).unwrap();
         assert!(!files.is_empty());
-        
-        // Test traversal protection
+
         let err = read_project_file(current_dir, "../../escaped.txt".to_string());
         assert!(err.is_err());
     }
