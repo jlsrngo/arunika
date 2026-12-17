@@ -6,14 +6,12 @@ export const LANGUAGE_STORAGE_KEY = "arunaki_language";
 
 export const translations = {
   en: {
-    // Menu Bar
     file: "File",
     edit: "Edit",
     view: "View",
     apps: "Apps",
     help: "Help",
 
-    // File Menu
     newSession: "New Session",
     openFolder: "Open Folder...",
     openFolderDescription: "Open a project folder to inspect documents and start working with Arunaki.",
@@ -39,7 +37,6 @@ export const translations = {
     revertSuccess: "Restored last saved version",
     saveSuccess: "Saved changes to disk",
 
-    // Edit Menu
     undo: "Undo",
     redo: "Redo",
     cut: "Cut",
@@ -49,7 +46,6 @@ export const translations = {
     findInSession: "Find in Session...",
     keyboardShortcuts: "Keyboard Shortcuts",
 
-    // View Menu
     explorerPanel: "Explorer Panel",
     chatPanel: "Chat Panel",
     wrapText: "Wrap Text",
@@ -65,7 +61,6 @@ export const translations = {
     toggleFullscreen: "Toggle Fullscreen",
     resetZoom: "Reset Zoom",
 
-    // Help Menu
     knowledgeRules: "Knowledge & Rules",
     documentation: "Documentation",
     githubRepo: "GitHub Repository",
@@ -73,7 +68,6 @@ export const translations = {
     aboutArunaki: "About Arunaki",
     about: "About",
 
-    // Settings Navigation
     settingsTitle: "Workstation System Settings",
     settingsSubtitle: "Configure model routing, desktop office automation behavior, and user account licensing.",
     modelRouting: "Model Providers",
@@ -83,7 +77,6 @@ export const translations = {
     messagingApps: "Messaging Apps",
     accountLicense: "Account & License",
 
-    // Common Actions
     saveChanges: "Save Changes",
     saving: "Saving...",
     setupGuide: "Setup Guide",
@@ -95,7 +88,6 @@ export const translations = {
     testToken: "Test Token",
     useActiveFolder: "Use Active Workspace Folder",
 
-    // App Connections Tab
     appConnectionsSubtitle: "Connect external systems, ArunakiZen retail engines, and third-party workstation tools.",
     arunakiZenTitle: "ArunakiZen Engine",
     arunakiZenBadge: "Retail ArunakiZen & Inventory",
@@ -144,7 +136,6 @@ export const translations = {
     posToastSaveFailed: "Failed to save configuration:",
     posConnectionFailed: "Connection failed or ArunakiZen server not reachable",
 
-    // Messaging Tab
     messagingSubtitle: "Control Arunaki remotely from Telegram. Forward WhatsApp messages, raw notes, or document tasks to your bot, and Arunaki executes them locally on this computer.",
     telegramGateway: "Telegram BYOB Gateway",
     telegramGatewayDesc: "Direct outward long-polling connection from your PC to Telegram. Free, private, and zero VPS hosting required.",
@@ -158,7 +149,6 @@ export const translations = {
     targetFolderLabel: "Target Project Folder",
     targetFolderDesc: "The directory on this computer where Arunaki will read, modify, and create document files when receiving instructions from Telegram.",
 
-    // Setup Guide Modal
     guideModalTitle: "Telegram Bot Setup Guide",
     guideModalSubtitle: "Connect your Telegram bot in 4 simple steps (takes 2-3 minutes)",
     step1Title: "1. Create Bot",
@@ -169,7 +159,6 @@ export const translations = {
     next: "Next",
     doneClose: "Done & Close Guide",
 
-    // Setup Guide Steps Content
     step1Badge: "Step 1 of 4",
     step1Link: "Open @BotFather on Telegram",
     step1Heading: "Create a New Bot via @BotFather",
@@ -204,17 +193,14 @@ export const translations = {
     step4Example: '"rekap catatan penjualan ini ke file rekap.xlsx"',
     step4Success: "Arunaki on your PC will automatically process the document and reply back to your phone.",
 
-    // Test Token Messages
     tokenValidConnected: "Token is valid! Connected to",
     failedVerifyToken: "Failed to verify token.",
 
-    // Main Navigation Tabs
     navWorkstation: "Workstation",
     navTasks: "Tasks",
     navKnowledge: "Knowledge",
     navHistory: "History",
     navSettings: "Settings",
-    // Tasks Board & Assistant
     tasksBoardTitle: "Operational Agenda",
     tasksCount: "Tasks",
     addNewTaskToday: "Add Today's Agenda",
@@ -301,7 +287,6 @@ export const translations = {
     timePresetAfternoon: "Afternoon (14:30)",
     timePresetEndOfDay: "End of Work (17:00)",
 
-    // Footer & Status Bar
     noFolderOpened: "No folder opened",
     online: "Online",
     offline: "Offline",
@@ -312,7 +297,6 @@ export const translations = {
     switchToNeobrutalism: "Switch to Neo-Brutalism",
     userProfileSettings: "User Profile & Settings",
 
-    // Workstation Explorer
     explorer: "Explorer",
     refreshExplorer: "Refresh Explorer",
     closeFolderTooltip: "Close Folder",
@@ -322,7 +306,6 @@ export const translations = {
     tryAgain: "Try again",
     recentCanvases: "Recent Documents",
 
-    // Workstation Chat
     chat: "Chat",
     newChat: "New Chat",
     sessionNamePlaceholder: "Session Name...",
@@ -347,7 +330,6 @@ export const translations = {
     thinking: "Thinking...",
     executingTasks: "Executing document tasks",
 
-    // Modals
     aboutDesktopTitle: "Arunaki Desktop",
     aboutSubtitle: "Sandboxed Computer Use Agent for Documents",
     version: "Version",
@@ -360,7 +342,6 @@ export const translations = {
     resetAllShortcuts: "Reset All",
     pressDesiredKeys: "Press desired key combo...",
 
-    // Model Provider Settings & Routing
     modelRoutingCatalogTitle: "Language Model Routing & Provider Catalogs",
     modelRoutingCatalogSubtitle: "Manage provider credentials, API endpoints, and fallback model priority order.",
     addProvider: "Add Provider",
@@ -370,7 +351,6 @@ export const translations = {
     noProvidersConfigured: "No model providers configured yet.",
     addFirstProvider: "+ Add First Provider",
 
-    // Provider Card
     moveProviderUp: "Move provider up in routing priority",
     moveProviderDown: "Move provider down in routing priority",
     primaryActive: "Primary Active",
@@ -402,7 +382,6 @@ export const translations = {
     clickToTurnOnPrimary: "Click to turn ON as Primary API Provider",
     provider: "Provider",
 
-    // Provider Form
     configureProvider: "Configure Provider",
     addNewProviderConnection: "Add New Provider Connection",
     noEndpointSpecified: "No endpoint specified",
@@ -438,7 +417,6 @@ export const translations = {
     cancel: "Cancel",
     saveProvider: "Save Provider",
 
-    // Automation Tab
     desktopAutomationTitle: "Desktop Automation & OS Behavior",
     desktopAutomationSubtitle: "Configure desktop Office automation (Word, Excel, PowerPoint), document application interaction, and operating system notifications.",
     launchOfficeTitle: "Launch Microsoft Office on Edit",
@@ -454,7 +432,6 @@ export const translations = {
     electronShellTitle: "Electron Native Desktop Shell",
     electronShellDesc: "Native OS filesystem, window overlay, and IPC bridge",
 
-    // Account Tab
     userAccountLicenseTitle: "User Account & License",
     userAccountLicenseSubtitle: "Manage your workstation profile, encrypted cloud sync, and multi-device workstation license.",
     proLicense: "Pro License",
@@ -485,7 +462,6 @@ export const translations = {
     privacyGuaranteeTitle: "Privacy & Offline Guarantee:",
     privacyGuaranteeDesc: "Arunaki operates fully offline in local mode without requiring an active account or internet login.",
 
-    // Spreadsheet & Canvas Viewer
     openInExcel: "Open in Excel",
     openInExcelNative: "Open in Microsoft Excel",
     openInExcelTooltip: "Open this document directly in native Microsoft Excel desktop application",
@@ -505,14 +481,12 @@ export const translations = {
     dataTableLabel: "Data Table",
   },
   id: {
-    // Menu Bar
     file: "Berkas",
     edit: "Edit",
     view: "Tampilan",
     apps: "Aplikasi",
     help: "Bantuan",
 
-    // File Menu
     newSession: "Sesi Baru",
     openFolder: "Buka Folder...",
     openFolderDescription: "Buka folder proyek untuk memeriksa dokumen dan mulai bekerja dengan Arunaki.",
@@ -538,7 +512,6 @@ export const translations = {
     revertSuccess: "Berhasil mengembalikan versi tersimpan",
     saveSuccess: "Berhasil menyimpan ke disk",
 
-    // Edit Menu
     undo: "Urungkan",
     redo: "Ulangi",
     cut: "Potong",
@@ -548,7 +521,6 @@ export const translations = {
     findInSession: "Cari di Sesi...",
     keyboardShortcuts: "Pintasan Keyboard",
 
-    // View Menu
     explorerPanel: "Panel Berkas",
     chatPanel: "Panel Percakapan",
     wrapText: "Bungkus Teks (Wrap Text)",
@@ -564,7 +536,6 @@ export const translations = {
     toggleFullscreen: "Layar Penuh",
     resetZoom: "Reset Zoom",
 
-    // Help Menu
     knowledgeRules: "Pengetahuan & Aturan",
     documentation: "Dokumentasi",
     githubRepo: "Repositori GitHub",
@@ -572,7 +543,6 @@ export const translations = {
     aboutArunaki: "Tentang Arunaki",
     about: "Tentang",
 
-    // Settings Navigation
     settingsTitle: "Pengaturan Sistem Workstation",
     settingsSubtitle: "Atur routing model AI, perilaku otomasi Microsoft Office desktop, dan lisensi akun pengguna.",
     modelRouting: "Provider Model",
@@ -582,7 +552,6 @@ export const translations = {
     messagingApps: "Aplikasi Pesan",
     accountLicense: "Akun & Lisensi",
 
-    // Common Actions
     saveChanges: "Simpan Perubahan",
     saving: "Menyimpan...",
     setupGuide: "Panduan Setup",
@@ -594,7 +563,6 @@ export const translations = {
     testToken: "Test Token",
     useActiveFolder: "Gunakan Folder Aktif",
 
-    // App Connections Tab
     appConnectionsSubtitle: "Hubungkan sistem eksternal, sistem kasir ArunakiZen, dan integrasi perangkat kerja pihak ketiga.",
     arunakiZenTitle: "Engine ArunakiZen",
     arunakiZenBadge: "ArunakiZen Ritel & Stok",
@@ -643,7 +611,6 @@ export const translations = {
     posToastSaveFailed: "Gagal menyimpan konfigurasi:",
     posConnectionFailed: "Koneksi gagal atau server ArunakiZen belum aktif",
 
-    // Messaging Tab
     messagingSubtitle: "Kendalikan Arunaki langsung dari Telegram di HP Anda. Kirim rekapan, forward pesan WhatsApp, atau catatan mentah ke bot Telegram Anda, dan Arunaki di laptop akan mengeksekusinya otomatis.",
     telegramGateway: "Telegram Bot Pribadi (BYOB)",
     telegramGatewayDesc: "Koneksi langsung dari PC ke Telegram. 100% aman, gratis, dan tidak butuh sewa server VPS.",
@@ -657,7 +624,6 @@ export const translations = {
     targetFolderLabel: "Folder Proyek Tujuan di Komputer",
     targetFolderDesc: "Folder tempat Arunaki akan membaca, membuat, dan mengedit berkas (Excel, Word, catatan) saat menerima perintah dari Telegram.",
 
-    // Setup Guide Modal
     guideModalTitle: "Panduan Cepat: Menghubungkan Telegram ke Arunaki",
     guideModalSubtitle: "Ikuti 4 langkah mudah ini (hanya butuh 2-3 menit sekali saja)",
     step1Title: "1. Buat Bot",
@@ -668,7 +634,6 @@ export const translations = {
     next: "Lanjut",
     doneClose: "Selesai & Tutup Panduan",
 
-    // Setup Guide Steps Content
     step1Badge: "Langkah 1 dari 4",
     step1Link: "Buka @BotFather di Telegram",
     step1Heading: "Buat Bot Baru lewat @BotFather",
@@ -703,17 +668,14 @@ export const translations = {
     step4Example: '"rekap catatan penjualan ini ke file rekap.xlsx"',
     step4Success: "Arunaki di laptop Anda akan otomatis memproses dokumen dan membalas langsung ke HP Anda.",
 
-    // Test Token Messages
     tokenValidConnected: "Token valid! Terhubung ke",
     failedVerifyToken: "Gagal memverifikasi token.",
 
-    // Main Navigation Tabs
     navWorkstation: "Workstation",
     navTasks: "Agenda",
     navKnowledge: "Pengetahuan",
     navHistory: "Riwayat",
     navSettings: "Pengaturan",
-    // Tasks Board & Assistant
     tasksBoardTitle: "Agenda Operasional",
     tasksCount: "Agenda",
     addNewTaskToday: "Tambah Agenda Hari Ini",
@@ -795,7 +757,6 @@ export const translations = {
     timePresetAfternoon: "Rekap Sore (14:30)",
     timePresetEndOfDay: "Akhir Jam Kerja (17:00)",
 
-    // Footer & Status Bar
     noFolderOpened: "Tidak ada folder terbuka",
     online: "Online",
     offline: "Offline",
@@ -806,7 +767,6 @@ export const translations = {
     switchToNeobrutalism: "Beralih ke Neo-Brutalism",
     userProfileSettings: "Profil Pengguna & Pengaturan",
 
-    // Workstation Explorer
     explorer: "Penjelajah Berkas",
     refreshExplorer: "Muat Ulang Berkas",
     closeFolderTooltip: "Tutup Folder",
@@ -816,7 +776,6 @@ export const translations = {
     tryAgain: "Coba lagi",
     recentCanvases: "Dokumen Terakhir",
 
-    // Workstation Chat
     chat: "Percakapan",
     newChat: "Sesi Baru",
     sessionNamePlaceholder: "Nama Sesi...",
@@ -841,7 +800,6 @@ export const translations = {
     thinking: "Sedang berpikir...",
     executingTasks: "Mengeksekusi tugas dokumen",
 
-    // Modals
     aboutDesktopTitle: "Arunaki Desktop",
     aboutSubtitle: "Agen Otomasi Komputer & Dokumen Terisolasi",
     version: "Versi",
@@ -854,7 +812,6 @@ export const translations = {
     resetAllShortcuts: "Reset Semua",
     pressDesiredKeys: "Tekan kombinasi tombol...",
 
-    // Model Provider Settings & Routing
     modelRoutingCatalogTitle: "Katalog Provider & Routing Model Bahasa",
     modelRoutingCatalogSubtitle: "Kelola kredensial provider, endpoint API, dan urutan prioritas model cadangan.",
     addProvider: "Tambah Provider",
@@ -864,7 +821,6 @@ export const translations = {
     noProvidersConfigured: "Belum ada provider model yang dikonfigurasi.",
     addFirstProvider: "+ Tambah Provider Pertama",
 
-    // Provider Card
     moveProviderUp: "Pindahkan prioritas provider ke atas",
     moveProviderDown: "Pindahkan prioritas provider ke bawah",
     primaryActive: "Aktif Utama",
@@ -896,7 +852,6 @@ export const translations = {
     clickToTurnOnPrimary: "Klik untuk menyalakan (ON) sebagai Primary API Provider",
     provider: "Provider",
 
-    // Provider Form
     configureProvider: "Konfigurasi Provider",
     addNewProviderConnection: "Tambah Sambungan Provider Baru",
     noEndpointSpecified: "Endpoint belum ditentukan",
@@ -932,7 +887,6 @@ export const translations = {
     cancel: "Batal",
     saveProvider: "Simpan Provider",
 
-    // Automation Tab
     desktopAutomationTitle: "Otomasi Desktop & Perilaku OS",
     desktopAutomationSubtitle: "Atur otomasi Office desktop (Word, Excel, PowerPoint), interaksi aplikasi dokumen, dan notifikasi sistem operasi.",
     launchOfficeTitle: "Buka Microsoft Office Saat Mengedit",
@@ -948,7 +902,6 @@ export const translations = {
     electronShellTitle: "Shell Desktop Native Electron",
     electronShellDesc: "Sistem berkas OS native, overlay jendela, dan jembatan IPC",
 
-    // Account Tab
     userAccountLicenseTitle: "Akun Pengguna & Lisensi",
     userAccountLicenseSubtitle: "Kelola profil workstation, sinkronisasi cloud terenkripsi, dan lisensi workstation multi-perangkat.",
     proLicense: "Lisensi Pro",
@@ -979,7 +932,6 @@ export const translations = {
     privacyGuaranteeTitle: "Jaminan Privasi & Mode Offline:",
     privacyGuaranteeDesc: "Arunaki beroperasi penuh secara lokal offline tanpa memerlukan akun aktif ataupun login internet.",
 
-    // Spreadsheet & Canvas Viewer
     openInExcel: "Buka di Excel",
     openInExcelNative: "Buka di Microsoft Excel",
     openInExcelTooltip: "Buka dokumen ini langsung di aplikasi Microsoft Excel desktop asli",

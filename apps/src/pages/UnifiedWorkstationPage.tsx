@@ -26,7 +26,6 @@ export function UnifiedWorkstationPage() {
   const isWorkstationRoute =
     location.pathname === "/" || location.pathname.startsWith("/workspace");
 
-  // 1. Session & Folder Isolation Management
   const {
     activeFolder,
     activeWorkspace,
@@ -37,7 +36,6 @@ export function UnifiedWorkstationPage() {
     handleSelectSessionAction,
   } = useWorkstationSession({ isWorkstationRoute });
 
-  // 2. Workspace Files & Mentions Query
   const {
     workspaceFiles,
     refetchFiles,
@@ -45,10 +43,8 @@ export function UnifiedWorkstationPage() {
     mentionFiles,
   } = useWorkstationFiles({ activeFolder });
 
-  // 3. Document Tabs Management
   const tabs = useTabs({ activeFolder, activeChatId, refetchFiles });
 
-  // 3b. Source Control & Working Tree Document Changes Management
   const docChanges = useDocumentChanges({
     activeFolder,
     tabs: tabs.tabs,
@@ -58,7 +54,6 @@ export function UnifiedWorkstationPage() {
     refetchFiles,
   });
 
-  // 4. Workstation Chat Engine
   const chat = useWorkstationChat({
     activeFolder,
     activeChatId,
@@ -70,7 +65,6 @@ export function UnifiedWorkstationPage() {
     setRecentCanvases: tabs.setRecentCanvases,
   });
 
-  // Connect Playbook "Run" button directly to the real LLM Chat Agent
   useEffect(() => {
     const handleRunPlaybookLlm = (e: Event) => {
       const customEvent = e as CustomEvent<{ prompt?: string }>;
@@ -85,7 +79,6 @@ export function UnifiedWorkstationPage() {
     };
   }, [chat]);
 
-  // Save active document tab callback for top menubar Ctrl+S / File -> Save
   const handleSaveActiveTab = useCallback(() => {
     const activeTab = tabs.tabs.find((t) => t.id === tabs.activeTabId);
     if (activeTab && (activeTab.type === "file" || activeTab.type === "app")) {
@@ -120,7 +113,6 @@ export function UnifiedWorkstationPage() {
     [tabs]
   );
 
-  // 5. Layout Panels & Global Window Event Handlers
   const {
     containerRef,
     leftCollapsed,
@@ -140,7 +132,6 @@ export function UnifiedWorkstationPage() {
     onOpenCanvas: handleOpenCanvas,
   });
 
-  // Directly open native OS folder picker (VS Code / Antigravity IDE parity — NO intermediate popup!)
   const handleDirectPickFolder = useCallback(async () => {
     try {
       const selected = await tauriPickFolder();
@@ -153,7 +144,6 @@ export function UnifiedWorkstationPage() {
     }
   }, [openFolder]);
 
-  // Activity Bar Sidebar View State (Explorer / Source Control / Search)
   const [activeSidebarView, setActiveSidebarView] = useState<SidebarView>("explorer");
   const [showQuickOpenModal, setShowQuickOpenModal] = useState(false);
 
@@ -171,7 +161,6 @@ export function UnifiedWorkstationPage() {
     [leftCollapsed, activeSidebarView, handleToggleLeft]
   );
 
-  // Listen for Ctrl+P Quick Open File & Ctrl+Shift+F Workspace Search (driven by useGlobalShortcuts & top menu)
   useEffect(() => {
     const handleQuickOpenEvent = () => setShowQuickOpenModal((prev) => !prev);
     const handleWorkspaceSearchEvent = () => {

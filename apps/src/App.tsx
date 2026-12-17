@@ -19,8 +19,6 @@ const queryClient = new QueryClient({
 const isFileProtocol = typeof window !== 'undefined' && window.location.protocol === 'file:';
 const RouterComponent = isFileProtocol ? HashRouter : BrowserRouter;
 
-// Auto-refresh model catalog from API on app launch (fire-and-forget, non-blocking).
-// Dead/discontinued models automatically disappear, while preserving the user's curated active routing pool (never bloated with all 80+ models).
 async function refreshModelCatalog() {
   try {
     const res = await apiFetch(`${API_BASE}/providers${directoryQuery()}`);

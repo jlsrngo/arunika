@@ -20,7 +20,7 @@ export function initDesktopBridge(): void {
 
   const existing = (window as any).arunakiDesktop;
   if (existing?.getFolderTree && existing?.pickFolder) {
-    return; // Already initialized by Electron or prior script
+    return;
   }
 
   const tauri = (window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__;
@@ -61,7 +61,6 @@ export function initDesktopBridge(): void {
     onMaximizedChange: () => () => {},
 
     pickFolder: async () => {
-      // 1. Try Tauri native command first
       if (tauri?.invoke) {
         try {
           const path = await tauri.invoke("pick_folder");
@@ -72,7 +71,6 @@ export function initDesktopBridge(): void {
           console.warn("[desktopBridge] tauri pick_folder failed, trying Axum engine:", e);
         }
       }
-      // 2. Fallback to Axum engine endpoint
       const res = await postDesktopJson("/api/desktop/pick-folder", {});
       return { path: res?.path || null };
     },

@@ -1,12 +1,7 @@
-// Engine API adapter Ã¢â‚¬â€ all requests go through Vite proxy /api -> engine :4096
 
-// Engine API adapter. Base URL, credentials and directory resolution all live in lib/api.ts -
-// this file used to carry its own copy of the first two, and the copy without credentials is how 19
-// call sites would have broken when the engine started requiring a password.
 import { authHeader, engineUrl, isDesktopBundle, apiFetch, normalizeDirectoryPath } from "./api";
 
 function base(): string {
-  // file:// means no Vite proxy in front, so paths have to be absolute.
   return isDesktopBundle() ? engineUrl() : "";
 }
 
@@ -14,7 +9,6 @@ export async function engineFetch(path: string, init?: RequestInit): Promise<Res
   return apiFetch(path, init);
 }
 
-// --- Session (maps to old "chat") ---
 
 export async function createSession(opts?: {
   agent?: string;
@@ -74,7 +68,6 @@ export async function createSession(opts?: {
         const json = await res.json();
         return json.data;
       }
-      // Retry transient server reload/restart errors (500, 502, 503, 504)
       if (res.status >= 500 && attempt < 2) {
         await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
         continue;
@@ -244,7 +237,6 @@ export async function getMessages(sessionID: string, opts?: { limit?: number; or
   return allMessages;
 }
 
-// --- Prompt (send message) ---
 
 export async function sendPrompt(
   sessionID: string,
@@ -287,7 +279,6 @@ export async function sendPrompt(
   return json.data;
 }
 
-// --- SSE event stream with auto-reconnect ---
 
 export function subscribeEvents(
   onEvent: (event: { type: string; data?: any }) => void,
@@ -316,7 +307,6 @@ export function subscribeEvents(
 
   const d = typeof globalThis !== "undefined" ? (globalThis as any).arunakiDesktop : undefined;
 
-  // In Tauri the engine runs in-process, so events arrive as Tauri IPC events, not SSE.
   const tauriInternals =
     typeof window !== "undefined" ? (window as any).__TAURI_INTERNALS__ : undefined;
   if (tauriInternals) {
@@ -349,7 +339,6 @@ export function subscribeEvents(
     return controller;
   }
 
-  // In Electron desktop, route SSE events through the main process IPC relay
   if (d?.startEngineSSE && d?.onEngineSSE) {
     const channel = `sse_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const query = directory ? `?directory=${encodeURIComponent(directory)}` : "";
@@ -416,9 +405,7 @@ export function subscribeEvents(
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
 
-          // An SSE stream consists of events separated by double newlines (\n\n or \r\n\r\n)
           const messages = buffer.split(/\r?\n\r?\n/);
-          // Keep incomplete trailing fragment in buffer
           buffer = messages.pop() || "";
 
           for (const msg of messages) {
@@ -440,13 +427,11 @@ export function subscribeEvents(
               try {
                 const parsed = JSON.parse(eventData);
                 if (eventType && !parsed.type) parsed.type = eventType;
-                // Avoid flooding devtools console with hundreds of token deltas per second
                 if (parsed.type !== "text_delta" && parsed.type !== "reasoning_delta") {
                   console.log("[SSE-EVENT-RCVD]", parsed.type, parsed.data?.sessionID || parsed.sessionID);
                 }
                 onEvent(parsed);
               } catch {
-                // Fallback for single data line parse
                 for (const line of lines) {
                   const trimmed = line.trim();
                   if (trimmed.startsWith("data:")) {
@@ -469,7 +454,6 @@ export function subscribeEvents(
         } catch {}
       }
 
-      // If disconnected due to network drop and not explicitly aborted, wait and retry
       if (!finalSignal.aborted) {
         await new Promise((resolve) => setTimeout(resolve, 1500));
       }
@@ -479,7 +463,6 @@ export function subscribeEvents(
   return controller;
 }
 
-// --- Event mapping: engine events -> old frontend format ---
 
 const toolCallNameMap = new Map<string, string>();
 
@@ -489,7 +472,6 @@ export function mapEngineEvent(
 ): { type: string; data?: any } | null {
   const innerPayload = (event as any)?.payload;
 
-  // Fast-path: pre-normalized by Rust event_normalizer engine
   const preNormalized = (event as any)?._ui || innerPayload?._ui;
   if (preNormalized) {
     const sid = event.sessionID || innerPayload?.sessionID || preNormalized.data?.sessionID;
@@ -502,7 +484,6 @@ export function mapEngineEvent(
   const sessionID = payload?.sessionID || event.sessionID || innerPayload?.sessionID || (event as any)?.sessionID;
   if (sessionID && sessionID !== currentSessionID) return null;
 
-  // Filter out internal compaction events from leaking into chat streams
   if (
     event.agent === "compaction" ||
     payload?.agent === "compaction" ||
@@ -537,7 +518,6 @@ export function mapEngineEvent(
       return { type: "thinking", data: "Processing..." };
     case "session.next.step.ended": {
       const finish = payload.finish || event.finish;
-      // If the model finished the step with tool-calls, continuation step will follow
       if (finish === "tool-calls") {
         return { type: "step_continuation", data: payload };
       }
@@ -687,7 +667,6 @@ export function mapEngineEvent(
   }
 }
 
-// --- Spreadsheet & Table Formula Engine ---
 
 export async function parseTableAndStats(content: string) {
   try {
@@ -704,7 +683,6 @@ export async function parseTableAndStats(content: string) {
   }
 }
 
-// --- Provider (maps to old "providers") ---
 
 export async function listProviders() {
   const res = await engineFetch("/api/provider");
@@ -713,7 +691,6 @@ export async function listProviders() {
   return json.data;
 }
 
-// --- Agent ---
 
 export async function listAgents() {
   const res = await engineFetch("/api/agent");
@@ -722,7 +699,6 @@ export async function listAgents() {
   return json.data;
 }
 
-// --- Model ---
 
 export async function listModels() {
   const res = await engineFetch("/api/model");
@@ -731,7 +707,6 @@ export async function listModels() {
   return json.data ?? [];
 }
 
-// --- Question API ---
 
 export async function fetchSessionQuestions(sessionId: string) {
   try {
@@ -752,7 +727,6 @@ export async function replySessionQuestion(
   try {
     let targetQueId = requestId.startsWith("que_") ? requestId : "";
 
-    // If not a valid que_ ID, query active pending questions for the session
     if (!targetQueId) {
       const pending = await fetchSessionQuestions(sessionId);
       const match =
@@ -776,7 +750,6 @@ export async function replySessionQuestion(
 
     if (res.ok) return true;
 
-    // Fallback if targetQueId failed (e.g. stale): refetch pending and retry with first pending
     const retryPending = await fetchSessionQuestions(sessionId);
     const retryMatch = retryPending.find((p: any) => p.id !== targetQueId) || retryPending[0];
     if (retryMatch?.id) {

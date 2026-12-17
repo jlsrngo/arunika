@@ -11,16 +11,8 @@ import {
   openExternalUrl,
 } from "../components/tasks";
 
-// The 4 active Kanban columns (hoisted out of render)
 const ACTIVE_COLUMNS = DEFAULT_COLUMNS.filter((c) => c.id !== "done");
 
-/**
- * TasksBoardPage
- *
- * Clean, modular orchestrator for the Operational Agenda & Task Board.
- * Features 4 active columns (Terlewatkan, Hari Ini, Sedang Dikerjakan, Akan Datang)
- * and a full-page master-detail Inspection View for completed task history.
- */
 export const TasksBoardPage = memo(function TasksBoardPage() {
   const [activeView, setActiveView] = useState<"board" | "history">("board");
 
@@ -57,11 +49,10 @@ export const TasksBoardPage = memo(function TasksBoardPage() {
     t,
   } = useTasksBoard();
 
-  // Filter tasks based on search query
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return tasks.filter((task) => {
-      if (task.columnId === "done") return false; // Done tasks live in full-page History
+      if (task.columnId === "done") return false;
       if (!q) return true;
       return (
         task.title.toLowerCase().includes(q) ||
@@ -138,7 +129,6 @@ export const TasksBoardPage = memo(function TasksBoardPage() {
     setIsModalOpen(false);
   }, [setIsModalOpen]);
 
-  // Switch to full page history if selected
   if (activeView === "history") {
     return (
       <TasksHistoryView

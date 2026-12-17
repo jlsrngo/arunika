@@ -1,17 +1,6 @@
-// Centralized engine access.
-//
-// Electron (production): all requests are relayed through IPC. The main process
-// handles auth headers and proxies to the engine's localhost port.
-//
-// Tauri v2 (production/desktop): requests are dispatched inside the Rust process through the
-// engine's own Axum router (tauri_engine_fetch) — no browser socket, no local HTTP port.
-//
-// Dev browser (no desktop shell): the Vite proxy forwards /api to the engine on :4096,
-// so a relative path is correct and requests go over HTTP as before.
 
 const ENGINE_URL = "http://127.0.0.1:4096";
 
-/** The bridge is a separate process on its own port with its own auth; it is not the engine. */
 export const BRIDGE_URL = "http://127.0.0.1:20188";
 
 function desktop(): any {
@@ -22,12 +11,10 @@ function desktopCredentials() {
   return desktop()?.credentials?.();
 }
 
-/** True when the renderer is running inside the Electron desktop shell. */
 export function isDesktop(): boolean {
   return !!desktop()?.engineFetch;
 }
 
-/** True when the UI is running inside Tauri v2 desktop shell or loaded off disk. */
 export function isDesktopBundle(): boolean {
   if (typeof location === "undefined") return false;
   return (
@@ -45,11 +32,8 @@ export function engineUrl(): string {
   return desktopCredentials()?.engineUrl ?? ENGINE_URL;
 }
 
-// In Tauri desktop, requests target the local engine directly on :4096.
-// In browser dev mode, requests go through Vite proxy (/api -> :4096).
 export const API_BASE = isDesktopBundle() ? `${engineUrl()}/api` : "/api";
 
-/** Normalize Windows backslashes to forward slashes so SQLite directory queries always match. */
 export function normalizeDirectoryPath(dir?: string | null): string | undefined {
   if (!dir) return undefined;
   const trimmed = dir.trim();
@@ -57,19 +41,11 @@ export function normalizeDirectoryPath(dir?: string | null): string | undefined 
   return trimmed.replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
-/** The active project folder, used to route the request to the right instance. */
 export function activeDirectory(): string | undefined {
   if (typeof localStorage === "undefined") return undefined;
   return normalizeDirectoryPath(localStorage.getItem("arunaki_active_folder"));
 }
 
-/**
- * The engine authenticates with HTTP Basic (engine/src/server/auth.ts), not with x-api-key - that
- * header was sent for a long time and read by nothing.
- *
- * When running inside Electron or Tauri IPC, auth is handled by the main process IPC relay
- * and this function returns empty headers. Only used as fallback for dev browser mode.
- */
 export function authHeader(): Record<string, string> {
   const creds = desktopCredentials();
   const password = creds?.password ?? import.meta.env.VITE_ARUNAKI_SERVER_PASSWORD;
@@ -78,9 +54,6 @@ export function authHeader(): Record<string, string> {
   return { Authorization: `Basic ${btoa(`${user}:${password}`)}` };
 }
 
-/**
- * Path for an engine route that is mounted at the root.
- */
 export function enginePath(path: string): string {
   if (isDesktop()) return path;
   if (isDesktopBundle()) {
@@ -98,10 +71,6 @@ function withDirectory(url: string): string {
   return `${url}${separator}directory=${encodeURIComponent(folder)}`;
 }
 
-/**
- * Wraps an IPC relay response into a fetch-Response-compatible object.
- * All existing call sites use .ok, .status, .json(), .text() — this provides those.
- */
 function wrapIpcResponse(ipcRes: { status: number; statusText: string; headers: Record<string, string>; body: string; ok: boolean }): Response {
   const headers = new Headers(ipcRes.headers);
   return {
@@ -124,10 +93,6 @@ function wrapIpcResponse(ipcRes: { status: number; statusText: string; headers: 
   } as Response;
 }
 
-/**
- * Resolve the URL for an engine API path. In IPC mode this extracts just the
- * path portion; in browser mode it produces a full URL.
- */
 function resolveApiPath(input: RequestInfo | URL): string {
   if (typeof input !== "string") {
     return input instanceof URL ? input.pathname + input.search : String(input);
@@ -146,7 +111,6 @@ function resolveApiPath(input: RequestInfo | URL): string {
 export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const d = desktop();
 
-  // ── IPC path (Electron desktop) ──────────────────────────────────────
   if (d?.engineFetch) {
     if (init?.signal?.aborted) {
       throw new DOMException("The user aborted a request.", "AbortError");
@@ -190,7 +154,6 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     return wrapIpcResponse(ipcRes);
   }
 
-  // ── Native Tauri v2 IPC path (Zero Network / Direct Memory IPC) ──────
   const tauri = typeof window !== "undefined" ? ((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__) : undefined;
   if (tauri?.invoke) {
     if (init?.signal?.aborted) {
@@ -238,7 +201,6 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     }
   }
 
-  // ── HTTP path (dev browser or fallback) ──────────────────────────────
   const headers = new Headers(init?.headers);
   for (const [k, v] of Object.entries(authHeader())) headers.set(k, v);
   if (init?.body && typeof init.body === "string" && !headers.has("Content-Type")) {
@@ -256,9 +218,6 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   return fetch(resolved, { ...init, headers });
 }
 
-/**
- * Direct Tauri native command for Local-CLI operations.
- */
 export async function tauriCliLogin(target: string): Promise<{ success: boolean; message: string }> {
   const tauri = typeof window !== "undefined" ? ((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__) : undefined;
   if (tauri?.invoke) {
@@ -278,9 +237,6 @@ export async function tauriCliLogin(target: string): Promise<{ success: boolean;
   return json?.data || { success: false, message: "No response" };
 }
 
-/**
- * Direct Tauri native command for Local-CLI status.
- */
 export async function tauriCliStatus(): Promise<any> {
   const tauri = typeof window !== "undefined" ? ((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__) : undefined;
   if (tauri?.invoke) {
@@ -294,9 +250,6 @@ export async function tauriCliStatus(): Promise<any> {
   return json?.data || json;
 }
 
-/**
- * Native Tauri folder picker dialog.
- */
 export async function tauriPickFolder(): Promise<string | null> {
   if (typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)) {
     try {
@@ -324,9 +277,6 @@ export async function tauriPickFolder(): Promise<string | null> {
   return null;
 }
 
-/**
- * Native Tauri file picker dialog.
- */
 export async function tauriPickFile(filter?: string): Promise<string | null> {
   if (typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)) {
     try {
@@ -349,9 +299,6 @@ export async function tauriPickFile(filter?: string): Promise<string | null> {
   return null;
 }
 
-/**
- * Reveal path in Windows Explorer.
- */
 export async function tauriShowInExplorer(path: string): Promise<void> {
   if (typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window)) {
     try {
@@ -372,10 +319,6 @@ export async function tauriShowInExplorer(path: string): Promise<void> {
   }
 }
 
-/**
- * Fetch from the bridge server. In Electron, uses IPC relay.
- * In dev browser / Tauri, uses direct HTTP.
- */
 export async function bridgeFetch(input: string, init?: RequestInit): Promise<Response> {
   const d = desktop();
   if (d?.bridgeFetch) {
@@ -413,7 +356,6 @@ export async function bridgeFetch(input: string, init?: RequestInit): Promise<Re
     const ipcRes = abortPromise ? await Promise.race([ipcFetchPromise, abortPromise]) : await ipcFetchPromise;
     return wrapIpcResponse(ipcRes);
   }
-  // Fallback: direct HTTP
   return fetch(input, init);
 }
 
