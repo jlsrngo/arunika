@@ -29,6 +29,9 @@ pub struct ToolExecutionContext {
 
 pub trait ToolExecutor: Send + Sync {
     fn tool_definitions(&self) -> Vec<Value>;
+    fn active_tool_definitions(&self) -> Vec<Value> {
+        self.tool_definitions()
+    }
     fn repair_tool_args(&self, raw: &str) -> Result<Value, String>;
     fn bound_output(&self, tool_name: &str, output: &str) -> (String, bool);
     fn execute<'a>(

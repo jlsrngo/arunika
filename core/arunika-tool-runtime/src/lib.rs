@@ -15,6 +15,7 @@ pub mod read;
 pub mod reconcile;
 pub mod sop;
 pub mod synthesize;
+pub mod task;
 pub mod telegram;
 pub mod tasks;
 pub mod todo;
@@ -97,6 +98,10 @@ impl ToolExecutor for ToolRuntime {
         build_tool_definitions()
     }
 
+    fn active_tool_definitions(&self) -> Vec<Value> {
+        build_tool_definitions_filtered(zen::is_zen_active())
+    }
+
     fn repair_tool_args(&self, raw: &str) -> Result<Value, String> {
         json_repair::parse_or_repair_tool_args(raw)
     }
@@ -126,11 +131,11 @@ impl ToolExecutor for ToolRuntime {
     }
 }
 
-pub fn should_attach_document_tools(_prompt_text: &str, _history: &[Value]) -> bool {
-    true
+pub fn build_tool_definitions() -> Vec<Value> {
+    build_tool_definitions_filtered(true)
 }
 
-pub fn build_tool_definitions() -> Vec<Value> {
+pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     let mut defs = vec![
         open_app::open_app_tool_definition(),
         read::read_tool_definition(),
@@ -142,11 +147,14 @@ pub fn build_tool_definitions() -> Vec<Value> {
         websearch::websearch_tool_definition(),
         question::question_tool_definition(),
         bash::bash_tool_definition(),
+        task::task_tool_definition(),
     ];
     defs.extend(doc_read::doc_read_tool_definitions());
     defs.push(image_ocr::image_ocr_tool_definition());
     defs.extend(doc_com::doc_com_tool_definitions());
-    defs.extend(zen::zen_tool_definitions());
+    if include_zen {
+        defs.extend(zen::zen_tool_definitions());
+    }
     defs.extend(sop::sop_tool_definitions());
     defs.extend(reconcile::reconcile_tool_definitions());
     defs.extend(synthesize::synthesize_tool_definitions());
@@ -310,7 +318,7 @@ pub async fn execute_tool_call(
                 }
             }
         }
-        "write" | "write_file" | "create_file" | "edit" | "edit_file" | "apply_patch" => {
+        "write" | "write_file" | "create_file" | "edit" | "edit_file" => {
             if let Some(p) = extract_path_arg(arguments) {
                 if let Err(e) = host
                     .ask_permission(
@@ -375,7 +383,7 @@ pub async fn execute_tool_call(
         "write" | "write_file" | "create_file" => {
             write::execute_write(host, session_id, workspace_dir, arguments)
         }
-        "edit" | "edit_file" | "apply_patch" => {
+        "edit" | "edit_file" => {
             edit::execute_edit(host, session_id, workspace_dir, arguments)
         }
         "glob" | "list_files" | "list_directory" => glob::execute_glob(host, workspace_dir, arguments),

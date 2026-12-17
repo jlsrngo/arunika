@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentMode {
     Primary,
@@ -19,6 +21,74 @@ pub struct AgentInfo {
     pub prompt: Option<&'static str>,
     pub permission_rules: &'static [AgentRule],
     pub steps: usize,
+}
+
+impl AgentInfo {
+    pub fn permission_category(tool_name: &str) -> &str {
+        match tool_name {
+            "write" | "write_file" | "create_file" | "edit" | "edit_file" => "edit",
+            "read" | "read_file" => "read",
+            "glob" | "list_files" | "list_directory" => "glob",
+            "grep" | "search" | "search_files" => "grep",
+            "todowrite" | "todo" => "todowrite",
+            "bash" | "shell" | "terminal" => "bash",
+            other => other,
+        }
+    }
+
+    pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
+        let cat = Self::permission_category(tool_name);
+        if self.name == "plan" && cat == "edit" {
+            return true;
+        }
+        let mut decision = "allow";
+        for rule in self.permission_rules {
+            if (rule.permission == "*" || rule.permission == cat) && rule.pattern == "*" {
+                decision = rule.action;
+            }
+        }
+        decision != "deny"
+    }
+
+    pub fn check_tool_permission(&self, tool_name: &str, args: &Value) -> Result<(), String> {
+        let cat = Self::permission_category(tool_name);
+        let pattern = if cat == "task" {
+            args.get("subagent_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("*")
+        } else {
+            args.get("filePath")
+                .or_else(|| args.get("file_path"))
+                .or_else(|| args.get("path"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("*")
+        };
+        let norm_pat = pattern.replace('\\', "/");
+
+        let mut decision = "allow";
+        for rule in self.permission_rules {
+            let perm_match = rule.permission == "*" || rule.permission == cat;
+            let pat_match = if rule.pattern == "*" {
+                true
+            } else if let Some(prefix) = rule.pattern.strip_suffix('*') {
+                norm_pat.starts_with(prefix)
+            } else {
+                norm_pat == rule.pattern
+            };
+            if perm_match && pat_match {
+                decision = rule.action;
+            }
+        }
+
+        if decision == "deny" {
+            Err(format!(
+                "Agent '{}' is not permitted to run '{}' (pattern '{}')",
+                self.name, tool_name, pattern
+            ))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 const BUILD_RULES: &[AgentRule] = &[];

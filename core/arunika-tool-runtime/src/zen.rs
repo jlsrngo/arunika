@@ -150,6 +150,16 @@ pub fn load_pos_config() -> ZenConfig {
     cfg
 }
 
+pub fn is_zen_active() -> bool {
+    if arunika_dot_dir().join("zen-config.json").exists()
+        || arunika_dot_dir().join("pos-runtime.json").exists()
+        || std::path::PathBuf::from("pos-runtime.json").exists()
+    {
+        return true;
+    }
+    detect_active_pos_port().is_some()
+}
+
 pub fn zen_tool_definitions() -> Vec<Value> {
     pos_tool_definitions()
 }

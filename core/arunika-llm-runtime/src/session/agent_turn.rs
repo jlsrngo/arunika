@@ -16,6 +16,45 @@ pub async fn run_agent_turn(
     prompt_text: &str,
     files: Option<&Value>,
 ) {
+    let _ = run_agent_turn_inner(
+        session_id.to_string(),
+        workspace_dir.to_string(),
+        provider_id.to_string(),
+        model_id.to_string(),
+        agent_name.to_string(),
+        history.to_vec(),
+        prompt_text.to_string(),
+        files.cloned(),
+        0,
+        None,
+    )
+    .await;
+}
+
+const MAX_SUBAGENT_DEPTH: usize = 3;
+
+fn run_agent_turn_inner(
+    session_id: String,
+    workspace_dir: String,
+    provider_id: String,
+    model_id: String,
+    agent_name: String,
+    history: Vec<Value>,
+    prompt_text: String,
+    files: Option<Value>,
+    depth: usize,
+    parent_session_id: Option<String>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send>> {
+    Box::pin(async move {
+    let session_id = session_id.as_str();
+    let workspace_dir = workspace_dir.as_str();
+    let provider_id = provider_id.as_str();
+    let model_id = model_id.as_str();
+    let agent_name = agent_name.as_str();
+    let history = history.as_slice();
+    let prompt_text = prompt_text.as_str();
+    let files = files.as_ref();
+
     let assistant_msg_id = gen_id("msg");
     let started_ms = now_ms();
     let agent = super::agent::get_agent(agent_name);
@@ -384,7 +423,18 @@ pub async fn run_agent_turn(
         .unwrap_or("local-cli-bridge")
         .to_string();
 
-    let tools_def = crate::global_tools().tool_definitions();
+    let tools_def: Vec<Value> = crate::global_tools()
+        .active_tool_definitions()
+        .into_iter()
+        .filter(|def| {
+            let name = def
+                .pointer("/function/name")
+                .or_else(|| def.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            agent.is_tool_allowed(name)
+        })
+        .collect();
 
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(120))
@@ -395,7 +445,13 @@ pub async fn run_agent_turn(
     let mut final_text = String::new();
     let mut doom_loop_detector = super::doom_loop::DoomLoopDetector::default();
 
-    for _step in 0..25 {
+    for _step in 0..agent.steps {
+        if let Some(ref p_sid) = parent_session_id {
+            if !crate::global_host().is_active_run(p_sid) {
+                final_text = "Subagent cancelled because parent session stopped.".to_string();
+                break;
+            }
+        }
         let step_start = now_ms();
         arunika_contracts::paths::log_engine(
             "ai",
@@ -646,12 +702,15 @@ pub async fn run_agent_turn(
             );
 
             let loop_warning = doom_loop_detector.check_and_record(&fn_name, args_str);
+            let perm_check = agent.check_tool_permission(&fn_name, &args_val);
             let (tool_out, is_blocked) = if let Some(err_msg) = syntax_error {
                 arunika_contracts::paths::log_engine(
                     "tool",
                     &format!("⚠️ JSON argument syntax error for tool '{}': {}", fn_name, err_msg),
                 );
                 (json!({ "error": err_msg, "blocked": true }), true)
+            } else if let Err(perm_err) = perm_check {
+                (json!({ "error": perm_err, "blocked": true }), true)
             } else if let Some(warning) = loop_warning {
                 arunika_contracts::paths::log_engine(
                     "tool",
@@ -668,18 +727,30 @@ pub async fn run_agent_turn(
                     .await
                 {
                     Ok(()) => {
-                        let out = crate::global_tools()
-                            .execute(
-                                ToolExecutionContext {
-                                    session_id: session_id.to_string(),
-                                    assistant_msg_id: assistant_msg_id.clone(),
-                                    call_id: call_id.clone(),
-                                    workspace_dir: workspace_dir.to_string(),
-                                },
-                                &fn_name,
+                        let out = if fn_name == "task" {
+                            execute_task_subagent(
+                                session_id,
+                                workspace_dir,
+                                provider_id,
+                                model_id,
                                 &args_val,
+                                depth,
                             )
-                            .await;
+                            .await
+                        } else {
+                            crate::global_tools()
+                                .execute(
+                                    ToolExecutionContext {
+                                        session_id: session_id.to_string(),
+                                        assistant_msg_id: assistant_msg_id.clone(),
+                                        call_id: call_id.clone(),
+                                        workspace_dir: workspace_dir.to_string(),
+                                    },
+                                    &fn_name,
+                                    &args_val,
+                                )
+                                .await
+                        };
                         (out, false)
                     }
                     Err(err) => (
@@ -691,18 +762,30 @@ pub async fn run_agent_turn(
                     ),
                 }
             } else {
-                let out = crate::global_tools()
-                    .execute(
-                        ToolExecutionContext {
-                            session_id: session_id.to_string(),
-                            assistant_msg_id: assistant_msg_id.clone(),
-                            call_id: call_id.clone(),
-                            workspace_dir: workspace_dir.to_string(),
-                        },
-                        &fn_name,
+                let out = if fn_name == "task" {
+                    execute_task_subagent(
+                        session_id,
+                        workspace_dir,
+                        provider_id,
+                        model_id,
                         &args_val,
+                        depth,
                     )
-                    .await;
+                    .await
+                } else {
+                    crate::global_tools()
+                        .execute(
+                            ToolExecutionContext {
+                                session_id: session_id.to_string(),
+                                assistant_msg_id: assistant_msg_id.clone(),
+                                call_id: call_id.clone(),
+                                workspace_dir: workspace_dir.to_string(),
+                            },
+                            &fn_name,
+                            &args_val,
+                        )
+                        .await
+                };
                 (out, false)
             };
 
@@ -928,4 +1011,107 @@ pub async fn run_agent_turn(
         "session.idle",
         json!({ "sessionID": session_id }),
     );
+    final_text
+    })
+}
+
+async fn execute_task_subagent(
+    parent_session_id: &str,
+    workspace_dir: &str,
+    provider_id: &str,
+    model_id: &str,
+    args: &Value,
+    depth: usize,
+) -> Value {
+    if depth >= MAX_SUBAGENT_DEPTH {
+        return json!({
+            "error": format!("Subagent recursion depth limit ({}) reached", MAX_SUBAGENT_DEPTH)
+        });
+    }
+
+    let subagent_type = args
+        .get("subagent_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("general")
+        .trim();
+    let sub_prompt = args
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let description = args
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Subagent task")
+        .trim();
+
+    if sub_prompt.is_empty() {
+        return json!({ "error": "Task prompt is required" });
+    }
+
+    let sub_agent = super::agent::get_agent(subagent_type);
+    if sub_agent.mode != super::agent::AgentMode::Subagent {
+        return json!({
+            "error": format!("Invalid subagent_type '{}'; expected 'general' or 'explore'", subagent_type)
+        });
+    }
+
+    let child_session_id = args
+        .get("task_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| gen_id("ses"));
+
+    let created_ms = now_ms();
+    let child_history = with_store(|store| {
+        if !store.sessions.contains_key(&child_session_id) {
+            store.sessions.insert(
+                child_session_id.clone(),
+                json!({
+                    "id": child_session_id,
+                    "parentID": parent_session_id,
+                    "title": format!("{} (@{})", description, sub_agent.name),
+                    "agent": sub_agent.name,
+                    "directory": workspace_dir,
+                    "model": { "providerID": provider_id, "id": model_id },
+                    "time": { "created": created_ms, "updated": created_ms }
+                }),
+            );
+        }
+        let msgs = store.messages.entry(child_session_id.clone()).or_default();
+        let hist = msgs.clone();
+        msgs.push(json!({
+            "id": gen_id("msg"),
+            "type": "user",
+            "role": "user",
+            "agent": sub_agent.name,
+            "model": { "providerID": provider_id, "id": model_id },
+            "text": sub_prompt,
+            "content": [{ "type": "text", "text": sub_prompt }],
+            "time": { "created": created_ms }
+        }));
+        save_store(store);
+        hist
+    });
+
+    let output = run_agent_turn_inner(
+        child_session_id.clone(),
+        workspace_dir.to_string(),
+        provider_id.to_string(),
+        model_id.to_string(),
+        sub_agent.name.to_string(),
+        child_history,
+        sub_prompt.to_string(),
+        None,
+        depth + 1,
+        Some(parent_session_id.to_string()),
+    )
+    .await;
+
+    json!({
+        "task_id": child_session_id,
+        "subagent_type": sub_agent.name,
+        "output": output
+    })
 }
