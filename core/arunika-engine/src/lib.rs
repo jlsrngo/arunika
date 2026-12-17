@@ -25,10 +25,10 @@ pub mod worktree;
 pub fn ensure_runtime_registered() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
-        let host = std::sync::Arc::new(host::EngineLlmHost);
         let tools = std::sync::Arc::new(arunika_tool_runtime::ToolRuntime::new(
-            std::sync::Arc::new(host::EngineToolHost),
+            std::sync::Arc::new(host::EngineToolHost::default()),
         ));
+        let host = std::sync::Arc::new(host::EngineLlmHost::with_shared_state(tools.clone()));
         arunika_llm_runtime::register_runtime(host, tools);
     });
 }

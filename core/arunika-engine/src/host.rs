@@ -1,7 +1,10 @@
-use arunika_contracts::{BoxFuture, EventSink, LlmHostContext, SessionStoreData, ToolHost};
+use crate::session::session::EngineSessionState;
+use arunika_contracts::{BoxFuture, EventSink, LlmHostContext, SessionStoreData, ToolExecutor, ToolHost};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+#[derive(Default, Clone, Copy)]
 pub struct EngineEventSink;
 
 impl EventSink for EngineEventSink {
@@ -10,13 +13,27 @@ impl EventSink for EngineEventSink {
     }
 }
 
-pub struct EngineToolHost;
+pub struct EngineToolHost {
+    events: Arc<dyn EventSink>,
+}
 
-static ENGINE_EVENT_SINK: EngineEventSink = EngineEventSink;
+impl EngineToolHost {
+    pub fn new(events: Arc<dyn EventSink>) -> Self {
+        Self { events }
+    }
+}
+
+impl Default for EngineToolHost {
+    fn default() -> Self {
+        Self {
+            events: Arc::new(EngineEventSink),
+        }
+    }
+}
 
 impl ToolHost for EngineToolHost {
     fn event_sink(&self) -> &dyn EventSink {
-        &ENGINE_EVENT_SINK
+        self.events.as_ref()
     }
 
     fn capture_baseline_before_write(&self, workspace_dir: &str, file: &str) {
@@ -79,11 +96,41 @@ impl ToolHost for EngineToolHost {
     }
 }
 
-pub struct EngineLlmHost;
+pub struct EngineLlmHost {
+    events: Arc<dyn EventSink>,
+    tools: Arc<dyn ToolExecutor>,
+    session_state: Arc<EngineSessionState>,
+}
+
+impl EngineLlmHost {
+    pub fn new(
+        events: Arc<dyn EventSink>,
+        tools: Arc<dyn ToolExecutor>,
+        session_state: Arc<EngineSessionState>,
+    ) -> Self {
+        Self {
+            events,
+            tools,
+            session_state,
+        }
+    }
+
+    pub fn with_shared_state(tools: Arc<dyn ToolExecutor>) -> Self {
+        Self::new(
+            Arc::new(EngineEventSink),
+            tools,
+            EngineSessionState::shared().clone(),
+        )
+    }
+
+    pub fn session_state(&self) -> &Arc<EngineSessionState> {
+        &self.session_state
+    }
+}
 
 impl LlmHostContext for EngineLlmHost {
     fn event_sink(&self) -> &dyn EventSink {
-        &ENGINE_EVENT_SINK
+        self.events.as_ref()
     }
 
     fn active_knowledge(&self, workspace_dir: &str) -> Vec<Value> {
@@ -95,11 +142,11 @@ impl LlmHostContext for EngineLlmHost {
     }
 
     fn available_skills_block(&self, workspace_dir: &str) -> Option<String> {
-        arunika_tool_runtime::skill::format_available_skills_block(workspace_dir)
+        self.tools.available_skills_block(workspace_dir)
     }
 
     fn run_native_ocr(&self, image_path: &Path) -> Result<String, String> {
-        arunika_tool_runtime::image_ocr::run_native_ocr(image_path)
+        self.tools.run_native_ocr(image_path)
     }
 
     fn open_loopback_ports<'a>(
@@ -121,23 +168,19 @@ impl LlmHostContext for EngineLlmHost {
     }
 
     fn with_session_store(&self, f: &mut dyn FnMut(&mut SessionStoreData)) {
-        crate::session::session::with_store(|s| f(s));
+        self.session_state.with_store(f);
     }
 
     fn save_session_store(&self, store: &SessionStoreData) {
-        crate::session::session::save_store(store);
+        self.session_state.save_store(store);
     }
 
     fn set_active_run(&self, session_id: &str, running: bool) {
-        crate::session::session::set_active_run(session_id, running);
+        self.session_state.set_active_run(session_id, running);
     }
 
     fn is_active_run(&self, session_id: &str) -> bool {
-        crate::session::session::ACTIVE_RUNS
-            .get()
-            .and_then(|m| m.lock().ok())
-            .map(|g| g.get(session_id).copied().unwrap_or(false))
-            .unwrap_or(false)
+        self.session_state.is_active_run(session_id)
     }
 
     fn ask_permission<'a>(

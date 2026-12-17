@@ -188,7 +188,7 @@ pub fn evaluate_for_session_with_config(
     pattern: &str,
 ) -> String {
     let defaults = default_ruleset();
-    let ancestors = arunika_llm_runtime::session::session_ancestor_ids(session_id);
+    let ancestors = crate::session::session::session_ancestor_ids(session_id);
 
     let (inherited_deny, approved) = {
         let m = SESSION_APPROVED_RULES.get_or_init(|| Mutex::new(HashMap::new()));
@@ -251,8 +251,58 @@ pub fn rules_from_config(permission_val: &Value) -> Vec<PermissionRule> {
     rules
 }
 
+fn merge_permission_json(base: &mut Value, overlay: &Value) {
+    match (base, overlay) {
+        (Value::Object(base_map), Value::Object(overlay_map)) => {
+            for (k, v) in overlay_map {
+                match base_map.get_mut(k) {
+                    Some(existing) if existing.is_object() && v.is_object() => {
+                        merge_permission_json(existing, v);
+                    }
+                    _ => {
+                        base_map.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (b, o) => *b = o.clone(),
+    }
+}
+
 pub fn config_rules_for_workspace(workspace_dir: &str) -> Vec<PermissionRule> {
-    let cfg = arunika_llm_runtime::provider::config::read_project_config(workspace_dir);
+    let mut cfg = serde_json::json!({});
+    let base_candidates = [
+        crate::paths::arunika_config_dir().join("arunika.json"),
+        crate::paths::home_dir().join(".arunika").join("arunika.json"),
+    ];
+    for p in base_candidates {
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                if parsed.is_object() {
+                    merge_permission_json(&mut cfg, &parsed);
+                    break;
+                }
+            }
+        }
+    }
+    if !workspace_dir.trim().is_empty() {
+        let root = std::path::Path::new(workspace_dir);
+        let overlays = [
+            root.join("opencode.json"),
+            root.join(".opencode").join("opencode.json"),
+            root.join("arunika.json"),
+            root.join(".arunika").join("arunika.json"),
+        ];
+        for p in overlays {
+            if let Ok(raw) = std::fs::read_to_string(&p) {
+                if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                    if parsed.is_object() {
+                        merge_permission_json(&mut cfg, &parsed);
+                    }
+                }
+            }
+        }
+    }
     cfg.get("permission")
         .map(rules_from_config)
         .unwrap_or_default()

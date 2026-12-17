@@ -605,14 +605,9 @@ async fn handle_create(
 }
 
 async fn handle_active() -> Response {
-    let m = ACTIVE_RUNS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut data = serde_json::Map::new();
-    if let Ok(guard) = m.lock() {
-        for (sid, &running) in guard.iter() {
-            if running {
-                data.insert(sid.clone(), json!({ "type": "running" }));
-            }
-        }
+    for sid in crate::session::session::active_run_ids() {
+        data.insert(sid, json!({ "type": "running" }));
     }
     Json(json!({ "data": data })).into_response()
 }

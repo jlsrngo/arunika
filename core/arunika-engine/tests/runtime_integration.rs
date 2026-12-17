@@ -1,6 +1,7 @@
-use arunika_contracts::{ToolExecutionContext, ToolExecutor};
+use arunika_contracts::{LlmHostContext, ToolExecutionContext, ToolExecutor};
 use arunika_engine::bridge::schema::{normalize_openai_schema, sanitize_gemini_schema};
-use arunika_engine::host::EngineToolHost;
+use arunika_engine::host::{EngineEventSink, EngineLlmHost, EngineToolHost};
+use arunika_engine::session::session::EngineSessionState;
 use arunika_tool_runtime::{build_tool_definitions, ToolRuntime};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -74,7 +75,7 @@ fn test_all_registered_tools_produce_valid_gemini_and_openai_schemas() {
 async fn test_runtime_wiring_and_tool_executor_contract() {
     arunika_engine::ensure_runtime_registered();
 
-    let runtime = ToolRuntime::new(Arc::new(EngineToolHost));
+    let runtime = ToolRuntime::new(Arc::new(EngineToolHost::default()));
     assert!(!runtime.tool_definitions().is_empty());
 
     let repaired = runtime
@@ -102,4 +103,26 @@ async fn test_runtime_wiring_and_tool_executor_contract() {
         .await;
     assert!(out.get("error").is_none(), "glob should succeed: {}", out);
     let _ = std::fs::remove_dir_all(&temp_ws);
+}
+
+#[tokio::test]
+async fn test_isolated_host_and_tool_contract_delegation() {
+    let tool_rt: Arc<dyn ToolExecutor> = Arc::new(ToolRuntime::new(Arc::new(EngineToolHost::default())));
+    let state_a = Arc::new(EngineSessionState::in_memory());
+    let state_b = Arc::new(EngineSessionState::in_memory());
+    let host_a = EngineLlmHost::new(Arc::new(EngineEventSink), tool_rt.clone(), state_a);
+    let host_b = EngineLlmHost::new(Arc::new(EngineEventSink), tool_rt, state_b);
+
+    host_a.set_active_run("ses_iso_1", true);
+    assert!(host_a.is_active_run("ses_iso_1"));
+    assert!(!host_b.is_active_run("ses_iso_1"));
+
+    host_a.with_session_store(&mut |s| {
+        s.sessions.insert("ses_iso_1".to_string(), json!({ "id": "ses_iso_1" }));
+    });
+    let mut found_in_b = false;
+    host_b.with_session_store(&mut |s| {
+        found_in_b = s.sessions.contains_key("ses_iso_1");
+    });
+    assert!(!found_in_b);
 }

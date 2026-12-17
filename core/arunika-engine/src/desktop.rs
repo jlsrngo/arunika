@@ -1390,7 +1390,7 @@ async fn handle_execute_sop_playbook(Json(payload): Json<Value>) -> impl IntoRes
         .and_then(|v| v.as_str())
         .unwrap_or("sop_session");
 
-    let res = crate::tool::sop::execute_sop_playbook(&crate::host::EngineToolHost, session_id, &workspace, &payload);
+    let res = crate::tool::sop::execute_sop_playbook(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
     Json(res)
 }
 
@@ -1405,7 +1405,7 @@ async fn handle_reconcile_audit(Json(payload): Json<Value>) -> impl IntoResponse
         .and_then(|v| v.as_str())
         .unwrap_or("reconcile_session");
 
-    let res = crate::tool::reconcile::execute_audit_reconciliation(&crate::host::EngineToolHost, session_id, &workspace, &payload);
+    let res = crate::tool::reconcile::execute_audit_reconciliation(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
     Json(res)
 }
 
@@ -1441,7 +1441,7 @@ async fn handle_executive_synthesize(Json(payload): Json<Value>) -> impl IntoRes
     let session_id = payload.get("session_id")
         .and_then(|v| v.as_str())
         .unwrap_or("executive_session");
-    let res = crate::tool::synthesize::execute_generate_executive_summary(&crate::host::EngineToolHost, session_id, &workspace, &payload);
+    let res = crate::tool::synthesize::execute_generate_executive_summary(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
     Json(res)
 }
 async fn handle_governance_manage(Json(payload): Json<Value>) -> impl IntoResponse {
@@ -1453,7 +1453,7 @@ async fn handle_governance_manage(Json(payload): Json<Value>) -> impl IntoRespon
     let session_id = payload.get("session_id")
         .and_then(|v| v.as_str())
         .unwrap_or("governance_session");
-    let res = crate::tool::governance::execute_manage_governance(&crate::host::EngineToolHost, session_id, &workspace, &payload);
+    let res = crate::tool::governance::execute_manage_governance(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
     Json(res)
 }
 async fn handle_telegram_dispatch(Json(payload): Json<Value>) -> impl IntoResponse {
@@ -1474,9 +1474,9 @@ async fn handle_telegram_dispatch(Json(payload): Json<Value>) -> impl IntoRespon
         .and_then(|v| v.as_str())
         .unwrap_or("alert");
     let res = if kind == "alert" {
-        crate::tool::telegram::execute_send_telegram_alert(&crate::host::EngineToolHost, session_id, &workspace, &payload).await
+        crate::tool::telegram::execute_send_telegram_alert(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload).await
     } else {
-        crate::tool::telegram::execute_dispatch_telegram_report(&crate::host::EngineToolHost, session_id, &workspace, &payload).await
+        crate::tool::telegram::execute_dispatch_telegram_report(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload).await
     };
     Json(res)
 }

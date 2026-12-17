@@ -131,6 +131,14 @@ impl ToolExecutor for ToolRuntime {
         truncator::bound_tool_output(tool_name, output)
     }
 
+    fn available_skills_block(&self, workspace_dir: &str) -> Option<String> {
+        skill::format_available_skills_block(workspace_dir)
+    }
+
+    fn run_native_ocr(&self, image_path: &Path) -> Result<String, String> {
+        image_ocr::run_native_ocr(image_path)
+    }
+
     fn execute<'a>(
         &'a self,
         ctx: ToolExecutionContext,
@@ -539,5 +547,106 @@ pub async fn execute_tool_call(
             }
         }
         _ => json!({ "error": format!("Unknown tool: {}", name) }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct RecordingToolHost {
+        events: Mutex<Vec<(String, String)>>,
+    }
+
+    impl RecordingToolHost {
+        fn new() -> Self {
+            Self {
+                events: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn recorded_events(&self) -> Vec<(String, String)> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    struct VecEventSink<'a>(&'a Mutex<Vec<(String, String)>>);
+
+    impl<'a> arunika_contracts::EventSink for VecEventSink<'a> {
+        fn emit(&self, directory: &str, event_type: &str, _properties: Value) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((directory.to_string(), event_type.to_string()));
+        }
+    }
+
+    impl ToolHost for RecordingToolHost {
+        fn event_sink(&self) -> &dyn arunika_contracts::EventSink {
+            let leaked: &'static Mutex<Vec<(String, String)>> =
+                unsafe { &*(&self.events as *const Mutex<Vec<(String, String)>>) };
+            let sink = Box::new(VecEventSink(leaked));
+            Box::leak(sink)
+        }
+
+        fn capture_baseline_before_write(&self, _workspace_dir: &str, _file: &str) {}
+        fn record_document_change(&self, _workspace_dir: &str, _file: &str, _before: &str, _after: &str) {}
+        fn validate_cell_updates(&self, _cells: &[(String, String)]) -> Result<(), Vec<String>> {
+            Ok(())
+        }
+        fn collect_files_recursive(&self, _dir: &Path, _base: &Path, _max_files: usize) -> Vec<PathBuf> {
+            Vec::new()
+        }
+        fn ask_question<'a>(
+            &'a self,
+            _session_id: &'a str,
+            _assistant_msg_id: &'a str,
+            _call_id: &'a str,
+            _questions: Vec<Value>,
+            _workspace_dir: &'a str,
+        ) -> BoxFuture<'a, Value> {
+            Box::pin(async { Value::Null })
+        }
+        fn read_messaging_config(&self) -> Value {
+            Value::Null
+        }
+        fn write_messaging_config(&self, _cfg: &Value) {}
+        fn ask_permission<'a>(
+            &'a self,
+            _session_id: &'a str,
+            _permission: &'a str,
+            _patterns: Vec<String>,
+            _metadata: Value,
+            _workspace_dir: &'a str,
+        ) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_runtime_instances_isolate_injected_hosts() {
+        let host_a = Arc::new(RecordingToolHost::new());
+        let host_b = Arc::new(RecordingToolHost::new());
+        let rt_a = ToolRuntime::new(host_a.clone());
+        let rt_b = ToolRuntime::new(host_b.clone());
+
+        let ws_a = std::env::temp_dir().join("arunika_tool_iso_a");
+        let ws_b = std::env::temp_dir().join("arunika_tool_iso_b");
+        let _ = std::fs::create_dir_all(&ws_a);
+        let _ = std::fs::create_dir_all(&ws_b);
+
+        rt_a.host().event_sink().emit("dir_a", "tool.a", json!({}));
+        rt_b.host().event_sink().emit("dir_b", "tool.b", json!({}));
+
+        assert_eq!(host_a.recorded_events(), vec![("dir_a".to_string(), "tool.a".to_string())]);
+        assert_eq!(host_b.recorded_events(), vec![("dir_b".to_string(), "tool.b".to_string())]);
+
+        let ocr_err = rt_a.run_native_ocr(&ws_a.join("missing.png"));
+        assert!(ocr_err.is_err());
+        assert!(rt_a.available_skills_block(&ws_a.to_string_lossy()).is_none());
+
+        let _ = std::fs::remove_dir_all(&ws_a);
+        let _ = std::fs::remove_dir_all(&ws_b);
     }
 }

@@ -40,6 +40,12 @@ pub trait ToolExecutor: Send + Sync {
     }
     fn repair_tool_args(&self, raw: &str) -> Result<Value, String>;
     fn bound_output(&self, tool_name: &str, output: &str) -> (String, bool);
+    fn available_skills_block(&self, _workspace_dir: &str) -> Option<String> {
+        None
+    }
+    fn run_native_ocr(&self, _image_path: &Path) -> Result<String, String> {
+        Err("Native OCR not available".to_string())
+    }
     fn execute<'a>(
         &'a self,
         ctx: ToolExecutionContext,
