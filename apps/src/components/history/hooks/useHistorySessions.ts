@@ -14,13 +14,11 @@ export function useHistorySessions() {
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
-  // Modals state
   const [emptySessionModal, setEmptySessionModal] = useState<ChatSession | null>(null);
   const [deleteModal, setDeleteModal] = useState<ChatSession | null>(null);
   const [cleanupConfirmModal, setCleanupConfirmModal] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
 
-  // 1. Fetch sessions with inline Rust-computed messageCount & lastMessagePreview
   useEffect(() => {
     let isMounted = true;
 
@@ -61,7 +59,6 @@ export function useHistorySessions() {
     };
   }, []);
 
-  // 2. Open / Resume session handler with feedback and warning popup for empty sessions
   const handleOpenSession = useCallback(
     (session: ChatSession, forceOpen = false) => {
       if (!forceOpen && session.messageCount === 0) {
@@ -101,7 +98,6 @@ export function useHistorySessions() {
     [navigate]
   );
 
-  // 3. Delete single session
   const handleDeleteSession = useCallback(async (session: ChatSession) => {
     try {
       const ok = await deleteSession(session.id);
@@ -119,7 +115,6 @@ export function useHistorySessions() {
     }
   }, []);
 
-  // 4. Atomic batch cleanup for all empty sessions via Rust engine::session::stats
   const handleCleanupEmptySessions = useCallback(async () => {
     const emptySessions = sessions.filter((s) => s.messageCount === 0);
     if (emptySessions.length === 0) return;
@@ -140,7 +135,6 @@ export function useHistorySessions() {
         return;
       }
 
-      // Fallback if endpoint is unavailable
       const results = await Promise.allSettled(
         emptySessions.map((s) => deleteSession(s.id))
       );
@@ -157,7 +151,6 @@ export function useHistorySessions() {
     }
   }, [sessions]);
 
-  // Compute counts
   const totalCount = sessions.length;
   const activeCount = useMemo(
     () => sessions.filter((s) => (s.messageCount ?? 0) > 0).length,
@@ -168,7 +161,6 @@ export function useHistorySessions() {
     [sessions]
   );
 
-  // Filtered sessions
   const filteredSessions = useMemo(() => {
     let result = sessions;
 

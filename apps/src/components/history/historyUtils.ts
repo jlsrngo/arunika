@@ -14,11 +14,7 @@ export interface SessionGroup {
   items: ChatSession[];
 }
 
-/**
- * Groups chat sessions into Windows Explorer-like chronological date buckets
- */
 export function groupSessionsByDate(sessions: ChatSession[]): SessionGroup[] {
-  // Sort descending by time so newest sessions are always on top
   const sorted = [...sessions].sort((a, b) => {
     const timeA = new Date(a.updatedAt || a.createdAt || "").getTime() || 0;
     const timeB = new Date(b.updatedAt || b.createdAt || "").getTime() || 0;
@@ -35,7 +31,6 @@ export function groupSessionsByDate(sessions: ChatSession[]): SessionGroup[] {
   const now = new Date();
   const todayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 
-  // Thresholds in ms
   const yesterdayDate = todayDate - 1 * 86400000;
   const earlierThisWeekDate = todayDate - 6 * 86400000;
   const lastWeekDate = todayDate - 13 * 86400000;

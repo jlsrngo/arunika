@@ -22,7 +22,7 @@ describe("historyUtils - groupSessionsByDate", () => {
     const groups = groupSessionsByDate([session1, session2]);
     expect(groups.length).toBe(1);
     expect(groups[0].group).toBe("Today");
-    expect(groups[0].items[0].id).toBe("2"); // Newer first
+    expect(groups[0].items[0].id).toBe("2");
     expect(groups[0].items[1].id).toBe("1");
   });
 
