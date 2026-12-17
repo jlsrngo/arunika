@@ -119,7 +119,6 @@ export function useWorkstationChat({
     };
   }, [clearWatchdog]);
 
-  // 1. Fetch chat messages from engine
   const { data: chatMessages = [] } = useQuery<Message[]>({
     queryKey: ["chat-messages", activeChatId],
     queryFn: async () => {
@@ -149,7 +148,6 @@ export function useWorkstationChat({
     activeFolder,
   });
 
-  // Track external message updates (e.g. from Telegram gateway or external prompts)
   const prevMsgCountRef = useRef(0);
   useEffect(() => {
     if (chatMessages.length > prevMsgCountRef.current) {
@@ -163,7 +161,6 @@ export function useWorkstationChat({
     }
   }, [chatMessages.length, refetchFiles, reloadOpenTabsContent]);
 
-  // 2. Clear optimistic messages and abort any in-flight stream on folder/chat navigation changes
   const prevChatIdRef = useRef(activeChatId);
   const prevFolderRef = useRef(activeFolder);
   useEffect(() => {
@@ -189,7 +186,6 @@ export function useWorkstationChat({
     }
   }, [activeFolder, activeChatId, clearWatchdog, setStreamingState, updatePendingQuestion]);
 
-  // 3. Smart, throttled auto-scroll on new messages (does not fight user scrolling up)
   const isAutoScrollScheduledRef = useRef(false);
   useEffect(() => {
     if (isAutoScrollScheduledRef.current) return;
@@ -206,7 +202,6 @@ export function useWorkstationChat({
         return;
       }
 
-      // If user is near bottom (< 160px) or user just sent a prompt / streaming ended, auto-scroll smoothly
       const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
       if (distanceFromBottom < 160 || !isStreaming) {
         el.scrollIntoView({ behavior: "auto" });
@@ -214,7 +209,6 @@ export function useWorkstationChat({
     });
   }, [chatMessages, optimisticMessages, isStreaming]);
 
-  // 4. Network offline / online resilience listener
   useEffect(() => {
     const handleOffline = () => {
       if (isStreaming) {
@@ -240,7 +234,6 @@ export function useWorkstationChat({
           type: "thinking",
           preview: "Reconnecting to AI stream...",
         });
-        // Check if engine already finished processing while offline
         queryClient.invalidateQueries({ queryKey: ["chat-messages", activeChatId] }).then(async () => {
           try {
             const raw = await getMessages(activeChatId);
@@ -253,7 +246,6 @@ export function useWorkstationChat({
               return;
             }
           } catch {}
-          // Still waiting for completion: reset watchdog to generous 90s
           resetWatchdogRef.current?.(90000);
         });
       }
@@ -267,7 +259,6 @@ export function useWorkstationChat({
     };
   }, [isStreaming, activeChatId, queryClient, clearWatchdog]);
 
-  // 5. Restore Canvas from history on session load via Rust engine::session::canvas_extractor
   const hasRestoredCanvasRef = useRef<string | null>(null);
   useEffect(() => {
     if (!activeChatId || isStreaming || chatMessages.length === 0) return;
@@ -349,7 +340,6 @@ export function useWorkstationChat({
     hasRestoredCanvasRef.current = null;
     setRecentCanvases?.([]);
 
-    // Immediately clear chat to blank state for instant feedback with 0 flicker
     setActiveChatId("");
     queryClient.setQueryData(["chat-messages", ""], []);
     localStorage.removeItem("arunaki_active_chat_id");
@@ -360,8 +350,6 @@ export function useWorkstationChat({
     const activeModel = resolveActiveSingleModel();
     const effectiveVariant = (() => {
       const tiers = tiersFor(activeModel.providerID, activeModel.id);
-      // No tiers on this model means no variant on the request: the bridge rewrites an id that has
-      // no tier suffix to the nearest tier it recognises, which is not what was asked for.
       if (!tiers.length) return undefined;
       return tiers.includes(reasoningEffort) ? reasoningEffort : tiers[0];
     })();
@@ -393,7 +381,6 @@ export function useWorkstationChat({
       const targetChatId = activeChatId;
       if (!targetChatId) return;
 
-      // Optimistically mark question as answered in existing messages
       setOptimisticMessages((prev) =>
         prev.map((m) => {
           const hasQPart = m.parts?.some(
@@ -426,8 +413,6 @@ export function useWorkstationChat({
         })
       );
 
-      // Create continuation optimistic assistant message so LiveActionIndicator ('Thinking...')
-      // and live streamed tokens display immediately below the question card
       const continuationAssistantId = `asst-cont-${Date.now()}`;
       currentTurnIdRef.current = continuationAssistantId;
 
@@ -523,7 +508,6 @@ export function useWorkstationChat({
       };
 
       try {
-        // 1. Subscribe to SSE events for real-time deltas during continuation
         subscribeEvents(
           (rawEvent) => {
             if (currentTurnIdRef.current !== continuationAssistantId) return;
@@ -582,15 +566,11 @@ export function useWorkstationChat({
           activeFolder
         );
 
-        // 2. Deliver the user's answer to the engine
         const ok = await replySessionQuestion(targetChatId, requestId, [[selectedAnswer]]);
         if (!ok) {
           console.warn("[handleAnswerQuestion] replySessionQuestion could not deliver reply:", targetChatId, requestId);
         }
 
-        // 3. Fallback active session status poller:
-        // Ensures that even if SSE connection drops or is delayed, we track when the engine
-        // transitions from running -> idle and immediately finalize without hanging.
         let pollCount = 0;
         let hasSeenRunning = false;
         const pollInterval = setInterval(async () => {
@@ -605,14 +585,12 @@ export function useWorkstationChat({
               hasSeenRunning = true;
             }
 
-            // Once the session was confirmed running and now becomes inactive, the continuation turn finished!
             if (hasSeenRunning && !active) {
               clearInterval(pollInterval);
               finalizeContinuation();
               return;
             }
 
-            // Periodic message refresh so partial progress is visible if stored in DB
             if (pollCount % 2 === 0) {
               const raw = await getMessages(targetChatId);
               if (raw && raw.length > 0) {
@@ -621,7 +599,6 @@ export function useWorkstationChat({
               }
             }
 
-            // Safety limit (180s)
             if (pollCount >= 180) {
               clearInterval(pollInterval);
               finalizeContinuation();
@@ -665,7 +642,6 @@ export function useWorkstationChat({
       return;
     }
 
-    // If there is an active pending clarification question, route normal chat input as the answer
     if (pendingQuestionRef.current) {
       const activeQ = pendingQuestionRef.current;
       updatePendingQuestion(null);
@@ -730,13 +706,10 @@ export function useWorkstationChat({
     let chatIdToUse = activeChatId;
     const effectiveVariant = (() => {
       const tiers = tiersFor(activeModel.providerID, activeModel.id);
-      // No tiers on this model means no variant on the request: the bridge rewrites an id that has
-      // no tier suffix to the nearest tier it recognises, which is not what was asked for.
       if (!tiers.length) return undefined;
       return tiers.includes(reasoningEffort) ? reasoningEffort : tiers[0];
     })();
 
-    // Strict Folder-Session Isolation Guard: verify that existing session matches activeFolder
     if (chatIdToUse && activeFolder) {
       try {
         const sess = await getSession(chatIdToUse);
@@ -774,9 +747,6 @@ export function useWorkstationChat({
         return;
       }
     } else {
-      // switchSessionModel resolves false when the engine refuses and rejects when the request
-      // never lands, so both are failures. Swallowing them let the reply arrive from the previous
-      // model while the composer showed the new one, with nothing on screen saying so.
       const warnModelNotApplied = () =>
         toast.error("Could not switch model", {
           description: `This reply may come from ${activeModel.providerID}/${activeModel.id}.`,
@@ -817,7 +787,6 @@ export function useWorkstationChat({
       clearWatchdog();
       watchdogRef.current = setTimeout(async () => {
         if (currentTurnIdRef.current !== assistantMessageId) return;
-        // If computer is offline, don't abort - wait for reconnect!
         if (typeof navigator !== "undefined" && !navigator.onLine) {
           setLiveStatus({
             type: "thinking",
@@ -831,7 +800,6 @@ export function useWorkstationChat({
         setStreamingState(false);
         setLiveStatus(null);
 
-        // If response content was already received, never overwrite it with a timeout error!
         const hasReceivedData =
           accumulatedResponseText.trim().length > 0 ||
           accumulatedReasoningText.trim().length > 0 ||
@@ -900,7 +868,6 @@ export function useWorkstationChat({
       let displayReasoning = accumulatedReasoningText;
       let displayText = accumulatedResponseText;
 
-      // Extract <think> blocks from inline content when <think> tag is present.
       if (displayText.includes("<think>")) {
         const thinkRegex = /<think>([\s\S]*?)<\/think>/g;
         let extractedReasoning = "";
@@ -1036,11 +1003,9 @@ export function useWorkstationChat({
         )
       );
 
-      // Desktop OS Notification
       const completedToolsCount = doneData?.toolOutputs?.length || accumulatedSteps.filter((s) => s.iconType === "tool").length;
       notifyOnce(completedToolsCount);
 
-      // Auto-backup + auto-open produced documents
       const autoOpenOffice =
         localStorage.getItem("arunaki_pref_auto_open_office") === "true" ||
         localStorage.getItem("arunaki_pref_auto_open_excel") === "true";
@@ -1083,7 +1048,6 @@ export function useWorkstationChat({
       refetchFiles();
       reloadOpenTabsContent();
 
-      // Refresh session title to synchronize Right Chat Header and Sessions list
       if (chatIdToUse) {
         queryClient.invalidateQueries({ queryKey: ["sessions"] });
         getSession(chatIdToUse).then((sess) => {
@@ -1358,7 +1322,6 @@ export function useWorkstationChat({
           refetchFiles();
           reloadOpenTabsContent();
 
-          // Auto-open file tab in center panel ONLY if AI is actively editing/writing a document!
           const isEditingTool = EDIT_FILE_TOOLS.has(toolName.toLowerCase());
           const toolData = event.data || {};
           const targetPath =
@@ -1378,7 +1341,6 @@ export function useWorkstationChat({
             }
           }
 
-          // Auto-launch ArtCraft document application in Center Panel when open_document_app tool executes
           const lowerTool = toolName.toLowerCase();
           if (lowerTool === "open_document_app" || lowerTool === "open_app") {
             const app = toolData.args?.app || toolData.args?.name || toolData.app;
@@ -1550,14 +1512,11 @@ export function useWorkstationChat({
           const hasRunningTool = accumulatedSteps.some((s) => s.status === "running");
           const hasQuestionPart = accumulatedParts.some((p) => p.type === "question");
           if (!hasToolSteps && !hasRunningTool && !hasQuestionPart) {
-            // For simple conversation without tools, finalize if 'done' hasn't arrived
             if (textEndFinalizeTimeout) clearTimeout(textEndFinalizeTimeout);
             textEndFinalizeTimeout = setTimeout(() => {
               finalizeDone();
             }, 800);
           } else {
-            // In a tool-based or question turn, intermediate text has finished; engine is now running tools
-            // or waiting for question choice. Keep live status active so the user sees progress!
             needsTextSeparator = true;
             needsReasoningSeparator = true;
             if (!hasQuestionPart) {
@@ -1568,7 +1527,6 @@ export function useWorkstationChat({
             }
           }
         } else if (event.type === "done") {
-          // Finalize all remaining tool steps to completed when engine turn finishes
           for (const s of accumulatedSteps) {
             if (s.status === "running") {
               s.status = "completed";
@@ -1593,8 +1551,6 @@ export function useWorkstationChat({
             abortCtrl.abort();
           } catch {}
           const errorMsg = event.data?.message || "An error occurred.";
-          // Rely strictly on the server-side retirement detection from publish-llm-event.ts,
-          // which attaches this explicit sentinel. No loose client regexes.
           if (errorMsg.includes("This model is no longer served by the provider.")) {
             markModelRetired(activeModel.id);
           }

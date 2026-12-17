@@ -54,7 +54,6 @@ async function optimizeImage(fileOrDataUrl: File | string, maxDim = 2048): Promi
     });
   }
 
-  // File object
   return new Promise((resolve) => {
     if (!fileOrDataUrl.type.startsWith("image/")) {
       const reader = new FileReader();
@@ -123,7 +122,6 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
       const timestamp = Date.now();
       const fileId = `${resolvedName}-${timestamp}-${Math.random()}`;
 
-      // Calculate approximate byte size from base64 data URL
       const base64Str = dataUrl.split(",")[1] || "";
       const approxBytes = Math.round((base64Str.length * 3) / 4);
 
@@ -212,7 +210,6 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
     if (!clipboardData) return [];
     const fileList: File[] = [];
 
-    // 1. Files from file list (e.g. copied from explorer or standard file drop)
     if (clipboardData.files && clipboardData.files.length > 0) {
       for (let i = 0; i < clipboardData.files.length; i++) {
         const f = clipboardData.files[i];
@@ -220,7 +217,6 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
       }
     }
 
-    // 2. Items from clipboard data (e.g. pasted screenshots, image data)
     if (fileList.length === 0 && clipboardData.items && clipboardData.items.length > 0) {
       for (let i = 0; i < clipboardData.items.length; i++) {
         const item = clipboardData.items[i];
@@ -238,7 +234,6 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
 
   const processPaste = useCallback(
     async (clipboardData?: DataTransfer | null): Promise<boolean> => {
-      // 1. First priority: Check desktop native clipboard bridge (Electron Win32 GetClipboardData)
       const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
       if (typeof desktop?.readClipboardImage === "function") {
         try {
@@ -256,14 +251,12 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
         }
       }
 
-      // 2. Second priority: Standard web clipboard files / items
       const fileList = extractClipboardFiles(clipboardData);
       if (fileList.length > 0) {
         await handleAddFiles(fileList);
         return true;
       }
 
-      // 3. Third priority: Async navigator.clipboard.read() ONLY if clipboardData was not provided by the event
       if (
         !clipboardData &&
         typeof navigator !== "undefined" &&
@@ -297,7 +290,6 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
     }
   };
 
-  // Window-level paste listener so user can paste a screenshot right after capturing with Snipping Tool
   useEffect(() => {
     const onWindowPaste = async (e: globalThis.ClipboardEvent) => {
       const activeEl = document.activeElement;

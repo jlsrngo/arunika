@@ -49,9 +49,7 @@ interface ChatInputBoxProps {
   onNewChat?: () => void;
   reasoningEffort?: string;
   setReasoningEffort?: (val: string) => void;
-  /** Tier ids the active model actually offers. Empty means no picker and no variant on the request. */
   effortOptions?: string[];
-  /** The model in use now, and the active provider's catalogue to switch between. */
   activeModel?: { providerID: string; id: string };
   modelOptions?: Array<{ id: string; name: string }>;
   onSelectModel?: (model: { id: string; name: string }) => void;
@@ -87,7 +85,6 @@ export const ChatInputBox = memo(function ChatInputBox({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [localPrompt, setLocalPrompt] = useState("");
 
-  // Clipboard, Screenshot, Drag/Drop & File Input Custom Hook
   const {
     attachedFiles,
     fileInputRef,
@@ -100,17 +97,14 @@ export const ChatInputBox = memo(function ChatInputBox({
     clearAttachedFiles,
   } = useChatInputClipboard({ textareaRef });
 
-  // Mentions (@) popup
   const [showMentions, setShowMentions] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [mentionIndex, setMentionIndex] = useState(0);
 
-  // Slash commands (/) popup
   const [showCommands, setShowCommands] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
 
-  // Reasoning effort dropdown & Model dropdown states
   const [isEffortDropdownOpen, setIsEffortDropdownOpen] = useState(false);
   const effortDropdownRef = useRef<HTMLDivElement>(null);
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
@@ -181,7 +175,6 @@ export const ChatInputBox = memo(function ChatInputBox({
   const handleInputChange = (val: string) => {
     setLocalPrompt(val);
 
-    // Fast-path guard: only run regex if text contains '@'
     if (val.includes("@")) {
       const mentionMatch = val.match(/@(\w*)$/);
       if (mentionMatch) {
@@ -196,7 +189,6 @@ export const ChatInputBox = memo(function ChatInputBox({
       setShowMentions(false);
     }
 
-    // Fast-path guard: only run regex if text starts with '/'
     if (val.startsWith("/")) {
       const commandMatch = val.match(/^\/([\w-]*)$/);
       if (commandMatch) {

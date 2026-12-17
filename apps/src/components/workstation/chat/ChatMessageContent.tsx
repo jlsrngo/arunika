@@ -176,7 +176,6 @@ const CELL_MARKDOWN_COMPONENTS = {
 };
 
 function renderMarkdownCell(text: string) {
-  // Fast path: plain text without markdown syntax skips mounting React-Markdown completely
   if (!text.includes("*") && !text.includes("`") && !text.includes("_") && !text.includes("[")) {
     return text;
   }
