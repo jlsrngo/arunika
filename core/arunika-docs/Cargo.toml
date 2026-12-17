@@ -1,0 +1,18 @@
+[package]
+name = "arunika-docs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Arunika native Rust document parser & Office COM automation crate (Excel, Word, PowerPoint, PDF)"
+
+[lib]
+name = "arunika_docs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "arunika-docs"
+path = "src/main.rs"
+
+[dependencies]
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+flate2 = "1.0"

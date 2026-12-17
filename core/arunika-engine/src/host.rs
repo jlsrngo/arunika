@@ -1,0 +1,118 @@
+use arunika_contracts::{BoxFuture, EventSink, LlmHostContext, SessionStoreData, ToolHost};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+pub struct EngineEventSink;
+
+impl EventSink for EngineEventSink {
+    fn emit(&self, directory: &str, event_type: &str, properties: Value) {
+        crate::session::message::emit_event(directory, event_type, properties);
+    }
+}
+
+pub struct EngineToolHost;
+
+static ENGINE_EVENT_SINK: EngineEventSink = EngineEventSink;
+
+impl ToolHost for EngineToolHost {
+    fn event_sink(&self) -> &dyn EventSink {
+        &ENGINE_EVENT_SINK
+    }
+
+    fn capture_baseline_before_write(&self, workspace_dir: &str, file: &str) {
+        crate::files::capture_baseline_before_write(workspace_dir, file);
+    }
+
+    fn record_document_change(&self, workspace_dir: &str, file: &str, before: &str, after: &str) {
+        crate::files::record_document_change(workspace_dir, file, before, after);
+    }
+
+    fn validate_cell_updates(&self, cells: &[(String, String)]) -> Result<(), Vec<String>> {
+        crate::files::formula_eval::validate_cell_updates(cells)
+    }
+
+    fn collect_files_recursive(&self, dir: &Path, base: &Path, max_files: usize) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        crate::files::collect_files_recursive(dir, base, &mut out, max_files);
+        out
+    }
+
+    fn ask_question<'a>(
+        &'a self,
+        session_id: &'a str,
+        assistant_msg_id: &'a str,
+        call_id: &'a str,
+        questions: Vec<Value>,
+        workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Value> {
+        Box::pin(async move {
+            crate::question::ask_question(session_id, assistant_msg_id, call_id, questions, workspace_dir).await
+        })
+    }
+
+    fn read_messaging_config(&self) -> Value {
+        crate::messaging::read_config()
+    }
+
+    fn write_messaging_config(&self, cfg: &Value) {
+        crate::messaging::write_config(cfg);
+    }
+}
+
+pub struct EngineLlmHost;
+
+impl LlmHostContext for EngineLlmHost {
+    fn event_sink(&self) -> &dyn EventSink {
+        &ENGINE_EVENT_SINK
+    }
+
+    fn active_knowledge(&self, workspace_dir: &str) -> Vec<Value> {
+        crate::knowledge::get_active_knowledge_for_workspace(workspace_dir)
+    }
+
+    fn workspace_documents_block(&self, workspace_dir: &str) -> Option<String> {
+        crate::files::doc_locator::format_workspace_documents_block(workspace_dir)
+    }
+
+    fn run_native_ocr(&self, image_path: &Path) -> Result<String, String> {
+        arunika_tool_runtime::image_ocr::run_native_ocr(image_path)
+    }
+
+    fn open_loopback_ports<'a>(
+        &'a self,
+        ports: &'a [u16],
+        timeout: std::time::Duration,
+    ) -> BoxFuture<'a, Vec<u16>> {
+        Box::pin(async move { crate::network::port_scanner::open_loopback_ports(ports, timeout).await })
+    }
+
+    fn collect_files_recursive(&self, dir: &Path, base: &Path, max_files: usize) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        crate::files::collect_files_recursive(dir, base, &mut out, max_files);
+        out
+    }
+
+    fn active_workspace_root(&self) -> Option<String> {
+        crate::desktop::get_active_workspace_root()
+    }
+
+    fn with_session_store(&self, f: &mut dyn FnMut(&mut SessionStoreData)) {
+        crate::session::session::with_store(|s| f(s));
+    }
+
+    fn save_session_store(&self, store: &SessionStoreData) {
+        crate::session::session::save_store(store);
+    }
+
+    fn set_active_run(&self, session_id: &str, running: bool) {
+        crate::session::session::set_active_run(session_id, running);
+    }
+
+    fn is_active_run(&self, session_id: &str) -> bool {
+        crate::session::session::ACTIVE_RUNS
+            .get()
+            .and_then(|m| m.lock().ok())
+            .map(|g| g.get(session_id).copied().unwrap_or(false))
+            .unwrap_or(false)
+    }
+}

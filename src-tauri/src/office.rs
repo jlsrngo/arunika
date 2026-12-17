@@ -1,7 +1,7 @@
 #[tauri::command]
 pub async fn open_excel_native(path: Option<String>) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
-        let params = arunaki_docs::com::ExcelComParams {
+        let params = arunika_docs::com::ExcelComParams {
             action: "open".to_string(),
             file_path: path.clone(),
             sheet_name: None,
@@ -16,8 +16,8 @@ pub async fn open_excel_native(path: Option<String>) -> Result<serde_json::Value
             source_sheet: None,
             new_sheet_name: None,
         };
-        let script = arunaki_docs::com::build_excel_com_script(&params);
-        let out = arunaki_docs::com::run_powershell_script("excel-open", &script)?;
+        let script = arunika_docs::com::build_excel_com_script(&params);
+        let out = arunika_docs::com::run_powershell_script("excel-open", &script)?;
         Ok(serde_json::json!({
             "success": true,
             "message": if out.is_empty() { "Microsoft Excel opened successfully." } else { &out },
@@ -31,7 +31,7 @@ pub async fn open_excel_native(path: Option<String>) -> Result<serde_json::Value
 #[tauri::command]
 pub async fn open_word_native(path: Option<String>) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
-        let params = arunaki_docs::com::WordComParams {
+        let params = arunika_docs::com::WordComParams {
             action: "open".to_string(),
             file_path: path.clone(),
             text: None,
@@ -42,8 +42,8 @@ pub async fn open_word_native(path: Option<String>) -> Result<serde_json::Value,
             font_size: None,
             alignment: None,
         };
-        let script = arunaki_docs::com::build_word_com_script(&params);
-        let out = arunaki_docs::com::run_powershell_script("word-open", &script)?;
+        let script = arunika_docs::com::build_word_com_script(&params);
+        let out = arunika_docs::com::run_powershell_script("word-open", &script)?;
         Ok(serde_json::json!({
             "success": true,
             "message": if out.is_empty() { "Microsoft Word opened successfully." } else { &out },
@@ -57,7 +57,7 @@ pub async fn open_word_native(path: Option<String>) -> Result<serde_json::Value,
 #[tauri::command]
 pub async fn open_ppt_native(path: Option<String>) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || {
-        let params = arunaki_docs::com::PptComParams {
+        let params = arunika_docs::com::PptComParams {
             action: "open".to_string(),
             file_path: path.clone(),
             slide_number: None,
@@ -67,8 +67,8 @@ pub async fn open_ppt_native(path: Option<String>) -> Result<serde_json::Value, 
             title: None,
             layout: None,
         };
-        let script = arunaki_docs::com::build_ppt_com_script(&params);
-        let out = arunaki_docs::com::run_powershell_script("ppt-open", &script)?;
+        let script = arunika_docs::com::build_ppt_com_script(&params);
+        let out = arunika_docs::com::run_powershell_script("ppt-open", &script)?;
         Ok(serde_json::json!({
             "success": true,
             "message": if out.is_empty() { "Microsoft PowerPoint opened successfully." } else { &out },
@@ -88,7 +88,7 @@ pub fn check_office_support() -> serde_json::Value {
                 r#"try {{ $obj = New-Object -ComObject {}; if ($obj) {{ [System.Runtime.InteropServices.Marshal]::ReleaseComObject($obj) | Out-Null; $true }} else {{ $false }} }} catch {{ $false }}"#,
                 prog_id
             );
-            arunaki_docs::com::run_powershell_script("check-office", &script)
+            arunika_docs::com::run_powershell_script("check-office", &script)
                 .map(|s| s.trim() == "True")
                 .unwrap_or(false)
         };

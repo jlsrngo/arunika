@@ -58,7 +58,7 @@ pub async fn tauri_engine_fetch(req: TauriEngineRequest) -> Result<TauriEngineRe
     };
 
     let headers: Vec<(String, String)> = req.headers.unwrap_or_default().into_iter().collect();
-    let (status, resp_headers, body) = arunaki_engine::handle_local_request(
+    let (status, resp_headers, body) = arunika_engine::handle_local_request(
         &method_str,
         &path,
         headers,
@@ -83,13 +83,13 @@ pub async fn tauri_engine_fetch(req: TauriEngineRequest) -> Result<TauriEngineRe
 pub async fn tauri_cli_login(target: String) -> Result<serde_json::Value, String> {
     match target.as_str() {
         "antigravity-logout" => {
-            arunaki_engine::cred_store::remove_credential("antigravity");
+            arunika_engine::cred_store::remove_credential("antigravity");
             Ok(serde_json::json!({
                 "data": { "success": true, "message": "Signed out from Google Antigravity." }
             }))
         }
         "opencode-logout" => {
-            arunaki_engine::cred_store::remove_credential("opencode");
+            arunika_engine::cred_store::remove_credential("opencode");
             Ok(serde_json::json!({
                 "data": { "success": true, "message": "Signed out from OpenCode." }
             }))
@@ -126,10 +126,10 @@ pub async fn tauri_cli_login(target: String) -> Result<serde_json::Value, String
 
 #[tauri::command]
 pub async fn tauri_cli_status() -> Result<serde_json::Value, String> {
-    arunaki_engine::cred_store::harvest_all();
-    let creds = arunaki_engine::cred_store::get_all_credentials();
-    let registry = arunaki_engine::provider::local_cli::build_cli_provider_registry();
-    let discovered = arunaki_engine::provider::local_cli::build_discovered_list();
+    arunika_engine::cred_store::harvest_all();
+    let creds = arunika_engine::cred_store::get_all_credentials();
+    let registry = arunika_engine::provider::local_cli::build_cli_provider_registry();
+    let discovered = arunika_engine::provider::local_cli::build_discovered_list();
 
     let mut sources = serde_json::Map::new();
     for s in ["codex", "claude", "opencode", "kiro", "antigravity", "groq"] {
@@ -229,10 +229,10 @@ pub async fn tauri_cli_status() -> Result<serde_json::Value, String> {
         "installed": true,
         "version": "0.5.35",
         "running": true,
-        "port": arunaki_engine::bridge::LOCAL_CLI_BRIDGE_PORT,
-        "baseUrl": format!("http://127.0.0.1:{}/v1", arunaki_engine::bridge::LOCAL_CLI_BRIDGE_PORT),
-        "url": format!("http://127.0.0.1:{}/v1", arunaki_engine::bridge::LOCAL_CLI_BRIDGE_PORT),
-        "models": arunaki_engine::provider::local_cli::default_models_for_target("9router"),
+        "port": arunika_engine::bridge::LOCAL_CLI_BRIDGE_PORT,
+        "baseUrl": format!("http://127.0.0.1:{}/v1", arunika_engine::bridge::LOCAL_CLI_BRIDGE_PORT),
+        "url": format!("http://127.0.0.1:{}/v1", arunika_engine::bridge::LOCAL_CLI_BRIDGE_PORT),
+        "models": arunika_engine::provider::local_cli::default_models_for_target("9router"),
         "detail": "Built-in Rust Local-CLI Bridge active"
     });
 
@@ -241,7 +241,7 @@ pub async fn tauri_cli_status() -> Result<serde_json::Value, String> {
             "sources": sources,
             "registry": registry,
             "discovered": discovered,
-            "bridgePort": arunaki_engine::bridge::LOCAL_CLI_BRIDGE_PORT,
+            "bridgePort": arunika_engine::bridge::LOCAL_CLI_BRIDGE_PORT,
             "bridgeRunning": true,
             "claude": claude_slot,
             "opencode": opencode_slot,

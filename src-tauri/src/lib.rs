@@ -55,7 +55,7 @@ pub fn run() {
                 let rt = tokio::runtime::Builder::new_multi_thread()
                     .enable_all()
                     .build()
-                    .expect("Failed to create background Tokio runtime for Arunaki Engine");
+                    .expect("Failed to create background Tokio runtime for Arunika Engine");
                 rt.block_on(async move {
                     let probe_url = format!("http://{}:{}/api/health", host, port);
                     let already_up = reqwest::Client::builder()
@@ -70,11 +70,11 @@ pub fn run() {
 
                     if !already_up {
                         let (listener, _url, actual_port) =
-                            arunaki_engine::init_engine_and_bind(&host, port).await;
-                        arunaki_engine::run_axum_server(listener, actual_port).await;
+                            arunika_engine::init_engine_and_bind(&host, port).await;
+                        arunika_engine::run_axum_server(listener, actual_port).await;
                     } else {
-                        println!("[arunaki-desktop] Engine already running on port {}, reusing instance.", port);
-                        let _ = arunaki_engine::bridge::ensure_bridge_running().await;
+                        println!("[arunika-desktop] Engine already running on port {}, reusing instance.", port);
+                        let _ = arunika_engine::bridge::ensure_bridge_running().await;
                     }
                 });
             });
@@ -157,11 +157,11 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let mut rx = arunaki_engine::session::get_event_sender().subscribe();
+                let mut rx = arunika_engine::session::get_event_sender().subscribe();
                 loop {
                     match rx.recv().await {
                         Ok(event) => {
-                            let _ = handle.emit("arunaki-event", event);
+                            let _ = handle.emit("arunika-event", event);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(_) => break,
@@ -169,8 +169,8 @@ pub fn run() {
                 }
             });
 
-            if let Ok(show_i) = MenuItem::with_id(app, "show", "Open Arunaki", true, None::<&str>) {
-                if let Ok(quit_i) = MenuItem::with_id(app, "quit", "Quit Arunaki", true, None::<&str>) {
+            if let Ok(show_i) = MenuItem::with_id(app, "show", "Open Arunika", true, None::<&str>) {
+                if let Ok(quit_i) = MenuItem::with_id(app, "quit", "Quit Arunika", true, None::<&str>) {
                     if let Ok(menu) = Menu::with_items(app, &[&show_i, &quit_i]) {
                         let mut tray_builder = TrayIconBuilder::new()
                             .menu(&menu)

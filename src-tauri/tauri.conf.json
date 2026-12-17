@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Arunaki",
+  "productName": "Arunika",
   "version": "0.1.0",
-  "identifier": "com.arunaki.desktop",
+  "identifier": "com.arunika.desktop",
   "build": {
     "frontendDist": "../apps/dist",
     "beforeDevCommand": "npm run dev -w apps",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "Arunaki",
+        "title": "Arunika",
         "label": "main",
         "width": 1280,
         "height": 820,
@@ -45,7 +45,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/jlsrngo/Arunaki/releases/latest/download/latest.json"
+        "https://github.com/jlsrngo/Arunika/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzRkQxNjI2Q0VBNDkyQ0UKUldUT2txVE9KaGI5RS9QdWJ5ZmZQVnJjaW5uTkhTUDFPTnFaRHpKTmRJd29NNzE3eFM1Y2JoNEMK"
     }

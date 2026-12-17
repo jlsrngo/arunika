@@ -1,20 +1,20 @@
 [package]
-name = "arunaki-desktop"
+name = "arunika-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Native Desktop Shell for Arunaki with Tauri v2"
+description = "Native Desktop Shell for Arunika with Tauri v2"
 
 [lib]
-name = "arunaki_desktop_lib"
+name = "arunika_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.7.4", features = [] }
 
 [dependencies]
-arunaki-docs = { path = "../core/arunaki-docs" }
-arunaki-engine = { path = "../core/arunaki-engine" }
+arunika-docs = { path = "../core/arunika-docs" }
+arunika-engine = { path = "../core/arunika-engine" }
 tauri = { version = "2.12.5", features = ["tray-icon"] }
 tauri-plugin-notification = "2"
 tauri-plugin-updater = "2"

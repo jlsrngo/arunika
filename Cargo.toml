@@ -1,11 +1,11 @@
 [workspace]
 resolver = "2"
 members = [
-  "core/arunaki-contracts",
-  "core/arunaki-docs",
-  "core/arunaki-llm-runtime",
-  "core/arunaki-tool-runtime",
-  "core/arunaki-engine",
+  "core/arunika-contracts",
+  "core/arunika-docs",
+  "core/arunika-llm-runtime",
+  "core/arunika-tool-runtime",
+  "core/arunika-engine",
   "src-tauri",
 ]
 

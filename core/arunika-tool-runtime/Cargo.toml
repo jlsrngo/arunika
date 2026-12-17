@@ -1,0 +1,17 @@
+[package]
+name = "arunika-tool-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Arunika Tool Runtime — Tool registry, schemas, path isolation, argument repair, output truncation, and domain tool implementations"
+
+[dependencies]
+arunika-contracts = { path = "../arunika-contracts" }
+arunika-docs = { path = "../arunika-docs" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures-util = "0.3"

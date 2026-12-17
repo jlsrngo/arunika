@@ -65,7 +65,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
-name = "arunaki-contracts"
+name = "arunika-contracts"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -73,11 +73,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "arunaki-desktop"
+name = "arunika-desktop"
 version = "0.1.0"
 dependencies = [
- "arunaki-docs",
- "arunaki-engine",
+ "arunika-docs",
+ "arunika-engine",
  "log",
  "reqwest 0.12.28",
  "rfd",
@@ -95,7 +95,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "arunaki-docs"
+name = "arunika-docs"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -103,13 +103,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "arunaki-engine"
+name = "arunika-engine"
 version = "0.1.0"
 dependencies = [
- "arunaki-contracts",
- "arunaki-docs",
- "arunaki-llm-runtime",
- "arunaki-tool-runtime",
+ "arunika-contracts",
+ "arunika-docs",
+ "arunika-llm-runtime",
+ "arunika-tool-runtime",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -129,10 +129,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "arunaki-llm-runtime"
+name = "arunika-llm-runtime"
 version = "0.1.0"
 dependencies = [
- "arunaki-contracts",
+ "arunika-contracts",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -147,11 +147,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "arunaki-tool-runtime"
+name = "arunika-tool-runtime"
 version = "0.1.0"
 dependencies = [
- "arunaki-contracts",
- "arunaki-docs",
+ "arunika-contracts",
+ "arunika-docs",
  "chrono",
  "futures-util",
  "reqwest 0.12.28",
