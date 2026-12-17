@@ -12,6 +12,7 @@ pub mod messaging;
 pub mod network;
 pub mod paths;
 pub mod permission;
+pub mod pty;
 pub mod question;
 pub mod session;
 pub mod snapshot;
@@ -152,6 +153,7 @@ pub fn build_router() -> Router {
         .merge(ide::router())
         .merge(automation::router())
         .merge(acp::router())
+        .merge(pty::router())
         .fallback(handle_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(cors_and_auth_middleware))
