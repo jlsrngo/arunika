@@ -1,14 +1,3 @@
-/**
- * ArtCraft Apps (getartcraft.com/apps) Upstream Synchronization Script
- * 
- * Tracks upstream GitHub repositories maintained by @storytold:
- * - storytold/gridcraft (Pure-Rust Spreadsheet Engine)
- * - storytold/wordcraft (Pure-Rust Word Processor)
- * - storytold/deckcraft (Pure-Rust Slide Deck Presenter)
- * 
- * Verifies latest releases/commits and synchronizes core schemas and formula modules.
- */
-
 const https = require("https");
 const fs = require("fs");
 const path = require("path");

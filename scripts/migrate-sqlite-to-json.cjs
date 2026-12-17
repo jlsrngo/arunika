@@ -1,6 +1,3 @@
-// Migration script: Arunaki-local.db (SQLite) -> sessions-store.json
-// Reads all sessions and messages from SQLite and saves them into the Rust engine's JSON store.
-
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -14,18 +11,15 @@ if (!fs.existsSync(dbPath)) {
   process.exit(0);
 }
 
-// Check if sqlite3 is available via bun, node:sqlite, or python fallback
 async function runMigration() {
   let sqliteDb = null;
 
-  // 1. Try bun:sqlite
   try {
     const { Database } = require('bun:sqlite');
     sqliteDb = new Database(dbPath, { readonly: true });
     console.log('[migrate] Using bun:sqlite');
   } catch (_) {}
 
-  // 2. Try node:sqlite (Node 22+)
   if (!sqliteDb) {
     try {
       const { DatabaseSync } = require('node:sqlite');
@@ -39,7 +33,6 @@ async function runMigration() {
     process.exit(1);
   }
 
-  // Load existing store if present
   let store = { sessions: {}, messages: {} };
   if (fs.existsSync(storePath)) {
     try {
@@ -49,19 +42,15 @@ async function runMigration() {
     } catch (_) {}
   }
 
-  // Helper query runner
   function queryAll(sql) {
     if (typeof sqliteDb.query === 'function') {
-      // bun:sqlite
       return sqliteDb.query(sql).all();
     } else if (typeof sqliteDb.prepare === 'function') {
-      // node:sqlite
       return sqliteDb.prepare(sql).all();
     }
     return [];
   }
 
-  // 1. Migrate sessions
   const sessionRows = queryAll('SELECT * FROM session ORDER BY time_updated ASC');
   console.log(`[migrate] Found ${sessionRows.length} sessions in SQLite`);
 
@@ -105,7 +94,6 @@ async function runMigration() {
     }
   }
 
-  // 2. Migrate session_message table (6400+ rows)
   const smRows = queryAll('SELECT * FROM session_message ORDER BY seq ASC');
   console.log(`[migrate] Found ${smRows.length} messages in session_message table`);
 
@@ -151,7 +139,6 @@ async function runMigration() {
     seenMsgIds.add(row.id);
   }
 
-  // 3. Migrate message + part tables (if any additional rows exist)
   try {
     const msgRows = queryAll('SELECT * FROM message ORDER BY time_created ASC');
     const partRows = queryAll('SELECT * FROM part ORDER BY id ASC');
@@ -195,10 +182,8 @@ async function runMigration() {
     console.warn('[migrate] Optional message/part scan note:', err.message);
   }
 
-  // 4. Update message counts and timestamps on sessions
   let totalMessages = 0;
   for (const [sid, msgList] of Object.entries(store.messages)) {
-    // Sort messages by time_created / seq
     msgList.sort((a, b) => {
       const ta = Number(a.time_created || a.time?.created || 0);
       const tb = Number(b.time_created || b.time?.created || 0);
@@ -218,7 +203,6 @@ async function runMigration() {
     }
   }
 
-  // 5. Write to sessions-store.json atomically
   const tempPath = storePath + '.tmp.' + Date.now();
   fs.writeFileSync(tempPath, JSON.stringify(store, null, 2), 'utf8');
   fs.renameSync(tempPath, storePath);

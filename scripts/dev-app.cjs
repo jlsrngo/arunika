@@ -66,10 +66,8 @@ process.on('SIGTERM', () => {
 (async () => {
   const rootDir = process.cwd();
 
-  // 1. Start API first in apps/api directory
   start('API', ['run', 'start:dev'], { cwd: path.join(rootDir, 'apps/api') });
 
-  // 2. Wait until API is reachable
   console.log('[dev-app] Menunggu API di port 3000...');
   const ready = await waitForApi('http://127.0.0.1:3000/api/v1/health', 60000);
   if (!ready) {
@@ -79,10 +77,8 @@ process.on('SIGTERM', () => {
   }
   console.log('[dev-app] API siap.');
 
-  // 3. Start Web (Vite proxy needs API running) in apps/web directory
   start('Web', ['run', 'dev'], { cwd: path.join(rootDir, 'apps/web') });
 
-  // 4. Wait for Vite to be ready before starting Electron
   console.log('[dev-app] Menunggu Frontend (Vite) di port 5173...');
   const webReady = await waitForApi('http://127.0.0.1:5173', 30000);
   if (!webReady) {

@@ -1,14 +1,3 @@
-/**
- * Arunika Native Desktop Bundle Preparation Script
- *
- * Prepares the pure native Rust desktop application:
- * 1. Builds the web frontend (apps) into production distribution (apps/dist).
- * 2. Compiles standalone native Rust binaries:
- *    - target/release/arunaki.exe (Desktop GUI with WebView2)
- *    - target/release/arunaki-engine.exe (CLI/Headless backend)
- *    - target/release/arunaki-docs.exe (COM/Doc extraction sidecar)
- * 3. Verifies all standalone packaging requirements are met.
- */
 const { execSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -69,11 +58,9 @@ async function main() {
   console.log('    ARUNAKI PURE NATIVE RUST BUNDLE PREPARATION     ');
   console.log('====================================================');
 
-  // Step 1: Build Web Frontend
   log('Step 1/3', 'Building production web frontend (apps)...');
   try {
     execSync('npm run build -w apps', { cwd: rootDir, stdio: 'inherit' });
-    // Touch src-tauri/build.rs and src-tauri/src/lib.rs so Cargo always re-embeds fresh ../apps/dist into arunaki-desktop.exe
     const now = new Date();
     for (const rel of ['src-tauri/build.rs', 'src-tauri/src/lib.rs']) {
       const p = path.join(rootDir, rel);
@@ -86,7 +73,6 @@ async function main() {
     process.exit(1);
   }
 
-  // Step 2: Compile Native Rust Binaries
   log('Step 2/3', 'Compiling native Rust desktop & engine binaries (release)...');
   try {
     const cargoBinDir = path.join(require('node:os').homedir(), '.cargo', 'bin');
@@ -111,12 +97,10 @@ async function main() {
     }
 
     if (fs.existsSync(engineExePath)) {
-      // arunaki-engine.exe is the Console Daemon (Subsystem = 3) with the mechanical gear icon
       setPeSubsystem(engineExePath, 3);
       injectIcon(engineExePath, gearIco);
     }
     if (fs.existsSync(docsExePath)) {
-      // arunaki-docs.exe is the Document Sidecar (Subsystem = 3) with the doc sheet + key icon
       setPeSubsystem(docsExePath, 3);
       injectIcon(docsExePath, docsIco);
     }
@@ -125,7 +109,6 @@ async function main() {
     process.exit(1);
   }
 
-  // Step 3: Verify Integrity
   log('Step 3/3', 'Verifying standalone native bundle integrity...');
   const checks = [
     { name: 'Web Production Bundle (index.html)', path: path.join(webDistDir, 'index.html') },
@@ -178,7 +161,6 @@ async function main() {
     fs.rmSync(portableWebDir, { recursive: true, force: true });
     fs.cpSync(webDistDir, portableWebDir, { recursive: true });
 
-    // Refresh Windows Shell icon cache so Explorer updates instantly
     const refreshScript = path.join(rootDir, 'scripts', 'refresh-icon-cache.ps1');
     if (process.platform === 'win32' && fs.existsSync(refreshScript)) {
       try {

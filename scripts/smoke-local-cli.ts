@@ -1,12 +1,3 @@
-/**
- * Smoke test for every wired provider.
- *
- * Exists because unit tests passed while the engine was not running: three commits were written
- * against a product nobody had started. This is the check that would have caught it.
- *
- * Run against a live server: bun run scripts/smoke-local-cli.ts
- * Exits non-zero when the server is down or any provider fails, so it can gate a commit.
- */
 import { readFileSync } from 'node:fs'
 
 const BRIDGE = process.env.ARUNAKI_BRIDGE ?? "http://127.0.0.1:20188/v1/chat/completions"
@@ -22,9 +13,6 @@ function resolveHealthUrl(): string {
 
 const HEALTH = resolveHealthUrl()
 
-// /api/health is behind the engine's Basic auth along with everything else, so a health check
-// without credentials gets a 401 and reports a perfectly healthy engine as unreachable. The
-// launcher writes the current credentials here on every start.
 const PASSWORD_FILE = process.env.ARUNAKI_PASSWORD_FILE
   ?? `${process.env.USERPROFILE ?? process.env.HOME}/.arunaki/dev-server-password`
 
@@ -101,17 +89,6 @@ async function ping(c: Case): Promise<string> {
   return ok(`${c.label.padEnd(18)} ${String(ms).padStart(6)}ms  ${detail}`) + dim(`  [${c.model}]`)
 }
 
-/**
- * The bridge cases above stop at the bridge. Everything the engine does to a message on its way
- * there lives in the session path and nothing here touched it: catalogue lookup, provider/model
- * resolution, streaming back out. That gap is not hypothetical - Kiro answered every bridge case
- * while the chat path handed an unprefixed stale model id to the bridge, which routes on
- * substrings, fell through to the Claude catch-all and reported "Claude Code is not signed in".
- * All seven checks were green while the product could not send a message.
- *
- * So one case goes the whole way round, and it asserts the provider that actually answered: a
- * bridge request that silently lands on another upstream is the failure this is here to catch.
- */
 const CHAT_CASE = { label: "Kiro chat", providerID: "kiro", model: "kiro/auto", want: "391" }
 
 function resolveApiUrl(): string {
@@ -157,7 +134,6 @@ async function chat(c: typeof CHAT_CASE): Promise<string> {
     ).json().catch(() => ({}))
     if (sent?.error) return bad(`${c.label.padEnd(18)} prompt rejected: ${String(sent?.message ?? sent.error).slice(0, 60)}`)
 
-    // The reply arrives asynchronously, so wait for the message rather than for a duration.
     let reply: any
     const deadline = Date.now() + 120000
     while (Date.now() < deadline) {
@@ -186,7 +162,6 @@ async function main() {
     if (!health?.healthy) throw new Error("engine reports unhealthy")
     console.log(ok("engine healthy"))
   } catch (err: any) {
-    // This is the failure that cost three commits: unit tests green, product not running.
     console.log(bad(`engine not reachable at ${HEALTH}: ${err?.message ?? err}`))
     process.exit(1)
   }

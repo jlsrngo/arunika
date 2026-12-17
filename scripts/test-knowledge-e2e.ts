@@ -67,7 +67,6 @@ async function ensureEngineRunning(): Promise<{ proc?: any; startedByUs: boolean
     }
   })
 
-  // Poll until healthy
   const deadline = Date.now() + 60000
   while (Date.now() < deadline) {
     if (await isEngineHealthy()) {
@@ -85,13 +84,11 @@ async function main() {
   console.log("🚀 ARUNAKI END-TO-END KNOWLEDGE LIVE TEST")
   console.log("==================================================================")
 
-  // 1. Create a brand new workspace folder
   const testDir = path.join(os.tmpdir(), `arunaki-test-katalog-${Date.now()}`)
   const arunakiDir = path.join(testDir, ".arunaki")
   fs.mkdirSync(arunakiDir, { recursive: true })
   console.log(`\n1. Created new test directory:\n   ${testDir}`)
 
-  // 2. Create a new knowledge node inside .arunaki/knowledge.json
   const knowledgePayload = {
     nodes: [
       {
@@ -108,7 +105,6 @@ async function main() {
   fs.writeFileSync(knowledgeFile, JSON.stringify(knowledgePayload, null, 2), "utf8")
   console.log(`2. Created Knowledge node in .arunaki/knowledge.json:\n   Title: "${knowledgePayload.nodes[0].title}"\n   Notes: "${knowledgePayload.nodes[0].content}"`)
 
-  // 3. Ensure Engine is running
   const { proc, startedByUs } = await ensureEngineRunning()
 
   try {
@@ -118,7 +114,6 @@ async function main() {
     }
     const query = `?directory=${encodeURIComponent(testDir)}`
 
-    // 4. Connect to Arunaki: Create Session
     console.log(`\n3. Connecting directory to Arunaki via POST /api/session...`)
     const sessionRes = await fetch(`${BASE_URL}/session${query}`, {
       method: "POST",
@@ -136,7 +131,6 @@ async function main() {
     console.log(`   Session created successfully! Session ID: ${sessionId}`)
     console.log(`   Location directory: ${sessionJson?.data?.location?.directory}`)
 
-    // 5. Query 1: Ask LLM about the knowledge node content
     const question1 = "Halo Arunaki, apa menu andalan di Warung Kopi Senja, berapa harganya, dan siapa pemiliknya?"
     console.log(`\n4. Sending Prompt to LLM:\n   User: "${question1}"`)
 
@@ -182,7 +176,6 @@ async function main() {
     console.log(reply1Text)
     console.log("------------------------------------------------------------------")
 
-    // Assertions for Question 1
     const lower1 = reply1Text.toLowerCase()
     const knowsMenu = lower1.includes("kopi gula aren") || lower1.includes("gula aren tubruk")
     const knowsPrice = lower1.includes("18.000") || lower1.includes("18000") || lower1.includes("18 rb")
@@ -201,7 +194,6 @@ async function main() {
       console.log("\n🎉 LLM BERHASIL MENGETAHUI DATA DARI KNOWLEDGE NODE!")
     }
 
-    // 6. Query 2: Test knowledge menu awareness
     const question2 = "Di mana biasanya saya bisa mengelola atau menghubungkan data katalog seperti ini di Arunaki?"
     console.log(`\n5. Sending Prompt 2:\n   User: "${question2}"`)
 
@@ -214,7 +206,6 @@ async function main() {
     })
 
     let reply2Text = ""
-    let reply2Id = ""
     const deadline2 = Date.now() + 90000
     while (Date.now() < deadline2) {
       const msgRes = await fetch(`${BASE_URL}/session/${sessionId}/message${query}`, { headers })
@@ -222,13 +213,11 @@ async function main() {
       const assistantMsgs = (msgJson?.data || []).filter(
         (m: any) => m?.type === "assistant" && Array.isArray(m?.content) && m?.content.length > 0,
       )
-      // Pick newest message that is not reply1
       const newestAssistant = assistantMsgs.find((m: any) => m.id !== reply1Id && m.id)
       if (newestAssistant) {
         const textPart = newestAssistant.content.find((c: any) => c.type === "text")
         if (textPart?.text?.trim()) {
           reply2Text = textPart.text.trim()
-          reply2Id = newestAssistant.id
           break
         }
       }
@@ -245,19 +234,16 @@ async function main() {
     console.log("\n📊 Verification Checks (Question 2):")
     console.log(`   - Sadar menu Knowledge di Arunaki (/knowledge): ${knowsMenuAwareness ? "✅ PASS" : "❌ FAIL"}`)
 
-    // Cleanup session
     await fetch(`${BASE_URL}/session/${sessionId}${query}`, {
       method: "DELETE",
       headers,
     }).catch(() => {})
   } finally {
-    // Cleanup temporary folder
     try {
       fs.rmSync(testDir, { recursive: true, force: true })
       console.log(`\n🧹 Cleaned up temporary test folder: ${testDir}`)
     } catch {}
 
-    // Cleanup engine if started by us
     if (startedByUs && proc) {
       console.log("🧹 Stopping Arunaki engine process started by test...")
       try {

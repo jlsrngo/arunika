@@ -1,10 +1,3 @@
-/**
- * Automated test script for ArunakiZen POS Integration Tools.
- *
- * Usage:
- *   bun run scripts/test-pos-integration.ts
- */
-
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -30,7 +23,6 @@ async function checkPosStatus(baseUrl: string) {
       const data = await res.json();
       return { online: true, data };
     }
-    // Try health endpoint
     const hres = await fetch(`${baseUrl}/api/health`);
     if (hres.ok) {
       return { online: true, data: await hres.json() };
@@ -63,7 +55,6 @@ async function main() {
   console.log(`✅ ArunakiZen is ONLINE at ${DEFAULT_POS_URL}!`);
   console.log('Testing endpoints...\n');
 
-  // 1. Search products
   try {
     const res = await fetch(`${DEFAULT_POS_URL}/api/barang?q=&limit=3`, {
       headers: { Authorization: `Bearer ${DEFAULT_API_KEY}` }
@@ -78,7 +69,6 @@ async function main() {
     console.log('❌ Tool 1: arunakizen_search_product failed:', err.message);
   }
 
-  // 2. Shift summary
   try {
     const res = await fetch(`${DEFAULT_POS_URL}/api/shift/status?operator=Candana`, {
       headers: { Authorization: `Bearer ${DEFAULT_API_KEY}` }
@@ -93,7 +83,6 @@ async function main() {
     console.log('❌ Tool 2: arunakizen_get_shift_summary failed:', err.message);
   }
 
-  // 3. Drawer kick
   try {
     const res = await fetch(`${DEFAULT_POS_URL}/api/printer/drawer`, {
       method: 'POST',
@@ -110,7 +99,6 @@ async function main() {
     console.log('❌ Tool 3: arunakizen_open_drawer failed:', err.message);
   }
 
-  // 4. Sales order simulation (hold order)
   try {
     const res = await fetch(`${DEFAULT_POS_URL}/api/orders`, {
       method: 'POST',
@@ -118,7 +106,7 @@ async function main() {
       body: JSON.stringify({
         pelanggan: 'UMUM',
         bayar: 50000,
-        tahan: true, // test hold order without cutting live stock
+        tahan: true,
         user: 'Candana',
         kasir: 'CO1',
         keterangan: 'Simulasi order uji Arunaki Agent',
@@ -129,7 +117,6 @@ async function main() {
       const order = await res.json();
       console.log('✅ Tool 4: arunakizen_create_sale_order -> OK', order);
 
-      // Now test printing this invoice via arunakizen_print_receipt with kasir 'Candana'
       const pRes = await fetch(`${DEFAULT_POS_URL}/api/printer/receipt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${DEFAULT_API_KEY}` },
@@ -152,7 +139,6 @@ async function main() {
     console.log('❌ Tool 4: arunakizen_create_sale_order failed:', err.message);
   }
 
-  // 5. Thermal Receipt printer
   try {
     const res = await fetch(`${DEFAULT_POS_URL}/api/printer/receipt`, {
       method: 'POST',
@@ -161,7 +147,7 @@ async function main() {
         faktur: 'R43-TEST',
         total: 50000,
         bayar: 50000,
-        print: false, // simulate without hardware spooler
+        print: false,
         items: [{ nama: 'DTF', qty: 1, harga: 50000, total: 50000 }]
       })
     });
@@ -175,7 +161,6 @@ async function main() {
     console.log('❌ Tool 5: arunakizen_print_receipt failed:', err.message);
   }
 
-  // 6. Stock Adjustment / Stock Opname (KS-)
   try {
     const res = await fetch(`${DEFAULT_POS_URL}/api/stock-adjustments`, {
       method: 'POST',
