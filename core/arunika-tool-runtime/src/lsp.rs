@@ -1,0 +1,445 @@
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+
+use super::resolve_isolated_path;
+use arunika_contracts::ToolHost;
+
+pub fn lsp_tool_definition() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "lsp",
+            "description": include_str!("prompt/lsp.txt"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "operation": {
+                        "type": "string",
+                        "enum": [
+                            "goToDefinition",
+                            "findReferences",
+                            "hover",
+                            "documentSymbol",
+                            "workspaceSymbol",
+                            "goToImplementation",
+                            "prepareCallHierarchy",
+                            "incomingCalls",
+                            "outgoingCalls"
+                        ],
+                        "description": "The LSP operation to perform"
+                    },
+                    "filePath": {
+                        "type": "string",
+                        "description": "The absolute or relative path to the file"
+                    },
+                    "line": {
+                        "type": "integer",
+                        "description": "The line number (1-based, as shown in editors)"
+                    },
+                    "character": {
+                        "type": "integer",
+                        "description": "The character offset (1-based, as shown in editors)"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Search query for workspaceSymbol. Empty string requests all symbols."
+                    }
+                },
+                "required": ["operation", "filePath", "line", "character"]
+            }
+        }
+    })
+}
+
+fn path_to_file_uri(p: &Path) -> String {
+    let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut s = abs.to_string_lossy().replace('\\', "/");
+    if let Some(stripped) = s.strip_prefix("//?/") {
+        s = stripped.to_string();
+    }
+    if s.starts_with('/') {
+        format!("file://{}", s)
+    } else {
+        format!("file:///{}", s)
+    }
+}
+
+fn language_id_for_ext(ext: &str) -> &'static str {
+    match ext {
+        "rs" => "rust",
+        "ts" => "typescript",
+        "tsx" => "typescriptreact",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
+        "py" => "python",
+        "go" => "go",
+        "json" => "json",
+        _ => "plaintext",
+    }
+}
+
+fn server_command_for_ext(ext: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match ext {
+        "rs" => Some(("rust-analyzer", &[])),
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => {
+            Some(("typescript-language-server", &["--stdio"]))
+        }
+        "py" => Some(("pyright-langserver", &["--stdio"])),
+        "go" => Some(("gopls", &[])),
+        _ => None,
+    }
+}
+
+fn send_lsp_message(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
+    let body = serde_json::to_string(msg).map_err(|e| e.to_string())?;
+    let header = format!("Content-Length: {}\r\n\r\n", body.len());
+    stdin
+        .write_all(header.as_bytes())
+        .and_then(|_| stdin.write_all(body.as_bytes()))
+        .and_then(|_| stdin.flush())
+        .map_err(|e| format!("LSP write failed: {}", e))
+}
+
+fn read_lsp_response(reader: &mut BufReader<ChildStdout>, expected_id: u64) -> Result<Value, String> {
+    for _ in 0..64 {
+        let mut content_length: usize = 0;
+        loop {
+            let mut line = String::new();
+            let n = reader
+                .read_line(&mut line)
+                .map_err(|e| format!("LSP header read failed: {}", e))?;
+            if n == 0 {
+                return Err("LSP server closed stdout unexpectedly".to_string());
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                break;
+            }
+            if let Some(len_str) = trimmed.strip_prefix("Content-Length:") {
+                if let Ok(len) = len_str.trim().parse::<usize>() {
+                    content_length = len;
+                }
+            }
+        }
+        if content_length == 0 {
+            continue;
+        }
+        let mut buf = vec![0u8; content_length];
+        reader
+            .read_exact(&mut buf)
+            .map_err(|e| format!("LSP body read failed: {}", e))?;
+        let msg: Value =
+            serde_json::from_slice(&buf).map_err(|e| format!("LSP JSON parse failed: {}", e))?;
+        if msg.get("id").and_then(|v| v.as_u64()) == Some(expected_id) {
+            if let Some(err) = msg.get("error") {
+                return Err(format!("LSP error: {}", err));
+            }
+            return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
+        }
+    }
+    Err("LSP response timeout waiting for matching id".to_string())
+}
+
+fn run_lsp_sync(
+    workspace_dir: &str,
+    file_path: &Path,
+    operation: &str,
+    line_1: u64,
+    char_1: u64,
+    query: &str,
+) -> Result<Value, String> {
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let (bin, args) = server_command_for_ext(&ext)
+        .ok_or_else(|| "No LSP server available for this file type.".to_string())?;
+
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .current_dir(workspace_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| format!("No LSP server available for this file type (failed to start '{}').", bin))?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Failed to open LSP stdin".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to open LSP stdout".to_string())?;
+    let mut reader = BufReader::new(stdout);
+
+    let root_uri = path_to_file_uri(Path::new(workspace_dir));
+    let file_uri = path_to_file_uri(file_path);
+    let content = std::fs::read_to_string(file_path).unwrap_or_default();
+
+    send_lsp_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": std::process::id(),
+                "rootUri": root_uri,
+                "capabilities": {}
+            }
+        }),
+    )?;
+    let _ = read_lsp_response(&mut reader, 1)?;
+
+    send_lsp_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "initialized",
+            "params": {}
+        }),
+    )?;
+
+    send_lsp_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": file_uri,
+                    "languageId": language_id_for_ext(&ext),
+                    "version": 1,
+                    "text": content
+                }
+            }
+        }),
+    )?;
+
+    let line0 = line_1.saturating_sub(1);
+    let char0 = char_1.saturating_sub(1);
+    let position_params = json!({
+        "textDocument": { "uri": file_uri },
+        "position": { "line": line0, "character": char0 }
+    });
+
+    let result = match operation {
+        "goToDefinition" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": position_params }),
+            )?;
+            read_lsp_response(&mut reader, 2)?
+        }
+        "findReferences" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/references",
+                    "params": {
+                        "textDocument": { "uri": file_uri },
+                        "position": { "line": line0, "character": char0 },
+                        "context": { "includeDeclaration": true }
+                    }
+                }),
+            )?;
+            read_lsp_response(&mut reader, 2)?
+        }
+        "hover" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": position_params }),
+            )?;
+            read_lsp_response(&mut reader, 2)?
+        }
+        "documentSymbol" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "textDocument/documentSymbol",
+                    "params": { "textDocument": { "uri": file_uri } }
+                }),
+            )?;
+            read_lsp_response(&mut reader, 2)?
+        }
+        "workspaceSymbol" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "workspace/symbol",
+                    "params": { "query": query }
+                }),
+            )?;
+            read_lsp_response(&mut reader, 2)?
+        }
+        "goToImplementation" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/implementation", "params": position_params }),
+            )?;
+            read_lsp_response(&mut reader, 2)?
+        }
+        "prepareCallHierarchy" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/prepareCallHierarchy", "params": position_params }),
+            )?;
+            read_lsp_response(&mut reader, 2)?
+        }
+        "incomingCalls" | "outgoingCalls" => {
+            send_lsp_message(
+                &mut stdin,
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "textDocument/prepareCallHierarchy", "params": position_params }),
+            )?;
+            let items = read_lsp_response(&mut reader, 2)?;
+            if let Some(first) = items.as_array().and_then(|a| a.first()).cloned() {
+                let method = if operation == "incomingCalls" {
+                    "callHierarchy/incomingCalls"
+                } else {
+                    "callHierarchy/outgoingCalls"
+                };
+                send_lsp_message(
+                    &mut stdin,
+                    &json!({ "jsonrpc": "2.0", "id": 3, "method": method, "params": { "item": first } }),
+                )?;
+                read_lsp_response(&mut reader, 3)?
+            } else {
+                Value::Array(Vec::new())
+            }
+        }
+        other => return Err(format!("Unsupported LSP operation: {}", other)),
+    };
+
+    let _ = send_lsp_message(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": Value::Null }),
+    );
+    let _ = send_lsp_message(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": Value::Null }),
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+
+    Ok(result)
+}
+
+pub async fn execute_lsp(
+    host: &dyn ToolHost,
+    session_id: &str,
+    workspace_dir: &str,
+    arguments: &Value,
+) -> Value {
+    let operation = arguments
+        .get("operation")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let file_path_raw = arguments
+        .get("filePath")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let line = arguments
+        .get("line")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1)
+        .max(1);
+    let character = arguments
+        .get("character")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(1)
+        .max(1);
+    let query = arguments
+        .get("query")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if operation.is_empty() || file_path_raw.is_empty() {
+        return json!({ "error": "operation and filePath are required" });
+    }
+
+    let resolved = match resolve_isolated_path(workspace_dir, file_path_raw) {
+        Ok(p) => p,
+        Err(e) => return json!({ "error": e }),
+    };
+    if !resolved.exists() {
+        return json!({ "error": format!("File not found: {}", resolved.to_string_lossy()) });
+    }
+
+    if let Err(e) = host
+        .ask_permission(
+            session_id,
+            "lsp",
+            vec!["*".to_string()],
+            json!({
+                "operation": operation,
+                "filePath": file_path_raw,
+                "line": line,
+                "character": character
+            }),
+            workspace_dir,
+        )
+        .await
+    {
+        return json!({ "error": format!("Permission denied: {}", e) });
+    }
+
+    let ws_owned = workspace_dir.to_string();
+    let op_owned = operation.to_string();
+    let res = tokio::task::spawn_blocking(move || {
+        run_lsp_sync(&ws_owned, &resolved, &op_owned, line, character, &query)
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()));
+
+    match res {
+        Ok(val) => {
+            let output = if val.is_null() || val.as_array().map(|a| a.is_empty()).unwrap_or(false) {
+                format!("No results found for {}", operation)
+            } else {
+                serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string())
+            };
+            json!({
+                "title": format!("{} {}", operation, file_path_raw),
+                "output": output,
+                "result": val
+            })
+        }
+        Err(e) => json!({ "error": e }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_server_command_and_uri_helpers() {
+        assert_eq!(server_command_for_ext("rs").map(|(b, _)| b), Some("rust-analyzer"));
+        assert_eq!(
+            server_command_for_ext("ts").map(|(b, _)| b),
+            Some("typescript-language-server")
+        );
+        assert!(server_command_for_ext("unknown_xyz").is_none());
+        let uri = path_to_file_uri(Path::new("F:/JS/Arunika/Cargo.toml"));
+        assert!(uri.starts_with("file:///"));
+    }
+}

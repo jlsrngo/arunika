@@ -9,6 +9,7 @@ pub mod governance;
 pub mod grep;
 pub mod image_ocr;
 pub mod json_repair;
+pub mod lsp;
 pub mod zen;
 pub mod open_app;
 pub mod plan;
@@ -157,6 +158,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
         skill::skill_tool_definition(),
         plan::plan_enter_tool_definition(),
         plan::plan_exit_tool_definition(),
+        lsp::lsp_tool_definition(),
     ];
     defs.extend(doc_read::doc_read_tool_definitions());
     defs.push(image_ocr::image_ocr_tool_definition());
@@ -426,6 +428,7 @@ pub async fn execute_tool_call(
         "plan_exit" => {
             plan::execute_plan_exit(host, session_id, assistant_msg_id, call_id, workspace_dir).await
         }
+        "lsp" => lsp::execute_lsp(host, session_id, workspace_dir, arguments).await,
         "question" => {
             question::execute_question(
                 host,
