@@ -639,9 +639,41 @@ pub async fn run_agent_turn(
             } else if let Some(warning) = loop_warning {
                 arunika_contracts::paths::log_engine(
                     "tool",
-                    &format!("🛑 Doom-loop blocked: tool '{}' repeated identically with args: {}", fn_name, args_str),
+                    &format!("⚠️ Doom-loop detected for '{}' with args: {}; asking permission", fn_name, args_str),
                 );
-                (json!({ "error": warning, "blocked": true }), true)
+                match crate::global_host()
+                    .ask_permission(
+                        session_id,
+                        "doom_loop",
+                        vec![fn_name.clone()],
+                        json!({ "tool": fn_name, "input": args_val }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    Ok(()) => {
+                        let out = crate::global_tools()
+                            .execute(
+                                ToolExecutionContext {
+                                    session_id: session_id.to_string(),
+                                    assistant_msg_id: assistant_msg_id.clone(),
+                                    call_id: call_id.clone(),
+                                    workspace_dir: workspace_dir.to_string(),
+                                },
+                                &fn_name,
+                                &args_val,
+                            )
+                            .await;
+                        (out, false)
+                    }
+                    Err(err) => (
+                        json!({
+                            "error": format!("{} Permission denied: {}", warning, err),
+                            "blocked": true
+                        }),
+                        true,
+                    ),
+                }
             } else {
                 let out = crate::global_tools()
                     .execute(
