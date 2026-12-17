@@ -23,13 +23,13 @@ All AI orchestration, tool execution, document automation (ArtCraft 4-suite & Na
 npm run build -w apps
 
 # Isolated LLM Runtime tests
-cargo test -p arunaki-llm-runtime
+cargo test -p arunika-llm-runtime
 
 # Isolated Tool Runtime tests
-cargo test -p arunaki-tool-runtime
+cargo test -p arunika-tool-runtime
 
 # Cross-runtime integration tests
-cargo test -p arunaki-engine --test runtime_integration
+cargo test -p arunika-engine --test runtime_integration
 
 # Full Cargo workspace tests
 cargo test --workspace

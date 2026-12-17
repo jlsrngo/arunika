@@ -1,12 +1,12 @@
-# How LLM Runtime Works (`arunaki-llm-runtime`)
+# How LLM Runtime Works (`arunika-llm-runtime`)
 
 ## 1. `agent_turn` Lifecycle
 
-1. **Host & Tool Registration**: `arunaki-engine::ensure_runtime_registered()` registers `EngineLlmHost` and `ToolRuntime` via `arunaki_llm_runtime::register_runtime(...)`.
+1. **Host & Tool Registration**: `arunika-engine::ensure_runtime_registered()` registers `EngineLlmHost` and `ToolRuntime` via `arunika_llm_runtime::register_runtime(...)`.
 2. **Context Assembly**:
    - Injects the `<env>` block (active folder, OS, date, weekday, local time).
    - Fetches workspace document summaries via `LlmHostContext::workspace_documents_block`.
-   - Loads living memory (`.arunaki/ARUNAKI.md`) via `arunaki::memory`.
+   - Loads living memory (`.arunika/ARUNIKA.md`) via `arunika::memory`.
    - Loads active workspace knowledge via `LlmHostContext::active_knowledge`.
    - Extracts text from image attachments via `LlmHostContext::run_native_ocr`.
 3. **Compaction & Context Budget**:

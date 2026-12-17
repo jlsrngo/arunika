@@ -11,7 +11,7 @@ Rules for AI agents and humans working in this repository (**Windows-first: Taur
 
 ## 2. Execution & Testing
 - Commit & push **per topic**; keep `git status --porcelain` clean.
-- Isolated tests: `cargo test -p arunaki-llm-runtime` | `cargo test -p arunaki-tool-runtime` | `cargo test -p arunaki-engine --test runtime_integration`.
+- Isolated tests: `cargo test -p arunika-llm-runtime` | `cargo test -p arunika-tool-runtime` | `cargo test -p arunika-engine --test runtime_integration`.
 - Never run two Cargo commands concurrently; use `.cargo/config.toml` (`rust-lld.exe`), avoid `--release` for dev/test.
 
 ## 3. References
