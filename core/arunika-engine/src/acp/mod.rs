@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 
 use crate::paths::{gen_id, normalize_workspace_path, now_ms};
-use crate::session::{save_store, with_store};
 
 fn rpc_ok(id: Value, result: Value) -> Value {
     json!({
@@ -49,6 +48,10 @@ fn extract_prompt_text(params: &Value) -> String {
 }
 
 pub async fn handle_rpc(req: &Value) -> Value {
+    handle_rpc_on(crate::EngineRuntime::shared(), req).await
+}
+
+pub async fn handle_rpc_on(rt: &crate::EngineRuntime, req: &Value) -> Value {
     let id = req.get("id").cloned().unwrap_or(Value::Null);
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -82,7 +85,7 @@ pub async fn handle_rpc(req: &Value) -> Value {
             let dir = normalize_workspace_path(cwd);
             let sid = gen_id("ses_acp");
             let now = now_ms();
-            with_store(|store| {
+            rt.session_state.with_store(|store| {
                 store.sessions.insert(
                     sid.clone(),
                     json!({
@@ -92,7 +95,7 @@ pub async fn handle_rpc(req: &Value) -> Value {
                         "time": { "created": now, "updated": now }
                     }),
                 );
-                save_store(store);
+                rt.session_state.save_store(store);
             });
             rpc_ok(
                 id,
@@ -113,7 +116,9 @@ pub async fn handle_rpc(req: &Value) -> Value {
                 .get("sessionId")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let found = with_store(|store| store.sessions.get(sid).cloned());
+            let found = rt
+                .session_state
+                .with_store(|store| store.sessions.get(sid).cloned());
             if found.is_some() {
                 rpc_ok(id, json!({ "sessionId": sid }))
             } else {
@@ -125,7 +130,7 @@ pub async fn handle_rpc(req: &Value) -> Value {
                 .get("cwd")
                 .and_then(|v| v.as_str())
                 .map(normalize_workspace_path);
-            let sessions: Vec<Value> = with_store(|store| {
+            let sessions: Vec<Value> = rt.session_state.with_store(|store| {
                 store
                     .sessions
                     .values()
@@ -158,7 +163,7 @@ pub async fn handle_rpc(req: &Value) -> Value {
             if sid.is_empty() || prompt_text.trim().is_empty() {
                 return rpc_err(id, -32602, "sessionId and prompt are required");
             }
-            let dir = with_store(|store| {
+            let dir = rt.session_state.with_store(|store| {
                 store
                     .sessions
                     .get(&sid)
@@ -169,7 +174,7 @@ pub async fn handle_rpc(req: &Value) -> Value {
             let Some(workspace_dir) = dir else {
                 return rpc_err(id, -32004, "Session not found");
             };
-            let reply = crate::EngineRuntime::shared()
+            let reply = rt
                 .llm
                 .run_session_prompt_sync(&sid, &workspace_dir, &prompt_text, Some("acp"))
                 .await;
@@ -187,7 +192,7 @@ pub async fn handle_rpc(req: &Value) -> Value {
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             if !sid.is_empty() {
-                crate::EngineRuntime::shared().llm.abort_session(sid);
+                rt.llm.abort_session(sid);
             }
             rpc_ok(id, json!({ "cancelled": true }))
         }

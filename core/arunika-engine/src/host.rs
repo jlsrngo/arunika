@@ -1,3 +1,5 @@
+use crate::permission::EnginePermissionState;
+use crate::question::EngineQuestionState;
 use crate::session::session::EngineSessionState;
 use arunika_contracts::{BoxFuture, EventSink, LlmHostContext, SessionStoreData, ToolExecutor, ToolHost};
 use serde_json::Value;
@@ -29,19 +31,39 @@ impl EventSink for EngineEventSink {
 
 pub struct EngineToolHost {
     events: Arc<dyn EventSink>,
+    session_state: Arc<EngineSessionState>,
+    permissions: Arc<EnginePermissionState>,
+    questions: Arc<EngineQuestionState>,
 }
 
 impl EngineToolHost {
     pub fn new(events: Arc<dyn EventSink>) -> Self {
-        Self { events }
+        Self::with_states(
+            events,
+            EngineSessionState::shared().clone(),
+            EnginePermissionState::shared().clone(),
+            EngineQuestionState::shared().clone(),
+        )
+    }
+
+    pub fn with_states(
+        events: Arc<dyn EventSink>,
+        session_state: Arc<EngineSessionState>,
+        permissions: Arc<EnginePermissionState>,
+        questions: Arc<EngineQuestionState>,
+    ) -> Self {
+        Self {
+            events,
+            session_state,
+            permissions,
+            questions,
+        }
     }
 }
 
 impl Default for EngineToolHost {
     fn default() -> Self {
-        Self {
-            events: Arc::new(EngineEventSink::default()),
-        }
+        Self::new(Arc::new(EngineEventSink::default()))
     }
 }
 
@@ -77,7 +99,16 @@ impl ToolHost for EngineToolHost {
         workspace_dir: &'a str,
     ) -> BoxFuture<'a, Value> {
         Box::pin(async move {
-            crate::question::ask_question(session_id, assistant_msg_id, call_id, questions, workspace_dir).await
+            self.questions
+                .ask_question(
+                    self.events.as_ref(),
+                    session_id,
+                    assistant_msg_id,
+                    call_id,
+                    questions,
+                    workspace_dir,
+                )
+                .await
         })
     }
 
@@ -98,14 +129,17 @@ impl ToolHost for EngineToolHost {
         workspace_dir: &'a str,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            crate::permission::ask_permission(
-                session_id,
-                permission,
-                patterns,
-                metadata,
-                workspace_dir,
-            )
-            .await
+            self.permissions
+                .ask_permission(
+                    self.events.as_ref(),
+                    &self.session_state,
+                    session_id,
+                    permission,
+                    patterns,
+                    metadata,
+                    workspace_dir,
+                )
+                .await
         })
     }
 }
@@ -114,6 +148,7 @@ pub struct EngineLlmHost {
     events: Arc<dyn EventSink>,
     tools: Arc<dyn ToolExecutor>,
     session_state: Arc<EngineSessionState>,
+    permissions: Arc<EnginePermissionState>,
 }
 
 impl EngineLlmHost {
@@ -122,18 +157,34 @@ impl EngineLlmHost {
         tools: Arc<dyn ToolExecutor>,
         session_state: Arc<EngineSessionState>,
     ) -> Self {
+        Self::with_permissions(
+            events,
+            tools,
+            session_state,
+            Arc::new(EnginePermissionState::new()),
+        )
+    }
+
+    pub fn with_permissions(
+        events: Arc<dyn EventSink>,
+        tools: Arc<dyn ToolExecutor>,
+        session_state: Arc<EngineSessionState>,
+        permissions: Arc<EnginePermissionState>,
+    ) -> Self {
         Self {
             events,
             tools,
             session_state,
+            permissions,
         }
     }
 
     pub fn with_shared_state(tools: Arc<dyn ToolExecutor>) -> Self {
-        Self::new(
+        Self::with_permissions(
             Arc::new(EngineEventSink::default()),
             tools,
             EngineSessionState::shared().clone(),
+            EnginePermissionState::shared().clone(),
         )
     }
 
@@ -206,14 +257,17 @@ impl LlmHostContext for EngineLlmHost {
         workspace_dir: &'a str,
     ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            crate::permission::ask_permission(
-                session_id,
-                permission,
-                patterns,
-                metadata,
-                workspace_dir,
-            )
-            .await
+            self.permissions
+                .ask_permission(
+                    self.events.as_ref(),
+                    &self.session_state,
+                    session_id,
+                    permission,
+                    patterns,
+                    metadata,
+                    workspace_dir,
+                )
+                .await
         })
     }
 }

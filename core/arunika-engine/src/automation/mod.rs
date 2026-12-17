@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::paths::{arunika_data_dir, gen_id, normalize_workspace_path, now_ms};
-use crate::session::message::emit_event;
-use crate::session::{save_store, with_store};
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -123,6 +121,13 @@ pub fn delete_automation_at(path: &Path, id: &str) -> Result<bool, String> {
 }
 
 pub async fn run_automation_now(id: &str) -> Result<AutomationItem, String> {
+    run_automation_now_on(crate::EngineRuntime::shared(), id).await
+}
+
+pub async fn run_automation_now_on(
+    rt: &crate::EngineRuntime,
+    id: &str,
+) -> Result<AutomationItem, String> {
     let path = default_store_path();
     let target = {
         let _g = STORE_LOCK.lock().map_err(|e| e.to_string())?;
@@ -135,7 +140,7 @@ pub async fn run_automation_now(id: &str) -> Result<AutomationItem, String> {
 
     let run_sid = gen_id("ses_auto");
     let now = now_ms();
-    with_store(|store| {
+    rt.session_state.with_store(|store| {
         store.sessions.insert(
             run_sid.clone(),
             json!({
@@ -145,10 +150,10 @@ pub async fn run_automation_now(id: &str) -> Result<AutomationItem, String> {
                 "time": { "created": now, "updated": now }
             }),
         );
-        save_store(store);
+        rt.session_state.save_store(store);
     });
 
-    let reply = crate::EngineRuntime::shared()
+    let reply = rt
         .llm
         .run_session_prompt_sync(&run_sid, &target.directory, &target.prompt, Some("automation"))
         .await;
@@ -178,7 +183,7 @@ pub async fn run_automation_now(id: &str) -> Result<AutomationItem, String> {
         cloned
     };
 
-    emit_event(
+    rt.events.emit(
         &updated.directory,
         "automation.executed",
         json!({
@@ -192,6 +197,10 @@ pub async fn run_automation_now(id: &str) -> Result<AutomationItem, String> {
 }
 
 pub fn spawn_scheduler() {
+    spawn_scheduler_for(crate::EngineRuntime::shared().clone());
+}
+
+pub fn spawn_scheduler_for(rt: std::sync::Arc<crate::EngineRuntime>) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(30));
         loop {
@@ -211,7 +220,7 @@ pub fn spawn_scheduler() {
                     .collect()
             };
             for id in due_ids {
-                let _ = run_automation_now(&id).await;
+                let _ = run_automation_now_on(&rt, &id).await;
             }
         }
     });
@@ -297,8 +306,15 @@ async fn handle_toggle(
     }
 }
 
-async fn handle_run(AxumPath(id): AxumPath<String>) -> Response {
-    match run_automation_now(&id).await {
+async fn handle_run(
+    rt: Option<axum::Extension<std::sync::Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let res = match rt {
+        Some(axum::Extension(r)) => run_automation_now_on(&r, &id).await,
+        None => run_automation_now(&id).await,
+    };
+    match res {
         Ok(item) => Json(item).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
     }

@@ -1,12 +1,12 @@
 
-use crate::session::{save_store, with_store};
 use axum::{
     extract::Path as AxumPath,
     response::{IntoResponse, Response},
-    Json,
+    Extension, Json,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub fn is_conversational_message(msg: &Value) -> bool {
     let msg_type = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -103,8 +103,14 @@ pub fn compute_session_stats(messages: Option<&Vec<Value>>) -> (usize, String) {
     (count, preview)
 }
 
-pub async fn handle_cleanup_empty() -> Response {
-    let (deleted_ids, deleted_count) = with_store(|store| {
+pub async fn handle_cleanup_empty(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => super::session::EngineSessionState::shared(),
+    };
+    let (deleted_ids, deleted_count) = state.with_store(|store| {
         let empty_ids: Vec<String> = store
             .sessions
             .keys()
@@ -121,7 +127,7 @@ pub async fn handle_cleanup_empty() -> Response {
                 store.sessions.remove(id);
                 store.messages.remove(id);
             }
-            save_store(store);
+            state.save_store(store);
         }
         (empty_ids, count)
     });
@@ -289,8 +295,17 @@ pub fn compute_context_usage(messages: &[Value]) -> Value {
     })
 }
 
-pub async fn handle_context_usage(AxumPath(id): AxumPath<String>) -> Response {
-    let msgs = with_store(|store| store.messages.get(&id).cloned()).unwrap_or_default();
+pub async fn handle_context_usage(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => super::session::EngineSessionState::shared(),
+    };
+    let msgs = state
+        .with_store(|store| store.messages.get(&id).cloned())
+        .unwrap_or_default();
     let mut usage = compute_context_usage(&msgs);
     usage["sessionID"] = json!(id);
     Json(usage).into_response()

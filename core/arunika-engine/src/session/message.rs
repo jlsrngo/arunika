@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 #[allow(unused_imports)]
-pub use crate::question::{resolve_question_reply, PendingQuestion, PENDING_QUESTIONS};
+pub use crate::question::{resolve_question_reply, PendingQuestion};
 
 pub fn get_event_sender() -> broadcast::Sender<Value> {
     crate::session::session::EngineSessionState::shared()

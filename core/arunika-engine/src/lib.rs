@@ -26,6 +26,8 @@ use std::sync::{Arc, OnceLock};
 
 pub struct EngineRuntime {
     pub session_state: Arc<session::session::EngineSessionState>,
+    pub permissions: Arc<permission::EnginePermissionState>,
+    pub questions: Arc<question::EngineQuestionState>,
     pub events: Arc<dyn arunika_contracts::EventSink>,
     pub tools: Arc<arunika_tool_runtime::ToolRuntime>,
     pub llm: Arc<arunika_llm_runtime::LlmRuntime>,
@@ -33,18 +35,38 @@ pub struct EngineRuntime {
 
 impl EngineRuntime {
     pub fn with_state(session_state: Arc<session::session::EngineSessionState>) -> Arc<Self> {
+        Self::with_components(
+            session_state,
+            Arc::new(permission::EnginePermissionState::new()),
+            Arc::new(question::EngineQuestionState::new()),
+        )
+    }
+
+    pub fn with_components(
+        session_state: Arc<session::session::EngineSessionState>,
+        permissions: Arc<permission::EnginePermissionState>,
+        questions: Arc<question::EngineQuestionState>,
+    ) -> Arc<Self> {
         let events: Arc<dyn arunika_contracts::EventSink> =
             Arc::new(host::EngineEventSink::with_state(session_state.clone()));
-        let tool_host = Arc::new(host::EngineToolHost::new(events.clone()));
+        let tool_host = Arc::new(host::EngineToolHost::with_states(
+            events.clone(),
+            session_state.clone(),
+            permissions.clone(),
+            questions.clone(),
+        ));
         let tools = Arc::new(arunika_tool_runtime::ToolRuntime::new(tool_host));
-        let llm_host = Arc::new(host::EngineLlmHost::new(
+        let llm_host = Arc::new(host::EngineLlmHost::with_permissions(
             events.clone(),
             tools.clone(),
             session_state.clone(),
+            permissions.clone(),
         ));
         let llm = Arc::new(arunika_llm_runtime::LlmRuntime::new(llm_host, tools.clone()));
         Arc::new(Self {
             session_state,
+            permissions,
+            questions,
             events,
             tools,
             llm,
@@ -57,7 +79,13 @@ impl EngineRuntime {
 
     pub fn shared() -> &'static Arc<Self> {
         static SHARED: OnceLock<Arc<EngineRuntime>> = OnceLock::new();
-        SHARED.get_or_init(|| Self::with_state(session::session::EngineSessionState::shared().clone()))
+        SHARED.get_or_init(|| {
+            Self::with_components(
+                session::session::EngineSessionState::shared().clone(),
+                permission::EnginePermissionState::shared().clone(),
+                question::EngineQuestionState::shared().clone(),
+            )
+        })
     }
 }
 
@@ -155,7 +183,7 @@ pub async fn init_engine_and_bind(
 
 pub async fn run_axum_server(listener: tokio::net::TcpListener, _actual_port: u16) {
     let rt = EngineRuntime::shared().clone();
-    automation::spawn_scheduler();
+    automation::spawn_scheduler_for(rt.clone());
     let pending_recoveries = rt.llm.snapshot_inflight_recoveries();
     if !pending_recoveries.is_empty() {
         let rt_rec = rt.clone();

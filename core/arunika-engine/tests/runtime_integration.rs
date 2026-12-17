@@ -188,3 +188,200 @@ async fn test_isolated_routers_and_abort_lifecycle() {
     assert!(!rt_a.session_state.is_active_run("ses_iso_router_a"));
     assert!(rt_b.session_state.is_active_run("ses_iso_router_b"));
 }
+
+#[tokio::test]
+async fn test_isolated_permissions_questions_events_and_session_crud() {
+    let rt_a = EngineRuntime::in_memory();
+    let rt_b = EngineRuntime::in_memory();
+    let mut rx_a = rt_a.session_state.event_sender().subscribe();
+    let mut rx_b = rt_b.session_state.event_sender().subscribe();
+
+    let router_a = build_router_with_runtime(rt_a.clone());
+    let router_b = build_router_with_runtime(rt_b.clone());
+
+    let create_resp = router_a
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session")
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"title":"Isolated Session"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let evt_a = tokio::time::timeout(std::time::Duration::from_millis(200), rx_a.recv())
+        .await
+        .expect("runtime A receives event")
+        .expect("broadcast ok");
+    assert_eq!(evt_a["type"], "session.created");
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(30), rx_b.recv())
+            .await
+            .is_err()
+    );
+
+    let list_b = router_b
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/session")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let list_b_bytes = axum::body::to_bytes(list_b.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let list_b_json: Value = serde_json::from_slice(&list_b_bytes).unwrap();
+    assert_eq!(list_b_json["data"].as_array().unwrap().len(), 0);
+
+    let rt_a_perm = rt_a.clone();
+    let perm_task = tokio::spawn(async move {
+        rt_a_perm
+            .llm
+            .host()
+            .ask_permission("ses_p1", "bash", vec!["echo hi".to_string()], json!({}), "")
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    let list_perm_b = router_b
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/permission")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let perm_b_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(list_perm_b.into_body(), 64 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(perm_b_json["data"].as_array().unwrap().len(), 0);
+
+    let list_perm_a = router_a
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/permission")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let perm_a_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(list_perm_a.into_body(), 64 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let perm_id = perm_a_json["data"][0]["id"].as_str().unwrap().to_string();
+
+    let _wrong_reply = router_b
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/permission/{}/reply", perm_id))
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"reply":"always"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    assert_eq!(rt_a.permissions.list_pending().len(), 1);
+
+    let right_reply = router_a
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/permission/{}/reply", perm_id))
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"reply":"always"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(right_reply.status(), StatusCode::OK);
+    assert!(perm_task.await.unwrap().is_ok());
+
+    let eval_a = rt_a.permissions.evaluate_for_session_with_config(
+        &rt_a.session_state,
+        "ses_p1",
+        &[],
+        &[],
+        "bash",
+        "echo hi",
+    );
+    let eval_b = rt_b.permissions.evaluate_for_session_with_config(
+        &rt_b.session_state,
+        "ses_p1",
+        &[],
+        &[],
+        "bash",
+        "echo hi",
+    );
+    assert_eq!(eval_a, "allow");
+    assert_eq!(eval_b, "ask");
+
+    let rt_a_q = rt_a.clone();
+    let q_task = tokio::spawn(async move {
+        rt_a_q
+            .questions
+            .ask_question(
+                rt_a_q.events.as_ref(),
+                "ses_q1",
+                "msg_q1",
+                "call_q1",
+                vec![json!({ "question": "Proceed?" })],
+                "",
+            )
+            .await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    assert_eq!(rt_b.questions.list_all().len(), 0);
+    let q_id = rt_a.questions.list_all()[0]["id"].as_str().unwrap().to_string();
+
+    let _wrong_q = router_b
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/question/{}/reply", q_id))
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"answers":[["Yes"]]}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    assert_eq!(rt_a.questions.list_all().len(), 1);
+
+    let reject_a = router_a
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/question/{}/reject", q_id))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reject_a.status(), StatusCode::OK);
+    let q_out = q_task.await.unwrap();
+    assert_eq!(q_out["rejected"], json!(true));
+    assert!(rt_a.questions.list_all().is_empty());
+}

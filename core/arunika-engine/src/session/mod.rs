@@ -29,7 +29,7 @@ use axum::{
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 pub fn router() -> Router {
     Router::new()
@@ -108,8 +108,15 @@ pub fn router() -> Router {
         )
 }
 
-async fn handle_inbox_list(AxumPath(id): AxumPath<String>) -> Response {
-    let items_opt = with_store(|store| {
+async fn handle_inbox_list(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let items_opt = state.with_store(|store| {
         store.sessions.get(&id).map(|s| {
             let mut items = s
                 .get("inbox")
@@ -136,9 +143,14 @@ async fn handle_inbox_list(AxumPath(id): AxumPath<String>) -> Response {
 }
 
 async fn handle_inbox_enqueue(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
     let text = body
         .get("text")
         .or_else(|| body.pointer("/prompt/text"))
@@ -159,7 +171,7 @@ async fn handle_inbox_enqueue(
         .to_ascii_lowercase();
     let delivery = if delivery == "steer" { "steer" } else { "queue" };
 
-    let created = with_store(|store| {
+    let created = state.with_store(|store| {
         let Some(sess) = store.sessions.get_mut(&id) else {
             return None;
         };
@@ -183,7 +195,7 @@ async fn handle_inbox_enqueue(
         if let Some(list) = arr {
             list.push(item.clone());
         }
-        save_store(store);
+        state.save_store(store);
         Some(item)
     });
 
@@ -269,8 +281,15 @@ fn resolve_dir(q: &HashMap<String, String>, headers: &HeaderMap) -> String {
         .to_string()
 }
 
-async fn handle_todo(AxumPath(id): AxumPath<String>) -> Response {
-    let todos = with_store(|store| {
+async fn handle_todo(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let todos = state.with_store(|store| {
         let mut latest = Vec::new();
         if let Some(msgs) = store.messages.get(&id) {
             for msg in msgs.iter().rev() {
@@ -301,11 +320,16 @@ async fn handle_todo(AxumPath(id): AxumPath<String>) -> Response {
 }
 
 async fn handle_diff(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let dir = with_store(|store| {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let dir = state.with_store(|store| {
         store
             .sessions
             .get(&id)
@@ -321,8 +345,15 @@ async fn handle_diff(
     Json(Value::Array(diffs)).into_response()
 }
 
-async fn handle_children(AxumPath(id): AxumPath<String>) -> Response {
-    let children = with_store(|store| {
+async fn handle_children(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let children = state.with_store(|store| {
         let mut items: Vec<Value> = store
             .sessions
             .values()
@@ -340,16 +371,21 @@ async fn handle_children(AxumPath(id): AxumPath<String>) -> Response {
 }
 
 async fn handle_fork(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     AxumPath(id): AxumPath<String>,
     body: Option<Json<Value>>,
 ) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
     let message_id = body
         .as_ref()
         .and_then(|b| b.get("messageID"))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    let forked = with_store(|store| {
+    let forked = state.with_store(|store| {
         let Some(orig) = store.sessions.get(&id).cloned() else {
             return None;
         };
@@ -380,7 +416,7 @@ async fn handle_fork(
 
         store.sessions.insert(new_id.clone(), new_sess.clone());
         store.messages.insert(new_id, forked_msgs);
-        save_store(store);
+        state.save_store(store);
         Some(new_sess)
     });
 
@@ -391,9 +427,14 @@ async fn handle_fork(
 }
 
 async fn handle_revert(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
     let message_id = body
         .get("messageID")
         .and_then(|v| v.as_str())
@@ -403,7 +444,7 @@ async fn handle_revert(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "messageID is required" }))).into_response();
     }
 
-    let updated = with_store(|store| {
+    let updated = state.with_store(|store| {
         let Some(sess) = store.sessions.get(&id).cloned() else {
             return None;
         };
@@ -423,7 +464,7 @@ async fn handle_revert(
             new_sess["time"]["updated"] = json!(now_ms());
             store.messages.insert(id.clone(), kept);
             store.sessions.insert(id.clone(), new_sess.clone());
-            save_store(store);
+            state.save_store(store);
             Some(new_sess)
         } else {
             Some(sess)
@@ -436,8 +477,15 @@ async fn handle_revert(
     }
 }
 
-async fn handle_unrevert(AxumPath(id): AxumPath<String>) -> Response {
-    let updated = with_store(|store| {
+async fn handle_unrevert(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let updated = state.with_store(|store| {
         let Some(mut sess) = store.sessions.get(&id).cloned() else {
             return None;
         };
@@ -450,7 +498,7 @@ async fn handle_unrevert(AxumPath(id): AxumPath<String>) -> Response {
         }
         sess["time"]["updated"] = json!(now_ms());
         store.sessions.insert(id.clone(), sess.clone());
-        save_store(store);
+        state.save_store(store);
         Some(sess)
     });
 
@@ -461,9 +509,14 @@ async fn handle_unrevert(AxumPath(id): AxumPath<String>) -> Response {
 }
 
 async fn handle_list(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
     let filter_dir = q
         .get("directory")
         .map(|d| normalize_workspace_path(&urlencoding_decode(d)).to_lowercase())
@@ -482,7 +535,7 @@ async fn handle_list(
         .unwrap_or(200)
         .clamp(1, 500);
 
-    let list = with_store(|store| {
+    let list = state.with_store(|store| {
         let mut items: Vec<Value> = store
             .sessions
             .values()
@@ -530,6 +583,7 @@ async fn handle_list(
 }
 
 async fn handle_create(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
     body_bytes: axum::body::Bytes,
@@ -544,11 +598,15 @@ async fn handle_create(
 
     let id = gen_id("ses");
     let now = now_ms();
+    let default_model = match rt {
+        Some(Extension(ref r)) => r.llm.default_model_ref(),
+        None => crate::EngineRuntime::shared().llm.default_model_ref(),
+    };
     let model = body
         .get("model")
         .filter(|v| v.is_object())
         .cloned()
-        .unwrap_or_else(|| crate::EngineRuntime::shared().llm.default_model_ref());
+        .unwrap_or(default_model);
     let agent = body
         .get("agent")
         .and_then(|v| v.as_str())
@@ -581,10 +639,14 @@ async fn handle_create(
         }
     });
 
-    with_store(|store| {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    state.with_store(|store| {
         store.sessions.insert(id.clone(), session.clone());
         store.messages.entry(id.clone()).or_default();
-        save_store(store);
+        state.save_store(store);
     });
 
     if let Some(perms) = body.get("permissions").and_then(|v| v.as_array()) {
@@ -614,15 +676,20 @@ async fn handle_create(
             }
         }
         if !session_rules.is_empty() {
-            let m = crate::permission::SESSION_APPROVED_RULES
-                .get_or_init(|| Mutex::new(HashMap::new()));
-            if let Ok(mut g) = m.lock() {
-                g.entry(id.clone()).or_default().extend(session_rules);
+            match rt {
+                Some(Extension(ref r)) => r.permissions.grant_session_rules(&id, session_rules),
+                None => crate::permission::EnginePermissionState::shared()
+                    .grant_session_rules(&id, session_rules),
             }
         }
     }
 
-    emit_event(&dir, "session.created", json!({ "session": session }));
+    match rt {
+        Some(Extension(ref r)) => r
+            .events
+            .emit(&dir, "session.created", json!({ "session": session })),
+        None => emit_event(&dir, "session.created", json!({ "session": session })),
+    }
     Json(json!({ "data": session })).into_response()
 }
 
@@ -638,8 +705,15 @@ async fn handle_active(rt: Option<Extension<Arc<crate::EngineRuntime>>>) -> Resp
     Json(json!({ "data": data })).into_response()
 }
 
-async fn handle_get(AxumPath(id): AxumPath<String>) -> Response {
-    let found = with_store(|store| store.sessions.get(&id).cloned());
+async fn handle_get(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let found = state.with_store(|store| store.sessions.get(&id).cloned());
     if let Some(s) = found {
         Json(json!({ "data": s })).into_response()
     } else {
@@ -651,15 +725,23 @@ async fn handle_get(AxumPath(id): AxumPath<String>) -> Response {
     }
 }
 
-async fn handle_patch(AxumPath(id): AxumPath<String>, Json(body): Json<Value>) -> Response {
-    let updated = with_store(|store| {
+async fn handle_patch(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let updated = state.with_store(|store| {
         if let Some(s) = store.sessions.get_mut(&id) {
             if let Some(t) = body.get("title").and_then(|v| v.as_str()) {
                 s["title"] = Value::String(t.to_string());
             }
             s["time"]["updated"] = json!(now_ms());
             let cloned = s.clone();
-            save_store(store);
+            state.save_store(store);
             Some(cloned)
         } else {
             None
@@ -676,20 +758,42 @@ async fn handle_patch(AxumPath(id): AxumPath<String>, Json(body): Json<Value>) -
     }
 }
 
-async fn handle_delete(AxumPath(id): AxumPath<String>) -> Response {
-    with_store(|store| {
-        store.sessions.remove(&id);
-        store.messages.remove(&id);
-        save_store(store);
-    });
+async fn handle_delete(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match rt {
+        Some(Extension(ref r)) => {
+            r.permissions.clear_session_rules(&id);
+            r.session_state.with_store(|store| {
+                store.sessions.remove(&id);
+                store.messages.remove(&id);
+                r.session_state.save_store(store);
+            });
+        }
+        None => {
+            crate::permission::clear_session_rules(&id);
+            let state = EngineSessionState::shared();
+            state.with_store(|store| {
+                store.sessions.remove(&id);
+                store.messages.remove(&id);
+                state.save_store(store);
+            });
+        }
+    }
     Json(json!({ "data": { "ok": true } })).into_response()
 }
 
 async fn handle_messages(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    let mut msgs = with_store(|store| store.messages.get(&id).cloned().unwrap_or_default());
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let mut msgs = state.with_store(|store| store.messages.get(&id).cloned().unwrap_or_default());
     let order = q.get("order").map(|s| s.as_str()).unwrap_or("desc");
     if order == "desc" {
         msgs.reverse();
@@ -740,8 +844,15 @@ async fn handle_messages(
     .into_response()
 }
 
-async fn handle_session_canvases(AxumPath(id): AxumPath<String>) -> Response {
-    let (latest, recent) = with_store(|store| {
+async fn handle_session_canvases(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let (latest, recent) = state.with_store(|store| {
         let msgs = store.messages.get(&id);
         if let Some(m) = msgs {
             canvas_extractor::extract_session_canvases(m)
