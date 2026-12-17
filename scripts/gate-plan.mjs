@@ -44,9 +44,11 @@ export function computeChangedPlan(files, { forceFull = false } = {}) {
         crates.add("arunika-docs");
         crates.add("arunika-tool-runtime");
         runIntegration = true;
+      } else if (lower.startsWith("core/arunika-engine/")) {
+        crates.add("arunika-engine");
+        runIntegration = true;
       } else if (
         lower.startsWith("core/arunika-contracts/") ||
-        lower.startsWith("core/arunika-engine/") ||
         lower.startsWith("src-tauri/") ||
         lower === "cargo.toml" ||
         lower === "cargo.lock"
