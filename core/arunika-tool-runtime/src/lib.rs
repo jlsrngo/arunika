@@ -107,6 +107,21 @@ impl ToolExecutor for ToolRuntime {
     fn active_tool_definitions(&self) -> Vec<Value> {
         build_tool_definitions_filtered(zen::is_zen_active())
     }
+    fn active_tool_definitions_for_workspace<'a>(
+        &'a self,
+        workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Vec<Value>> {
+        Box::pin(async move {
+            let mut defs = build_tool_definitions_filtered(zen::is_zen_active());
+            if !mcp::load_mcp_servers(workspace_dir).is_empty() {
+                let (_, mcp_tools) = mcp::discover_mcp_tools(workspace_dir).await;
+                for spec in mcp_tools {
+                    defs.push(mcp::mcp_tool_to_openai_definition(&spec));
+                }
+            }
+            defs
+        })
+    }
 
     fn repair_tool_args(&self, raw: &str) -> Result<Value, String> {
         json_repair::parse_or_repair_tool_args(raw)
@@ -501,6 +516,26 @@ pub async fn execute_tool_call(
         }
         "bash" | "shell" | "terminal" => {
             bash::execute_bash(host, session_id, workspace_dir, arguments).await
+        }
+        other if other.starts_with("mcp_") => {
+            let (_, mcp_tools) = mcp::discover_mcp_tools(workspace_dir).await;
+            if let Some(spec) = mcp_tools.into_iter().find(|t| t.full_name == other) {
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        other,
+                        vec!["*".to_string()],
+                        arguments.clone(),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
+                mcp::call_mcp_tool(workspace_dir, &spec, arguments).await
+            } else {
+                json!({ "error": format!("Unknown MCP tool: {}", other) })
+            }
         }
         _ => json!({ "error": format!("Unknown tool: {}", name) }),
     }

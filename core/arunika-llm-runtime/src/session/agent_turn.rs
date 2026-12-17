@@ -330,7 +330,8 @@ fn run_agent_turn_inner(
         .to_string();
 
     let mut tools_def: Vec<Value> = crate::global_tools()
-        .active_tool_definitions()
+        .active_tool_definitions_for_workspace(workspace_dir)
+        .await
         .into_iter()
         .filter(|def| {
             let name = def
@@ -933,7 +934,8 @@ fn run_agent_turn_inner(
             if let Some(next_agent_name) = tool_out.get("switched_agent").and_then(|v| v.as_str()) {
                 agent = super::agent::resolve_agent(workspace_dir, next_agent_name);
                 tools_def = crate::global_tools()
-                    .active_tool_definitions()
+                    .active_tool_definitions_for_workspace(workspace_dir)
+                    .await
                     .into_iter()
                     .filter(|def| {
                         let name = def

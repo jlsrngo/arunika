@@ -32,6 +32,12 @@ pub trait ToolExecutor: Send + Sync {
     fn active_tool_definitions(&self) -> Vec<Value> {
         self.tool_definitions()
     }
+    fn active_tool_definitions_for_workspace<'a>(
+        &'a self,
+        _workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Vec<Value>> {
+        Box::pin(async { self.active_tool_definitions() })
+    }
     fn repair_tool_args(&self, raw: &str) -> Result<Value, String>;
     fn bound_output(&self, tool_name: &str, output: &str) -> (String, bool);
     fn execute<'a>(

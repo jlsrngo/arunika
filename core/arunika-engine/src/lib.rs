@@ -127,6 +127,8 @@ pub fn build_router() -> Router {
         .route("/event", get(handle_sse_events))
         .route("/api/tool/format-step-label", post(tool::step_formatter::handle_format_step_label))
         .route("/tool/format-step-label", post(tool::step_formatter::handle_format_step_label))
+        .route("/api/mcp", get(handle_mcp_status))
+        .route("/mcp", get(handle_mcp_status))
         .merge(desktop::router())
         .merge(diff::router())
         .merge(knowledge::router())
@@ -197,6 +199,28 @@ pub async fn handle_health() -> impl IntoResponse {
         "healthy": true,
         "version": ENGINE_VERSION,
         "runtime": "rust"
+    }))
+}
+
+pub async fn handle_mcp_status(
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    let dir = headers
+        .get("x-arunika-directory")
+        .or_else(|| headers.get("x-opencode-directory"))
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| q.get("directory").map(|s| s.as_str()))
+        .unwrap_or("");
+    let ws = if dir.trim().is_empty() {
+        String::new()
+    } else {
+        paths::normalize_workspace_path(dir)
+    };
+    let (servers, tools) = arunika_tool_runtime::mcp::discover_mcp_tools(&ws).await;
+    Json(json!({
+        "servers": servers,
+        "tools": tools
     }))
 }
 
