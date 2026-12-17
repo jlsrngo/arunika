@@ -221,7 +221,6 @@ pub fn decode_jwt_payload(jwt: &str) -> Option<Value> {
 }
 
 fn parse_iso_to_ms(iso: &str) -> Option<u64> {
-    // Handles "YYYY-MM-DDTHH:MM:SSZ", "YYYY-MM-DDTHH:MM:SS.sss+07:00", etc.
     let s = iso.trim();
     if s.len() < 19 {
         return None;
@@ -233,7 +232,6 @@ fn parse_iso_to_ms(iso: &str) -> Option<u64> {
     let min: u64 = s.get(14..16)?.parse().ok()?;
     let sec: u64 = s.get(17..19)?.parse().ok()?;
 
-    // Parse timezone offset: "+07:00" or "-05:00" or "Z"
     let mut offset_secs: i64 = 0;
     if let Some(pos) = s[19..].find(|c| c == '+' || c == '-') {
         let tz_str = &s[19 + pos..];
@@ -245,7 +243,6 @@ fn parse_iso_to_ms(iso: &str) -> Option<u64> {
         }
     }
 
-    // Inverse civil_from_days
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = (y - era * 400) as u64;
@@ -545,12 +542,6 @@ fn harvest_antigravity() -> Option<CredentialEntry> {
         }
     }
 
-    /*
-        .get("id_token_email")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    */
     let account_info = account_email
         .as_ref()
         .map(|e| e.clone())
@@ -635,18 +626,15 @@ pub async fn ensure_fresh_credential(source: &str) -> Option<CredentialEntry> {
         return Some(entry);
     }
 
-    // Attempt refresh
     if let Some(refreshed) = refresh_credential_source(source, &entry).await {
         return Some(refreshed);
     }
 
-    // Re-harvest fallback
     harvest_all();
     let reharvested = get_credential(source)?;
     if !is_expired(&reharvested, 0) {
         return Some(reharvested);
     }
-    // Even if expired timestamp, return entry if opencode or if caller wants last-ditch attempt
     if !is_expired(&entry, 0) {
         Some(entry)
     } else {
@@ -671,7 +659,6 @@ pub async fn refresh_credential_source(
                     return Some(fresh);
                 }
             }
-            // Spawn `agy models` to let Antigravity CLI refresh Windows CredMan silently
             let _ = tokio::task::spawn_blocking(|| {
                 #[cfg(windows)]
                 use std::os::windows::process::CommandExt;
@@ -753,7 +740,6 @@ pub async fn refresh_credential_source(
                 }
             }
 
-            // Fallback: Check if local SSO cache has a fresh token
             if let Some(h) = harvest_kiro() {
                 if !is_expired(&h, 0) {
                     set_credential(h.clone());
@@ -1064,7 +1050,7 @@ pub fn register_local_cli_to_config(bridge_port: u16) {
 pub struct OauthResult {
     pub request_id: String,
     pub target: String,
-    pub status: String, // "pending" | "success" | "error"
+    pub status: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_url: Option<String>,

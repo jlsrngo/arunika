@@ -40,7 +40,6 @@ pub async fn init_engine_and_bind(
     hostname: &str,
     port: u16,
 ) -> (tokio::net::TcpListener, String, u16) {
-    // 1. Harvest local CLI credentials & start Local-CLI Bridge on :20188
     harvest_all();
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
     if let Err(e) = start_bridge_server(LOCAL_CLI_BRIDGE_PORT).await {
@@ -55,11 +54,9 @@ pub async fn init_engine_and_bind(
         );
     }
 
-    // 2. Start background Telegram bot polling & active folder ingestion watcher
     messaging::start_telegram_worker();
     session::watcher::start_folder_watcher_daemon();
 
-    // 3. Write dev-server-password if server password env is provided
     let srv_user = std::env::var("Arunaki_SERVER_USERNAME")
         .or_else(|_| std::env::var("ARUNAKI_SERVER_USERNAME"))
         .unwrap_or_else(|_| "arunaki".to_string());
@@ -83,7 +80,6 @@ pub async fn init_engine_and_bind(
     let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let url = format!("http://{}:{}", hostname, actual_port);
 
-    // 4. Write ~/.arunaki/engine-info.json with complete dynamic stack metadata
     let info_path = arunaki_dot_dir().join("engine-info.json");
     let _ = std::fs::write(
         info_path,
@@ -136,15 +132,11 @@ pub fn build_router() -> Router {
         .layer(middleware::from_fn(cors_and_auth_middleware))
 }
 
-/// Same router, built once, so in-process dispatch does not re-register routes per call.
 fn shared_router() -> &'static Router {
     static ROUTER: std::sync::OnceLock<Router> = std::sync::OnceLock::new();
     ROUTER.get_or_init(build_router)
 }
 
-/// Dispatches a request through the same router the Axum server uses, without touching a socket.
-/// The desktop shell uses this so the UI never depends on the local HTTP port; third-party
-/// integrations still speak HTTP on 127.0.0.1:4096.
 pub async fn handle_local_request(
     method: &str,
     path: &str,
@@ -233,7 +225,6 @@ pub async fn handle_sse_events() -> Response {
 }
 
 pub async fn handle_fallback(req: Request) -> Response {
-    // 1. Try serving static Vite frontend assets (apps/dist)
     let uri_path = req.uri().path().to_string();
     if req.method() == Method::GET {
         if let Some(static_resp) = desktop::try_serve_static_asset(&uri_path) {
@@ -241,7 +232,6 @@ pub async fn handle_fallback(req: Request) -> Response {
         }
     }
 
-    // 2. Optional TypeScript upstream fallback if explicitly configured
     if let Ok(upstream) = std::env::var("ARUNAKI_TS_UPSTREAM") {
         let upstream = upstream.trim_end_matches('/');
         if !upstream.is_empty() {
@@ -283,9 +273,6 @@ pub async fn handle_fallback(req: Request) -> Response {
         .into_response()
 }
 
-/// Browsers always send `Origin` on cross-site requests; the native webview (same-origin),
-/// CLI tools and other local processes do not. Only Arunaki's own UI and local dev servers
-/// are cross-site origins worth trusting, so everything else is refused.
 pub fn is_allowed_origin(origin: &str) -> bool {
     origin.starts_with("tauri://")
         || origin == "http://tauri.localhost"
@@ -299,8 +286,6 @@ pub fn is_allowed_origin(origin: &str) -> bool {
 }
 
 pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
-    // Any page the user opens in a browser can reach loopback:4096; only let Arunaki's
-    // own origins through so a random website cannot drive the local API.
     if let Some(origin) = req
         .headers()
         .get(header::ORIGIN)
@@ -333,7 +318,6 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
             .unwrap();
     }
 
-    // Check Basic Auth only when Arunaki_SERVER_PASSWORD / ARUNAKI_SERVER_PASSWORD is set
     if let Ok(expected_pass) = std::env::var("Arunaki_SERVER_PASSWORD")
         .or_else(|_| std::env::var("ARUNAKI_SERVER_PASSWORD"))
     {
@@ -457,7 +441,6 @@ mod origin_tests {
 
     #[tokio::test]
     async fn local_dispatch_accepts_large_multimodal_image_payload() {
-        // Create session
         let (create_status, _, create_body) = super::handle_local_request(
             "POST",
             "/api/session",
@@ -471,7 +454,6 @@ mod origin_tests {
         let sess_json: serde_json::Value = serde_json::from_slice(&create_body).unwrap();
         let sid = sess_json["data"]["id"].as_str().unwrap();
 
-        // 5MB base64 image (exceeds default 2MB Axum limit)
         let large_b64 = format!("data:image/png;base64,{}", "A".repeat(5 * 1024 * 1024));
         let prompt_payload = serde_json::json!({
             "prompt": {

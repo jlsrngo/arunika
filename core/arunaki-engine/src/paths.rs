@@ -21,7 +21,6 @@ pub fn now_iso() -> String {
     let mins = (rem % 3600) / 60;
     let s = rem % 60;
 
-    // Civil date calculation from days since 1970-01-01
     let z = days as i64 + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = (z - era * 146097) as u64;
@@ -135,7 +134,6 @@ fn clean_win_path_str(p: &Path) -> String {
     stripped.trim_end_matches('\\').to_lowercase()
 }
 
-/// Strictly verifies that `child` is inside `parent` (Project Folder Isolation).
 pub fn contains_path(parent: &Path, child: &Path) -> bool {
     for comp in child.components() {
         if matches!(comp, std::path::Component::ParentDir) {

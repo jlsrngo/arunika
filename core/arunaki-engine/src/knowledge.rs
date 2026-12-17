@@ -1,10 +1,3 @@
-//! Knowledge graph store — wire-compatible with the TypeScript engine
-//! (`packages/engine/engine/src/server/routes/instance/httpapi/handlers/knowledge.ts`).
-//!
-//! Storage: `{directory}/.arunaki/knowledge.json` = `{ nodes: [], edges: [], nextId }`.
-//! Every response is wrapped as `{ data: ... }`. The active folder comes from the
-//! `directory` query / `x-arunaki-directory` header; with no folder open the sandbox
-//! folder `~/.arunaki/scratch` is used (same as the TS engine) instead of failing 400.
 
 #[path = "knowledge_locations.rs"]
 pub mod locations;
@@ -174,7 +167,6 @@ fn not_found(msg: &str) -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "message": msg, "status": 404 }))).into_response()
 }
 
-/// Active (AI-visible) knowledge nodes for prompt context.
 pub fn get_active_knowledge_for_workspace(workspace_path: &str) -> Vec<Value> {
     let dir = if workspace_path.trim().is_empty() {
         sandbox_dir()

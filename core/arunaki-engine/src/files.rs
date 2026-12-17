@@ -818,7 +818,6 @@ async fn handle_status(
     let baseline_dir = base_dir.join(".arunaki").join("baseline");
     let _ = std::fs::remove_dir_all(baseline_dir.join(".arunaki"));
 
-    // 1. Scan all current files in active workspace against .arunaki/baseline/
     let mut current_files = Vec::new();
     collect_files_recursive(&base_dir, &base_dir, &mut current_files, 1500);
     for current_file in current_files {
@@ -889,7 +888,6 @@ async fn handle_status(
         }
     }
 
-    // 2. Supplement with active in-memory edits
     if let Ok(lock) = store.lock() {
         for (file, (before, after, ts)) in lock.iter() {
             if before == after || is_ignored_change_path(file) {
@@ -920,7 +918,6 @@ async fn handle_status(
         }
     }
 
-    // 3. Scan for any existing .bak files in the active workspace
     if let Ok(entries) = std::fs::read_dir(&base_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
@@ -984,7 +981,6 @@ async fn handle_revert(
     let is_valid_baseline = contains_path(&baseline_root, &baseline_file);
     let bak_file = base_dir.join(format!("{}.bak", file_rel));
 
-    // Case 1: Newly created file — reverting deletes the file from the working tree
     let is_empty_baseline = is_valid_baseline
         && baseline_file.exists()
         && baseline_file.metadata().map(|m| m.len() == 0).unwrap_or(false);
@@ -1006,7 +1002,6 @@ async fn handle_revert(
         return Json(json!({ "success": true, "path": file_rel, "deleted": true })).into_response();
     }
 
-    // Case 2: Restore exact raw bytes from baseline_file or .bak (100% binary-safe for .xlsx/.docx/.pdf)
     let restored_bytes = if is_valid_baseline && baseline_file.exists() {
         std::fs::read(&baseline_file).ok()
     } else if bak_file.exists() {
@@ -1081,8 +1076,6 @@ async fn handle_accept(
     let file_rel = normalize_rel_file(&base_dir, raw_rel);
     let target_file = base_dir.join(&file_rel);
 
-    // Only write plain text content for non-binary documents; binary docs (.xlsx, .docx, .pptx, .pdf)
-    // already have their real binary bytes written to target_file on disk.
     if !is_binary_doc_ext(&target_file) {
         if let Some(content) = body.get("content").and_then(|v| v.as_str()) {
             if !content.is_empty() && contains_path(&base_dir, &target_file) {
@@ -1286,19 +1279,16 @@ mod tests {
         let initial_docx = arunaki_docs::create_docx_from_markdown("# Memo V1\nOriginal paragraph").unwrap();
         std::fs::write(&docx_file, &initial_docx).unwrap();
 
-        // 1. Seed baseline snapshot
         ensure_workspace_baseline(&temp_dir);
         let baseline_md = temp_dir.join(".arunaki").join("baseline").join("notes.md");
         let baseline_docx = temp_dir.join(".arunaki").join("baseline").join("memo.docx");
         assert!(baseline_md.exists());
         assert!(baseline_docx.exists());
 
-        // 2. Modify both .md and .docx
         std::fs::write(&md_file, "# Initial Notes\nLine 1 Updated\nLine 2 Added\n").unwrap();
         let updated_docx = arunaki_docs::create_docx_from_markdown("# Memo V2\nUpdated paragraph").unwrap();
         std::fs::write(&docx_file, &updated_docx).unwrap();
 
-        // Verify diff projection detects both
         let docx_before = extract_diffable_text(&baseline_docx);
         let docx_after = extract_diffable_text(&docx_file);
         assert_ne!(docx_before, docx_after);

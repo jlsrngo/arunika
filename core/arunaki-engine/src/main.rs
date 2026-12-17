@@ -30,7 +30,6 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(4096);
     let mut hostname = String::from("127.0.0.1");
-    // Engine binary defaults to headless/server mode (never opens WebView2 GUI)
     let mut headless = is_engine;
 
     let mut i = 1;
@@ -85,7 +84,6 @@ fn main() {
             run_axum_server(listener, actual_port).await;
         });
     } else {
-        // Standalone Desktop GUI Mode
         if std::env::var("ARUNAKI_HIDE_CONSOLE").as_deref() == Ok("1") {
             desktop::hide_console_window();
         } else {
@@ -110,7 +108,6 @@ fn main() {
                 .build()
                 .expect("Failed to create background Tokio runtime");
             rt.block_on(async move {
-                // Check if another arunaki-engine is already listening on `port`
                 let probe_url = format!("http://{}:{}/api/health", host_clone, port);
                 let already_up = reqwest::Client::builder()
                     .timeout(Duration::from_millis(400))

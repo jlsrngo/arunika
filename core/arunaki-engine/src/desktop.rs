@@ -332,7 +332,6 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
             None
         }
     } else if is_binary || content.starts_with("UEsDB") || content.starts_with("JVBER") {
-        // "UEsDB" = PK\x03\x04 (zip/xlsx/docx/pptx), "JVBER" = %PDF
         if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(content.trim()) {
             Some(std::fs::write(&path, bytes))
         } else {
@@ -1007,7 +1006,6 @@ pub fn try_serve_static_asset(uri_path: &str) -> Option<Response> {
         if candidate.is_file() {
             candidate
         } else {
-            // SPA fallback for client routes
             dist_dir.join("index.html")
         }
     };
@@ -1129,7 +1127,6 @@ pub fn hide_console_window() {
     unsafe {
         let hwnd = GetConsoleWindow();
         if !hwnd.is_null() {
-            // SW_HIDE = 0
             ShowWindow(hwnd, 0);
         }
     }
@@ -1228,7 +1225,6 @@ pub fn launch_desktop_window(url: &str) {
         style |= WS_THICKFRAME;
         SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 
-        // 1. Immersive dark mode (attribute 20)
         let dark_mode: i32 = 1;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -1237,7 +1233,6 @@ pub fn launch_desktop_window(url: &str) {
             std::mem::size_of::<i32>() as u32,
         );
 
-        // 2. Windows 11 Rounded Corners (DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2)
         let round_preference: u32 = 2;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -1246,7 +1241,6 @@ pub fn launch_desktop_window(url: &str) {
             std::mem::size_of::<u32>() as u32,
         );
 
-        // 3. Remove white border line (DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = 0xFFFFFFFE)
         let border_color: u32 = 0xFFFFFFFE;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -1255,7 +1249,6 @@ pub fn launch_desktop_window(url: &str) {
             std::mem::size_of::<u32>() as u32,
         );
 
-        // 4. Force DWM frame recalculation so standard rounded corners apply immediately
         SetWindowPos(
             hwnd,
             0,
@@ -1269,7 +1262,6 @@ pub fn launch_desktop_window(url: &str) {
 
     let proxy_c = proxy.clone();
 
-    // Shared WebView2 User Data Directory across all Arunaki executables
     let data_dir = arunaki_dot_dir().join("webview2");
     let _ = std::fs::create_dir_all(&data_dir);
     let mut web_context = wry::WebContext::new(Some(data_dir));

@@ -1,8 +1,3 @@
-//! Native Rust Location Catalog & Hybrid Geocoding Search (`engine::knowledge::locations`).
-//!
-//! Provides zero-latency prefix/substring matching against all 38 Indonesian provinces,
-//! major Indonesian cities/regencies, and global business hubs, with an optional
-//! non-blocking fallback to Open-Meteo Geocoding API in Rust.
 
 use axum::{
     extract::Query,
@@ -15,7 +10,6 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 pub const LOCAL_LOCATIONS: &[&str] = &[
-    // 38 Provinsi di Indonesia
     "Aceh",
     "Sumatera Utara",
     "Sumatera Barat",
@@ -54,7 +48,6 @@ pub const LOCAL_LOCATIONS: &[&str] = &[
     "Papua Tengah",
     "Papua Pegunungan",
     "Papua Barat Daya",
-    // Kota & Kabupaten Utama di Indonesia
     "Jakarta",
     "Jakarta Pusat",
     "Jakarta Selatan",
@@ -154,7 +147,6 @@ pub const LOCAL_LOCATIONS: &[&str] = &[
     "Lubuklinggau",
     "Prabumulih",
     "Metro",
-    // Kota Utama Dunia (Regional & Global)
     "Singapore",
     "Kuala Lumpur",
     "Penang",
@@ -208,7 +200,6 @@ fn default_limit() -> usize {
     7
 }
 
-/// Fast synchronous prefix + substring filter against the compiled-in `LOCAL_LOCATIONS` slice.
 pub fn filter_local_locations(query: &str, limit: usize) -> Vec<String> {
     let clean = query.trim().to_lowercase();
     if clean.chars().count() < 2 || limit == 0 {
@@ -238,7 +229,6 @@ pub fn filter_local_locations(query: &str, limit: usize) -> Vec<String> {
     prefix_matches
 }
 
-/// Hybrid search: combines `filter_local_locations` with Open-Meteo Geocoding API if fewer than `limit` local matches exist.
 pub async fn search_hybrid_locations(query: &str, limit: usize, allow_remote: bool) -> Vec<String> {
     let limit = limit.clamp(1, 20);
     let mut merged = filter_local_locations(query, limit);
@@ -317,7 +307,6 @@ fn urlencoding_encode(input: &str) -> String {
     out
 }
 
-/// `GET /api/knowledge/locations?q=...&limit=7`
 pub async fn handle_search_locations(Query(params): Query<LocationQuery>) -> Response {
     let allow_remote = params.remote.unwrap_or(true);
     let results = search_hybrid_locations(&params.q, params.limit, allow_remote).await;
@@ -336,7 +325,6 @@ mod tests {
     fn ranks_prefix_matches_before_substring_matches() {
         let res = filter_local_locations("jak", 7);
         assert!(!res.is_empty());
-        // "Jakarta" starts with "jak" whereas "DKI Jakarta" contains "jak"
         assert_eq!(res[0], "Jakarta");
         assert!(res.contains(&"DKI Jakarta".to_string()));
     }
