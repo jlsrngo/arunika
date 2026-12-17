@@ -2,7 +2,9 @@ pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
 pub mod desktop;
 pub mod diff;
 pub mod files;
+pub mod format;
 pub mod host;
+pub mod ide;
 pub mod knowledge;
 pub mod messaging;
 pub mod network;
@@ -143,6 +145,8 @@ pub fn build_router() -> Router {
         .merge(question::router())
         .merge(permission::router())
         .merge(worktree::router())
+        .merge(format::router())
+        .merge(ide::router())
         .fallback(handle_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(cors_and_auth_middleware))
