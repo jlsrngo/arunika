@@ -54,6 +54,13 @@ pub async fn handle_prompt(
         .or_else(|| body.get("files"))
         .cloned();
 
+    let requested_agent = body
+        .get("agent")
+        .or_else(|| body.pointer("/prompt/agent"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     let session_val = with_store(|store| store.sessions.get(&session_id).cloned());
     let Some(session) = session_val else {
         return (
@@ -62,6 +69,15 @@ pub async fn handle_prompt(
         )
             .into_response();
     };
+
+    let agent_name = super::agent::get_agent(
+        requested_agent
+            .as_deref()
+            .or_else(|| session.get("agent").and_then(|v| v.as_str()))
+            .unwrap_or("build"),
+    )
+    .name
+    .to_string();
 
     if workspace_dir.is_empty() {
         if let Some(s_dir) = session
@@ -97,7 +113,7 @@ pub async fn handle_prompt(
         "id": user_msg_id,
         "type": "user",
         "role": "user",
-        "agent": "default",
+        "agent": agent_name,
         "model": {
             "providerID": provider_id,
             "id": model_id
@@ -177,12 +193,14 @@ pub async fn handle_prompt(
     );
 
     let files_c = files_val.clone();
+    let agent_c = agent_name.clone();
     tokio::spawn(async move {
         run_agent_turn(
             &sid_c,
             &ws_c,
             &pid_c,
             &mid_c,
+            &agent_c,
             &history,
             &ptxt_c,
             files_c.as_ref(),
@@ -237,7 +255,7 @@ pub async fn run_session_prompt_sync(
         "id": user_msg_id,
         "type": "user",
         "role": "user",
-        "agent": "default",
+        "agent": "build",
         "model": {
             "providerID": provider_id,
             "id": model_id
@@ -300,6 +318,7 @@ pub async fn run_session_prompt_sync(
         &dir,
         &provider_id,
         &model_id,
+        "build",
         &history,
         &full_prompt,
         None,

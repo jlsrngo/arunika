@@ -11,12 +11,14 @@ pub async fn run_agent_turn(
     workspace_dir: &str,
     provider_id: &str,
     model_id: &str,
+    agent_name: &str,
     history: &[Value],
     prompt_text: &str,
     files: Option<&Value>,
 ) {
     let assistant_msg_id = gen_id("msg");
     let started_ms = now_ms();
+    let agent = super::agent::get_agent(agent_name);
 
     emit_event(
         workspace_dir,
@@ -24,12 +26,14 @@ pub async fn run_agent_turn(
         json!({
             "sessionID": session_id,
             "messageID": assistant_msg_id,
-            "agent": "default",
+            "agent": agent.name,
             "model": { "providerID": provider_id, "id": model_id }
         }),
     );
 
-    let base_prompt_template = include_str!("prompt/default.txt");
+    let base_prompt_template = agent
+        .prompt
+        .unwrap_or_else(|| super::agent::select_model_prompt(provider_id, model_id));
     let now = chrono::Local::now();
     let today_date_str = now.format("%Y-%m-%d").to_string();
     let day_of_week = now.format("%A").to_string();
@@ -75,6 +79,18 @@ pub async fn run_agent_turn(
             sys_prompt.push_str(&format!("--- {} ---\n{}\n", t, snippet));
         }
         sys_prompt.push_str("</knowledge_base>");
+    }
+
+    let prev_agent = history
+        .iter()
+        .rev()
+        .find_map(|m| m.get("agent").and_then(|v| v.as_str()));
+    if let Some(reminder) =
+        super::agent::plan_reminder_for_turn(agent.name, prev_agent, provider_id, model_id)
+    {
+        sys_prompt.push_str("\n\n<system-reminder>\n");
+        sys_prompt.push_str(reminder.trim());
+        sys_prompt.push_str("\n</system-reminder>");
     }
 
     let (effective_history, was_compacted) =
@@ -849,7 +865,7 @@ pub async fn run_agent_turn(
         "id": assistant_msg_id,
         "type": "assistant",
         "role": "assistant",
-        "agent": "default",
+        "agent": agent.name,
         "model": {
             "providerID": provider_id,
             "id": model_id
