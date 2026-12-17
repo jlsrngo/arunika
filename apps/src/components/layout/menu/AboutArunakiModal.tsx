@@ -5,7 +5,6 @@ import { useTheme } from "../../../lib/theme";
 import { cn } from "../../../lib/utils";
 import { Dialog, DialogContent, Button } from "../../ui";
 
-// Substituted by vite `define` at build time; see apps/vite.config.ts.
 declare const __ARUNAKI_COMMIT__: string;
 declare const __ARUNAKI_BUILD_DATE__: string;
 declare const __ARUNAKI_VERSION__: string;
@@ -57,7 +56,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
   const { t } = useI18n();
   const { isNeobrutalism } = useTheme();
 
-  // Close on Escape key
   useEffect(() => {
     if (!isOpen) return;
 
@@ -71,7 +69,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Dynamically load active runtime stack from backend engine-info
   useEffect(() => {
     if (!isOpen) return;
 
@@ -145,7 +142,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
     }
   }, []);
 
-  // Automatically check for updates once when opened
   useEffect(() => {
     if (isOpen) {
       if (!updateResult && !checkingUpdate) {
@@ -157,8 +153,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
     }
   }, [isOpen, updateResult, checkingUpdate, checkForUpdates, artcraftStatus, checkingArtcraft, checkArtcraftUpdates]);
 
-  // Clean, modern Native Rust architecture specifications.
-  // Outdated Electron/Node.js/V8 lines are completely eliminated.
   const specs = useMemo(() => {
     const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
     const sys = desktop?.getSystemInfo ? desktop.getSystemInfo() : null;
@@ -178,7 +172,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
       { label: t("isolation", "Isolation"), value: t("activeFolderSandbox", "Active Folder Sandbox") },
     ];
 
-    // Filter out any empty lines or legacy unavailable placeholders
     return list.filter((item) => Boolean(item.value && !item.value.toLowerCase().includes("unavailable")));
   }, [engineInfo, isOpen, t]);
 
@@ -192,7 +185,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback for environments that restrict clipboard API
       const textarea = document.createElement("textarea");
       textarea.value = fullSpecsText;
       document.body.appendChild(textarea);
@@ -204,7 +196,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
     }
   }, [fullSpecsText]);
 
-  // Strict React Hook ordering: early return after all hooks
   if (!isOpen) return null;
 
   return (

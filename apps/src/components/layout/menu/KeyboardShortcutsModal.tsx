@@ -35,7 +35,6 @@ export const KeyboardShortcutsModal = memo(function KeyboardShortcutsModal({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [customShortcuts, setCustomShortcuts] = useState<Record<string, string>>({});
 
-  // Synchronize local state with localStorage
   const refreshCustomShortcuts = useCallback(() => {
     setCustomShortcuts(getCustomShortcuts());
   }, []);
@@ -47,7 +46,6 @@ export const KeyboardShortcutsModal = memo(function KeyboardShortcutsModal({
     return () => window.removeEventListener("arunaki-shortcuts-updated", handleUpdate);
   }, [refreshCustomShortcuts]);
 
-  // Global keydown capture while recording a shortcut
   useEffect(() => {
     if (!editingId) return;
     const currentId = editingId;
@@ -86,7 +84,6 @@ export const KeyboardShortcutsModal = memo(function KeyboardShortcutsModal({
     toast.info("All keyboard shortcuts have been reset to default");
   };
 
-  // Filtered shortcuts
   const filteredShortcuts = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return DEFAULT_SHORTCUTS;
@@ -100,7 +97,6 @@ export const KeyboardShortcutsModal = memo(function KeyboardShortcutsModal({
     });
   }, [searchQuery, customShortcuts]);
 
-  // Group by category
   const grouped = useMemo(() => {
     const map = new Map<string, ShortcutDefinition[]>();
     filteredShortcuts.forEach((item) => {

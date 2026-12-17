@@ -24,7 +24,6 @@ export function useActiveFolderSync() {
     };
   }, []);
 
-  // Workspace Switch — auto-sync knowledge sources on folder change (deferred slightly so initial UI paint is never blocked)
   useEffect(() => {
     if (!activeFolder) return;
     const timer = setTimeout(() => {
@@ -33,16 +32,13 @@ export function useActiveFolderSync() {
     return () => clearTimeout(timer);
   }, [activeFolder]);
 
-  // Periodic Background Interval & Window Focus sync
   useEffect(() => {
     if (!activeFolder) return;
 
-    // Periodic sync every 30 minutes
     const interval = setInterval(() => {
       triggerKnowledgeSync(activeFolder);
     }, 30 * 60 * 1000);
 
-    // Auto-sync on window focus if last sync was > 15 minutes ago
     const handleFocus = () => {
       triggerKnowledgeSyncIfStale(15 * 60 * 1000, activeFolder);
     };
@@ -61,7 +57,6 @@ export function useActiveFolderSync() {
         localStorage.setItem("arunaki_active_folder", selectedPath);
         setActiveFolder(selectedPath);
 
-        // Strictly isolate active chat per folder
         const folderChatId =
           localStorage.getItem(`arunaki_active_chat_id_${selectedPath}`) || "";
         if (folderChatId) {
