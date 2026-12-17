@@ -23,7 +23,7 @@ fn assert_valid_schema_recursive(val: &Value, path: &str) {
             for r in req {
                 let r_str = r.as_str().expect("required item must be a string");
                 assert!(
-                    props.map_or(false, |p| p.contains_key(r_str)),
+                    props.is_some_and(|p| p.contains_key(r_str)),
                     "Schema at '{}' has required property '{}' not found in properties!",
                     path,
                     r_str
@@ -65,7 +65,7 @@ fn test_all_registered_tools_produce_valid_gemini_and_openai_schemas() {
             for r in req {
                 let r_str = r.as_str().unwrap();
                 assert!(
-                    props.map_or(false, |p| p.contains_key(r_str)),
+                    props.is_some_and(|p| p.contains_key(r_str)),
                     "OpenAI schema for tool '{}' has required '{}' not in properties",
                     name,
                     r_str

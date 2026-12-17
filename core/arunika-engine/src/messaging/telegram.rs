@@ -163,6 +163,15 @@ pub fn start_telegram_worker() {
 }
 
 pub async fn handle_telegram_message(client: &reqwest::Client, token: &str, msg: &Value) {
+    handle_telegram_message_on(crate::EngineRuntime::shared(), client, token, msg).await
+}
+
+pub async fn handle_telegram_message_on(
+    rt: &crate::EngineRuntime,
+    client: &reqwest::Client,
+    token: &str,
+    msg: &Value,
+) {
     let chat_id = msg
         .pointer("/chat/id")
         .and_then(|v| v.as_i64())
@@ -281,8 +290,7 @@ pub async fn handle_telegram_message(client: &reqwest::Client, token: &str, msg:
                 (format!("ses_tg_{}", now_ms()), target_dir.clone())
             };
 
-            crate::EngineRuntime::shared()
-                .llm
+            rt.llm
                 .run_session_prompt_sync(&target_sid, &dir_to_use, &text, Some(&user_tag))
                 .await
         }

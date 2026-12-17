@@ -51,7 +51,25 @@ impl EngineSessionState {
     pub fn save_store(&self, store: &SessionStoreData) {
         if let Some(ref p) = self.store_path {
             if let Ok(raw) = serde_json::to_string(store) {
-                let _ = std::fs::write(p, raw);
+                if let Some(parent) = p.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let mut tmp_name = p.file_name().unwrap_or_default().to_os_string();
+                tmp_name.push(".tmp");
+                let tmp_path = p.with_file_name(tmp_name);
+                let mut bak_name = p.file_name().unwrap_or_default().to_os_string();
+                bak_name.push(".bak");
+                let bak_path = p.with_file_name(bak_name);
+
+                if std::fs::write(&tmp_path, raw.as_bytes()).is_ok() {
+                    if p.exists() {
+                        let _ = std::fs::copy(p, &bak_path);
+                    }
+                    if std::fs::rename(&tmp_path, p).is_err() {
+                        let _ = std::fs::write(p, raw.as_bytes());
+                        let _ = std::fs::remove_file(&tmp_path);
+                    }
+                }
             }
         }
     }
@@ -118,9 +136,15 @@ pub fn store_file_path() -> PathBuf {
 pub fn load_store_from(p: &PathBuf) -> SessionStoreData {
     if let Ok(raw) = std::fs::read_to_string(p) {
         if let Ok(parsed) = serde_json::from_str::<SessionStoreData>(&raw) {
-            if !parsed.sessions.is_empty() || !parsed.messages.is_empty() {
-                return parsed;
-            }
+            return parsed;
+        }
+    }
+    let mut bak_name = p.file_name().unwrap_or_default().to_os_string();
+    bak_name.push(".bak");
+    let bak_path = p.with_file_name(bak_name);
+    if let Ok(raw) = std::fs::read_to_string(&bak_path) {
+        if let Ok(parsed) = serde_json::from_str::<SessionStoreData>(&raw) {
+            return parsed;
         }
     }
     let db_path = arunika_data_dir().join("Arunika-local.db");
@@ -168,5 +192,42 @@ pub fn active_run_ids() -> Vec<String> {
 
 pub fn session_ancestor_ids(session_id: &str) -> Vec<String> {
     EngineSessionState::shared().session_ancestor_ids(session_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_atomic_save_store_recovers_from_corrupted_primary_via_backup() {
+        let dir = std::env::temp_dir().join(format!(
+            "arunika_store_atomic_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store_path = dir.join("sessions-store.json");
+        let state = EngineSessionState::with_store_file(store_path.clone());
+
+        state.with_store(|s| {
+            s.sessions.insert("ses_1".to_string(), json!({ "id": "ses_1", "v": 1 }));
+            state.save_store(s);
+        });
+        state.with_store(|s| {
+            s.sessions.insert("ses_2".to_string(), json!({ "id": "ses_2", "v": 2 }));
+            state.save_store(s);
+        });
+
+        let loaded_ok = load_store_from(&store_path);
+        assert!(loaded_ok.sessions.contains_key("ses_2"));
+
+        std::fs::write(&store_path, "{ corrupted json !!!").unwrap();
+        let recovered = load_store_from(&store_path);
+        assert!(recovered.sessions.contains_key("ses_1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 

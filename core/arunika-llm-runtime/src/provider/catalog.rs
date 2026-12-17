@@ -185,6 +185,10 @@ pub async fn handle_agent_get(AxumPath(id): AxumPath<String>) -> Response {
 pub fn build_ui_providers_list() -> Vec<Value> {
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
     let cfg = read_arunika_config();
+    build_ui_providers_list_from_config(&cfg)
+}
+
+pub fn build_ui_providers_list_from_config(cfg: &Value) -> Vec<Value> {
     let active_model_str = cfg.get("model").and_then(|v| v.as_str()).unwrap_or("");
     let mut out = Vec::new();
     let prov_map_opt = cfg
@@ -762,11 +766,34 @@ mod tests {
 
     #[test]
     fn test_build_ui_providers_list_includes_user_providers() {
-        let list = build_ui_providers_list();
-        let kenari_opt = list.iter().find(|p| p.get("id").and_then(|v| v.as_str()) == Some("kenari"));
-        assert!(kenari_opt.is_some(), "Kenari must be in ui providers list");
-        let kenari = kenari_opt.unwrap();
-        let key = kenari.get("apiKey").and_then(|v| v.as_str()).unwrap_or("");
-        assert_eq!(key, "kn-d4064183d620d48ada4409df456e02a4f1840f73a7541333");
+        let cfg = json!({
+            "model": "kenari/kenari-pro",
+            "provider": {
+                "local-cli": {
+                    "name": "Local CLI",
+                    "options": { "baseURL": "http://127.0.0.1:28789/v1" }
+                },
+                "kenari": {
+                    "name": "Kenari AI",
+                    "type": "openai",
+                    "options": {
+                        "baseURL": "https://api.kenari.example/v1",
+                        "apiKey": "kn-test-provider-key-001"
+                    },
+                    "models": {
+                        "kenari-pro": { "name": "Kenari Pro" }
+                    }
+                }
+            }
+        });
+        let list = build_ui_providers_list_from_config(&cfg);
+        assert!(list.iter().all(|p| p["id"] != "local-cli"));
+        let kenari = list
+            .iter()
+            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some("kenari"))
+            .expect("Kenari must be in ui providers list");
+        assert_eq!(kenari["apiKey"], "kn-test-provider-key-001");
+        assert_eq!(kenari["model"], "kenari-pro");
+        assert_eq!(kenari["active"], true);
     }
 }
