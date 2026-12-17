@@ -392,6 +392,7 @@ pub async fn execute_apply_patch(
     }
 
     let mut summary = Vec::new();
+    let mut touched_files: Vec<(String, PathBuf)> = Vec::new();
     for change in prepared {
         match change {
             PreparedChange::Write {
@@ -417,6 +418,7 @@ pub async fn execute_apply_patch(
                 } else {
                     summary.push(format!("M {}", rel_path));
                 }
+                touched_files.push((rel_path.clone(), abs_path));
                 host.event_sink().emit(
                     workspace_dir,
                     "file.edited",
@@ -453,9 +455,29 @@ pub async fn execute_apply_patch(
         }
     }
 
+    let mut output = format!("Success. Updated the following files:\n{}", summary.join("\n"));
+    let ws_owned = workspace_dir.to_string();
+    let diag_blocks = tokio::task::spawn_blocking(move || {
+        let mut blocks = Vec::new();
+        for (rel_path, abs_path) in touched_files {
+            let diags = crate::lsp::collect_file_diagnostics(&ws_owned, &abs_path);
+            if let Some(block) = crate::lsp::format_diagnostics_report(&rel_path, &diags) {
+                blocks.push(block);
+            }
+        }
+        blocks
+    })
+    .await
+    .unwrap_or_default();
+
+    if !diag_blocks.is_empty() {
+        output.push_str("\n\nLSP errors detected, please fix:\n");
+        output.push_str(&diag_blocks.join("\n\n"));
+    }
+
     json!({
         "title": summary.join(", "),
-        "output": format!("Success. Updated the following files:\n{}", summary.join("\n"))
+        "output": output
     })
 }
 

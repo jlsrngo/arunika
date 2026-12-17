@@ -71,7 +71,16 @@ pub fn execute_write(host: &dyn ToolHost, session_id: &str, workspace_dir: &str,
                             "after": content
                         }),
                     );
-                    json!({ "ok": true, "bytesWritten": content.len() })
+                    let diags = crate::lsp::collect_file_diagnostics(workspace_dir, &p);
+                    if let Some(block) = crate::lsp::format_diagnostics_report(fp, &diags) {
+                        json!({
+                            "ok": true,
+                            "bytesWritten": content.len(),
+                            "output": format!("Wrote file successfully.\n\nLSP errors detected in this file, please fix:\n{}", block)
+                        })
+                    } else {
+                        json!({ "ok": true, "bytesWritten": content.len() })
+                    }
                 }
                 Err(e) => json!({ "error": format!("Write error: {}", e) }),
             }

@@ -384,9 +384,15 @@ pub fn execute_edit(host: &dyn ToolHost, session_id: &str, workspace_dir: &str, 
                                         "after": updated
                                     }),
                                 );
+                                let mut output = "Edit applied successfully.".to_string();
+                                let diags = crate::lsp::collect_file_diagnostics(workspace_dir, &p);
+                                if let Some(block) = crate::lsp::format_diagnostics_report(fp, &diags) {
+                                    output.push_str("\n\nLSP errors detected in this file, please fix:\n");
+                                    output.push_str(&block);
+                                }
                                 json!({
                                     "ok": true,
-                                    "output": "Edit applied successfully.",
+                                    "output": output,
                                     "occurrencesReplaced": count
                                 })
                             }
