@@ -70,15 +70,6 @@ pub async fn handle_prompt(
             .into_response();
     };
 
-    let agent_name = super::agent::get_agent(
-        requested_agent
-            .as_deref()
-            .or_else(|| session.get("agent").and_then(|v| v.as_str()))
-            .unwrap_or("build"),
-    )
-    .name
-    .to_string();
-
     if workspace_dir.is_empty() {
         if let Some(s_dir) = session
             .get("directory")
@@ -94,6 +85,15 @@ pub async fn handle_prompt(
             workspace_dir = normalize_workspace_path(s_dir);
         }
     }
+
+    let agent_name = super::agent::resolve_agent(
+        &workspace_dir,
+        requested_agent
+            .as_deref()
+            .or_else(|| session.get("agent").and_then(|v| v.as_str()))
+            .unwrap_or("build"),
+    )
+    .name;
 
     let model_val = session.get("model").cloned().unwrap_or_else(default_model_ref);
     let provider_id = model_val

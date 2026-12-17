@@ -57,7 +57,7 @@ fn run_agent_turn_inner(
 
     let assistant_msg_id = gen_id("msg");
     let started_ms = now_ms();
-    let mut agent = super::agent::get_agent(agent_name);
+    let mut agent = super::agent::resolve_agent(workspace_dir, agent_name);
 
     emit_event(
         workspace_dir,
@@ -72,6 +72,7 @@ fn run_agent_turn_inner(
 
     let base_prompt_template = agent
         .prompt
+        .as_deref()
         .unwrap_or_else(|| super::agent::select_model_prompt(provider_id, model_id));
     let now = chrono::Local::now();
     let today_date_str = now.format("%Y-%m-%d").to_string();
@@ -128,7 +129,7 @@ fn run_agent_turn_inner(
         .rev()
         .find_map(|m| m.get("agent").and_then(|v| v.as_str()));
     if let Some(reminder) =
-        super::agent::plan_reminder_for_turn(agent.name, prev_agent, provider_id, model_id)
+        super::agent::plan_reminder_for_turn(&agent.name, prev_agent, provider_id, model_id)
     {
         sys_prompt.push_str("\n\n<system-reminder>\n");
         sys_prompt.push_str(reminder.trim());
@@ -930,7 +931,7 @@ fn run_agent_turn_inner(
             turn_messages.push(tool_result_msg);
 
             if let Some(next_agent_name) = tool_out.get("switched_agent").and_then(|v| v.as_str()) {
-                agent = super::agent::get_agent(next_agent_name);
+                agent = super::agent::resolve_agent(workspace_dir, next_agent_name);
                 tools_def = crate::global_tools()
                     .active_tool_definitions()
                     .into_iter()
@@ -1179,7 +1180,7 @@ async fn execute_task_subagent(
         return json!({ "error": "Task prompt is required" });
     }
 
-    let sub_agent = super::agent::get_agent(subagent_type);
+    let sub_agent = super::agent::resolve_agent(workspace_dir, subagent_type);
     if sub_agent.mode != super::agent::AgentMode::Subagent {
         return json!({
             "error": format!("Invalid subagent_type '{}'; expected 'general' or 'explore'", subagent_type)

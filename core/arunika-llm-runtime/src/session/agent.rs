@@ -220,6 +220,326 @@ pub fn get_agent(name: &str) -> AgentInfo {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct OwnedAgentRule {
+    pub permission: String,
+    pub pattern: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedAgent {
+    pub name: String,
+    pub description: String,
+    pub mode: AgentMode,
+    pub prompt: Option<String>,
+    pub permission_rules: Vec<OwnedAgentRule>,
+    pub steps: usize,
+}
+
+impl ResolvedAgent {
+    pub fn from_static(info: &AgentInfo) -> Self {
+        Self {
+            name: info.name.to_string(),
+            description: info.description.to_string(),
+            mode: info.mode,
+            prompt: info.prompt.map(|s| s.to_string()),
+            permission_rules: info
+                .permission_rules
+                .iter()
+                .map(|r| OwnedAgentRule {
+                    permission: r.permission.to_string(),
+                    pattern: r.pattern.to_string(),
+                    action: r.action.to_string(),
+                })
+                .collect(),
+            steps: info.steps,
+        }
+    }
+
+    pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
+        if tool_name == "plan_enter" {
+            return self.name == "build";
+        }
+        if tool_name == "plan_exit" {
+            return self.name == "plan";
+        }
+        let cat = AgentInfo::permission_category(tool_name);
+        if self.name == "plan" && cat == "edit" {
+            return true;
+        }
+        let mut decision = "allow";
+        for rule in &self.permission_rules {
+            if (rule.permission == "*" || rule.permission == cat) && rule.pattern == "*" {
+                decision = rule.action.as_str();
+            }
+        }
+        decision != "deny"
+    }
+
+    pub fn check_tool_permission(&self, tool_name: &str, args: &Value) -> Result<(), String> {
+        let cat = AgentInfo::permission_category(tool_name);
+        let pattern = if cat == "task" {
+            args.get("subagent_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("*")
+        } else {
+            args.get("filePath")
+                .or_else(|| args.get("file_path"))
+                .or_else(|| args.get("path"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("*")
+        };
+        let norm_pat = pattern.replace('\\', "/");
+
+        let mut decision = "allow";
+        for rule in &self.permission_rules {
+            let perm_match = rule.permission == "*" || rule.permission == cat;
+            let pat_match = if rule.pattern == "*" {
+                true
+            } else if let Some(prefix) = rule.pattern.strip_suffix('*') {
+                norm_pat.starts_with(prefix)
+            } else {
+                norm_pat == rule.pattern
+            };
+            if perm_match && pat_match {
+                decision = rule.action.as_str();
+            }
+        }
+
+        if decision == "deny" {
+            Err(format!(
+                "Agent '{}' is not permitted to run '{}' (pattern '{}')",
+                self.name, tool_name, pattern
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn parse_permission_value(val: &Value) -> Vec<OwnedAgentRule> {
+    let mut rules = Vec::new();
+    if let Some(action) = val.as_str() {
+        rules.push(OwnedAgentRule {
+            permission: "*".to_string(),
+            pattern: "*".to_string(),
+            action: action.to_string(),
+        });
+        return rules;
+    }
+    if let Some(map) = val.as_object() {
+        for (perm, v) in map {
+            if let Some(action) = v.as_str() {
+                rules.push(OwnedAgentRule {
+                    permission: perm.clone(),
+                    pattern: "*".to_string(),
+                    action: action.to_string(),
+                });
+            } else if let Some(pat_map) = v.as_object() {
+                for (pat, act_val) in pat_map {
+                    if let Some(action) = act_val.as_str() {
+                        rules.push(OwnedAgentRule {
+                            permission: perm.clone(),
+                            pattern: pat.clone(),
+                            action: action.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    rules
+}
+
+fn parse_agent_markdown(name: &str, raw: &str) -> Option<ResolvedAgent> {
+    let normalized = raw.replace("\r\n", "\n");
+    let rest = normalized.strip_prefix("---\n")?;
+    let end_idx = rest.find("\n---\n").or_else(|| rest.find("\n---"))?;
+    let frontmatter = &rest[..end_idx];
+    let after = &rest[end_idx + 4..];
+    let body = after.strip_prefix('\n').unwrap_or(after).trim().to_string();
+
+    let mut agent = ResolvedAgent {
+        name: name.to_string(),
+        description: String::new(),
+        mode: AgentMode::Primary,
+        prompt: if body.is_empty() { None } else { Some(body) },
+        permission_rules: Vec::new(),
+        steps: 25,
+    };
+
+    let mut in_permission = false;
+    let mut current_perm_key: Option<String> = None;
+
+    for line in frontmatter.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent == 0 {
+            in_permission = false;
+            current_perm_key = None;
+            if let Some((k, v)) = trimmed.split_once(':') {
+                let key = k.trim();
+                let val = v.trim().trim_matches('"').trim_matches('\'');
+                match key {
+                    "description" => agent.description = val.to_string(),
+                    "mode" => {
+                        agent.mode = if val.eq_ignore_ascii_case("subagent") {
+                            AgentMode::Subagent
+                        } else {
+                            AgentMode::Primary
+                        };
+                    }
+                    "steps" | "maxSteps" => {
+                        if let Ok(n) = val.parse::<usize>() {
+                            if n > 0 {
+                                agent.steps = n;
+                            }
+                        }
+                    }
+                    "permission" => {
+                        if val.is_empty() {
+                            in_permission = true;
+                        } else {
+                            agent.permission_rules.push(OwnedAgentRule {
+                                permission: "*".to_string(),
+                                pattern: "*".to_string(),
+                                action: val.to_string(),
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else if in_permission {
+            if let Some((k, v)) = trimmed.split_once(':') {
+                let key = k.trim().trim_matches('"').trim_matches('\'');
+                let val = v.trim().trim_matches('"').trim_matches('\'');
+                if indent <= 2 {
+                    if val.is_empty() {
+                        current_perm_key = Some(key.to_string());
+                    } else {
+                        current_perm_key = None;
+                        agent.permission_rules.push(OwnedAgentRule {
+                            permission: key.to_string(),
+                            pattern: "*".to_string(),
+                            action: val.to_string(),
+                        });
+                    }
+                } else if let Some(ref perm_k) = current_perm_key {
+                    agent.permission_rules.push(OwnedAgentRule {
+                        permission: perm_k.clone(),
+                        pattern: key.to_string(),
+                        action: val.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    Some(agent)
+}
+
+fn apply_agent_config_override(agent: &mut ResolvedAgent, cfg: &Value) {
+    if let Some(desc) = cfg.get("description").and_then(|v| v.as_str()) {
+        agent.description = desc.to_string();
+    }
+    if let Some(mode_str) = cfg.get("mode").and_then(|v| v.as_str()) {
+        agent.mode = if mode_str.eq_ignore_ascii_case("subagent") {
+            AgentMode::Subagent
+        } else {
+            AgentMode::Primary
+        };
+    }
+    if let Some(prompt_str) = cfg.get("prompt").and_then(|v| v.as_str()) {
+        agent.prompt = Some(prompt_str.to_string());
+    }
+    if let Some(steps) = cfg
+        .get("steps")
+        .or_else(|| cfg.get("maxSteps"))
+        .and_then(|v| v.as_u64())
+    {
+        if steps > 0 {
+            agent.steps = steps as usize;
+        }
+    }
+    if let Some(perm_val) = cfg.get("permission") {
+        agent.permission_rules.extend(parse_permission_value(perm_val));
+    }
+}
+
+pub fn list_agents_for_workspace(workspace_dir: &str) -> Vec<ResolvedAgent> {
+    let mut map: std::collections::HashMap<String, ResolvedAgent> = std::collections::HashMap::new();
+    for builtin in list_agents() {
+        map.insert(builtin.name.to_string(), ResolvedAgent::from_static(&builtin));
+    }
+
+    if !workspace_dir.trim().is_empty() {
+        let root = std::path::Path::new(workspace_dir);
+        let dirs = [
+            root.join(".opencode").join("agent"),
+            root.join(".opencode").join("agents"),
+            root.join(".arunika").join("agent"),
+            root.join(".arunika").join("agents"),
+        ];
+        for dir in dirs {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) == Some("md") {
+                        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                            if let Ok(raw) = std::fs::read_to_string(&path) {
+                                if let Some(parsed) = parse_agent_markdown(stem, &raw) {
+                                    map.insert(stem.to_lowercase(), parsed);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let cfg = crate::provider::config::read_project_config(workspace_dir);
+    if let Some(agent_map) = cfg.get("agent").and_then(|v| v.as_object()) {
+        for (name, val) in agent_map {
+            let key = name.trim().to_lowercase();
+            if val.get("disable").and_then(|v| v.as_bool()) == Some(true) {
+                map.remove(&key);
+                continue;
+            }
+            let entry = map.entry(key.clone()).or_insert_with(|| ResolvedAgent {
+                name: name.clone(),
+                description: String::new(),
+                mode: AgentMode::Primary,
+                prompt: None,
+                permission_rules: Vec::new(),
+                steps: 25,
+            });
+            apply_agent_config_override(entry, val);
+        }
+    }
+
+    let mut list: Vec<ResolvedAgent> = map.into_values().collect();
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list
+}
+
+pub fn resolve_agent(workspace_dir: &str, name: &str) -> ResolvedAgent {
+    let key = name.trim().to_lowercase();
+    let agents = list_agents_for_workspace(workspace_dir);
+    if let Some(found) = agents.iter().find(|a| a.name.to_lowercase() == key) {
+        return found.clone();
+    }
+    agents
+        .into_iter()
+        .find(|a| a.name.eq_ignore_ascii_case("build"))
+        .unwrap_or_else(|| ResolvedAgent::from_static(&get_agent("build")))
+}
+
 pub fn list_agents() -> Vec<AgentInfo> {
     vec![
         get_agent("build"),
@@ -293,5 +613,37 @@ mod tests {
         assert!(plan_reminder_for_turn("plan", None, "google", "gemini-2.5-pro").is_some());
         assert!(plan_reminder_for_turn("build", Some("plan"), "google", "gemini-2.5-pro").is_some());
         assert!(plan_reminder_for_turn("build", Some("build"), "google", "gemini-2.5-pro").is_none());
+    }
+
+    #[test]
+    fn test_resolve_agent_loads_markdown_and_config_overrides() {
+        let dir = std::env::temp_dir().join(format!("arunika_agent_test_{}", std::process::id()));
+        let agent_dir = dir.join(".opencode").join("agent");
+        let _ = std::fs::create_dir_all(&agent_dir);
+        std::fs::write(
+            agent_dir.join("reviewer.md"),
+            "---\ndescription: Code reviewer\nmode: subagent\nsteps: 12\npermission:\n  edit: deny\n  bash: deny\n---\nReview code carefully.",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("arunika.json"),
+            r#"{"agent":{"build":{"steps":50},"reviewer":{"steps":15}}}"#,
+        )
+        .unwrap();
+
+        let ws = dir.to_string_lossy().to_string();
+        let reviewer = resolve_agent(&ws, "reviewer");
+        assert_eq!(reviewer.name, "reviewer");
+        assert_eq!(reviewer.mode, AgentMode::Subagent);
+        assert_eq!(reviewer.steps, 15);
+        assert_eq!(reviewer.prompt.as_deref(), Some("Review code carefully."));
+        assert!(!reviewer.is_tool_allowed("edit"));
+        assert!(!reviewer.is_tool_allowed("bash"));
+        assert!(reviewer.is_tool_allowed("read"));
+
+        let build = resolve_agent(&ws, "build");
+        assert_eq!(build.steps, 50);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
