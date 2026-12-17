@@ -131,7 +131,10 @@ Verifikasi dilakukan terhadap repo lokal `F:\JS\Arunika` (HEAD: `c2ff3c62`).
 2. **POS `zen_*` Tools:** Dipertahankan tetapi hanya dikirim ke LLM ketika modul POS terdeteksi aktif (`zen::is_zen_active()`).
 3. **Shell `bash` (Windows-first):** Dipertahankan dengan permission `ask` dan deteksi path eksternal (`external_directory`), menggunakan `cmd.exe /C` di Windows dan `/bin/sh -c` di Unix.
 4. **Arsitektur Multi-Crate Rust:** Perilaku diimplementasikan across `arunika-contracts` (`ToolHost`, `LlmHostContext`), `arunika-tool-runtime`, `arunika-llm-runtime`, dan `arunika-engine`.
-5. **Tool `apply_patch`:** Tidak diekspos sebagai tool terpisah; alias keliru `apply_patch -> edit` dihapus.
+5. **Tool `apply_patch`:** Diimplementasikan penuh (`apply_patch.rs`) dengan format `*** Begin Patch` / `*** Add File:` / `*** Update File:` / `*** Delete File:` / `*** Move to:` dan permission `edit`; alias keliru `apply_patch -> edit` dihapus.
+6. **Tool `webfetch` & `skill`:** Diimplementasikan (`webfetch.rs`, `skill.rs`) dengan permission `webfetch` dan `skill`.
+7. **Tool `read`, `glob`, `grep`, `bash`, `write`:** Diselaraskan dengan opencode `v1.18.35` (`read` 1-indexed + `<line>: <content>` + batas 2000 char/baris & 50KB + deteksi biner + saran file mirip; `glob` parameter `path` & batas 100; `grep` regex & brace `include`; `bash` parameter `timeout` & `description`; `write` `capture_baseline_before_write`).
+8. **LSP & MCP:** Belum diimplementasikan (khususnya `lsp` tool & MCP client eksternal; di luar scope desktop dokumen Arunika saat ini).
 
 ---
 

@@ -348,6 +348,11 @@ fn run_agent_turn_inner(
                 break;
             }
         }
+        if !crate::global_host().is_active_run(session_id) {
+            final_text = "Session cancelled.".to_string();
+            exited_early = true;
+            break;
+        }
         if _step > 0 {
             let store_msgs = with_store(|store| {
                 store.messages.get(session_id).cloned().unwrap_or_default()
@@ -1045,6 +1050,7 @@ async fn execute_task_subagent(
         hist
     });
 
+    crate::global_host().set_active_run(&child_session_id, true);
     let output = run_agent_turn_inner(
         child_session_id.clone(),
         workspace_dir.to_string(),
@@ -1058,6 +1064,7 @@ async fn execute_task_subagent(
         Some(parent_session_id.to_string()),
     )
     .await;
+    crate::global_host().set_active_run(&child_session_id, false);
 
     json!({
         "task_id": child_session_id,
