@@ -27,7 +27,13 @@ pub fn bound_tool_output(tool_name: &str, raw_output: &str) -> (String, bool) {
 
     for line in raw_lines.iter().take(MAX_TOOL_OUTPUT_LINES) {
         let clean_line = if line.len() > MAX_LINE_LENGTH {
-            format!("{}... [line truncated]", &line[..MAX_LINE_LENGTH])
+            let truncate_at = line
+                .char_indices()
+                .take_while(|(idx, _)| *idx < MAX_LINE_LENGTH)
+                .last()
+                .map(|(idx, ch)| idx + ch.len_utf8())
+                .unwrap_or(0);
+            format!("{}... [line truncated]", &line[..truncate_at])
         } else {
             line.to_string()
         };

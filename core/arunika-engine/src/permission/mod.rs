@@ -85,13 +85,24 @@ pub fn wildcard_match(pattern: &str, target: &str) -> bool {
     if !pattern.contains('*') {
         return pattern == target;
     }
-    let parts: Vec<&str> = pattern.split('*').collect();
-    if parts.len() == 2 {
-        let prefix = parts[0];
-        let suffix = parts[1];
-        return target.starts_with(prefix) && target.ends_with(suffix);
-    }
-    target.contains(parts[0])
+    
+    let norm_pattern = pattern.replace('\\', "/");
+    let norm_target = target.replace('\\', "/");
+    
+    let regex_pattern = norm_pattern
+        .replace('.', r"\.")
+        .replace('?', ".")
+        .replace('*', ".*");
+    
+    let regex_pattern = if regex_pattern.ends_with(" .*") {
+        format!("^{}?$", &regex_pattern[..regex_pattern.len() - 3])
+    } else {
+        format!("^{}$", regex_pattern)
+    };
+    
+    regex::Regex::new(&regex_pattern)
+        .map(|re| re.is_match(&norm_target))
+        .unwrap_or(false)
 }
 
 pub fn evaluate(permission: &str, pattern: &str) -> String {
