@@ -11,6 +11,7 @@ pub mod image_ocr;
 pub mod json_repair;
 pub mod zen;
 pub mod open_app;
+pub mod plan;
 pub mod question;
 pub mod read;
 pub mod reconcile;
@@ -154,6 +155,8 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
         bash::bash_tool_definition(),
         task::task_tool_definition(),
         skill::skill_tool_definition(),
+        plan::plan_enter_tool_definition(),
+        plan::plan_exit_tool_definition(),
     ];
     defs.extend(doc_read::doc_read_tool_definitions());
     defs.push(image_ocr::image_ocr_tool_definition());
@@ -417,6 +420,12 @@ pub async fn execute_tool_call(
         "websearch" => websearch::execute_websearch(arguments).await,
         "webfetch" => webfetch::execute_webfetch(arguments).await,
         "skill" => skill::execute_skill(host, session_id, workspace_dir, arguments).await,
+        "plan_enter" => {
+            plan::execute_plan_enter(host, session_id, assistant_msg_id, call_id, workspace_dir).await
+        }
+        "plan_exit" => {
+            plan::execute_plan_exit(host, session_id, assistant_msg_id, call_id, workspace_dir).await
+        }
         "question" => {
             question::execute_question(
                 host,

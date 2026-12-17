@@ -57,7 +57,7 @@ fn run_agent_turn_inner(
 
     let assistant_msg_id = gen_id("msg");
     let started_ms = now_ms();
-    let agent = super::agent::get_agent(agent_name);
+    let mut agent = super::agent::get_agent(agent_name);
 
     emit_event(
         workspace_dir,
@@ -316,7 +316,7 @@ fn run_agent_turn_inner(
         .unwrap_or("local-cli-bridge")
         .to_string();
 
-    let tools_def: Vec<Value> = crate::global_tools()
+    let mut tools_def: Vec<Value> = crate::global_tools()
         .active_tool_definitions()
         .into_iter()
         .filter(|def| {
@@ -780,6 +780,28 @@ fn run_agent_turn_inner(
             });
             chat_messages.push(tool_result_msg.clone());
             turn_messages.push(tool_result_msg);
+
+            if let Some(next_agent_name) = tool_out.get("switched_agent").and_then(|v| v.as_str()) {
+                agent = super::agent::get_agent(next_agent_name);
+                tools_def = crate::global_tools()
+                    .active_tool_definitions()
+                    .into_iter()
+                    .filter(|def| {
+                        let name = def
+                            .pointer("/function/name")
+                            .or_else(|| def.get("name"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        agent.is_tool_allowed(name)
+                    })
+                    .collect();
+                with_store(|store| {
+                    if let Some(s) = store.sessions.get_mut(session_id) {
+                        s["agent"] = json!(agent.name);
+                    }
+                    save_store(store);
+                });
+            }
         }
     }
 

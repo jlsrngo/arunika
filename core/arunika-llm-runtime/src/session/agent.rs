@@ -37,6 +37,12 @@ impl AgentInfo {
     }
 
     pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
+        if tool_name == "plan_enter" {
+            return self.name == "build";
+        }
+        if tool_name == "plan_exit" {
+            return self.name == "plan";
+        }
         let cat = Self::permission_category(tool_name);
         if self.name == "plan" && cat == "edit" {
             return true;
