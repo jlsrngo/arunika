@@ -11,9 +11,11 @@ pub mod knowledge;
 pub mod messaging;
 pub mod network;
 pub mod paths;
+pub mod pairing;
 pub mod permission;
 pub mod pty;
 pub mod question;
+pub mod remote_access;
 pub mod session;
 pub mod snapshot;
 pub mod tasks;
@@ -154,6 +156,8 @@ pub fn build_router() -> Router {
         .merge(automation::router())
         .merge(acp::router())
         .merge(pty::router())
+        .merge(pairing::router())
+        .merge(remote_access::router())
         .fallback(handle_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(cors_and_auth_middleware))
@@ -334,13 +338,73 @@ pub fn is_allowed_origin(origin: &str) -> bool {
         || origin.starts_with("http://127.0.0.1:")
 }
 
+pub fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let host_only = if trimmed.starts_with('[') {
+        trimmed
+            .split(']')
+            .next()
+            .map(|s| format!("{}]", s))
+            .unwrap_or(trimmed.clone())
+    } else {
+        trimmed
+            .split(':')
+            .next()
+            .unwrap_or(&trimmed)
+            .to_string()
+    };
+    matches!(
+        host_only.as_str(),
+        "127.0.0.1" | "localhost" | "[::1]" | "::1" | "tauri.localhost"
+    )
+}
+
+fn extract_bearer_or_query_token(req: &Request) -> Option<String> {
+    if let Some(auth) = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(token) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
+            return Some(token.trim().to_string());
+        }
+    }
+    if let Some(query) = req.uri().query() {
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                if (k == "auth_token" || k == "token") && v.starts_with("ark_pair_") {
+                    return Some(v.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_pairing_complete_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/pairing/complete" | "/pairing/complete" | "/api/pairing/verify" | "/pairing/verify"
+    )
+}
+
 pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
-    if let Some(origin) = req
+    let origin_hdr = req
         .headers()
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
-    {
-        if !is_allowed_origin(origin) {
+        .map(|s| s.to_string());
+
+    let mut allowed_remote_origin: Option<String> = None;
+    if let Some(origin) = origin_hdr.as_deref() {
+        if is_allowed_origin(origin) {
+            allowed_remote_origin = None;
+        } else if remote_access::is_remote_origin_allowed(origin) {
+            allowed_remote_origin = Some(origin.to_string());
+        } else {
             return Response::builder()
                 .status(StatusCode::FORBIDDEN)
                 .header(header::CONTENT_TYPE, "application/json")
@@ -351,10 +415,12 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
         }
     }
 
+    let allow_origin_value = allowed_remote_origin.as_deref().unwrap_or("*");
+
     if req.method() == Method::OPTIONS {
         return Response::builder()
             .status(StatusCode::NO_CONTENT)
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin_value)
             .header(
                 header::ACCESS_CONTROL_ALLOW_METHODS,
                 "GET, POST, PUT, PATCH, DELETE, OPTIONS",
@@ -367,10 +433,28 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
             .unwrap();
     }
 
-    if let Ok(expected_pass) = std::env::var("Arunika_SERVER_PASSWORD")
+    let host_hdr = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let is_remote_request =
+        allowed_remote_origin.is_some() || (!host_hdr.is_empty() && !is_loopback_host(host_hdr));
+
+    let expected_pass = std::env::var("Arunika_SERVER_PASSWORD")
         .or_else(|_| std::env::var("ARUNIKA_SERVER_PASSWORD"))
-    {
-        if !expected_pass.is_empty() {
+        .unwrap_or_default();
+    let has_password = !expected_pass.is_empty();
+    let remote_pairing_required =
+        is_remote_request && remote_access::is_enabled() && remote_access::requires_pairing();
+
+    if has_password || remote_pairing_required {
+        let allow_pairing_exchange =
+            req.method() == Method::POST && is_pairing_complete_path(req.uri().path());
+
+        let mut authorized = allow_pairing_exchange;
+
+        if !authorized && has_password {
             let expected_user = std::env::var("Arunika_SERVER_USERNAME")
                 .or_else(|_| std::env::var("ARUNIKA_SERVER_USERNAME"))
                 .unwrap_or_else(|_| "arunika".to_string());
@@ -384,7 +468,7 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
 
-            let mut authorized = provided == expected_hdr;
+            authorized = provided == expected_hdr;
             if !authorized {
                 if let Some(query) = req.uri().query() {
                     for pair in query.split('&') {
@@ -393,7 +477,9 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
                                 if let Ok(decoded) = base64::engine::general_purpose::STANDARD
                                     .decode(v)
                                     .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(v))
-                                    .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(v))
+                                    .or_else(|_| {
+                                        base64::engine::general_purpose::STANDARD_NO_PAD.decode(v)
+                                    })
                                 {
                                     if let Ok(s) = String::from_utf8(decoded) {
                                         if s == format!("{}:{}", expected_user, expected_pass) {
@@ -407,24 +493,31 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
                     }
                 }
             }
+        }
 
-            if !authorized {
-                return Response::builder()
-                    .status(StatusCode::UNAUTHORIZED)
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(r#"{"error":"Unauthorized"}"#))
-                    .unwrap();
+        if !authorized {
+            if let Some(bearer) = extract_bearer_or_query_token(&req) {
+                if pairing::verify_bearer_token(&bearer).is_some() {
+                    authorized = true;
+                }
             }
+        }
+
+        if !authorized {
+            return Response::builder()
+                .status(StatusCode::UNAUTHORIZED)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin_value)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"error":"Unauthorized"}"#))
+                .unwrap();
         }
     }
 
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        header::HeaderValue::from_static("*"),
-    );
+    if let Ok(val) = header::HeaderValue::from_str(allow_origin_value) {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
+    }
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_METHODS,
         header::HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
@@ -523,5 +616,52 @@ mod origin_tests {
         .await;
         assert_ne!(prompt_status, 413, "Should NOT reject with 413 Payload Too Large");
         assert_eq!(prompt_status, 200, "Should accept 5MB image prompt: {}", String::from_utf8_lossy(&resp_body));
+    }
+
+    #[test]
+    fn loopback_host_detection_distinguishes_local_from_remote() {
+        assert!(super::is_loopback_host("127.0.0.1:4096"));
+        assert!(super::is_loopback_host("localhost:5173"));
+        assert!(super::is_loopback_host("[::1]:4096"));
+        assert!(super::is_loopback_host("tauri.localhost"));
+        assert!(!super::is_loopback_host("192.168.1.50:4096"));
+        assert!(!super::is_loopback_host("my-device.ts.net"));
+        assert!(!super::is_loopback_host("127.0.0.1.evil.com"));
+    }
+
+    #[tokio::test]
+    async fn local_dispatch_serves_remote_access_status() {
+        let (status, _, body) =
+            super::handle_local_request("GET", "/api/remote-access", vec![], None).await;
+        assert_eq!(status, 200);
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(parsed.get("enabled").is_some());
+        assert!(parsed.get("requirePairing").is_some());
+    }
+
+    #[test]
+    fn pairing_complete_paths_and_bearer_extraction_work() {
+        assert!(super::is_pairing_complete_path("/api/pairing/complete"));
+        assert!(super::is_pairing_complete_path("/pairing/complete"));
+        assert!(!super::is_pairing_complete_path("/api/pairing/create"));
+
+        let req = axum::http::Request::builder()
+            .uri("/api/session")
+            .header(axum::http::header::AUTHORIZATION, "Bearer ark_pair_abc123")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            super::extract_bearer_or_query_token(&req).as_deref(),
+            Some("ark_pair_abc123")
+        );
+
+        let q_req = axum::http::Request::builder()
+            .uri("/api/event?token=ark_pair_xyz789")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            super::extract_bearer_or_query_token(&q_req).as_deref(),
+            Some("ark_pair_xyz789")
+        );
     }
 }
