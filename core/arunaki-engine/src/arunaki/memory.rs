@@ -1,6 +1,4 @@
 #![allow(dead_code, unused_imports)]
-//! Arunaki Living Workspace Memory — Cartographer & Workspace Rules Loader.
-//! Mirrors OpenCode `Instruction.Service` + workspace catalog synthesis for `.arunaki/ARUNAKI.md`.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -11,7 +9,6 @@ use crate::paths::{arunaki_dot_dir, now_iso};
 pub const ARUNAKI_MD_NAME: &str = "ARUNAKI.md";
 pub const CORRECTIONS_FILE_NAME: &str = "user-corrections.jsonl";
 
-/// Infers domain dynamically based on scanned file extensions.
 pub fn infer_domain(extensions: &[&str]) -> String {
     let mut types = Vec::new();
     let has_sheet = extensions.iter().any(|&e| e == ".xlsx" || e == ".xls" || e == ".csv");
@@ -35,7 +32,6 @@ pub fn infer_domain(extensions: &[&str]) -> String {
     }
 }
 
-/// Derives universal syntax invariants based on file types.
 pub fn derive_syntax_invariants(extensions: &[&str]) -> Vec<String> {
     let mut inv = Vec::new();
     let has_sheet = extensions.iter().any(|&e| e == ".xlsx" || e == ".xls" || e == ".csv");
@@ -56,8 +52,6 @@ pub fn derive_syntax_invariants(extensions: &[&str]) -> Vec<String> {
     inv
 }
 
-/// Reads the active workspace living memory from `.arunaki/ARUNAKI.md` (and `LIVING-MEMORY.txt` if present).
-/// If `.arunaki/ARUNAKI.md` doesn't exist yet, automatically synthesizes it on the fly.
 pub fn get_living_memory_for_workspace(workspace_dir: &str) -> String {
     if workspace_dir.trim().is_empty() {
         return String::new();
@@ -100,7 +94,6 @@ pub fn get_living_memory_for_workspace(workspace_dir: &str) -> String {
     base_mem
 }
 
-/// Scans active folder and synthesizes `.arunaki/ARUNAKI.md`.
 pub fn synthesize_living_memory(workspace_dir: &str) -> String {
     if workspace_dir.trim().is_empty() {
         return String::new();

@@ -1,7 +1,3 @@
-//! Modular Operational Tasks & Rollover Engine (`engine::tasks`).
-//!
-//! Provides atomic disk persistence (`.arunaki/tasks.json`), automatic day/time rollover
-//! reconciliation, and live `tasks.updated` SSE event emission.
 
 pub mod rollover;
 
@@ -60,8 +56,6 @@ fn resolve_workspace_dir(
     String::new()
 }
 
-/// `GET /api/tasks?directory=...` — Reads `.arunaki/tasks.json`, runs automatic rollover reconciliation
-/// in Rust, persists if any rollover occurred, and returns `{ ok: true, tasks, rolledOver }`.
 pub async fn handle_get_tasks(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
@@ -85,8 +79,6 @@ pub async fn handle_get_tasks(
     .into_response()
 }
 
-/// `POST /api/tasks` — Atomically writes `.arunaki/tasks.json` via temporary file + rename
-/// and broadcasts `tasks.updated` over SSE.
 pub async fn handle_save_tasks(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,

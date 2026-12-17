@@ -1,8 +1,3 @@
-//! Pre-LLM Workspace Document Auto-Locator.
-//!
-//! Deterministically indexes documents (.xlsx, .csv, .docx, .pdf, .pptx, .md)
-//! in the active workspace folder so the LLM knows all existing documents upfront
-//! on turn 1 without exploratory globbing roundtrips.
 
 use std::fs;
 use std::path::Path;
@@ -14,7 +9,6 @@ pub struct DiscoveredDocument {
     pub size_bytes: u64,
 }
 
-/// Discovers document files in the active workspace up to 2 directories deep.
 pub fn scan_workspace_documents(workspace_dir: &str) -> Vec<DiscoveredDocument> {
     let ws_path = Path::new(workspace_dir);
     if !ws_path.is_dir() {
@@ -24,7 +18,6 @@ pub fn scan_workspace_documents(workspace_dir: &str) -> Vec<DiscoveredDocument> 
     let mut results = Vec::new();
     scan_dir_recursive(ws_path, ws_path, 0, 2, &mut results);
 
-    // Sort by name for deterministic order
     results.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     results
 }
@@ -53,7 +46,6 @@ fn scan_dir_recursive(
         let path = entry.path();
         let file_name = entry.file_name().to_string_lossy().to_string();
 
-        // Skip hidden files, system files, lock files, and build directories
         if file_name.starts_with('.')
             || file_name.starts_with("~$")
             || file_name == "node_modules"
@@ -104,7 +96,6 @@ pub fn classify_document_extension(filename: &str) -> Option<&'static str> {
     }
 }
 
-/// Formats discovered workspace documents as a concise markdown block for the `<env>` / prompt.
 pub fn format_workspace_documents_block(workspace_dir: &str) -> Option<String> {
     let docs = scan_workspace_documents(workspace_dir);
     if docs.is_empty() {

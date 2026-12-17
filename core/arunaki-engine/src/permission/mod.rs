@@ -1,7 +1,4 @@
 #![allow(dead_code)]
-//! Permission module â€” mirrors `packages/engine/engine/src/permission`.
-//! Evaluates permission rules (wildcard pattern matching) and coordinates
-//! interactive permissions for file operations and document tools.
 
 use axum::{
     extract::Path as AxumPath,
@@ -22,7 +19,7 @@ use crate::session::message::emit_event;
 pub struct PermissionRule {
     pub permission: String,
     pub pattern: String,
-    pub action: String, // "allow", "deny", "ask"
+    pub action: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,7 +41,7 @@ pub struct PendingPermission {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermissionReply {
-    pub reply: String, // "once", "always", "reject"
+    pub reply: String,
     pub message: Option<String>,
 }
 
@@ -81,7 +78,6 @@ pub fn router() -> Router {
         )
 }
 
-/// Matches simple wildcard expressions (e.g. `*`, `file/*`, `*.txt`).
 pub fn wildcard_match(pattern: &str, target: &str) -> bool {
     if pattern == "*" || pattern.is_empty() {
         return true;
@@ -109,7 +105,7 @@ pub fn evaluate(permission: &str, pattern: &str) -> String {
             }
         }
     }
-    "allow".to_string() // Default to allow within isolated workspace
+    "allow".to_string()
 }
 
 pub async fn ask_permission(
@@ -119,7 +115,6 @@ pub async fn ask_permission(
     metadata: Value,
     workspace_dir: &str,
 ) -> Result<(), String> {
-    // Check if all patterns are already allowed
     let mut needs_ask = false;
     for pat in &patterns {
         let action = evaluate(permission, pat);

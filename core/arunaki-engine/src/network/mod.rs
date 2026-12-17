@@ -1,7 +1,3 @@
-//! Network probes owned by the engine instead of the WebView.
-//!
-//! The UI used to probe local ports with `fetch()`, which is slow, serial and fills the
-//! WebView console with `ERR_CONNECTION_REFUSED`. TCP probing belongs in the engine.
 
 pub mod pos;
 pub mod port_scanner;

@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 
-/// Converts a column letter like "A", "Z", "AA" to 1-based index (A=1, B=2, ..., Z=26, AA=27).
 pub fn col_letter_to_index(col: &str) -> Option<usize> {
     let mut index = 0usize;
     for ch in col.to_ascii_uppercase().chars() {
@@ -19,7 +18,6 @@ pub fn col_letter_to_index(col: &str) -> Option<usize> {
     }
 }
 
-/// Converts a 1-based column index to letter (1 -> "A", 26 -> "Z", 27 -> "AA").
 pub fn index_to_col_letter(mut index: usize) -> String {
     let mut s = String::new();
     while index > 0 {
@@ -30,7 +28,6 @@ pub fn index_to_col_letter(mut index: usize) -> String {
     s.chars().rev().collect()
 }
 
-/// Parses an A1-style cell reference (e.g. "B14" -> (2, 14)).
 pub fn parse_cell_coord(cell: &str) -> Option<(usize, usize)> {
     let trimmed = cell.trim();
     let col_end = trimmed.find(|c: char| c.is_ascii_digit())?;
@@ -44,7 +41,6 @@ pub fn parse_cell_coord(cell: &str) -> Option<(usize, usize)> {
     Some((col, row))
 }
 
-/// Parses a range like "A1:B10" into ((start_col, start_row), (end_col, end_row)).
 pub fn parse_cell_range(range_str: &str) -> Option<((usize, usize), (usize, usize))> {
     let parts: Vec<&str> = range_str.split(':').collect();
     if parts.len() != 2 {
@@ -59,7 +55,6 @@ pub fn parse_cell_range(range_str: &str) -> Option<((usize, usize), (usize, usiz
     Some(((min_col, min_row), (max_col, max_row)))
 }
 
-/// Computes range aggregate: SUM, AVERAGE, COUNT, MIN, MAX.
 pub fn compute_range_stat(
     func: &str,
     range: ((usize, usize), (usize, usize)),
@@ -103,9 +98,6 @@ pub fn compute_range_stat(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Markdown Table & CSV Parsing & Statistics
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedTable {
@@ -253,9 +245,6 @@ pub fn export_table_to_csv(headers: &[String], rows: &[Vec<String>]) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// HTTP Handlers
-// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub struct TableAnalyzeRequest {
@@ -313,11 +302,7 @@ pub async fn handle_calculate_range(Json(req): Json<CalculateRangeRequest>) -> R
     .into_response()
 }
 
-// ---------------------------------------------------------------------------
-// Post-Edit Formula & AST Validator (Item 3b)
-// ---------------------------------------------------------------------------
 
-/// List of standard supported spreadsheet formula functions.
 pub const STANDARD_FORMULA_FUNCTIONS: &[&str] = &[
     "SUM", "AVERAGE", "AVG", "COUNT", "COUNTA", "COUNTIF", "COUNTIFS",
     "MIN", "MAX", "IF", "IFS", "VLOOKUP", "XLOOKUP", "HLOOKUP",
@@ -328,8 +313,6 @@ pub const STANDARD_FORMULA_FUNCTIONS: &[&str] = &[
     "ISNUMBER", "ISTEXT", "SUMIF", "SUMIFS", "AVERAGEIF", "AVERAGEIFS",
 ];
 
-/// Validates a single formula string (e.g. "=SUM(A1:A10)").
-/// Returns Ok(()) if syntax is sound, or Err(diagnostic) if invalid.
 pub fn validate_formula_syntax(formula: &str) -> Result<(), String> {
     let trimmed = formula.trim();
     if !trimmed.starts_with('=') {
@@ -341,14 +324,12 @@ pub fn validate_formula_syntax(formula: &str) -> Result<(), String> {
         return Err("Formula expression after '=' cannot be empty".to_string());
     }
 
-    // 1. Disallow literal error values
     for err_token in &["#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NULL!", "#NUM!"] {
         if expr.contains(err_token) {
             return Err(format!("Formula contains invalid error token '{}': '{}'", err_token, formula));
         }
     }
 
-    // 2. Check parenthesis balance and quotes
     let mut paren_depth = 0i32;
     let mut in_string = false;
     let mut current_ident = String::new();
@@ -395,7 +376,6 @@ pub fn validate_formula_syntax(formula: &str) -> Result<(), String> {
         identifiers.push((current_ident, false));
     }
 
-    // 3. Verify function calls match standard names
     for (ident, is_func) in identifiers {
         if is_func {
             let upper = ident.to_ascii_uppercase();
@@ -405,7 +385,6 @@ pub fn validate_formula_syntax(formula: &str) -> Result<(), String> {
         }
     }
 
-    // 4. Validate ranges (e.g. A1:B10)
     for part in expr.split(|c: char| c == '+' || c == '-' || c == '*' || c == '/' || c == '(' || c == ')' || c == ',') {
         let clean_part = part.trim();
         if clean_part.contains(':') && parse_cell_range(clean_part).is_none() {
@@ -416,18 +395,14 @@ pub fn validate_formula_syntax(formula: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates a batch of cell updates before committing to disk or Excel.
-/// Returns Ok(()) or a list of specific validation failures.
 pub fn validate_cell_updates(cells: &[(String, String)]) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
 
     for (coord, val) in cells {
-        // Validate coordinate
         if parse_cell_coord(coord).is_none() {
             errors.push(format!("Invalid cell coordinate: '{}'", coord));
         }
 
-        // If it's a formula, validate syntax
         let trimmed_val = val.trim();
         if trimmed_val.starts_with('=') {
             if let Err(err) = validate_formula_syntax(trimmed_val) {
@@ -503,11 +478,11 @@ mod tests {
 
     #[test]
     fn test_validate_formula_syntax_errors() {
-        assert!(validate_formula_syntax("=SUM(A1:A10").is_err()); // Unbalanced paren
-        assert!(validate_formula_syntax("=SMM(A1:A10)").is_err()); // Unknown function
-        assert!(validate_formula_syntax("=A1 + #REF!").is_err()); // Error token
-        assert!(validate_formula_syntax("=SUM(A1:A)").is_err()); // Malformed range
-        assert!(validate_formula_syntax("SUM(A1:A10)").is_err()); // Missing '='
+        assert!(validate_formula_syntax("=SUM(A1:A10").is_err());
+        assert!(validate_formula_syntax("=SMM(A1:A10)").is_err());
+        assert!(validate_formula_syntax("=A1 + #REF!").is_err());
+        assert!(validate_formula_syntax("=SUM(A1:A)").is_err());
+        assert!(validate_formula_syntax("SUM(A1:A10)").is_err());
     }
 
     #[test]

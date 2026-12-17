@@ -1,4 +1,3 @@
-//! ArunakiZen POS discovery and handshake.
 
 use super::port_scanner::open_loopback_ports;
 use axum::{response::IntoResponse, Json};
@@ -6,13 +5,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-/// Ports ArunakiZen commonly binds to, in priority order.
 pub const POS_CANDIDATE_PORTS: &[u16] = &[8000, 3000, 8080, 5000, 80, 8088];
 const PROBE_TIMEOUT: Duration = Duration::from_millis(400);
 const PING_PATH: &str = "/api/pos/v1/ping";
 
-/// A port answering TCP is not necessarily ArunakiZen. Treat 2xx/401/403 on the ping path as
-/// confirmation (auth-protected installs still prove the route exists).
 fn is_pos_ping_status(status: u16) -> bool {
     (200..300).contains(&status) || status == 401 || status == 403
 }

@@ -113,7 +113,6 @@ pub fn get_active_session_folder() -> Option<String> {
 pub fn get_active_session_info(target_dir: Option<&str>) -> Option<(String, String)> {
     let norm_target = target_dir.map(|f| f.trim().replace('/', "\\").to_lowercase());
 
-    // 1. Check in-memory active session reported by UI
     let in_mem = ACTIVE_SESSION
         .get_or_init(|| Mutex::new(None))
         .lock()
@@ -136,7 +135,6 @@ pub fn get_active_session_info(target_dir: Option<&str>) -> Option<(String, Stri
         }
     }
 
-    // 2. Fallback: Lookup the most recently active session for target_dir in sessions-store.json!
     let store = crate::session::session::load_store();
     let mut candidate: Option<(String, String, u64)> = None;
 

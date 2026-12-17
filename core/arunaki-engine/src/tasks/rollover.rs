@@ -1,10 +1,8 @@
-//! Task rollover reconciliation & atomic `.arunaki/tasks.json` persistence.
 
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-/// Parses `"HH:mm"` into minutes since midnight (`0..1440`).
 pub fn parse_hh_mm_minutes(s: &str) -> Option<u32> {
     let mut parts = s.trim().split(':');
     let h: u32 = parts.next()?.parse().ok()?;
@@ -16,11 +14,6 @@ pub fn parse_hh_mm_minutes(s: &str) -> Option<u32> {
     }
 }
 
-/// Reconciles task columns against the current local date (`today_ymd`, `YYYY-MM-DD`)
-/// and time (`now_minutes` since midnight):
-/// 1. Legacy `"tomorrow"` column -> `"today"` (if `<= today_ymd`) or `"upcoming"` (if `> today_ymd`).
-/// 2. `"upcoming"` with `targetDate <= today_ymd` -> promoted to `"today"`.
-/// 3. `"today"` with `targetDate < today_ymd` OR (`targetDate == today_ymd` and `reminderTime < now_minutes`) -> `"overdue"`.
 pub fn reconcile_tasks_rollover(
     tasks: &mut [Value],
     today_ymd: &str,
@@ -46,7 +39,6 @@ pub fn reconcile_tasks_rollover(
             .unwrap_or("")
             .to_string();
 
-        // 1. Legacy 'tomorrow' column migration
         if col == "tomorrow" {
             let next_col = if !target_date.is_empty() && target_date.as_str() <= today_ymd {
                 "today"
@@ -59,7 +51,6 @@ pub fn reconcile_tasks_rollover(
             continue;
         }
 
-        // 2. Promote 'upcoming' -> 'today' when targetDate has arrived
         if col == "upcoming" && !target_date.is_empty() && target_date.as_str() <= today_ymd {
             task["columnId"] = Value::String("today".to_string());
             task["updatedAt"] = Value::String(now_iso.to_string());
@@ -67,7 +58,6 @@ pub fn reconcile_tasks_rollover(
             continue;
         }
 
-        // 3. Detect overdue tasks in 'today'
         if col == "today" && !target_date.is_empty() {
             if target_date.as_str() < today_ymd {
                 task["columnId"] = Value::String("overdue".to_string());
@@ -90,8 +80,6 @@ pub fn reconcile_tasks_rollover(
     has_changes
 }
 
-/// Reads `.arunaki/tasks.json` from `workspace_dir`, applies rollover reconciliation,
-/// and atomically writes back if any task column changed.
 pub fn read_and_reconcile_tasks(workspace_dir: &str) -> (Vec<Value>, bool) {
     let tasks_path = Path::new(workspace_dir).join(".arunaki").join("tasks.json");
     if !tasks_path.exists() {
@@ -122,7 +110,6 @@ pub fn read_and_reconcile_tasks(workspace_dir: &str) -> (Vec<Value>, bool) {
     (tasks, changed)
 }
 
-/// Atomically writes `.arunaki/tasks.json` via `.arunaki/tasks.json.tmp` + `fs::rename`.
 pub fn atomic_write_tasks(workspace_dir: &str, tasks: &[Value]) -> Result<(), String> {
     let dot_dir = Path::new(workspace_dir).join(".arunaki");
     fs::create_dir_all(&dot_dir)
@@ -137,7 +124,6 @@ pub fn atomic_write_tasks(workspace_dir: &str, tasks: &[Value]) -> Result<(), St
         .map_err(|e| format!("Failed to write temporary tasks file: {}", e))?;
 
     if fs::rename(&tmp_path, &target_path).is_err() {
-        // Fallback on Windows if rename across locked handle fails
         fs::copy(&tmp_path, &target_path)
             .map_err(|e| format!("Failed to persist tasks.json: {}", e))?;
         let _ = fs::remove_file(&tmp_path);
@@ -177,7 +163,6 @@ mod tests {
             }),
         ];
 
-        // Current time: 2026-10-30 at 11:00 (660 minutes)
         let changed = reconcile_tasks_rollover(
             &mut tasks,
             "2026-10-30",
