@@ -1,4 +1,5 @@
 pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
+pub mod automation;
 pub mod desktop;
 pub mod diff;
 pub mod files;
@@ -117,6 +118,7 @@ pub async fn init_engine_and_bind(
 }
 
 pub async fn run_axum_server(listener: tokio::net::TcpListener, _actual_port: u16) {
+    automation::spawn_scheduler();
     axum::serve(listener, build_router()).await.unwrap();
 }
 
@@ -147,6 +149,7 @@ pub fn build_router() -> Router {
         .merge(worktree::router())
         .merge(format::router())
         .merge(ide::router())
+        .merge(automation::router())
         .fallback(handle_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(cors_and_auth_middleware))
