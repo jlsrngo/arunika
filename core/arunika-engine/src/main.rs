@@ -57,6 +57,14 @@ fn main() {
                 println!("arunika-engine {}", ENGINE_VERSION);
                 return;
             }
+            "acp" => {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                    .expect("Failed to create Tokio runtime");
+                rt.block_on(acp::run_stdio_loop());
+                return;
+            }
             _ => {
                 i += 1;
             }

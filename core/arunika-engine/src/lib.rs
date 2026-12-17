@@ -1,4 +1,5 @@
 pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
+pub mod acp;
 pub mod automation;
 pub mod desktop;
 pub mod diff;
@@ -150,6 +151,7 @@ pub fn build_router() -> Router {
         .merge(format::router())
         .merge(ide::router())
         .merge(automation::router())
+        .merge(acp::router())
         .fallback(handle_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(cors_and_auth_middleware))
