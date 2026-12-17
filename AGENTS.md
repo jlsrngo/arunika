@@ -9,9 +9,14 @@ Rules for AI agents and humans working in this repository (**Windows-first: Taur
 4. **Simple, Surgical & Evidence-Backed:** Make minimal changes and verify with real tests without dummy implementations or mocking the modified layer.
 5. **Approval-Gated Docs:** Do not rewrite crate-boundary rules in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) without explicit user approval.
 
-## 2. Execution & Testing
-- Commit & push **per topic**; keep `git status --porcelain` clean.
-- Isolated tests: `cargo test -p arunika-llm-runtime` | `cargo test -p arunika-tool-runtime` | `cargo test -p arunika-engine --test runtime_integration`.
+## 2. Execution & Testing (Batch -> Test -> Push)
+- **Small Batches Only:** Work in small, focused batches (1–2 topics max). For every batch: **implement -> test changed crates/UI -> commit & push** before starting the next batch.
+- **Changed-Only Testing (Mandatory):** Run `npm run test:changed` (uses `scripts/fast-gate.mjs` + `scripts/gate-plan.mjs`) so only affected crates/UI are tested instead of running full `cargo test --workspace` on every edit:
+  - `core/arunika-llm-runtime/**` → `cargo test -p arunika-llm-runtime`
+  - `core/arunika-tool-runtime/**` → `cargo test -p arunika-tool-runtime`
+  - `core/arunika-contracts/**` or `core/arunika-engine/**` → `cargo test -p arunika-engine --test runtime_integration` + `cargo test --workspace`
+  - `apps/**` → `npm run build -w apps`
+- Keep `git status --porcelain` clean after every batch push.
 - Never run two Cargo commands concurrently; use `.cargo/config.toml` (`rust-lld.exe`), avoid `--release` for dev/test.
 
 ## 3. References

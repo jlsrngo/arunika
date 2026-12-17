@@ -1,64 +1,101 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import path from "node:path";
 
-const args = process.argv.slice(2);
-const forceFull = args.includes("--force-full");
-const ciOutputs = args.includes("--ci-outputs");
-
-const rawInput = fs.readFileSync(0, "utf8");
-const files = rawInput
-  .split(/\r?\n/)
-  .map((s) => s.trim())
-  .filter(Boolean);
-
-const crates = new Set();
-let runFrontend = forceFull;
-let runCargoWorkspace = forceFull;
-let runIntegration = forceFull;
-
-if (forceFull || files.length === 0) {
-  runFrontend = true;
-  runCargoWorkspace = true;
-  runIntegration = true;
-} else {
-  for (const f of files) {
-    const lower = f.toLowerCase().replace(/\\/g, "/");
-    if (lower.startsWith("apps/") || lower === "package.json" || lower === "package-lock.json") {
-      runFrontend = true;
-    }
-    if (lower.startsWith("core/arunika-llm-runtime/")) {
-      crates.add("arunika-llm-runtime");
-    } else if (lower.startsWith("core/arunika-tool-runtime/")) {
-      crates.add("arunika-tool-runtime");
-    } else if (lower.startsWith("core/arunika-docs/")) {
-      crates.add("arunika-docs");
-      crates.add("arunika-tool-runtime");
-      runIntegration = true;
-    } else if (
-      lower.startsWith("core/arunika-contracts/") ||
-      lower.startsWith("core/arunika-engine/") ||
-      lower.startsWith("src-tauri/") ||
-      lower === "cargo.toml" ||
-      lower === "cargo.lock"
-    ) {
-      runCargoWorkspace = true;
-      runIntegration = true;
-    }
-  }
+export function normalizeRepoPath(p) {
+  return String(p || "")
+    .trim()
+    .replace(/^"+|"+$/g, "")
+    .replace(/\\/g, "/");
 }
 
-const testCratesArgs = runCargoWorkspace
-  ? "--workspace"
-  : [...crates].map((c) => `-p ${c}`).join(" ");
+export function parsePorcelainPaths(porcelainText) {
+  const out = [];
+  for (const line of String(porcelainText || "").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const raw = line.slice(3).trim();
+    const target = raw.includes(" -> ") ? raw.split(" -> ").pop() : raw;
+    if (target) out.push(normalizeRepoPath(target));
+  }
+  return out;
+}
 
-const runRust = runCargoWorkspace || crates.size > 0;
+export function computeChangedPlan(files, { forceFull = false } = {}) {
+  const crates = new Set();
+  let runFrontend = forceFull;
+  let runCargoWorkspace = forceFull;
+  let runIntegration = forceFull;
 
-if (ciOutputs) {
-  console.log(`frontend=${runFrontend}`);
-  console.log(`rust=${runRust}`);
-  console.log(`cargo_workspace=${runCargoWorkspace}`);
-  console.log(`integration=${runIntegration}`);
-  console.log(`test_crates_args=${testCratesArgs}`);
-} else {
-  console.log(JSON.stringify({ runFrontend, runRust, runCargoWorkspace, runIntegration, testCratesArgs }, null, 2));
+  if (forceFull || files.length === 0) {
+    runFrontend = true;
+    runCargoWorkspace = true;
+    runIntegration = true;
+  } else {
+    for (const f of files) {
+      const lower = normalizeRepoPath(f).toLowerCase();
+      if (lower.startsWith("apps/") || lower === "package.json" || lower === "package-lock.json") {
+        runFrontend = true;
+      }
+      if (lower.startsWith("core/arunika-llm-runtime/")) {
+        crates.add("arunika-llm-runtime");
+      } else if (lower.startsWith("core/arunika-tool-runtime/")) {
+        crates.add("arunika-tool-runtime");
+      } else if (lower.startsWith("core/arunika-docs/")) {
+        crates.add("arunika-docs");
+        crates.add("arunika-tool-runtime");
+        runIntegration = true;
+      } else if (
+        lower.startsWith("core/arunika-contracts/") ||
+        lower.startsWith("core/arunika-engine/") ||
+        lower.startsWith("src-tauri/") ||
+        lower === "cargo.toml" ||
+        lower === "cargo.lock"
+      ) {
+        runCargoWorkspace = true;
+        runIntegration = true;
+      }
+    }
+  }
+
+  const crateList = [...crates];
+  const testCratesArgs = runCargoWorkspace
+    ? "--workspace"
+    : crateList.map((c) => `-p ${c}`).join(" ");
+  const runRust = runCargoWorkspace || crateList.length > 0;
+
+  return {
+    runFrontend,
+    runRust,
+    runCargoWorkspace,
+    runIntegration,
+    crates: crateList,
+    testCratesArgs,
+  };
+}
+
+const isCli =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+
+if (isCli) {
+  const args = process.argv.slice(2);
+  const forceFull = args.includes("--force-full");
+  const ciOutputs = args.includes("--ci-outputs");
+
+  const rawInput = fs.readFileSync(0, "utf8");
+  const files = rawInput
+    .split(/\r?\n/)
+    .map(normalizeRepoPath)
+    .filter(Boolean);
+
+  const plan = computeChangedPlan(files, { forceFull });
+
+  if (ciOutputs) {
+    console.log(`frontend=${plan.runFrontend}`);
+    console.log(`rust=${plan.runRust}`);
+    console.log(`cargo_workspace=${plan.runCargoWorkspace}`);
+    console.log(`integration=${plan.runIntegration}`);
+    console.log(`test_crates_args=${plan.testCratesArgs}`);
+  } else {
+    console.log(JSON.stringify(plan, null, 2));
+  }
 }

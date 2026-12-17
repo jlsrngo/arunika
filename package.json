@@ -14,6 +14,7 @@
     "build": "npm run build -w apps",
     "typecheck": "tsc -b apps/tsconfig.json",
     "test:unit": "cargo test --workspace",
+    "test:changed": "node scripts/fast-gate.mjs --changed",
     "test:smoke": "bun run scripts/smoke-local-cli.ts",
     "test:pos": "bun run scripts/test-pos-integration.ts",
     "test:knowledge": "bun run scripts/test-knowledge-e2e.ts",
