@@ -237,7 +237,6 @@ export const SettingsAccountTab = memo(function SettingsAccountTab() {
           </div>
         </div>
       ) : (
-        /* Full Width Clean Login Form (Monochrome, No Emojis) */
         <Card
           className={cn(
             "w-full p-8 space-y-6 transition-all",

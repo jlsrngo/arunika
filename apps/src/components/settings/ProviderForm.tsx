@@ -85,7 +85,6 @@ export function ProviderForm({
 
   const selectedModels = useMemo(() => getSelectedModels(form.model), [form.model]);
 
-  // Compute counts for quick filtering
   const freeCount = useMemo(
     () => formAvailableModels.filter(isFreeModel).length,
     [formAvailableModels]
@@ -102,7 +101,6 @@ export function ProviderForm({
       .sort((a, b) => b.count - a.count);
   }, [formAvailableModels]);
 
-  // Filter available models via category and search query
   const filteredModels = useMemo(() => {
     let list = formAvailableModels;
 
@@ -128,7 +126,6 @@ export function ProviderForm({
       toast.info("No free models found in current list.");
       return;
     }
-    // Only retain existing models that are still valid in formAvailableModels
     const validCurrent = selectedModels.filter((m) => formAvailableModels.includes(m));
     const combined = Array.from(new Set([...validCurrent, ...freeModels]));
     onReorderModels(combined);

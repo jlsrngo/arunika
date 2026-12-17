@@ -225,7 +225,6 @@ export function useCliConnections({ providers, onRefresh }: SettingsCliConnectio
     };
   }, []);
 
-  // Card states normalized in Rust via `engine::provider::cli_diagnostics::build_normalized_card_states`
   const cardState: Record<
     string,
     { installed: boolean; signedIn: boolean; email?: string; active: boolean; version?: string }
@@ -668,7 +667,6 @@ export function useCliConnections({ providers, onRefresh }: SettingsCliConnectio
     }
   };
 
-  // Delegated 100% to native Rust `POST /api/providers/local-cli/ping` (`engine::provider::cli_diagnostics`)
   const handleTestPing = async (target: CliProviderId, friendlyName: string) => {
     setTestingPingTarget(target);
     const startMs = Date.now();

@@ -35,7 +35,6 @@ export function useAppConnections() {
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [guideInitialStep, setGuideInitialStep] = useState(1);
 
-  // Load saved config on mount
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -70,7 +69,6 @@ export function useAppConnections() {
   const handleAutoDetect = useCallback(async () => {
     setAutoDetecting(true);
     try {
-      // Port probing runs in the engine (parallel TCP), not via browser fetch().
       let detectedUrl: string | null = null;
       try {
         const res = await apiFetch(`${API_BASE}/desktop/pos-detect`, { method: "POST" });
