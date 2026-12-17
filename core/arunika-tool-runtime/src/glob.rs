@@ -12,8 +12,10 @@ pub fn glob_tool_definition() -> Value {
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "pattern": { "type": "string", "description": "Wildcard pattern (e.g. '*', '*.txt', '*LAPORAN*.txt', '**/*.xlsx') or substring to filter files by." }
-                }
+                    "pattern": { "type": "string", "description": "The glob pattern to match files against" },
+                    "path": { "type": "string", "description": "The directory to search in. Omit to use the workspace root." }
+                },
+                "required": ["pattern"]
             }
         }
     })
@@ -86,7 +88,28 @@ fn wildcard_match_core(pattern: &str, target: &str) -> bool {
 
 pub fn execute_glob(host: &dyn ToolHost, workspace_dir: &str, arguments: &Value) -> Value {
     let base_p = Path::new(workspace_dir);
-    let out_paths = host.collect_files_recursive(base_p, base_p, 500);
+    let search_dir = if let Some(sub) = arguments
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        match super::resolve_isolated_path(workspace_dir, sub) {
+            Ok(p) => {
+                if p.is_file() {
+                    return json!({
+                        "error": format!("glob path must be a directory: {}", p.to_string_lossy())
+                    });
+                }
+                p
+            }
+            Err(e) => return json!({ "error": e }),
+        }
+    } else {
+        base_p.to_path_buf()
+    };
+
+    let out_paths = host.collect_files_recursive(&search_dir, &search_dir, 500);
 
     let pattern = arguments
         .get("pattern")
@@ -96,16 +119,45 @@ pub fn execute_glob(host: &dyn ToolHost, workspace_dir: &str, arguments: &Value)
 
     let mut filtered = Vec::new();
     for p in out_paths {
-        let rel_str = match p.strip_prefix(base_p) {
+        let rel_search = match p.strip_prefix(&search_dir) {
             Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
             Err(_) => p.to_string_lossy().replace('\\', "/"),
         };
-        if matches_glob_pattern(pattern, &rel_str) {
-            filtered.push(rel_str);
+        if matches_glob_pattern(pattern, &rel_search) {
+            let rel_ws = match p.strip_prefix(base_p) {
+                Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+                Err(_) => p.to_string_lossy().replace('\\', "/"),
+            };
+            filtered.push(rel_ws);
         }
     }
     filtered.sort();
-    json!({ "files": filtered })
+    let limit = 100usize;
+    let truncated = filtered.len() > limit;
+    if truncated {
+        filtered.truncate(limit);
+    }
+    if filtered.is_empty() {
+        return json!({
+            "files": [],
+            "count": 0,
+            "truncated": false,
+            "output": "No files found"
+        });
+    }
+    let mut output = filtered.join("\n");
+    if truncated {
+        output.push_str(&format!(
+            "\n\n(Results are truncated: showing first {} results. Consider using a more specific path or pattern.)",
+            limit
+        ));
+    }
+    json!({
+        "files": filtered,
+        "count": filtered.len(),
+        "truncated": truncated,
+        "output": output
+    })
 }
 
 #[cfg(test)]

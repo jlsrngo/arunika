@@ -15,3 +15,4 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 sha2 = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-util = "0.3"
+regex = "1"
