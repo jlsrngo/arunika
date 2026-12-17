@@ -226,6 +226,124 @@ pub fn compact_session_history(history: &[Value], context_limit: usize) -> (Vec<
     (compacted, true)
 }
 
+#[derive(Debug, Clone)]
+pub struct SubagentSnapshot {
+    pub id: String,
+    pub agent: Option<String>,
+    pub title: Option<String>,
+    pub status: String,
+}
+
+pub fn collect_session_subagents(session_id: &str) -> Vec<SubagentSnapshot> {
+    if session_id.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut running = Vec::new();
+    let mut idle = Vec::new();
+    crate::session::with_store(|store| {
+        let mut children: Vec<&Value> = store
+            .sessions
+            .values()
+            .filter(|s| {
+                s.get("parentID").and_then(|v| v.as_str()) == Some(session_id)
+                    && s.pointer("/time/archived").is_none()
+            })
+            .collect();
+        children.sort_by(|a, b| {
+            let ta = a.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
+            let tb = b.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
+            tb.cmp(&ta)
+        });
+        for child in children {
+            let Some(cid) = child.get("id").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let is_busy = child
+                .get("status")
+                .and_then(|v| v.as_str())
+                .map(|t| t == "busy" || t == "retry" || t == "running")
+                .unwrap_or_else(|| {
+                    store
+                        .messages
+                        .get(cid)
+                        .and_then(|msgs| msgs.last())
+                        .map(|m| {
+                            m.get("role").and_then(|v| v.as_str()) == Some("assistant")
+                                && m.pointer("/time/completed").is_none()
+                        })
+                        .unwrap_or(false)
+                });
+            let agent = child
+                .get("agent")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let title = child
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                .map(|s| s.chars().take(120).collect::<String>())
+                .filter(|s| !s.is_empty());
+            let snap = SubagentSnapshot {
+                id: cid.to_string(),
+                agent,
+                title,
+                status: if is_busy { "running" } else { "idle" }.to_string(),
+            };
+            if is_busy {
+                running.push(snap);
+            } else if idle.len() < 10 {
+                idle.push(snap);
+            }
+        }
+    });
+    running.extend(idle);
+    running.truncate(20);
+    running
+}
+
+pub fn format_subagents_block(entries: &[SubagentSnapshot]) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut lines = Vec::with_capacity(entries.len() + 2);
+    lines.push("<subagents>".to_string());
+    for e in entries {
+        let agent = e.agent.as_deref().unwrap_or("subagent");
+        let title = e.title.as_deref().unwrap_or("");
+        if title.is_empty() {
+            lines.push(format!("- {} [{}] ({})", e.id, agent, e.status));
+        } else {
+            lines.push(format!("- {} [{}] ({}): {}", e.id, agent, e.status, title));
+        }
+    }
+    lines.push("</subagents>".to_string());
+    lines.join("\n")
+}
+
+pub fn compact_session_history_with_subagents(
+    history: &[Value],
+    context_limit: usize,
+    session_id: &str,
+) -> (Vec<Value>, bool) {
+    let (mut compacted, did_compact) = compact_session_history(history, context_limit);
+    if did_compact {
+        let block = format_subagents_block(&collect_session_subagents(session_id));
+        if !block.is_empty() {
+            if let Some(first) = compacted.first_mut() {
+                let prev = first
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let updated = format!("{}\n\n{}", prev, block);
+                first["text"] = Value::String(updated.clone());
+                first["content"] = json!([{ "type": "text", "text": updated }]);
+            }
+        }
+    }
+    (compacted, did_compact)
+}
+
 pub fn emergency_compact_messages(messages: &[Value]) -> Vec<Value> {
     if messages.len() <= 2 {
         return messages.to_vec();
@@ -547,5 +665,28 @@ mod tests {
         assert!(history[1]["content"][2]["state"]["time"]["compacted"].is_null());
         assert!(history[3]["content"][0]["state"]["time"]["compacted"].is_null());
         assert!(history[5]["content"][0]["state"]["time"]["compacted"].is_null());
+    }
+
+    #[test]
+    fn test_format_subagents_block_renders_entries() {
+        let block = format_subagents_block(&[
+            SubagentSnapshot {
+                id: "ses_1".to_string(),
+                agent: Some("explore".to_string()),
+                title: Some("Scan auth".to_string()),
+                status: "running".to_string(),
+            },
+            SubagentSnapshot {
+                id: "ses_2".to_string(),
+                agent: None,
+                title: None,
+                status: "idle".to_string(),
+            },
+        ]);
+        assert!(block.starts_with("<subagents>"));
+        assert!(block.contains("- ses_1 [explore] (running): Scan auth"));
+        assert!(block.contains("- ses_2 [subagent] (idle)"));
+        assert!(block.ends_with("</subagents>"));
+        assert!(format_subagents_block(&[]).is_empty());
     }
 }

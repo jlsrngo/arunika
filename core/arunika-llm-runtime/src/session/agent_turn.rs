@@ -151,7 +151,11 @@ fn run_agent_turn_inner(
     }
 
     let (effective_history, was_compacted) =
-        crate::session::compaction::compact_session_history(&pruned_history, crate::session::compaction::DEFAULT_CONTEXT_WINDOW);
+        crate::session::compaction::compact_session_history_with_subagents(
+            &pruned_history,
+            crate::session::compaction::DEFAULT_CONTEXT_WINDOW,
+            session_id,
+        );
     if was_compacted {
         arunika_contracts::paths::log_engine(
             "session",
@@ -380,9 +384,10 @@ fn run_agent_turn_inner(
             if !store_msgs.is_empty() {
                 let mut prior = store_msgs[..store_msgs.len().saturating_sub(1)].to_vec();
                 crate::session::compaction::prune_tool_outputs(&mut prior, now_ms());
-                let (compacted_prior, _) = crate::session::compaction::compact_session_history(
+                let (compacted_prior, _) = crate::session::compaction::compact_session_history_with_subagents(
                     &prior,
                     crate::session::compaction::DEFAULT_CONTEXT_WINDOW,
+                    session_id,
                 );
                 let mut rebuilt = build_chat_messages_from_history(&sys_prompt, &compacted_prior);
                 rebuilt.push(user_turn_msg.clone());
