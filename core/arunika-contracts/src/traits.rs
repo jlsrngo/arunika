@@ -55,6 +55,14 @@ pub trait ToolHost: Send + Sync {
     ) -> BoxFuture<'a, Value>;
     fn read_messaging_config(&self) -> Value;
     fn write_messaging_config(&self, cfg: &Value);
+    fn ask_permission<'a>(
+        &'a self,
+        session_id: &'a str,
+        permission: &'a str,
+        patterns: Vec<String>,
+        metadata: Value,
+        workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }
 
 pub trait LlmHostContext: Send + Sync {
@@ -73,4 +81,12 @@ pub trait LlmHostContext: Send + Sync {
     fn save_session_store(&self, store: &SessionStoreData);
     fn set_active_run(&self, session_id: &str, running: bool);
     fn is_active_run(&self, session_id: &str) -> bool;
+    fn ask_permission<'a>(
+        &'a self,
+        session_id: &'a str,
+        permission: &'a str,
+        patterns: Vec<String>,
+        metadata: Value,
+        workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>>;
 }

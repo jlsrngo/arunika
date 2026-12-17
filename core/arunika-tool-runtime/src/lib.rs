@@ -70,6 +70,16 @@ impl ToolHost for NoopToolHost {
         Value::Null
     }
     fn write_messaging_config(&self, _cfg: &Value) {}
+    fn ask_permission<'a>(
+        &'a self,
+        _session_id: &'a str,
+        _permission: &'a str,
+        _patterns: Vec<String>,
+        _metadata: Value,
+        _workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 impl ToolRuntime {
@@ -172,6 +182,61 @@ pub fn resolve_isolated_path(workspace_dir: &str, raw_file: &str) -> Result<Path
     Ok(resolved)
 }
 
+fn extract_path_arg(arguments: &Value) -> Option<String> {
+    arguments
+        .get("filePath")
+        .or_else(|| arguments.get("file_path"))
+        .or_else(|| arguments.get("path"))
+        .or_else(|| arguments.get("file"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn is_outside_workspace(workspace_dir: &str, raw_file: &str) -> bool {
+    let base = Path::new(workspace_dir);
+    let trimmed = raw_file.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let candidate = Path::new(trimmed);
+    let resolved = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        base.join(trimmed)
+    };
+    !contains_path(base, &resolved)
+}
+
+fn detect_bash_external_paths(workspace_dir: &str, command: &str, workdir: Option<&str>) -> Vec<String> {
+    let mut external = Vec::new();
+    if let Some(wd) = workdir {
+        if is_outside_workspace(workspace_dir, wd) {
+            external.push(wd.trim().to_string());
+        }
+    }
+    for raw_tok in command.split_whitespace() {
+        let tok = raw_tok.trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';');
+        if tok.is_empty() || tok.starts_with("http://") || tok.starts_with("https://") {
+            continue;
+        }
+        let looks_like_path = tok.contains("..")
+            || tok.starts_with('/')
+            || tok.starts_with("~/")
+            || tok.starts_with("~\\")
+            || (tok.len() >= 3
+                && tok.as_bytes()[0].is_ascii_alphabetic()
+                && tok.as_bytes()[1] == b':'
+                && (tok.as_bytes()[2] == b'\\' || tok.as_bytes()[2] == b'/'));
+        if looks_like_path && is_outside_workspace(workspace_dir, tok) {
+            external.push(tok.to_string());
+        }
+    }
+    external.sort();
+    external.dedup();
+    external
+}
+
 pub async fn execute_tool_call(
     host: &dyn ToolHost,
     session_id: &str,
@@ -181,6 +246,127 @@ pub async fn execute_tool_call(
     arguments: &Value,
     workspace_dir: &str,
 ) -> Value {
+    let is_file_tool = matches!(
+        name,
+        "read"
+            | "read_file"
+            | "write"
+            | "write_file"
+            | "create_file"
+            | "edit"
+            | "edit_file"
+            | "apply_patch"
+            | "glob"
+            | "list_files"
+            | "list_directory"
+            | "grep"
+            | "search"
+            | "search_files"
+            | "excel_read"
+            | "word_read"
+            | "ppt_read"
+            | "pdf_read"
+            | "image_ocr"
+            | "ocr"
+            | "ocr_image"
+            | "excel_com"
+            | "word_com"
+            | "ppt_com"
+    );
+
+    if is_file_tool {
+        if let Some(p) = extract_path_arg(arguments) {
+            if is_outside_workspace(workspace_dir, &p) {
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        "external_directory",
+                        vec![p.clone()],
+                        json!({ "filepath": p, "tool": name }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
+            }
+        }
+    }
+
+    match name {
+        "read" | "read_file" => {
+            if let Some(p) = extract_path_arg(arguments) {
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        "read",
+                        vec![p.clone()],
+                        json!({ "filePath": p }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
+            }
+        }
+        "write" | "write_file" | "create_file" | "edit" | "edit_file" | "apply_patch" => {
+            if let Some(p) = extract_path_arg(arguments) {
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        "edit",
+                        vec![p.clone()],
+                        json!({ "filePath": p }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
+            }
+        }
+        "bash" | "shell" | "terminal" => {
+            let cmd = arguments
+                .get("command")
+                .or_else(|| arguments.get("cmd"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if !cmd.is_empty() {
+                let wd = arguments.get("workdir").and_then(|v| v.as_str());
+                let external_paths = detect_bash_external_paths(workspace_dir, cmd, wd);
+                if !external_paths.is_empty() {
+                    if let Err(e) = host
+                        .ask_permission(
+                            session_id,
+                            "external_directory",
+                            external_paths,
+                            json!({ "command": cmd }),
+                            workspace_dir,
+                        )
+                        .await
+                    {
+                        return json!({ "error": format!("Permission denied: {}", e) });
+                    }
+                }
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        "bash",
+                        vec![cmd.to_string()],
+                        json!({ "command": cmd }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
+            }
+        }
+        _ => {}
+    }
+
     match name {
         "open_document_app" | "open_app" | "launch_app" | "open_artcraft_app" => {
             open_app::execute_open_app(host, session_id, workspace_dir, arguments)

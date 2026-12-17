@@ -57,6 +57,26 @@ impl ToolHost for EngineToolHost {
     fn write_messaging_config(&self, cfg: &Value) {
         crate::messaging::write_config(cfg);
     }
+
+    fn ask_permission<'a>(
+        &'a self,
+        session_id: &'a str,
+        permission: &'a str,
+        patterns: Vec<String>,
+        metadata: Value,
+        workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            crate::permission::ask_permission(
+                session_id,
+                permission,
+                patterns,
+                metadata,
+                workspace_dir,
+            )
+            .await
+        })
+    }
 }
 
 pub struct EngineLlmHost;
@@ -114,5 +134,25 @@ impl LlmHostContext for EngineLlmHost {
             .and_then(|m| m.lock().ok())
             .map(|g| g.get(session_id).copied().unwrap_or(false))
             .unwrap_or(false)
+    }
+
+    fn ask_permission<'a>(
+        &'a self,
+        session_id: &'a str,
+        permission: &'a str,
+        patterns: Vec<String>,
+        metadata: Value,
+        workspace_dir: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            crate::permission::ask_permission(
+                session_id,
+                permission,
+                patterns,
+                metadata,
+                workspace_dir,
+            )
+            .await
+        })
     }
 }
