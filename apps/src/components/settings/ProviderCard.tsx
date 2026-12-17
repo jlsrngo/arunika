@@ -2,19 +2,9 @@ import { memo, useState } from "react";
 import { Loader2, Wifi, Trash2, ArrowUp, ArrowDown, Settings2, Info, X, Terminal } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useI18n } from "../../lib/i18n";
-import { useTheme } from "../../lib/theme";
 import type { Provider } from "./ModelProviderSettings";
 import { formatToastError } from "./constants";
 import { Card, Button, Badge } from "../ui";
-
-const NEO_CARD_TINTS = [
-  "bg-[#EFF6FF]",
-  "bg-[#FFF7ED]",
-  "bg-[#FAF5FF]",
-  "bg-[#FEFCE8]",
-  "bg-[#ECFDF5]",
-  "bg-[#FFF1F2]",
-];
 
 function getSelectedModels(modelStr: string): string[] {
   if (!modelStr) return [];
@@ -47,19 +37,15 @@ export const ProviderCard = memo(function ProviderCard({
   onDelete,
 }: ProviderCardProps) {
   const { t } = useI18n();
-  const { isNeobrutalism } = useTheme();
   const [showTestDetails, setShowTestDetails] = useState(false);
 
   const selectedModels = getSelectedModels(p.model);
-  const neoTint = NEO_CARD_TINTS[index % NEO_CARD_TINTS.length];
 
   return (
     <Card
       className={cn(
         "p-4 rounded-2xl transition-all space-y-3",
-        isNeobrutalism
-          ? `${neoTint} border-2 border-[#141413] shadow-[3px_3px_0px_#141413]`
-          : p.active
+        p.active
           ? "bg-[var(--bg-panel)] border-[var(--border-strong)]"
           : "bg-[var(--bg-card)] border-[var(--border-color)] opacity-90 hover:opacity-100"
       )}
@@ -111,34 +97,20 @@ export const ProviderCard = memo(function ProviderCard({
               }
               className={cn(
                 "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full items-center p-0.5 transition-colors duration-200 focus:outline-none",
-                isNeobrutalism
-                  ? p.active
-                    ? "bg-[#CCFF00] border-2 border-[#141413] shadow-[2px_2px_0px_#141413]"
-                    : "bg-[#EAE0D7] border-2 border-[#141413]"
-                  : p.active
+                p.active
                   ? "bg-[var(--text-primary)] border border-[var(--border-strong)]"
                   : "bg-[var(--bg-panel)] border border-[var(--border-strong)]"
               )}
             >
               <span
                 className={cn(
-                  "neo-switch-thumb pointer-events-none inline-block h-5 w-5 transform rounded-full transition duration-200 ease-in-out",
-                  isNeobrutalism
-                    ? "bg-[#141413] border border-[#141413]"
-                    : "bg-white shadow-sm ring-0",
+                  "pointer-events-none inline-block h-5 w-5 transform rounded-full transition duration-200 ease-in-out bg-white shadow-sm ring-0",
                   p.active ? "translate-x-5" : "translate-x-0"
                 )}
               />
             </button>
             {p.active && (
-              <span
-                className={cn(
-                  "text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider",
-                  isNeobrutalism
-                    ? "bg-[#CCFF00] text-[#141413] border-2 border-[#141413] shadow-[1px_1px_0px_#141413]"
-                    : "bg-[var(--text-primary)] text-[var(--bg-app)]"
-                )}
-              >
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider bg-[var(--text-primary)] text-[var(--bg-app)]">
                 Primary
               </span>
             )}

@@ -2,7 +2,6 @@ import { memo, useState, useEffect, useMemo, type MouseEvent } from "react";
 import { Check, Copy, RotateCcw, FileText, Send } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "../../../lib/utils";
-import { useTheme } from "../../../lib/theme";
 import { API_BASE } from "../../../lib/api";
 import { getFileIcon } from "../../workspace/tree-utils";
 import { MessageThoughtBadge, StepItem, LiveActionIndicator, getActiveActionText } from "../LiveExecutionBadge";
@@ -42,7 +41,6 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
 }: ChatMessageBubbleProps) {
   const [copied, setCopied] = useState(false);
   const [liveElapsedSec, setLiveElapsedSec] = useState(0);
-  const { isNeobrutalism } = useTheme();
 
   useEffect(() => {
     if (!isStreaming) return;
@@ -439,9 +437,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
               className={cn(
                 "p-3 rounded-2xl text-xs leading-relaxed w-full min-w-0 max-w-full break-words [word-break:break-word] [overflow-wrap:anywhere] overflow-hidden font-sans relative",
                 isUser
-                  ? isNeobrutalism
-                    ? "bg-[#CCFF00] text-[#141413] rounded-br-xs border border-[#141413]"
-                    : "bg-[var(--bg-hover)] text-[var(--text-primary)] rounded-br-xs border border-[var(--border-strong)]"
+                  ? "bg-[var(--bg-hover)] text-[var(--text-primary)] rounded-br-xs border border-[var(--border-strong)]"
                   : "bg-[var(--bg-card)] text-[var(--text-secondary)] rounded-bl-xs border border-[var(--border-color)]"
               )}
             >
@@ -497,14 +493,7 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
                   <Send className="w-3 h-3 text-[var(--text-secondary)] shrink-0" />
                   <span className="font-semibold text-[var(--text-primary)]">{externalSource.platform}</span>
                   {externalSource.sender && (
-                    <span
-                      className={cn(
-                        "font-mono text-[9px] px-1.5 py-0.5 rounded border",
-                        isNeobrutalism
-                          ? "bg-[#B388FF] text-[#141413] border-[#141413] font-semibold"
-                          : "bg-[var(--bg-panel)] border-[var(--border-color)] text-[var(--text-secondary)]"
-                      )}
-                    >
+                    <span className="font-mono text-[9px] px-1.5 py-0.5 rounded border bg-[var(--bg-panel)] border-[var(--border-color)] text-[var(--text-secondary)]">
                       {externalSource.sender}
                     </span>
                   )}

@@ -136,7 +136,9 @@ Verifikasi dilakukan terhadap repo lokal `F:\JS\Arunika` (HEAD: `c2ff3c62`).
 7. **Tool `read`, `glob`, `grep`, `bash`, `write`:** Diselaraskan dengan opencode `v1.18.35` (`read` 1-indexed + `<line>: <content>` + batas 2000 char/baris & 50KB + deteksi biner + saran file mirip; `glob` parameter `path` & batas 100; `grep` regex & brace `include`; `bash` parameter `timeout` & `description`; `write` `capture_baseline_before_write`).
 8. **Tool `plan_enter` & `plan_exit`:** Diimplementasikan (`plan.rs`), difilter per agent (`plan_enter` hanya di `build`, `plan_exit` hanya di `plan`), dan memperbarui agent aktif di tengah turn.
 9. **SSE Streaming LLM:** `agent_turn.rs` menggunakan `"stream": true` dan memancarkan `session.next.text.delta` / `session.next.reasoning.delta` secara real-time dengan fallback JSON non-streaming.
-10. **LSP & MCP:** Belum diimplementasikan (khususnya `lsp` tool & MCP client eksternal; di luar scope desktop dokumen Arunika saat ini).
+10. **Tool `lsp` & `<available_skills>`:** `lsp` tool (`lsp.rs`) diimplementasikan dengan klien JSON-RPC stdio (`rust-analyzer`, `typescript-language-server`, `pyright-langserver`, `gopls`); skill workspace/user otomatis diinjeksikan sebagai blok `<available_skills>` ke system prompt.
+11. **Session & Permission UI Parity:** Rute `session/:id/todo`, `diff`, `children`, `fork`, `revert`, `unrevert` diimplementasikan penuh di `arunika-engine`, dan event `permission.asked` ditangani oleh UI (`apps/src/lib/engine.ts`, `useWorkstationChat.ts`).
+12. **MCP Client Eksternal:** Belum diimplementasikan (tidak memakai external MCP server di desktop Arunika saat ini).
 
 ---
 

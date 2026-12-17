@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 
-export type ThemeMode = "dark" | "light" | "neobrutalism" | "system";
+export type ThemeMode = "dark" | "light" | "system";
 
 const THEME_STORAGE_KEY = "arunika_theme";
 
@@ -14,7 +14,7 @@ export function getSystemTheme(): "dark" | "light" {
 export function getStoredTheme(): ThemeMode {
   if (typeof window === "undefined") return "dark";
   const stored = localStorage.getItem(THEME_STORAGE_KEY) as ThemeMode | null;
-  if (stored === "dark" || stored === "light" || stored === "neobrutalism" || stored === "system") {
+  if (stored === "dark" || stored === "light" || stored === "system") {
     return stored;
   }
   return "dark";
@@ -26,10 +26,8 @@ export function applyTheme(theme: ThemeMode): void {
   const effectiveTheme = theme === "system" ? getSystemTheme() : theme;
 
   root.setAttribute("data-theme", effectiveTheme);
-  root.classList.remove("light", "dark", "neobrutalism");
-  if (effectiveTheme === "neobrutalism") {
-    root.classList.add("light", "neobrutalism");
-  } else if (effectiveTheme === "light") {
+  root.classList.remove("light", "dark");
+  if (effectiveTheme === "light") {
     root.classList.add("light");
   } else {
     root.classList.add("dark");
@@ -82,7 +80,6 @@ export function useTheme() {
   return {
     theme,
     setTheme,
-    isLight: effectiveTheme === "light" || effectiveTheme === "neobrutalism",
-    isNeobrutalism: effectiveTheme === "neobrutalism",
+    isLight: effectiveTheme === "light",
   };
 }

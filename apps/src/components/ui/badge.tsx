@@ -1,7 +1,6 @@
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "../../lib/utils";
-import { useTheme } from "../../lib/theme";
 
 const badgeVariants = cva(
   "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors select-none shrink-0",
@@ -30,32 +29,12 @@ const badgeVariants = cva(
 
 export interface BadgeProps
   extends React.HTMLAttributes<HTMLSpanElement>,
-    VariantProps<typeof badgeVariants> {
-  neoColor?: "lime" | "orange" | "purple";
-}
+    VariantProps<typeof badgeVariants> {}
 
-const NEO_BADGE_MAP: Record<NonNullable<BadgeProps["neoColor"]>, string> = {
-  lime: "bg-[#CCFF00] text-[#141413] border-[#141413]",
-  orange: "bg-[#FF9F43] text-[#141413] border-[#141413]",
-  purple: "bg-[#B388FF] text-[#141413] border-[#141413]",
-};
-
-function Badge({ className, variant = "default", neoColor, ...props }: BadgeProps) {
-  const { isNeobrutalism } = useTheme();
-
-  const neoClass = React.useMemo(() => {
-    if (!isNeobrutalism) return "";
-    if (neoColor) return NEO_BADGE_MAP[neoColor];
-    if (variant === "default") return "bg-[#CCFF00] text-[#141413] border-[#141413]";
-    if (variant === "brand") return "bg-[#FF9F43] text-[#141413] border-[#141413]";
-    if (variant === "secondary") return "bg-[#B388FF] text-[#141413] border-[#141413]";
-    if (variant === "danger" || variant === "destructive") return "bg-[#FF5964] text-white border-[#141413]";
-    return "";
-  }, [isNeobrutalism, neoColor, variant]);
-
+function Badge({ className, variant = "default", ...props }: BadgeProps) {
   return (
     <span
-      className={cn(badgeVariants({ variant }), neoClass, className)}
+      className={cn(badgeVariants({ variant }), className)}
       {...props}
     />
   );

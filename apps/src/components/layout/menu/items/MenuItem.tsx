@@ -1,7 +1,6 @@
 import { memo, type ReactNode, type ComponentType, isValidElement } from "react";
 import { Check } from "lucide-react";
 import { cn } from "../../../../lib/utils";
-import { useTheme } from "../../../../lib/theme";
 
 interface MenuItemProps {
   icon?: ComponentType<{ className?: string; strokeWidth?: number }> | ReactNode;
@@ -18,7 +17,6 @@ interface MenuItemProps {
 
 export const MenuItem = memo(function MenuItem({
   icon,
-  iconColor,
   label,
   shortcut,
   checked,
@@ -28,41 +26,11 @@ export const MenuItem = memo(function MenuItem({
   onClick,
   className,
 }: MenuItemProps) {
-  const { isNeobrutalism } = useTheme();
-
   const renderIcon = () => {
     if (!icon) return null;
 
-    if (!isNeobrutalism) {
-      if (isValidElement(icon)) {
-        return icon;
-      }
-      if (
-        typeof icon === "function" ||
-        (typeof icon === "object" && icon !== null && "$$typeof" in icon)
-      ) {
-        const IconComponent = icon as ComponentType<{ className?: string; strokeWidth?: number }>;
-        return (
-          <IconComponent
-            className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-            strokeWidth={1.75}
-          />
-        );
-      }
-      return <>{icon}</>;
-    }
-
     if (isValidElement(icon)) {
-      return (
-        <div
-          className={cn(
-            "neo-icon-badge w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-transform group-hover/menuitem:scale-105",
-            iconColor || "bg-[#CCFF00] border border-[#141413] text-[#141413]"
-          )}
-        >
-          {icon}
-        </div>
-      );
+      return icon;
     }
     if (
       typeof icon === "function" ||
@@ -70,21 +38,13 @@ export const MenuItem = memo(function MenuItem({
     ) {
       const IconComponent = icon as ComponentType<{ className?: string; strokeWidth?: number }>;
       return (
-        <div
-          className={cn(
-            "neo-icon-badge w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-transform group-hover/menuitem:scale-105",
-            iconColor || "bg-[#CCFF00] border border-[#141413] text-[#141413]"
-          )}
-        >
-          <IconComponent className="w-3.5 h-3.5 shrink-0" strokeWidth={2.25} />
-        </div>
+        <IconComponent
+          className="w-4 h-4 text-[var(--text-muted)] shrink-0"
+          strokeWidth={1.75}
+        />
       );
     }
-    return (
-      <div className="neo-icon-badge w-6 h-6 rounded-md flex items-center justify-center shrink-0">
-        {icon}
-      </div>
-    );
+    return <>{icon}</>;
   };
 
   return (

@@ -1,7 +1,6 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { cn } from "../../lib/utils";
-import { useTheme } from "../../lib/theme";
 
 export interface DialogProps {
   open: boolean;
@@ -40,8 +39,6 @@ export interface DialogContentProps extends React.HTMLAttributes<HTMLDivElement>
 
 export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
   ({ className, children, onClose, hideCloseButton = false, onClick, ...props }, ref) => {
-    const { isNeobrutalism } = useTheme();
-
     return (
       <div
         ref={ref}
@@ -53,7 +50,6 @@ export const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps
         }}
         className={cn(
           "relative w-full max-w-md bg-[var(--bg-card)] text-[var(--text-primary)] border border-[var(--border-strong)] rounded-2xl p-5 flex flex-col gap-4 animate-in zoom-in-95 duration-150",
-          isNeobrutalism && "neo-popup-card",
           className
         )}
         {...props}

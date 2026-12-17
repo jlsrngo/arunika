@@ -17,7 +17,6 @@ import {
 import { toast } from "sonner";
 import { cn } from "../../../lib/utils";
 import { useI18n } from "../../../lib/i18n";
-import { useTheme } from "../../../lib/theme";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, Button, Input, Badge } from "../../ui";
 
 interface KeyboardShortcutsModalProps {
@@ -30,7 +29,6 @@ export const KeyboardShortcutsModal = memo(function KeyboardShortcutsModal({
   onClose,
 }: KeyboardShortcutsModalProps) {
   const { t } = useI18n();
-  const { isNeobrutalism } = useTheme();
   const [searchQuery, setSearchQuery] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [customShortcuts, setCustomShortcuts] = useState<Record<string, string>>({});
@@ -117,20 +115,8 @@ export const KeyboardShortcutsModal = memo(function KeyboardShortcutsModal({
       <DialogContent onClose={onClose} className="max-w-3xl p-5 sm:p-6 text-xs">
         <DialogHeader>
           <div className="flex items-center gap-3">
-            <div
-              className={cn(
-                "w-8 h-8 rounded-xl flex items-center justify-center border",
-                isNeobrutalism
-                  ? "neo-icon-badge bg-[#FF9F43] text-[#141413] border-[#141413]"
-                  : "bg-[var(--bg-hover)] text-[var(--text-primary)] border-[var(--border-strong)]"
-              )}
-            >
-              <Keyboard
-                className={cn(
-                  "w-4 h-4",
-                  isNeobrutalism ? "text-[#141413]" : "text-[var(--text-muted)]"
-                )}
-              />
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center border bg-[var(--bg-hover)] text-[var(--text-primary)] border-[var(--border-strong)]">
+              <Keyboard className="w-4 h-4 text-[var(--text-muted)]" />
             </div>
             <div>
               <DialogTitle>

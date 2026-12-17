@@ -1,7 +1,6 @@
 import { memo, useState, useEffect, useCallback, useMemo } from "react";
 import { Check, RefreshCw, Sparkles, Download, Layers } from "lucide-react";
 import { useI18n } from "../../../lib/i18n";
-import { useTheme } from "../../../lib/theme";
 import { cn } from "../../../lib/utils";
 import { Dialog, DialogContent, Button } from "../../ui";
 
@@ -54,7 +53,6 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
   } | null>(null);
   const [checkingArtcraft, setCheckingArtcraft] = useState(false);
   const { t } = useI18n();
-  const { isNeobrutalism } = useTheme();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -201,34 +199,23 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         onClose={onClose}
-        className={cn(
-          "max-w-[540px] p-7 select-text transition-all",
-          isNeobrutalism && "bg-[#FFF9E6] border-2 border-[#141413] shadow-[5px_5px_0px_#141413] rounded-2xl"
-        )}
+        className="max-w-[540px] p-7 select-text transition-all"
       >
         <div className="flex items-start gap-5">
-          <div
-            className={cn(
-              "shrink-0 pt-0.5 select-none text-[var(--text-primary)]",
-              isNeobrutalism &&
-                "neo-icon-badge w-11 h-11 rounded-full bg-[#B388FF] text-[#141413] border-2 border-[#141413] shadow-[2px_2px_0px_#141413] flex items-center justify-center pt-0"
-            )}
-          >
+          <div className="shrink-0 pt-0.5 select-none text-[var(--text-primary)]">
             <svg
-              className={cn("w-11 h-11", isNeobrutalism && "w-6 h-6")}
+              className="w-11 h-11"
               viewBox="0 0 44 44"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
             >
-              {!isNeobrutalism && (
-                <circle
-                  cx="22"
-                  cy="22"
-                  r="19.5"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                />
-              )}
+              <circle
+                cx="22"
+                cy="22"
+                r="19.5"
+                stroke="currentColor"
+                strokeWidth="2.5"
+              />
               <circle cx="22" cy="14" r="2.5" fill="currentColor" />
               <rect
                 x="20"
@@ -262,11 +249,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
             <div
               className={cn(
                 "mt-4 p-3 rounded-xl border text-xs flex items-center justify-between gap-3 select-none transition-all",
-                isNeobrutalism
-                  ? updateResult?.hasUpdate
-                    ? "bg-[#CCFF00] border-2 border-[#141413] shadow-[2px_2px_0px_#141413] text-[#141413]"
-                    : "bg-[#FFFDFB] border-2 border-[#141413] shadow-[2px_2px_0px_#141413] text-[#141413]"
-                  : updateResult?.hasUpdate
+                updateResult?.hasUpdate
                   ? "bg-[var(--bg-hover)] border-[var(--border-strong)] text-[var(--text-primary)]"
                   : "bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-secondary)]"
               )}
@@ -310,12 +293,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                       }).catch(() => window.open(target, "_blank"));
                     }
                   }}
-                  className={cn(
-                    "h-7 text-xs px-2.5 font-bold shrink-0",
-                    isNeobrutalism
-                      ? "bg-[#141413] text-white border border-[#141413] hover:bg-[#333]"
-                      : "bg-[var(--text-primary)] text-[var(--bg-app)]"
-                  )}
+                  className="h-7 text-xs px-2.5 font-bold shrink-0 bg-[var(--text-primary)] text-[var(--bg-app)]"
                 >
                   <Download className="w-3 h-3 mr-1" />
                   Install Update
@@ -327,11 +305,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                   size="sm"
                   disabled={checkingUpdate}
                   onClick={checkForUpdates}
-                  className={cn(
-                    "h-7 text-xs px-2.5 shrink-0",
-                    isNeobrutalism &&
-                      "bg-[#FFFDFB] text-[#141413] border border-[#141413] font-semibold hover:bg-[#F3EBE4]"
-                  )}
+                  className="h-7 text-xs px-2.5 shrink-0"
                 >
                   {checkingUpdate ? "Checking..." : "Check Now"}
                 </Button>
@@ -341,11 +315,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
             <div
               className={cn(
                 "mt-3 p-3 rounded-xl border text-xs select-none transition-all space-y-2",
-                isNeobrutalism
-                  ? artcraftStatus?.has_artcraft_update
-                    ? "bg-[#FED7AA] border-2 border-[#141413] shadow-[2px_2px_0px_#141413] text-[#141413]"
-                    : "bg-[#FFFDFB] border-2 border-[#141413] shadow-[2px_2px_0px_#141413] text-[#141413]"
-                  : artcraftStatus?.has_artcraft_update
+                artcraftStatus?.has_artcraft_update
                   ? "bg-[var(--bg-hover)] border-amber-500/50 text-[var(--text-primary)]"
                   : "bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-secondary)]"
               )}
@@ -362,11 +332,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                     className={cn(
                       "px-1.5 py-0.2 rounded text-[10px] font-bold border",
                       artcraftStatus?.has_artcraft_update
-                        ? isNeobrutalism
-                          ? "bg-[#FF9F43] text-[#141413] border-[#141413]"
-                          : "bg-amber-500/20 text-amber-400 border-amber-500/40"
-                        : isNeobrutalism
-                        ? "bg-[#CCFF00] text-[#141413] border-[#141413]"
+                        ? "bg-amber-500/20 text-amber-400 border-amber-500/40"
                         : "bg-[var(--bg-hover)] text-[var(--text-primary)] border-[var(--border-strong)]"
                     )}
                   >
@@ -402,11 +368,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                       }}
                       className={cn(
                         "p-1.5 rounded-lg border flex items-center justify-between gap-1 cursor-pointer transition-all hover:scale-[1.01]",
-                        isNeobrutalism
-                          ? app.has_update
-                            ? "bg-[#FDE047] border-2 border-[#141413] shadow-[1px_1px_0px_#141413] font-bold text-[#141413]"
-                            : "bg-[#FFFDFB] border border-[#141413] text-[#141413]"
-                          : app.has_update
+                        app.has_update
                           ? "bg-[var(--bg-hover)] border-amber-500/40 text-[var(--text-primary)]"
                           : "bg-[var(--bg-app)] border-[var(--border-color)] text-[var(--text-secondary)]"
                       )}
@@ -417,10 +379,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                         <span className="text-[9px] text-[var(--text-muted)] block truncate">{app.current_commit}</span>
                       </div>
                       {app.has_update ? (
-                        <span className={cn(
-                          "text-[9px] px-1 py-0.2 rounded font-bold shrink-0",
-                          isNeobrutalism ? "bg-[#141413] text-white" : "bg-amber-500 text-black"
-                        )}>
+                        <span className="text-[9px] px-1 py-0.2 rounded font-bold shrink-0 bg-amber-500 text-black">
                           NEW
                         </span>
                       ) : (
@@ -441,11 +400,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                 type="button"
                 variant="outline"
                 onClick={handleCopy}
-                className={cn(
-                  "min-w-[72px]",
-                  isNeobrutalism &&
-                    "bg-[#FFFDFB] text-[#141413] border-2 border-[#141413] shadow-[2px_2px_0px_#141413] hover:bg-[#F3EBE4] font-semibold"
-                )}
+                className="min-w-[72px]"
               >
                 {copied ? (
                   <>
@@ -461,11 +416,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                 type="button"
                 variant="default"
                 onClick={onClose}
-                className={cn(
-                  "min-w-[58px]",
-                  isNeobrutalism &&
-                    "bg-[#CCFF00] text-[#141413] border-2 border-[#141413] shadow-[2px_2px_0px_#141413] font-bold hover:bg-[#B388FF]"
-                )}
+                className="min-w-[58px]"
               >
                 {t("done", "OK")}
               </Button>
