@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+
+const args = process.argv.slice(2);
+const forceFull = args.includes("--force-full");
+const ciOutputs = args.includes("--ci-outputs");
+
+const rawInput = fs.readFileSync(0, "utf8");
+const files = rawInput
+  .split(/\r?\n/)
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const crates = new Set();
+let runFrontend = forceFull;
+let runCargoWorkspace = forceFull;
+let runIntegration = forceFull;
+
+if (forceFull || files.length === 0) {
+  runFrontend = true;
+  runCargoWorkspace = true;
+  runIntegration = true;
+} else {
+  for (const f of files) {
+    const lower = f.toLowerCase().replace(/\\/g, "/");
+    if (lower.startsWith("apps/") || lower === "package.json" || lower === "package-lock.json") {
+      runFrontend = true;
+    }
+    if (lower.startsWith("core/arunaki-llm-runtime/")) {
+      crates.add("arunaki-llm-runtime");
+    } else if (lower.startsWith("core/arunaki-tool-runtime/")) {
+      crates.add("arunaki-tool-runtime");
+    } else if (lower.startsWith("core/arunaki-docs/")) {
+      crates.add("arunaki-docs");
+      crates.add("arunaki-tool-runtime");
+      runIntegration = true;
+    } else if (
+      lower.startsWith("core/arunaki-contracts/") ||
+      lower.startsWith("core/arunaki-engine/") ||
+      lower.startsWith("src-tauri/") ||
+      lower === "cargo.toml" ||
+      lower === "cargo.lock"
+    ) {
+      runCargoWorkspace = true;
+      runIntegration = true;
+    }
+  }
+}
+
+const testCratesArgs = runCargoWorkspace
+  ? "--workspace"
+  : [...crates].map((c) => `-p ${c}`).join(" ");
+
+const runRust = runCargoWorkspace || crates.size > 0;
+
+if (ciOutputs) {
+  console.log(`frontend=${runFrontend}`);
+  console.log(`rust=${runRust}`);
+  console.log(`cargo_workspace=${runCargoWorkspace}`);
+  console.log(`integration=${runIntegration}`);
+  console.log(`test_crates_args=${testCratesArgs}`);
+} else {
+  console.log(JSON.stringify({ runFrontend, runRust, runCargoWorkspace, runIntegration, testCratesArgs }, null, 2));
+}
