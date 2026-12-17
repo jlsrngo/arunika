@@ -14,7 +14,10 @@ name = "arunaki-engine"
 path = "src/main.rs"
 
 [dependencies]
+arunaki-contracts = { path = "../arunaki-contracts" }
 arunaki-docs = { path = "../arunaki-docs" }
+arunaki-llm-runtime = { path = "../arunaki-llm-runtime" }
+arunaki-tool-runtime = { path = "../arunaki-tool-runtime" }
 axum = { version = "0.7", features = ["multipart"] }
 tokio = { version = "1.40", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }

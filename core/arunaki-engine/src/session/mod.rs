@@ -1,26 +1,23 @@
-pub mod agent_turn;
-pub mod compaction;
+pub use arunaki_llm_runtime::session::{
+    agent_turn, compaction, doom_loop, memory, model, prompt, summary, title,
+};
 pub mod canvas_extractor;
-pub mod doom_loop;
 pub mod event_normalizer;
-pub mod memory;
 pub mod message;
-pub mod model;
-pub mod prompt;
 #[allow(clippy::module_inception)]
 pub mod session;
 pub mod stats;
-pub mod summary;
-pub mod title;
-pub mod tools;
 pub mod ui_mapper;
 pub mod watcher;
 
 #[allow(unused_imports)]
 pub use memory::*;
 pub use message::*;
-pub use prompt::*;
+pub use model::{default_model_ref, handle_abort, handle_switch_model};
+pub use prompt::{handle_prompt, run_session_prompt_sync};
 pub use session::*;
+pub use summary::handle_summarize;
+pub use title::{derive_session_title, is_emoji_char};
 
 use crate::files::urlencoding_decode;
 use crate::paths::{gen_id, normalize_workspace_path, now_ms};

@@ -1,16 +1,8 @@
 use crate::paths::arunaki_data_dir;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+pub use arunaki_contracts::SessionStoreData;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct SessionStoreData {
-    #[serde(default)]
-    pub sessions: HashMap<String, Value>,
-    #[serde(default)]
-    pub messages: HashMap<String, Vec<Value>>,
-}
 
 static SESSION_STORE: OnceLock<Mutex<SessionStoreData>> = OnceLock::new();
 pub static ACTIVE_RUNS: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();

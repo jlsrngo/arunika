@@ -65,6 +65,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "arunaki-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arunaki-desktop"
 version = "0.1.0"
 dependencies = [
@@ -98,7 +106,10 @@ dependencies = [
 name = "arunaki-engine"
 version = "0.1.0"
 dependencies = [
+ "arunaki-contracts",
  "arunaki-docs",
+ "arunaki-llm-runtime",
+ "arunaki-tool-runtime",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -115,6 +126,39 @@ dependencies = [
  "tokio-stream",
  "tower",
  "wry",
+]
+
+[[package]]
+name = "arunaki-llm-runtime"
+version = "0.1.0"
+dependencies = [
+ "arunaki-contracts",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures-util",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-stream",
+]
+
+[[package]]
+name = "arunaki-tool-runtime"
+version = "0.1.0"
+dependencies = [
+ "arunaki-contracts",
+ "arunaki-docs",
+ "chrono",
+ "futures-util",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]

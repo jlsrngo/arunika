@@ -1,19 +1,28 @@
-pub mod arunaki;
-pub mod bridge;
-pub mod cred_store;
+pub use arunaki_llm_runtime::{arunaki, bridge, cred_store, provider};
 pub mod desktop;
 pub mod diff;
 pub mod files;
+pub mod host;
 pub mod knowledge;
 pub mod messaging;
 pub mod network;
 pub mod paths;
 pub mod permission;
-pub mod provider;
 pub mod question;
 pub mod session;
 pub mod tasks;
 pub mod tool;
+
+pub fn ensure_runtime_registered() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let host = std::sync::Arc::new(host::EngineLlmHost);
+        let tools = std::sync::Arc::new(arunaki_tool_runtime::ToolRuntime::new(
+            std::sync::Arc::new(host::EngineToolHost),
+        ));
+        arunaki_llm_runtime::register_runtime(host, tools);
+    });
+}
 
 use crate::bridge::{start_bridge_server, LOCAL_CLI_BRIDGE_PORT};
 use crate::cred_store::{harvest_all, register_local_cli_to_config};
@@ -40,6 +49,7 @@ pub async fn init_engine_and_bind(
     hostname: &str,
     port: u16,
 ) -> (tokio::net::TcpListener, String, u16) {
+    ensure_runtime_registered();
     harvest_all();
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
     if let Err(e) = start_bridge_server(LOCAL_CLI_BRIDGE_PORT).await {
@@ -107,6 +117,7 @@ pub async fn run_axum_server(listener: tokio::net::TcpListener, _actual_port: u1
 }
 
 pub fn build_router() -> Router {
+    ensure_runtime_registered();
     Router::new()
         .route("/api/health", get(handle_health))
         .route("/global/health", get(handle_health))
