@@ -19,7 +19,7 @@ import {
   Paperclip,
   Minimize2,
 } from "lucide-react";
-import { ArunakiLogo } from "../../common/ArunakiLogo";
+import { ArunikaLogo } from "../../common/ArunikaLogo";
 import { toast } from "sonner";
 import { useI18n } from "../../../lib/i18n";
 import { useTheme } from "../../../lib/theme";
@@ -143,7 +143,7 @@ export const ChatInputBox = memo(function ChatInputBox({
       {
         name: "/thinking",
         description: showThinking ? "Collapse thinking" : "Expand thinking",
-        icon: ArunakiLogo,
+        icon: ArunikaLogo,
       },
       {
         name: "/compact",
@@ -209,8 +209,8 @@ export const ChatInputBox = memo(function ChatInputBox({
       const current = showThinking !== undefined ? showThinking : true;
       const next = !current;
       try {
-        localStorage.setItem("arunaki_show_thinking", String(next));
-        localStorage.setItem("arunaki_reasoning_effort", next ? "high" : "");
+        localStorage.setItem("arunika_show_thinking", String(next));
+        localStorage.setItem("arunika_reasoning_effort", next ? "high" : "");
       } catch {}
       setShowThinking?.(next);
       setCollapseThinking?.(!next);
@@ -267,8 +267,8 @@ export const ChatInputBox = memo(function ChatInputBox({
       const current = showThinking !== undefined ? showThinking : true;
       const next = !current;
       try {
-        localStorage.setItem("arunaki_show_thinking", String(next));
-        localStorage.setItem("arunaki_reasoning_effort", next ? "high" : "");
+        localStorage.setItem("arunika_show_thinking", String(next));
+        localStorage.setItem("arunika_reasoning_effort", next ? "high" : "");
       } catch {}
       setShowThinking?.(next);
       setCollapseThinking?.(!next);
@@ -346,7 +346,7 @@ export const ChatInputBox = memo(function ChatInputBox({
     }
 
     if ((e.ctrlKey || e.metaKey) && (e.key === "v" || e.key === "V")) {
-      const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+      const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
       if (typeof desktop?.readClipboardImage === "function") {
         desktop
           .readClipboardImage()

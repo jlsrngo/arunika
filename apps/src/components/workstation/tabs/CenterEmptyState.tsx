@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { FolderOpen } from "lucide-react";
-import { ArunakiLogo } from "../../common/ArunakiLogo";
+import { ArunikaLogo } from "../../common/ArunikaLogo";
 import { useI18n } from "../../../lib/i18n";
 
 interface CenterEmptyStateProps {
@@ -17,9 +17,9 @@ export const CenterEmptyState = memo(function CenterEmptyState({
   return (
     <div className="h-full w-full flex flex-col items-center justify-center select-none p-8 animate-in fade-in duration-300">
       <div className="flex flex-col items-center gap-6">
-        <ArunakiLogo className="w-16 h-16 text-[var(--text-primary)] opacity-95" />
+        <ArunikaLogo className="w-16 h-16 text-[var(--text-primary)] opacity-95" />
         <span className="font-mono text-2xl md:text-3xl font-bold tracking-tight text-[var(--text-primary)] select-none">
-          Arunaki Agent
+          Arunika Agent
         </span>
       </div>
 

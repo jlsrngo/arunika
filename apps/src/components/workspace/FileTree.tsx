@@ -60,7 +60,7 @@ export default function FileTree({
 
   const handleItemClick = useCallback(async (filePath: string, fileName: string) => {
     try {
-      const desktop = (window as any).arunakiDesktop;
+      const desktop = (window as any).arunikaDesktop;
       if (!desktop?.readFile) {
         console.error("No desktop bridge available; cannot read", filePath);
         onFileClick?.(filePath, fileName, "");

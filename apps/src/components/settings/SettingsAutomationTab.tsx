@@ -21,20 +21,20 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
   const { isNeobrutalism } = useTheme();
   const [autoOpenOffice, setAutoOpenOffice] = useState(
     () =>
-      localStorage.getItem("arunaki_pref_auto_open_office") === "true" ||
-      localStorage.getItem("arunaki_pref_auto_open_excel") === "true"
+      localStorage.getItem("arunika_pref_auto_open_office") === "true" ||
+      localStorage.getItem("arunika_pref_auto_open_excel") === "true"
   );
   const [autoBackup, setAutoBackup] = useState(
-    () => localStorage.getItem("arunaki_pref_auto_backup") !== "false"
+    () => localStorage.getItem("arunika_pref_auto_backup") !== "false"
   );
   const [desktopNotification, setDesktopNotification] = useState(
-    () => localStorage.getItem("arunaki_pref_desktop_notification") !== "false"
+    () => localStorage.getItem("arunika_pref_desktop_notification") !== "false"
   );
   const [smartCompaction, setSmartCompaction] = useState(
-    () => localStorage.getItem("arunaki_pref_smart_compaction") !== "false"
+    () => localStorage.getItem("arunika_pref_smart_compaction") !== "false"
   );
   const [isCompacting, setIsCompacting] = useState(false);
-  const isDesktop = typeof window !== "undefined" && !!(window as any).arunakiDesktop;
+  const isDesktop = typeof window !== "undefined" && !!(window as any).arunikaDesktop;
 
   return (
     <div className="w-full space-y-6">
@@ -96,8 +96,8 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
             onClick={() => {
               const next = !autoOpenOffice;
               setAutoOpenOffice(next);
-              localStorage.setItem("arunaki_pref_auto_open_office", String(next));
-              localStorage.setItem("arunaki_pref_auto_open_excel", String(next));
+              localStorage.setItem("arunika_pref_auto_open_office", String(next));
+              localStorage.setItem("arunika_pref_auto_open_excel", String(next));
               toast.success(
                 next
                   ? "Office applications foreground launch enabled."
@@ -177,7 +177,7 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
             onClick={() => {
               const next = !autoBackup;
               setAutoBackup(next);
-              localStorage.setItem("arunaki_pref_auto_backup", String(next));
+              localStorage.setItem("arunika_pref_auto_backup", String(next));
               toast.success(next ? "Automatic backup enabled." : "Automatic backup disabled.");
             }}
             className={cn(
@@ -252,7 +252,7 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
                     size="sm"
                     onClick={async () => {
                       const ok = await sendDesktopNotification(
-                        "Arunaki Workstation",
+                        "Arunika Workstation",
                         "Document automation task completed successfully."
                       );
                       if (ok) {
@@ -276,10 +276,10 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
             onClick={() => {
               const next = !desktopNotification;
               setDesktopNotification(next);
-              localStorage.setItem("arunaki_pref_desktop_notification", String(next));
+              localStorage.setItem("arunika_pref_desktop_notification", String(next));
               if (next) {
                 sendDesktopNotification(
-                  "Arunaki Workstation",
+                  "Arunika Workstation",
                   "Desktop notifications are now enabled."
                 ).catch(() => {});
               }
@@ -359,8 +359,8 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
                     size="sm"
                     disabled={isCompacting}
                     onClick={async () => {
-                      const activeChatId = localStorage.getItem("arunaki_active_chat_id");
-                      const activeFolder = localStorage.getItem("arunaki_active_folder") || undefined;
+                      const activeChatId = localStorage.getItem("arunika_active_chat_id");
+                      const activeFolder = localStorage.getItem("arunika_active_folder") || undefined;
                       if (!activeChatId) {
                         toast.info("No active conversation session found.");
                         return;

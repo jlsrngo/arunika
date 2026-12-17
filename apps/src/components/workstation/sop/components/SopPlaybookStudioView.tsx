@@ -174,7 +174,7 @@ export const SopPlaybookStudioView = memo(function SopPlaybookStudioView({
                       size="icon"
                       disabled={executing}
                       onClick={onRunPlaybookWithLLM}
-                      title="Run Playbook with Arunaki AI Agent"
+                      title="Run Playbook with Arunika AI Agent"
                     >
                       {executing ? (
                         <RotateCw className="w-3.5 h-3.5 animate-spin" />
@@ -377,7 +377,7 @@ export const SopPlaybookStudioView = memo(function SopPlaybookStudioView({
                         onChange={(e) =>
                           onUpdateStepField(idx, "description", e.target.value)
                         }
-                        placeholder="What should Arunaki do in this step?"
+                        placeholder="What should Arunika do in this step?"
                         className="bg-[var(--bg-panel)]"
                       />
                     </div>

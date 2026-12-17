@@ -17,7 +17,7 @@ import {
   FileCode,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
-import { ArunakiLogo } from '../common/ArunakiLogo';
+import { ArunikaLogo } from '../common/ArunikaLogo';
 
 interface KnowledgeNodeProps {
   data: {
@@ -97,7 +97,7 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
         onClick={() => data.onSelect?.(data.id)}
         className="relative group w-24 h-24 flex items-center justify-center cursor-pointer select-none"
       >
-        <ArunakiLogo
+        <ArunikaLogo
           size={64}
           className="text-[var(--text-primary)] transition-transform duration-300 group-hover:scale-110"
         />

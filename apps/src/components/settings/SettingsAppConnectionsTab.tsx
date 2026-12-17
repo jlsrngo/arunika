@@ -13,7 +13,7 @@ import {
   Building2,
   BookOpen,
 } from "lucide-react";
-import { ArunakiZenSetupGuideModal } from "./ArunakiZenSetupGuideModal";
+import { ArunikaZenSetupGuideModal } from "./ArunikaZenSetupGuideModal";
 import { cn } from "../../lib/utils";
 import { useTheme } from "../../lib/theme";
 import { Button, Input, Card } from "../ui";
@@ -79,7 +79,7 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
                     isNeobrutalism ? "text-[#141413] font-bold" : "text-[var(--text-primary)]"
                   )}
                 >
-                  ArunakiZen Business & ERP Integration
+                  ArunikaZen Business & ERP Integration
                 </h3>
                 <span
                   className={cn(
@@ -104,7 +104,7 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
               >
                 {status.connected && status.store
                   ? `Linked to ${status.store} · Operator: ${status.operator?.nama || "Admin"}`
-                  : "Allow Arunaki to query inventory, reconcile invoices, and sync business tables directly with ArunakiZen ERP."}
+                  : "Allow Arunika to query inventory, reconcile invoices, and sync business tables directly with ArunikaZen ERP."}
               </p>
             </div>
           </div>
@@ -174,7 +174,7 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
               API Connection & Credentials
             </h4>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              Enter the local IP/port or domain of your ArunakiZen desktop/server instance.
+              Enter the local IP/port or domain of your ArunikaZen desktop/server instance.
             </p>
           </div>
           <Button
@@ -307,7 +307,7 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
         </form>
       </Card>
 
-      <ArunakiZenSetupGuideModal
+      <ArunikaZenSetupGuideModal
         isOpen={showGuideModal}
         onClose={() => setShowGuideModal(false)}
         initialStep={guideInitialStep}

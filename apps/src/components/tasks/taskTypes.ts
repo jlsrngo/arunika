@@ -171,10 +171,10 @@ export function buildGoogleCalendarUrl(task: {
     task.attachedFile ? `Dokumen Proyek Terkait: ${task.attachedFile}` : "",
     subtaskLines ? `Checklist Subtugas:\n${subtaskLines}` : "",
     `Tingkat Prioritas: ${(task.priority || "medium").toUpperCase()}`,
-    `Dikelola oleh Arunaki Autonomous Document Assistant`
+    `Dikelola oleh Arunika Autonomous Document Assistant`
   ].filter(Boolean).join("\n\n");
 
-  const title = task.title ? `[Arunaki] ${task.title}` : "[Arunaki] Agenda Operasional";
+  const title = task.title ? `[Arunika] ${task.title}` : "[Arunika] Agenda Operasional";
 
   return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${startStr}/${endStr}&details=${encodeURIComponent(details)}&ctz=Asia/Jakarta`;
 }

@@ -5,19 +5,19 @@ import { useTheme } from "../../../lib/theme";
 import { cn } from "../../../lib/utils";
 import { Dialog, DialogContent, Button } from "../../ui";
 
-declare const __ARUNAKI_COMMIT__: string;
-declare const __ARUNAKI_BUILD_DATE__: string;
-declare const __ARUNAKI_VERSION__: string;
+declare const __ARUNIKA_COMMIT__: string;
+declare const __ARUNIKA_BUILD_DATE__: string;
+declare const __ARUNIKA_VERSION__: string;
 
-interface AboutArunakiModalProps {
+interface AboutArunikaModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const AboutArunakiModal = memo(function AboutArunakiModal({
+export const AboutArunikaModal = memo(function AboutArunikaModal({
   isOpen,
   onClose,
-}: AboutArunakiModalProps) {
+}: AboutArunikaModalProps) {
   const [copied, setCopied] = useState(false);
   const [engineInfo, setEngineInfo] = useState<{
     runtime?: string;
@@ -75,7 +75,7 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
     let active = true;
     async function loadInfo() {
       try {
-        const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+        const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
         if (desktop?.getEngineInfo) {
           const info = await desktop.getEngineInfo();
           if (active && info) setEngineInfo(info);
@@ -153,19 +153,19 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
   }, [isOpen, updateResult, checkingUpdate, checkForUpdates, artcraftStatus, checkingArtcraft, checkArtcraftUpdates]);
 
   const specs = useMemo(() => {
-    const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+    const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
     const sys = desktop?.getSystemInfo ? desktop.getSystemInfo() : null;
     const chromeMatch = typeof navigator !== "undefined" ? navigator.userAgent.match(/Chrome\/([0-9.]+)/) : null;
     const info = engineInfo || sys || {};
 
     const list = [
-      { label: t("version", "Version"), value: __ARUNAKI_VERSION__ },
-      { label: "Commit", value: __ARUNAKI_COMMIT__ },
-      { label: t("buildDate", "Build Date"), value: __ARUNAKI_BUILD_DATE__ },
+      { label: t("version", "Version"), value: __ARUNIKA_VERSION__ },
+      { label: "Commit", value: __ARUNIKA_COMMIT__ },
+      { label: t("buildDate", "Build Date"), value: __ARUNIKA_BUILD_DATE__ },
       { label: "Runtime", value: info.runtime || "Native Rust Hybrid" },
       { label: "Desktop Shell", value: info.desktop || "Tauri v2 + Microsoft Edge WebView2" },
       { label: "AI Engine", value: info.engine || "Axum v0.7 + Tokio v1.40" },
-      { label: "Document Sidecar", value: info.docs || "Native Win32 COM (arunaki-docs)" },
+      { label: "Document Sidecar", value: info.docs || "Native Win32 COM (arunika-docs)" },
       { label: "Web Renderer", value: `Microsoft Edge WebView2 (Chromium ${chromeMatch?.[1] || "system"})` },
       { label: "OS", value: info.os || sys?.os || "Windows_NT x64" },
       { label: t("isolation", "Isolation"), value: t("activeFolderSandbox", "Active Folder Sandbox") },
@@ -243,7 +243,7 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
 
           <div className="flex-1 min-w-0">
             <h2 className="text-[19px] font-semibold text-[var(--text-primary)] leading-tight mb-4 select-text">
-              Arunaki
+              Arunika
             </h2>
 
             <div className="space-y-[3px] text-[13px] leading-[22px] select-text">
@@ -288,7 +288,7 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
                     </span>
                   ) : updateResult?.checked ? (
                     <span className="font-medium">
-                      Arunaki is up to date ({updateResult.currentVersion || "v0.1.0"})
+                      Arunika is up to date ({updateResult.currentVersion || "v0.1.0"})
                     </span>
                   ) : (
                     <span className="text-[var(--text-muted)]">Automatic updates enabled</span>

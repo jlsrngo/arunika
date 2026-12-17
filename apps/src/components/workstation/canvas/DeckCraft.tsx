@@ -206,7 +206,7 @@ export const DeckCraft = memo(function DeckCraft({
                 }),
               }).then(() => {
                 window.dispatchEvent(
-                  new CustomEvent("arunaki:file.edited", { detail: { file: resolvedFilePath } })
+                  new CustomEvent("arunika:file.edited", { detail: { file: resolvedFilePath } })
                 );
                 if (!isSilent) {
                   toast.success(`Saved ${title} to local disk`, { id: `save-${title}` });
@@ -275,11 +275,11 @@ export const DeckCraft = memo(function DeckCraft({
         sendDocumentToDeckCraft("", title, true);
       }
     };
-    window.addEventListener("arunaki:artcraft-trigger-save", handleTriggerSave);
-    window.addEventListener("arunaki:diff-cleared", handleDiffCleared);
+    window.addEventListener("arunika:artcraft-trigger-save", handleTriggerSave);
+    window.addEventListener("arunika:diff-cleared", handleDiffCleared);
     return () => {
-      window.removeEventListener("arunaki:artcraft-trigger-save", handleTriggerSave);
-      window.removeEventListener("arunaki:diff-cleared", handleDiffCleared);
+      window.removeEventListener("arunika:artcraft-trigger-save", handleTriggerSave);
+      window.removeEventListener("arunika:diff-cleared", handleDiffCleared);
     };
   }, [tabId, filePath, title, requestIframeSave, sendDocumentToDeckCraft]);
 
@@ -295,7 +295,7 @@ export const DeckCraft = memo(function DeckCraft({
 
   const handleOpenNativePpt = useCallback(async () => {
     if (!resolvedFilePath) return;
-    const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+    const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
     if (desktop?.openPath) {
       await desktop.openPath(resolvedFilePath);
     }

@@ -4,7 +4,7 @@ export { ViewMenu } from "./ViewMenu";
 export { AppsMenu } from "./AppsMenu";
 export { HelpMenu } from "./HelpMenu";
 export { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
-export { AboutArunakiModal } from "./AboutArunakiModal";
+export { AboutArunikaModal } from "./AboutArunikaModal";
 export * from "./shortcutsConfig";
 export * from "./types";
 export * from "./items/MenuItem";

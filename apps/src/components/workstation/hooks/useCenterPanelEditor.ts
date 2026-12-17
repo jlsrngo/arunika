@@ -62,8 +62,8 @@ export function useCenterPanelEditor({
         }
       }
     };
-    window.addEventListener("arunaki:diff-cleared", handleDiffCleared);
-    return () => window.removeEventListener("arunaki:diff-cleared", handleDiffCleared);
+    window.addEventListener("arunika:diff-cleared", handleDiffCleared);
+    return () => window.removeEventListener("arunika:diff-cleared", handleDiffCleared);
   }, [tabs]);
 
   useEffect(() => {
@@ -156,7 +156,7 @@ export function useCenterPanelEditor({
     }
     if (isArtCraftBinaryTab(activeTab)) {
       window.dispatchEvent(
-        new CustomEvent("arunaki:artcraft-trigger-save", {
+        new CustomEvent("arunika:artcraft-trigger-save", {
           detail: {
             tabId: activeTab.id,
             filePath: activeTab.path,
@@ -195,7 +195,7 @@ export function useCenterPanelEditor({
       const targetTab = tabs.find((t) => t.id === tabId);
       if (isArtCraftBinaryTab(targetTab)) {
         window.dispatchEvent(
-          new CustomEvent("arunaki:artcraft-trigger-save", {
+          new CustomEvent("arunika:artcraft-trigger-save", {
             detail: {
               tabId,
               filePath: targetTab?.path,

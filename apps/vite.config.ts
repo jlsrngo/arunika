@@ -34,9 +34,9 @@ export default defineConfig({
     ],
   },
   define: {
-    __ARUNAKI_COMMIT__: JSON.stringify(git('git rev-parse HEAD')),
-    __ARUNAKI_BUILD_DATE__: JSON.stringify(new Date().toISOString()),
-    __ARUNAKI_VERSION__: JSON.stringify(
+    __ARUNIKA_COMMIT__: JSON.stringify(git('git rev-parse HEAD')),
+    __ARUNIKA_BUILD_DATE__: JSON.stringify(new Date().toISOString()),
+    __ARUNIKA_VERSION__: JSON.stringify(
       JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))
         .version || '0.0.0',
     ),

@@ -4,7 +4,7 @@ const ENGINE_URL = "http://127.0.0.1:4096";
 export const BRIDGE_URL = "http://127.0.0.1:20188";
 
 function desktop(): any {
-  return typeof globalThis !== "undefined" ? (globalThis as any).arunakiDesktop : undefined;
+  return typeof globalThis !== "undefined" ? (globalThis as any).arunikaDesktop : undefined;
 }
 
 function desktopCredentials() {
@@ -43,14 +43,14 @@ export function normalizeDirectoryPath(dir?: string | null): string | undefined 
 
 export function activeDirectory(): string | undefined {
   if (typeof localStorage === "undefined") return undefined;
-  return normalizeDirectoryPath(localStorage.getItem("arunaki_active_folder"));
+  return normalizeDirectoryPath(localStorage.getItem("arunika_active_folder"));
 }
 
 export function authHeader(): Record<string, string> {
   const creds = desktopCredentials();
-  const password = creds?.password ?? import.meta.env.VITE_ARUNAKI_SERVER_PASSWORD;
+  const password = creds?.password ?? import.meta.env.VITE_ARUNIKA_SERVER_PASSWORD;
   if (!password) return {};
-  const user = creds?.user ?? import.meta.env.VITE_ARUNAKI_SERVER_USER ?? "arunaki";
+  const user = creds?.user ?? import.meta.env.VITE_ARUNIKA_SERVER_USER ?? "arunika";
   return { Authorization: `Basic ${btoa(`${user}:${password}`)}` };
 }
 
@@ -135,8 +135,8 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       h["Content-Type"] = "application/json";
     }
     const folder = activeDirectory();
-    if (folder && !h["x-arunaki-directory"]) {
-      h["x-arunaki-directory"] = folder;
+    if (folder && !h["x-arunika-directory"]) {
+      h["x-arunika-directory"] = folder;
     }
     if (Object.keys(h).length > 0) serializableInit.headers = h;
 
@@ -180,8 +180,8 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         h["Content-Type"] = "application/json";
       }
       const folder = activeDirectory();
-      if (folder && !h["x-arunaki-directory"]) {
-        h["x-arunaki-directory"] = folder;
+      if (folder && !h["x-arunika-directory"]) {
+        h["x-arunika-directory"] = folder;
       }
 
       const ipcRes = await tauri.invoke("tauri_engine_fetch", {
@@ -207,8 +207,8 @@ export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     headers.set("Content-Type", "application/json");
   }
   const folder = activeDirectory();
-  if (folder && !headers.has("x-arunaki-directory")) {
-    headers.set("x-arunaki-directory", folder);
+  if (folder && !headers.has("x-arunika-directory")) {
+    headers.set("x-arunika-directory", folder);
   }
   const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : String(input);
   const targetUrl = (isDesktopBundle() && rawUrl.startsWith("/"))

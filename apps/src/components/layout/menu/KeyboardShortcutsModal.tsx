@@ -42,8 +42,8 @@ export const KeyboardShortcutsModal = memo(function KeyboardShortcutsModal({
   useEffect(() => {
     refreshCustomShortcuts();
     const handleUpdate = () => refreshCustomShortcuts();
-    window.addEventListener("arunaki-shortcuts-updated", handleUpdate);
-    return () => window.removeEventListener("arunaki-shortcuts-updated", handleUpdate);
+    window.addEventListener("arunika-shortcuts-updated", handleUpdate);
+    return () => window.removeEventListener("arunika-shortcuts-updated", handleUpdate);
   }, [refreshCustomShortcuts]);
 
   useEffect(() => {

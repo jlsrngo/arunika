@@ -163,11 +163,11 @@ export const CliProviderCard = memo(function CliProviderCard({
       steps.push({
         text: d.credentialTarget
           ? isEn
-            ? `Arunaki reads the token from Windows Credential Manager (${d.credentialTarget})`
-            : `Arunaki membaca token dari Windows Credential Manager (${d.credentialTarget})`
+            ? `Arunika reads the token from Windows Credential Manager (${d.credentialTarget})`
+            : `Arunika membaca token dari Windows Credential Manager (${d.credentialTarget})`
           : isEn
-          ? `Arunaki reads the token from ${d.credentialPath} automatically`
-          : `Arunaki membaca token dari ${d.credentialPath} secara otomatis`,
+          ? `Arunika reads the token from ${d.credentialPath} automatically`
+          : `Arunika membaca token dari ${d.credentialPath} secara otomatis`,
       });
     }
     if (!steps.length) return null;

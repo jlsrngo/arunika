@@ -88,20 +88,20 @@ export function useWorkstationLayout({
       }
     };
 
-    window.addEventListener("arunaki-new-chat", handleNewChatEvent);
-    window.addEventListener("arunaki-save-file", handleSaveFileEvent);
-    window.addEventListener("arunaki-search-session", handleSearchSessionEvent);
-    window.addEventListener("arunaki-toggle-explorer", handleToggleExplorerEvent);
-    window.addEventListener("arunaki-toggle-chat", handleToggleChatEvent);
-    window.addEventListener("arunaki-open-canvas", handleOpenCanvasEvent);
+    window.addEventListener("arunika-new-chat", handleNewChatEvent);
+    window.addEventListener("arunika-save-file", handleSaveFileEvent);
+    window.addEventListener("arunika-search-session", handleSearchSessionEvent);
+    window.addEventListener("arunika-toggle-explorer", handleToggleExplorerEvent);
+    window.addEventListener("arunika-toggle-chat", handleToggleChatEvent);
+    window.addEventListener("arunika-open-canvas", handleOpenCanvasEvent);
 
     return () => {
-      window.removeEventListener("arunaki-new-chat", handleNewChatEvent);
-      window.removeEventListener("arunaki-save-file", handleSaveFileEvent);
-      window.removeEventListener("arunaki-search-session", handleSearchSessionEvent);
-      window.removeEventListener("arunaki-toggle-explorer", handleToggleExplorerEvent);
-      window.removeEventListener("arunaki-toggle-chat", handleToggleChatEvent);
-      window.removeEventListener("arunaki-open-canvas", handleOpenCanvasEvent);
+      window.removeEventListener("arunika-new-chat", handleNewChatEvent);
+      window.removeEventListener("arunika-save-file", handleSaveFileEvent);
+      window.removeEventListener("arunika-search-session", handleSearchSessionEvent);
+      window.removeEventListener("arunika-toggle-explorer", handleToggleExplorerEvent);
+      window.removeEventListener("arunika-toggle-chat", handleToggleChatEvent);
+      window.removeEventListener("arunika-open-canvas", handleOpenCanvasEvent);
     };
   }, []);
 

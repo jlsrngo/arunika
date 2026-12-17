@@ -223,7 +223,7 @@ export const GridCraft = memo(function GridCraft({
                 }),
               }).then(() => {
                 window.dispatchEvent(
-                  new CustomEvent("arunaki:file.edited", { detail: { file: resolvedFilePath } })
+                  new CustomEvent("arunika:file.edited", { detail: { file: resolvedFilePath } })
                 );
                 if (!isSilent) {
                   toast.success(`Saved ${title} to local disk`, { id: `save-${title}` });
@@ -292,11 +292,11 @@ export const GridCraft = memo(function GridCraft({
         sendDocumentToGridCraft("", title, true);
       }
     };
-    window.addEventListener("arunaki:artcraft-trigger-save", handleTriggerSave);
-    window.addEventListener("arunaki:diff-cleared", handleDiffCleared);
+    window.addEventListener("arunika:artcraft-trigger-save", handleTriggerSave);
+    window.addEventListener("arunika:diff-cleared", handleDiffCleared);
     return () => {
-      window.removeEventListener("arunaki:artcraft-trigger-save", handleTriggerSave);
-      window.removeEventListener("arunaki:diff-cleared", handleDiffCleared);
+      window.removeEventListener("arunika:artcraft-trigger-save", handleTriggerSave);
+      window.removeEventListener("arunika:diff-cleared", handleDiffCleared);
     };
   }, [tabId, filePath, title, requestIframeSave, sendDocumentToGridCraft]);
 
@@ -312,7 +312,7 @@ export const GridCraft = memo(function GridCraft({
 
   const handleOpenNativeExcel = useCallback(async () => {
     if (!resolvedFilePath) return;
-    const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+    const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
     if (desktop?.openExcelNative) {
       await desktop.openExcelNative(resolvedFilePath);
     } else if (desktop?.openPath) {

@@ -8,18 +8,18 @@ export function useActiveFolderSync() {
   const navigate = useNavigate();
 
   const [activeFolder, setActiveFolder] = useState<string>(() => {
-    return localStorage.getItem("arunaki_active_folder") || "";
+    return localStorage.getItem("arunika_active_folder") || "";
   });
 
   useEffect(() => {
     function loadActiveFolder() {
-      setActiveFolder(localStorage.getItem("arunaki_active_folder") || "");
+      setActiveFolder(localStorage.getItem("arunika_active_folder") || "");
     }
 
-    window.addEventListener("arunaki-folder-change", loadActiveFolder);
+    window.addEventListener("arunika-folder-change", loadActiveFolder);
     window.addEventListener("storage", loadActiveFolder);
     return () => {
-      window.removeEventListener("arunaki-folder-change", loadActiveFolder);
+      window.removeEventListener("arunika-folder-change", loadActiveFolder);
       window.removeEventListener("storage", loadActiveFolder);
     };
   }, []);
@@ -54,19 +54,19 @@ export function useActiveFolderSync() {
     try {
       const selectedPath = await tauriPickFolder();
       if (selectedPath) {
-        localStorage.setItem("arunaki_active_folder", selectedPath);
+        localStorage.setItem("arunika_active_folder", selectedPath);
         setActiveFolder(selectedPath);
 
         const folderChatId =
-          localStorage.getItem(`arunaki_active_chat_id_${selectedPath}`) || "";
+          localStorage.getItem(`arunika_active_chat_id_${selectedPath}`) || "";
         if (folderChatId) {
-          localStorage.setItem("arunaki_active_chat_id", folderChatId);
+          localStorage.setItem("arunika_active_chat_id", folderChatId);
         } else {
-          localStorage.removeItem("arunaki_active_chat_id");
+          localStorage.removeItem("arunika_active_chat_id");
         }
 
-        window.dispatchEvent(new Event("arunaki-folder-change"));
-        window.dispatchEvent(new Event("arunaki-session-change"));
+        window.dispatchEvent(new Event("arunika-folder-change"));
+        window.dispatchEvent(new Event("arunika-session-change"));
 
         const params = new URLSearchParams();
         params.set("folder", selectedPath);
@@ -79,11 +79,11 @@ export function useActiveFolderSync() {
   }, [navigate]);
 
   const handleCloseFolder = useCallback(() => {
-    localStorage.removeItem("arunaki_active_folder");
-    localStorage.removeItem("arunaki_active_chat_id");
+    localStorage.removeItem("arunika_active_folder");
+    localStorage.removeItem("arunika_active_chat_id");
     setActiveFolder("");
-    window.dispatchEvent(new Event("arunaki-folder-change"));
-    window.dispatchEvent(new Event("arunaki-session-change"));
+    window.dispatchEvent(new Event("arunika-folder-change"));
+    window.dispatchEvent(new Event("arunika-session-change"));
     navigate("/");
     toast.info("Folder closed. Agent is now in sandbox mode.");
   }, [navigate]);

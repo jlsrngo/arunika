@@ -27,7 +27,7 @@ export function useSopPlaybookPanel(activeFolder: string | null) {
   const openPlaybookInCenter = useCallback((pb: SopPlaybookDef) => {
     setSelectedId(pb.id);
     window.dispatchEvent(
-      new CustomEvent("arunaki:open-app", {
+      new CustomEvent("arunika:open-app", {
         detail: {
           app: "playbook",
           title: pb.title,
@@ -41,7 +41,7 @@ export function useSopPlaybookPanel(activeFolder: string | null) {
   const openNewPlaybookInCenter = useCallback(() => {
     setSelectedId("__new__");
     window.dispatchEvent(
-      new CustomEvent("arunaki:open-app", {
+      new CustomEvent("arunika:open-app", {
         detail: {
           app: "playbook-new",
           title: "New Playbook",
@@ -55,7 +55,7 @@ export function useSopPlaybookPanel(activeFolder: string | null) {
   const openReconcileInCenter = useCallback(() => {
     setSelectedId("__reconcile__");
     window.dispatchEvent(
-      new CustomEvent("arunaki:open-app", {
+      new CustomEvent("arunika:open-app", {
         detail: {
           app: "playbook-audit",
           title: "3-Way Reconciliation Audit",
@@ -69,7 +69,7 @@ export function useSopPlaybookPanel(activeFolder: string | null) {
   const openExecutiveInCenter = useCallback(() => {
     setSelectedId("__executive__");
     window.dispatchEvent(
-      new CustomEvent("arunaki:open-app", {
+      new CustomEvent("arunika:open-app", {
         detail: {
           app: "playbook-exec",
           title: "Executive Brief Synthesis",
@@ -112,9 +112,9 @@ export function useSopPlaybookPanel(activeFolder: string | null) {
     const handleUpdated = () => {
       void fetchPlaybooks();
     };
-    window.addEventListener("arunaki:playbooks-updated", handleUpdated);
+    window.addEventListener("arunika:playbooks-updated", handleUpdated);
     return () => {
-      window.removeEventListener("arunaki:playbooks-updated", handleUpdated);
+      window.removeEventListener("arunika:playbooks-updated", handleUpdated);
     };
   }, [fetchPlaybooks]);
 

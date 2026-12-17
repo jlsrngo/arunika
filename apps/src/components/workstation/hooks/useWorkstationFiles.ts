@@ -33,7 +33,7 @@ export function useWorkstationFiles({ activeFolder }: UseWorkstationFilesOptions
   });
 
   const refetchFiles = useCallback(() => {
-    window.dispatchEvent(new Event("arunaki-refresh-explorer"));
+    window.dispatchEvent(new Event("arunika-refresh-explorer"));
     return queryRefetchFiles();
   }, [queryRefetchFiles]);
 

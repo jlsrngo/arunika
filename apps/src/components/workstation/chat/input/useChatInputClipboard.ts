@@ -138,9 +138,9 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
         },
       ]);
 
-      const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+      const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
       if (desktop?.writeFile) {
-        const internalAttachmentPath = `.arunaki/attachments/${resolvedName}`;
+        const internalAttachmentPath = `.arunika/attachments/${resolvedName}`;
         desktop.writeFile(internalAttachmentPath, dataUrl).catch((e: any) => {
           console.warn("[useChatInputClipboard] Could not cache attachment internally:", e);
         });
@@ -183,9 +183,9 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
             },
           ]);
 
-          const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+          const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
           if (desktop?.writeFile) {
-            const internalAttachmentPath = `.arunaki/attachments/${resolvedName}`;
+            const internalAttachmentPath = `.arunika/attachments/${resolvedName}`;
             desktop.writeFile(internalAttachmentPath, dataUrl).catch((e: any) => {
               console.warn("[useChatInputClipboard] Could not cache attachment internally:", e);
             });
@@ -234,7 +234,7 @@ export function useChatInputClipboard({ textareaRef }: UseChatInputClipboardOpti
 
   const processPaste = useCallback(
     async (clipboardData?: DataTransfer | null): Promise<boolean> => {
-      const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+      const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
       if (typeof desktop?.readClipboardImage === "function") {
         try {
           const nativeDataUrl = await desktop.readClipboardImage();

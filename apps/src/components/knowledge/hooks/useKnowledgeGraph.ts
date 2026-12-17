@@ -56,7 +56,7 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
 
       const docs = (dataDocs.data || []).filter(
         (doc: KnowledgeDoc) =>
-          doc.id !== "arunaki-rulebook" && doc.type !== "rules"
+          doc.id !== "arunika-rulebook" && doc.type !== "rules"
       );
 
       if (!docs.some((d: KnowledgeDoc) => d.id === "main-ai-node")) {
@@ -139,9 +139,9 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
     const handleFolderChange = () => {
       fetchData();
     };
-    window.addEventListener("arunaki-folder-change", handleFolderChange);
+    window.addEventListener("arunika-folder-change", handleFolderChange);
     return () =>
-      window.removeEventListener("arunaki-folder-change", handleFolderChange);
+      window.removeEventListener("arunika-folder-change", handleFolderChange);
   }, [fetchData]);
 
 

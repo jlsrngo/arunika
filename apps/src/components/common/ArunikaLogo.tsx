@@ -1,12 +1,12 @@
 import React from "react";
 
-interface ArunakiLogoProps {
+interface ArunikaLogoProps {
   className?: string;
   size?: number | string;
   fill?: string;
 }
 
-export const ArunakiLogo: React.FC<ArunakiLogoProps> = ({
+export const ArunikaLogo: React.FC<ArunikaLogoProps> = ({
   className = "w-6 h-6",
   size,
   fill = "currentColor",

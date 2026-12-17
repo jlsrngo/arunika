@@ -12,19 +12,19 @@ import { cn } from "../../lib/utils";
 import { useI18n } from "../../lib/i18n";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, Button } from "../ui";
 
-interface ArunakiZenSetupGuideModalProps {
+interface ArunikaZenSetupGuideModalProps {
   isOpen: boolean;
   initialStep?: number;
   hostUrl?: string;
   onClose: () => void;
 }
 
-export function ArunakiZenSetupGuideModal({
+export function ArunikaZenSetupGuideModal({
   isOpen,
   initialStep = 1,
   hostUrl = "",
   onClose,
-}: ArunakiZenSetupGuideModalProps) {
+}: ArunikaZenSetupGuideModalProps) {
   const activeUrl = hostUrl.trim();
   const { t } = useI18n();
   const tr = (k: string, fb: string) => (t as any)(k, fb);
@@ -56,12 +56,12 @@ export function ArunakiZenSetupGuideModal({
             </div>
             <div>
               <DialogTitle>
-                {tr("zenGuideModalTitle", "ArunakiZen Connection Guide")}
+                {tr("zenGuideModalTitle", "ArunikaZen Connection Guide")}
               </DialogTitle>
               <DialogDescription>
                 {tr(
                   "zenGuideModalSubtitle",
-                  "Connect Arunaki Agent to your ArunakiZen retail transaction engine"
+                  "Connect Arunika Agent to your ArunikaZen retail transaction engine"
                 )}
               </DialogDescription>
             </div>
@@ -99,13 +99,13 @@ export function ArunakiZenSetupGuideModal({
                   1
                 </span>
                 <h5 className="text-xs font-bold text-[var(--text-primary)]">
-                  {tr("zenStep1Title", "ArunakiZen Host URL & Port Detection")}
+                  {tr("zenStep1Title", "ArunikaZen Host URL & Port Detection")}
                 </h5>
               </div>
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                 {tr(
                   "zenStep1Desc",
-                  "ArunakiZen runs locally on your machine on port 5000 by default. If multiple services are running, it dynamically falls back between port 5000 and 5100."
+                  "ArunikaZen runs locally on your machine on port 5000 by default. If multiple services are running, it dynamically falls back between port 5000 and 5100."
                 )}
               </p>
               <div className="p-3 bg-[var(--bg-app)] rounded-xl border border-[var(--border-color)] space-y-2">
@@ -137,7 +137,7 @@ export function ArunakiZenSetupGuideModal({
               <p className="text-[11px] text-[var(--text-dim)]">
                 {tr(
                   "zenAutoDetectHint",
-                  "Tip: Click the 'Auto Detect' button next to the host input anytime to automatically discover your running ArunakiZen server."
+                  "Tip: Click the 'Auto Detect' button next to the host input anytime to automatically discover your running ArunikaZen server."
                 )}
               </p>
             </div>
@@ -156,11 +156,11 @@ export function ArunakiZenSetupGuideModal({
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                 {tr(
                   "zenStep2Desc",
-                  "Arunaki Agent requires an authorized Bearer Token to access atomic sales order execution, stock queries, and drawer audits."
+                  "Arunika Agent requires an authorized Bearer Token to access atomic sales order execution, stock queries, and drawer audits."
                 )}
               </p>
               <ol className="list-decimal list-inside space-y-1.5 text-xs text-[var(--text-secondary)] pl-1">
-                <li>{tr("zenStep2Sub1", "Open the ArunakiZen desktop app.")}</li>
+                <li>{tr("zenStep2Sub1", "Open the ArunikaZen desktop app.")}</li>
                 <li>{tr("zenStep2Sub2", "Navigate to Settings > Integration & API Key.")}</li>
                 <li>{tr("zenStep2Sub3", "Click 'Generate Token' or copy the active integration key.")}</li>
                 <li>{tr("zenStep2Sub4", "Paste the key into the 'Integration API Key' field.")}</li>
@@ -181,7 +181,7 @@ export function ArunakiZenSetupGuideModal({
               <p className="text-xs text-[var(--text-muted)] leading-relaxed">
                 {tr(
                   "zenStep3Desc",
-                  "Transactions and inventory deductions in ArunakiZen must be tied to a valid cashier identity for regulatory compliance and audit logs."
+                  "Transactions and inventory deductions in ArunikaZen must be tied to a valid cashier identity for regulatory compliance and audit logs."
                 )}
               </p>
               <div className="p-3 bg-[var(--bg-app)] rounded-xl border border-[var(--border-color)] space-y-1.5 text-xs text-[var(--text-secondary)]">
@@ -216,7 +216,7 @@ export function ArunakiZenSetupGuideModal({
                 <span>
                   {tr(
                     "zenReadySummary",
-                    "Arunaki Agent is now ready to query real-time store stock, check prices, and process sales orders directly from your chat prompt."
+                    "Arunika Agent is now ready to query real-time store stock, check prices, and process sales orders directly from your chat prompt."
                   )}
                 </span>
               </div>

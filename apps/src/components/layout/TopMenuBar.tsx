@@ -6,7 +6,7 @@ import {
   AppsMenu,
   HelpMenu,
   KeyboardShortcutsModal,
-  AboutArunakiModal,
+  AboutArunikaModal,
   useAppCommands,
   useGlobalShortcuts,
 } from "./menu";
@@ -126,7 +126,7 @@ export const TopMenuBar = memo(function TopMenuBar({
         onClose={() => setShowShortcutsModal(false)}
       />
 
-      <AboutArunakiModal
+      <AboutArunikaModal
         isOpen={showAboutModal}
         onClose={() => setShowAboutModal(false)}
       />

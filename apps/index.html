@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; object-src 'none'; base-uri 'self';"
     />
-    <link rel="icon" type="image/svg+xml" href="./arunakiLogo.svg" />
+    <link rel="icon" type="image/svg+xml" href="./arunikaLogo.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -16,11 +16,11 @@
       media="print"
       onload="this.media='all'"
     />
-    <title>Arunaki</title>
+    <title>Arunika</title>
     <script>
       (function () {
         try {
-          var stored = localStorage.getItem('arunaki_theme') || 'dark';
+          var stored = localStorage.getItem('arunika_theme') || 'dark';
           var effective =
             stored === 'system'
               ? window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
@@ -49,7 +49,7 @@
         background-color: #FFFFFF;
         color: #111827;
       }
-      .arunaki-boot-shell {
+      .arunika-boot-shell {
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -59,34 +59,34 @@
         gap: 14px;
         user-select: none;
       }
-      .arunaki-boot-spinner {
+      .arunika-boot-spinner {
         width: 22px;
         height: 22px;
         border: 2px solid rgba(255, 255, 255, 0.14);
         border-top-color: #FFFFFF;
         border-radius: 9999px;
-        animation: arunaki-spin 0.75s linear infinite;
+        animation: arunika-spin 0.75s linear infinite;
       }
-      html.light .arunaki-boot-spinner {
+      html.light .arunika-boot-spinner {
         border-color: rgba(17, 24, 39, 0.14);
         border-top-color: #111827;
       }
-      .arunaki-boot-label {
+      .arunika-boot-label {
         font-size: 12px;
         font-weight: 500;
         letter-spacing: 0.02em;
         opacity: 0.65;
       }
-      @keyframes arunaki-spin {
+      @keyframes arunika-spin {
         to { transform: rotate(360deg); }
       }
     </style>
   </head>
   <body class="font-sans antialiased">
     <div id="root">
-      <div class="arunaki-boot-shell">
-        <div class="arunaki-boot-spinner"></div>
-        <div class="arunaki-boot-label">Memuat Arunaki Workstation...</div>
+      <div class="arunika-boot-shell">
+        <div class="arunika-boot-spinner"></div>
+        <div class="arunika-boot-label">Memuat Arunika Workstation...</div>
       </div>
     </div>
     <script type="module" src="./src/main.tsx"></script>

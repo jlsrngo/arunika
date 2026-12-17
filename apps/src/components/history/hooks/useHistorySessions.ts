@@ -68,15 +68,15 @@ export function useHistorySessions() {
 
       const sessionFolder = session.directory || "";
       if (sessionFolder) {
-        localStorage.setItem("arunaki_active_folder", sessionFolder);
+        localStorage.setItem("arunika_active_folder", sessionFolder);
         localStorage.setItem(
-          `arunaki_active_chat_id_${sessionFolder}`,
+          `arunika_active_chat_id_${sessionFolder}`,
           session.id
         );
       } else {
-        localStorage.removeItem("arunaki_active_folder");
+        localStorage.removeItem("arunika_active_folder");
       }
-      localStorage.setItem("arunaki_active_chat_id", session.id);
+      localStorage.setItem("arunika_active_chat_id", session.id);
 
       if (session.messageCount && session.messageCount > 0) {
         toast.success(
@@ -92,8 +92,8 @@ export function useHistorySessions() {
       params.set("chatId", session.id);
       if (sessionFolder) params.set("folder", sessionFolder);
       navigate(`/?${params.toString()}`);
-      window.dispatchEvent(new Event("arunaki-folder-change"));
-      window.dispatchEvent(new Event("arunaki-session-change"));
+      window.dispatchEvent(new Event("arunika-folder-change"));
+      window.dispatchEvent(new Event("arunika-session-change"));
     },
     [navigate]
   );

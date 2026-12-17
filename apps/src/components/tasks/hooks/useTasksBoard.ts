@@ -18,7 +18,7 @@ export function useTasksBoard() {
   const isIndonesian = language === "id";
 
   const [activeFolder, setActiveFolder] = useState<string>(() => {
-    return localStorage.getItem("arunaki_active_folder") || "";
+    return localStorage.getItem("arunika_active_folder") || "";
   });
 
   const [tasks, setTasks] = useState<TaskItem[]>([]);
@@ -40,20 +40,20 @@ export function useTasksBoard() {
 
   useEffect(() => {
     const handleFolderChange = (e: any) => {
-      const folder = e?.detail?.folder || localStorage.getItem("arunaki_active_folder") || "";
+      const folder = e?.detail?.folder || localStorage.getItem("arunika_active_folder") || "";
       setActiveFolder(folder);
     };
-    window.addEventListener("arunaki-folder-change", handleFolderChange);
-    return () => window.removeEventListener("arunaki-folder-change", handleFolderChange);
+    window.addEventListener("arunika-folder-change", handleFolderChange);
+    return () => window.removeEventListener("arunika-folder-change", handleFolderChange);
   }, []);
 
   const saveTasks = useCallback(async (newTasks: TaskItem[]) => {
     setTasks(newTasks);
 
     if (activeFolder) {
-      localStorage.setItem(`arunaki_tasks_${activeFolder}`, JSON.stringify(newTasks));
+      localStorage.setItem(`arunika_tasks_${activeFolder}`, JSON.stringify(newTasks));
     } else {
-      localStorage.setItem("arunaki_offline_tasks", JSON.stringify(newTasks));
+      localStorage.setItem("arunika_offline_tasks", JSON.stringify(newTasks));
       return;
     }
 
@@ -111,7 +111,7 @@ export function useTasksBoard() {
 
   const loadTasks = useCallback(async () => {
     if (!activeFolder) {
-      const savedOffline = localStorage.getItem("arunaki_offline_tasks");
+      const savedOffline = localStorage.getItem("arunika_offline_tasks");
       if (savedOffline) {
         try {
           const parsed = JSON.parse(savedOffline);
@@ -119,7 +119,7 @@ export function useTasksBoard() {
             const { updated, hasChanges } = reconcileTasksRollover(parsed);
             setTasks(updated);
             if (hasChanges) {
-              localStorage.setItem("arunaki_offline_tasks", JSON.stringify(updated));
+              localStorage.setItem("arunika_offline_tasks", JSON.stringify(updated));
             }
           }
         } catch {
@@ -140,14 +140,14 @@ export function useTasksBoard() {
         if (Array.isArray(data?.tasks) && data.tasks.length > 0) {
           setTasks(data.tasks);
           localStorage.setItem(
-            `arunaki_tasks_${activeFolder}`,
+            `arunika_tasks_${activeFolder}`,
             JSON.stringify(data.tasks)
           );
           return;
         }
       }
 
-      const local = localStorage.getItem(`arunaki_tasks_${activeFolder}`);
+      const local = localStorage.getItem(`arunika_tasks_${activeFolder}`);
       if (local) {
         try {
           const parsed = JSON.parse(local);
@@ -330,11 +330,11 @@ export function useTasksBoard() {
         void loadTasks();
       }
     };
-    window.addEventListener("arunaki-tasks-updated", handleReload);
-    window.addEventListener("arunaki-event", handleEngineEvent);
+    window.addEventListener("arunika-tasks-updated", handleReload);
+    window.addEventListener("arunika-event", handleEngineEvent);
     return () => {
-      window.removeEventListener("arunaki-tasks-updated", handleReload);
-      window.removeEventListener("arunaki-event", handleEngineEvent);
+      window.removeEventListener("arunika-tasks-updated", handleReload);
+      window.removeEventListener("arunika-event", handleEngineEvent);
     };
   }, [loadTasks]);
 
@@ -450,7 +450,7 @@ export function useTasksBoard() {
 
   const handleOpenFileInWorkstation = useCallback((fileName: string) => {
     window.dispatchEvent(
-      new CustomEvent("arunaki-open-file", {
+      new CustomEvent("arunika-open-file", {
         detail: { filePath: fileName },
       })
     );

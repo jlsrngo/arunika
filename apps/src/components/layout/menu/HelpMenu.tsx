@@ -82,7 +82,7 @@ export const HelpMenu = memo(function HelpMenu({
             rightIcon={ExternalLink}
             onClick={() => {
               onClose();
-              window.open("https://juliosiringoringo.space/id/arunaki", "_blank");
+              window.open("https://juliosiringoringo.space/id/arunika", "_blank");
             }}
           />
 
@@ -92,7 +92,7 @@ export const HelpMenu = memo(function HelpMenu({
             label={t("githubRepo", "GitHub Repository")}
             onClick={() => {
               onClose();
-              window.open("https://github.com/jlsrngo/Arunaki", "_blank");
+              window.open("https://github.com/jlsrngo/Arunika", "_blank");
             }}
           />
 
@@ -102,7 +102,7 @@ export const HelpMenu = memo(function HelpMenu({
             label={t("reportIssue", "Report an Issue")}
             onClick={() => {
               onClose();
-              window.open("https://github.com/jlsrngo/Arunaki/issues", "_blank");
+              window.open("https://github.com/jlsrngo/Arunika/issues", "_blank");
             }}
           />
 
@@ -111,7 +111,7 @@ export const HelpMenu = memo(function HelpMenu({
           <MenuItem
             icon={Info}
             iconColor="bg-[#CCFF00] text-[#141413] border border-[#141413]"
-            label={t("aboutArunaki", "About Arunaki")}
+            label={t("aboutArunika", "About Arunika")}
             onClick={() => {
               onClose();
               commands.openAbout?.();

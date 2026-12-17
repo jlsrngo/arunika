@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 
 export type Language = "en" | "id";
 
-export const LANGUAGE_STORAGE_KEY = "arunaki_language";
+export const LANGUAGE_STORAGE_KEY = "arunika_language";
 
 export const translations = {
   en: {
@@ -14,7 +14,7 @@ export const translations = {
 
     newSession: "New Session",
     openFolder: "Open Folder...",
-    openFolderDescription: "Open a project folder to inspect documents and start working with Arunaki.",
+    openFolderDescription: "Open a project folder to inspect documents and start working with Arunika.",
     saveDocument: "Save Document",
     backupWorkspace: "Backup Workspace",
     closeFolder: "Close Folder",
@@ -65,7 +65,7 @@ export const translations = {
     documentation: "Documentation",
     githubRepo: "GitHub Repository",
     reportIssue: "Report an Issue",
-    aboutArunaki: "About Arunaki",
+    aboutArunika: "About Arunika",
     about: "About",
 
     settingsTitle: "Workstation System Settings",
@@ -88,19 +88,19 @@ export const translations = {
     testToken: "Test Token",
     useActiveFolder: "Use Active Workspace Folder",
 
-    appConnectionsSubtitle: "Connect external systems, ArunakiZen retail engines, and third-party workstation tools.",
-    arunakiZenTitle: "ArunakiZen Engine",
-    arunakiZenBadge: "Retail ArunakiZen & Inventory",
-    arunakiZenDesc: "Offline-first retail transaction engine. Enables Arunaki Agent to check real-time store inventory, execute atomic sales orders (faktur R43), and monitor register cash drawer shifts.",
-    posHostUrlLabel: "ArunakiZen Server Host URL",
+    appConnectionsSubtitle: "Connect external systems, ArunikaZen retail engines, and third-party workstation tools.",
+    arunikaZenTitle: "ArunikaZen Engine",
+    arunikaZenBadge: "Retail ArunikaZen & Inventory",
+    arunikaZenDesc: "Offline-first retail transaction engine. Enables Arunika Agent to check real-time store inventory, execute atomic sales orders (faktur R43), and monitor register cash drawer shifts.",
+    posHostUrlLabel: "ArunikaZen Server Host URL",
     posHostUrlHelp: "Default port is dynamically chosen between 5000-5100",
     posAutoDetect: "Auto Detect",
     posAutoDetecting: "Detecting...",
     posApiKeyLabel: "Integration API Key (Bearer Token)",
     posApiKeyPlaceholder: "Ar-••••••••••••••••••••••••••••••••",
-    posApiKeyHelp: "Generated from ArunakiZen Settings > Integration & API Key",
+    posApiKeyHelp: "Generated from ArunikaZen Settings > Integration & API Key",
     posSetupGuide: "Setup Guide",
-    zenStep2Sub1: "Open the ArunakiZen desktop app.",
+    zenStep2Sub1: "Open the ArunikaZen desktop app.",
     zenStep2Sub2: "Navigate to Settings > Integration & API Key.",
     zenStep2Sub3: "Click 'Generate Token' or copy the active integration key.",
     zenStep2Sub4: "Paste the key into the 'Integration API Key' field.",
@@ -119,7 +119,7 @@ export const translations = {
     posTesting: "Connecting...",
     posSaveConfig: "Save Settings",
     posSaving: "Saving...",
-    posToolsTitle: "Active ArunakiZen AI Tools",
+    posToolsTitle: "Active ArunikaZen AI Tools",
     posToolsDesc: "These function tools are exposed to the AI model when connected:",
     posToolSearch: "Search product catalogue, barcodes, stock & pricing",
     posToolOrder: "Create atomic retail sales invoice (R43) & deduct stock",
@@ -127,16 +127,16 @@ export const translations = {
     posStatusConnected: "Connected",
     posStatusDisconnected: "Not connected",
     posStatusConnecting: "Connecting...",
-    posConfigSavedSuccess: "ArunakiZen configuration saved successfully.",
-    posHandshakeSuccess: "Successfully connected to ArunakiZen as operator",
+    posConfigSavedSuccess: "ArunikaZen configuration saved successfully.",
+    posHandshakeSuccess: "Successfully connected to ArunikaZen as operator",
     posHandshakeFailed: "Connection handshake failed",
     posFillRequired: "Please fill in Host URL, API Key, Operator Username, and Password.",
-    posToastPortDetected: "ArunakiZen detected at:",
-    posToastPortNotFound: "No active ArunakiZen port detected automatically. Using default http://127.0.0.1:5000",
+    posToastPortDetected: "ArunikaZen detected at:",
+    posToastPortNotFound: "No active ArunikaZen port detected automatically. Using default http://127.0.0.1:5000",
     posToastSaveFailed: "Failed to save configuration:",
-    posConnectionFailed: "Connection failed or ArunakiZen server not reachable",
+    posConnectionFailed: "Connection failed or ArunikaZen server not reachable",
 
-    messagingSubtitle: "Control Arunaki remotely from Telegram. Forward WhatsApp messages, raw notes, or document tasks to your bot, and Arunaki executes them locally on this computer.",
+    messagingSubtitle: "Control Arunika remotely from Telegram. Forward WhatsApp messages, raw notes, or document tasks to your bot, and Arunika executes them locally on this computer.",
     telegramGateway: "Telegram BYOB Gateway",
     telegramGatewayDesc: "Direct outward long-polling connection from your PC to Telegram. Free, private, and zero VPS hosting required.",
     botTokenLabel: "Telegram Bot Token",
@@ -147,7 +147,7 @@ export const translations = {
     whitelistPlaceholder: "e.g. 123456789, @username (or * for all)",
     whitelistDesc: "Protects your computer. Only Telegram accounts registered in this whitelist can execute document instructions.",
     targetFolderLabel: "Target Project Folder",
-    targetFolderDesc: "The directory on this computer where Arunaki will read, modify, and create document files when receiving instructions from Telegram.",
+    targetFolderDesc: "The directory on this computer where Arunika will read, modify, and create document files when receiving instructions from Telegram.",
 
     guideModalTitle: "Telegram Bot Setup Guide",
     guideModalSubtitle: "Connect your Telegram bot in 4 simple steps (takes 2-3 minutes)",
@@ -165,7 +165,7 @@ export const translations = {
     step1Desc1: "1. Open Telegram on your phone or desktop, and search for the official bot creator: ",
     step1Desc1Or: "(or click the link above).",
     step1Desc2: "2. Send the command: ",
-    step1Desc3: "3. Give your bot any display name (e.g. My Document Assistant), then enter a username ending in bot (e.g. arunaki_work_bot).",
+    step1Desc3: "3. Give your bot any display name (e.g. My Document Assistant), then enter a username ending in bot (e.g. arunika_work_bot).",
     copyCommand: "Copy command",
 
     step2Badge: "Step 2 of 4",
@@ -179,7 +179,7 @@ export const translations = {
     step3Badge: "Step 3 of 4",
     step3Link: "Open @userinfobot on Telegram",
     step3Heading: "Whitelist Your Telegram Account (Security)",
-    step3DescPrefix: "To make sure only you can control Arunaki on your PC:",
+    step3DescPrefix: "To make sure only you can control Arunika on your PC:",
     step3Desc1: "1. Open @userinfobot on Telegram (click the link above).",
     step3Desc2: "2. Send any message or click /start. The bot will reply with your numeric User ID (e.g. 123456789).",
     step3Desc3: "3. Copy this number and paste it into the Allowed Sender Whitelist field.",
@@ -191,7 +191,7 @@ export const translations = {
     step4Desc2: "2. Open your new bot on Telegram from your phone, and send /start.",
     step4Desc3: "3. Forward any WhatsApp note or type a document instruction, such as:",
     step4Example: '"rekap catatan penjualan ini ke file rekap.xlsx"',
-    step4Success: "Arunaki on your PC will automatically process the document and reply back to your phone.",
+    step4Success: "Arunika on your PC will automatically process the document and reply back to your phone.",
 
     tokenValidConnected: "Token is valid! Connected to",
     failedVerifyToken: "Failed to verify token.",
@@ -330,7 +330,7 @@ export const translations = {
     thinking: "Thinking...",
     executingTasks: "Executing document tasks",
 
-    aboutDesktopTitle: "Arunaki Desktop",
+    aboutDesktopTitle: "Arunika Desktop",
     aboutSubtitle: "Sandboxed Computer Use Agent for Documents",
     version: "Version",
     buildDate: "Build Date",
@@ -346,7 +346,7 @@ export const translations = {
     modelRoutingCatalogSubtitle: "Manage provider credentials, API endpoints, and fallback model priority order.",
     addProvider: "Add Provider",
     automaticFallbackTitle: "Automatic Fallback Routing",
-    automaticFallbackDesc: "When executing document tasks, Arunaki routes to the primary active model. If an endpoint encounters rate limits or errors, it automatically falls back sequentially to subsequent models in the pool without interrupting your workflow.",
+    automaticFallbackDesc: "When executing document tasks, Arunika routes to the primary active model. If an endpoint encounters rate limits or errors, it automatically falls back sequentially to subsequent models in the pool without interrupting your workflow.",
     loadingProviders: "Loading provider configurations...",
     noProvidersConfigured: "No model providers configured yet.",
     addFirstProvider: "+ Add First Provider",
@@ -422,7 +422,7 @@ export const translations = {
     launchOfficeTitle: "Launch Microsoft Office on Edit",
     launchOfficeDesc: "Opens native desktop Office applications (Word, Excel, PowerPoint, etc.) visibly on screen when executing document tasks. If disabled, all document modifications are performed silently in headless background mode.",
     autoBackupTitle: "Automatic Snapshot Backup Before Modifications",
-    autoBackupDesc: "Creates an immutable local snapshot in .arunaki-backups/ before mutating files for 100% data recovery.",
+    autoBackupDesc: "Creates an immutable local snapshot in .arunika-backups/ before mutating files for 100% data recovery.",
     desktopNotificationsTitle: "Desktop OS Notifications",
     desktopNotificationsDesc: "Displays native desktop notifications when document and ledger tasks complete.",
     testDesktopNotification: "Test Desktop Notification",
@@ -446,8 +446,8 @@ export const translations = {
     cloudWorkspaceSync: "Cloud Workspace Sync",
     aesEncryption: "AES-256 local encryption",
     active: "Active",
-    createAccount: "Create New Arunaki Account",
-    signInAccount: "Sign In to Arunaki",
+    createAccount: "Create New Arunika Account",
+    signInAccount: "Sign In to Arunika",
     createAccountDesc: "Register to enable workspace cloud synchronization and multi-device pro licensing.",
     signInAccountDesc: "Connect your account to synchronize workspace configurations across devices.",
     continueGoogle: "Continue with Google",
@@ -460,7 +460,7 @@ export const translations = {
     alreadyHaveAccount: "Already have an account? Sign In",
     dontHaveAccount: "Don't have an account? Register",
     privacyGuaranteeTitle: "Privacy & Offline Guarantee:",
-    privacyGuaranteeDesc: "Arunaki operates fully offline in local mode without requiring an active account or internet login.",
+    privacyGuaranteeDesc: "Arunika operates fully offline in local mode without requiring an active account or internet login.",
 
     openInExcel: "Open in Excel",
     openInExcelNative: "Open in Microsoft Excel",
@@ -489,7 +489,7 @@ export const translations = {
 
     newSession: "Sesi Baru",
     openFolder: "Buka Folder...",
-    openFolderDescription: "Buka folder proyek untuk memeriksa dokumen dan mulai bekerja dengan Arunaki.",
+    openFolderDescription: "Buka folder proyek untuk memeriksa dokumen dan mulai bekerja dengan Arunika.",
     saveDocument: "Simpan Dokumen",
     backupWorkspace: "Cadangkan Ruang Kerja",
     closeFolder: "Tutup Folder",
@@ -540,7 +540,7 @@ export const translations = {
     documentation: "Dokumentasi",
     githubRepo: "Repositori GitHub",
     reportIssue: "Laporkan Masalah",
-    aboutArunaki: "Tentang Arunaki",
+    aboutArunika: "Tentang Arunika",
     about: "Tentang",
 
     settingsTitle: "Pengaturan Sistem Workstation",
@@ -563,19 +563,19 @@ export const translations = {
     testToken: "Test Token",
     useActiveFolder: "Gunakan Folder Aktif",
 
-    appConnectionsSubtitle: "Hubungkan sistem eksternal, sistem kasir ArunakiZen, dan integrasi perangkat kerja pihak ketiga.",
-    arunakiZenTitle: "Engine ArunakiZen",
-    arunakiZenBadge: "ArunakiZen Ritel & Stok",
-    arunakiZenDesc: "Engine kasir dan sistem retail ArunakiZen offline-first. Memungkinkan Agen Arunaki mengecek stok fisik barang secara real-time, membuat faktur penjualan resmi (R43), dan memantau status kas shift kasir.",
-    posHostUrlLabel: "Host URL Server ArunakiZen",
+    appConnectionsSubtitle: "Hubungkan sistem eksternal, sistem kasir ArunikaZen, dan integrasi perangkat kerja pihak ketiga.",
+    arunikaZenTitle: "Engine ArunikaZen",
+    arunikaZenBadge: "ArunikaZen Ritel & Stok",
+    arunikaZenDesc: "Engine kasir dan sistem retail ArunikaZen offline-first. Memungkinkan Agen Arunika mengecek stok fisik barang secara real-time, membuat faktur penjualan resmi (R43), dan memantau status kas shift kasir.",
+    posHostUrlLabel: "Host URL Server ArunikaZen",
     posHostUrlHelp: "Port dinamis otomatis dipilih pada rentang 5000-5100",
     posAutoDetect: "Deteksi Otomatis",
     posAutoDetecting: "Mendeteksi...",
     posApiKeyLabel: "API Key Integrasi (Bearer Token)",
     posApiKeyPlaceholder: "Ar-••••••••••••••••••••••••••••••••",
-    posApiKeyHelp: "Diambil dari Pengaturan ArunakiZen > Integrasi & API Key",
+    posApiKeyHelp: "Diambil dari Pengaturan ArunikaZen > Integrasi & API Key",
     posSetupGuide: "Panduan Setup",
-    zenStep2Sub1: "Buka aplikasi desktop ArunakiZen.",
+    zenStep2Sub1: "Buka aplikasi desktop ArunikaZen.",
     zenStep2Sub2: "Buka menu Pengaturan > Integrasi & API Key.",
     zenStep2Sub3: "Klik 'Generate Token' atau salin kunci integrasi yang aktif.",
     zenStep2Sub4: "Tempelkan kunci ke kolom 'API Key Integrasi'.",
@@ -594,7 +594,7 @@ export const translations = {
     posTesting: "Menghubungkan...",
     posSaveConfig: "Simpan Pengaturan",
     posSaving: "Menyimpan...",
-    posToolsTitle: "Tool AI ArunakiZen yang Aktif",
+    posToolsTitle: "Tool AI ArunikaZen yang Aktif",
     posToolsDesc: "Tool berikut otomatis tersedia untuk model AI saat terhubung:",
     posToolSearch: "Cari katalog barang, scan barcode, sisa stok & harga",
     posToolOrder: "Buat faktur penjualan kasir ritel atomic (R43) & potong stok",
@@ -602,16 +602,16 @@ export const translations = {
     posStatusConnected: "Terhubung",
     posStatusDisconnected: "Belum terhubung",
     posStatusConnecting: "Menghubungkan...",
-    posConfigSavedSuccess: "Konfigurasi koneksi ArunakiZen berhasil disimpan.",
-    posHandshakeSuccess: "Sukses terhubung ke ArunakiZen sebagai operator",
+    posConfigSavedSuccess: "Konfigurasi koneksi ArunikaZen berhasil disimpan.",
+    posHandshakeSuccess: "Sukses terhubung ke ArunikaZen sebagai operator",
     posHandshakeFailed: "Gagal melakukan handshake koneksi",
     posFillRequired: "Harap isi Host URL, API Key, Username, dan Kata Sandi kasir!",
-    posToastPortDetected: "ArunakiZen terdeteksi di:",
-    posToastPortNotFound: "Port ArunakiZen aktif tidak ditemukan otomatis. Menggunakan default http://127.0.0.1:5000",
+    posToastPortDetected: "ArunikaZen terdeteksi di:",
+    posToastPortNotFound: "Port ArunikaZen aktif tidak ditemukan otomatis. Menggunakan default http://127.0.0.1:5000",
     posToastSaveFailed: "Gagal menyimpan konfigurasi:",
-    posConnectionFailed: "Koneksi gagal atau server ArunakiZen belum aktif",
+    posConnectionFailed: "Koneksi gagal atau server ArunikaZen belum aktif",
 
-    messagingSubtitle: "Kendalikan Arunaki langsung dari Telegram di HP Anda. Kirim rekapan, forward pesan WhatsApp, atau catatan mentah ke bot Telegram Anda, dan Arunaki di laptop akan mengeksekusinya otomatis.",
+    messagingSubtitle: "Kendalikan Arunika langsung dari Telegram di HP Anda. Kirim rekapan, forward pesan WhatsApp, atau catatan mentah ke bot Telegram Anda, dan Arunika di laptop akan mengeksekusinya otomatis.",
     telegramGateway: "Telegram Bot Pribadi (BYOB)",
     telegramGatewayDesc: "Koneksi langsung dari PC ke Telegram. 100% aman, gratis, dan tidak butuh sewa server VPS.",
     botTokenLabel: "Token Bot Telegram",
@@ -620,11 +620,11 @@ export const translations = {
     whitelistLabel: "ID Pengguna Telegram yang Diizinkan (Keamanan)",
     whitelistHelp: "Cara cek ID Telegram saya",
     whitelistPlaceholder: "Contoh: 123456789, @juliosiringo (atau * untuk semua)",
-    whitelistDesc: "Mencegah orang asing mengendalikan PC Anda. Hanya akun Telegram di daftar ini yang direspon oleh Arunaki.",
+    whitelistDesc: "Mencegah orang asing mengendalikan PC Anda. Hanya akun Telegram di daftar ini yang direspon oleh Arunika.",
     targetFolderLabel: "Folder Proyek Tujuan di Komputer",
-    targetFolderDesc: "Folder tempat Arunaki akan membaca, membuat, dan mengedit berkas (Excel, Word, catatan) saat menerima perintah dari Telegram.",
+    targetFolderDesc: "Folder tempat Arunika akan membaca, membuat, dan mengedit berkas (Excel, Word, catatan) saat menerima perintah dari Telegram.",
 
-    guideModalTitle: "Panduan Cepat: Menghubungkan Telegram ke Arunaki",
+    guideModalTitle: "Panduan Cepat: Menghubungkan Telegram ke Arunika",
     guideModalSubtitle: "Ikuti 4 langkah mudah ini (hanya butuh 2-3 menit sekali saja)",
     step1Title: "1. Buat Bot",
     step2Title: "2. Salin Token",
@@ -640,7 +640,7 @@ export const translations = {
     step1Desc1: "1. Buka aplikasi Telegram di HP atau laptop, lalu cari akun resmi pembuat bot: ",
     step1Desc1Or: "(atau klik tautan di atas).",
     step1Desc2: "2. Kirim perintah: ",
-    step1Desc3: "3. Beri nama tampilan bot (contoh: Asisten Dokumen), lalu tentukan username yang berakhiran bot (contoh: arunaki_work_bot).",
+    step1Desc3: "3. Beri nama tampilan bot (contoh: Asisten Dokumen), lalu tentukan username yang berakhiran bot (contoh: arunika_work_bot).",
     copyCommand: "Salin perintah",
 
     step2Badge: "Langkah 2 dari 4",
@@ -654,7 +654,7 @@ export const translations = {
     step3Badge: "Langkah 3 dari 4",
     step3Link: "Buka @userinfobot di Telegram",
     step3Heading: "Daftarkan Akun Telegram Anda (Keamanan)",
-    step3DescPrefix: "Agar hanya Anda yang dapat mengendalikan Arunaki di laptop Anda:",
+    step3DescPrefix: "Agar hanya Anda yang dapat mengendalikan Arunika di laptop Anda:",
     step3Desc1: "1. Buka @userinfobot di Telegram (klik tautan di atas).",
     step3Desc2: "2. Kirim pesan apa saja atau klik /start. Bot akan membalas dengan nomor ID Telegram Anda (contoh: 123456789).",
     step3Desc3: "3. Salin angka ID tersebut dan tempel ke kolom ID Pengguna Telegram yang Diizinkan.",
@@ -666,7 +666,7 @@ export const translations = {
     step4Desc2: "2. Buka bot baru Anda di Telegram lewat HP, lalu kirim perintah /start.",
     step4Desc3: "3. Teruskan (forward) pesan WhatsApp atau ketik instruksi dokumen, seperti:",
     step4Example: '"rekap catatan penjualan ini ke file rekap.xlsx"',
-    step4Success: "Arunaki di laptop Anda akan otomatis memproses dokumen dan membalas langsung ke HP Anda.",
+    step4Success: "Arunika di laptop Anda akan otomatis memproses dokumen dan membalas langsung ke HP Anda.",
 
     tokenValidConnected: "Token valid! Terhubung ke",
     failedVerifyToken: "Gagal memverifikasi token.",
@@ -800,7 +800,7 @@ export const translations = {
     thinking: "Sedang berpikir...",
     executingTasks: "Mengeksekusi tugas dokumen",
 
-    aboutDesktopTitle: "Arunaki Desktop",
+    aboutDesktopTitle: "Arunika Desktop",
     aboutSubtitle: "Agen Otomasi Komputer & Dokumen Terisolasi",
     version: "Versi",
     buildDate: "Tanggal Build",
@@ -816,7 +816,7 @@ export const translations = {
     modelRoutingCatalogSubtitle: "Kelola kredensial provider, endpoint API, dan urutan prioritas model cadangan.",
     addProvider: "Tambah Provider",
     automaticFallbackTitle: "Routing Cadangan Otomatis",
-    automaticFallbackDesc: "Saat mengeksekusi tugas dokumen, Arunaki mengarahkan ke model aktif utama. Jika endpoint mengalami batasan kuota atau error, sistem otomatis beralih secara berurutan ke model berikutnya dalam daftar tanpa mengganggu alur kerja Anda.",
+    automaticFallbackDesc: "Saat mengeksekusi tugas dokumen, Arunika mengarahkan ke model aktif utama. Jika endpoint mengalami batasan kuota atau error, sistem otomatis beralih secara berurutan ke model berikutnya dalam daftar tanpa mengganggu alur kerja Anda.",
     loadingProviders: "Memuat konfigurasi provider...",
     noProvidersConfigured: "Belum ada provider model yang dikonfigurasi.",
     addFirstProvider: "+ Tambah Provider Pertama",
@@ -892,7 +892,7 @@ export const translations = {
     launchOfficeTitle: "Buka Microsoft Office Saat Mengedit",
     launchOfficeDesc: "Membuka aplikasi desktop Office (Word, Excel, PowerPoint, dll.) secara visual di layar saat menjalankan tugas dokumen. Jika dinonaktifkan, semua modifikasi dokumen dilakukan di latar belakang tanpa membuka jendela.",
     autoBackupTitle: "Cadangan Snapshot Otomatis Sebelum Modifikasi",
-    autoBackupDesc: "Membuat cadangan snapshot lokal di folder .arunaki-backups/ sebelum mengubah berkas demi pemulihan data 100% aman.",
+    autoBackupDesc: "Membuat cadangan snapshot lokal di folder .arunika-backups/ sebelum mengubah berkas demi pemulihan data 100% aman.",
     desktopNotificationsTitle: "Notifikasi Sistem Desktop",
     desktopNotificationsDesc: "Menampilkan notifikasi desktop bawaan saat tugas dokumen dan pembukuan selesai.",
     testDesktopNotification: "Uji Notifikasi Desktop",
@@ -916,8 +916,8 @@ export const translations = {
     cloudWorkspaceSync: "Sinkronisasi Cloud Ruang Kerja",
     aesEncryption: "Enkripsi lokal AES-256",
     active: "Aktif",
-    createAccount: "Buat Akun Arunaki Baru",
-    signInAccount: "Masuk ke Arunaki",
+    createAccount: "Buat Akun Arunika Baru",
+    signInAccount: "Masuk ke Arunika",
     createAccountDesc: "Daftar untuk mengaktifkan sinkronisasi cloud ruang kerja dan lisensi pro multi-perangkat.",
     signInAccountDesc: "Hubungkan akun Anda untuk menyinkronkan konfigurasi ruang kerja di berbagai perangkat.",
     continueGoogle: "Lanjutkan dengan Google",
@@ -930,7 +930,7 @@ export const translations = {
     alreadyHaveAccount: "Sudah punya akun? Masuk",
     dontHaveAccount: "Belum punya akun? Daftar",
     privacyGuaranteeTitle: "Jaminan Privasi & Mode Offline:",
-    privacyGuaranteeDesc: "Arunaki beroperasi penuh secara lokal offline tanpa memerlukan akun aktif ataupun login internet.",
+    privacyGuaranteeDesc: "Arunika beroperasi penuh secara lokal offline tanpa memerlukan akun aktif ataupun login internet.",
 
     openInExcel: "Buka di Excel",
     openInExcelNative: "Buka di Microsoft Excel",
@@ -966,7 +966,7 @@ export function getStoredLanguage(): Language {
 export function setStoredLanguage(lang: Language): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
-  window.dispatchEvent(new CustomEvent("arunaki-language-change", { detail: lang }));
+  window.dispatchEvent(new CustomEvent("arunika-language-change", { detail: lang }));
 }
 
 export function t(key: TranslationKey, fallback?: string): string {
@@ -986,9 +986,9 @@ export function useI18n() {
       }
     };
 
-    window.addEventListener("arunaki-language-change", handleLanguageChange);
+    window.addEventListener("arunika-language-change", handleLanguageChange);
     return () => {
-      window.removeEventListener("arunaki-language-change", handleLanguageChange);
+      window.removeEventListener("arunika-language-change", handleLanguageChange);
     };
   }, [language]);
 

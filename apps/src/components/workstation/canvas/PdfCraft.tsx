@@ -175,7 +175,7 @@ export const PdfCraft = memo(function PdfCraft({
 
   const handleOpenNativePdf = useCallback(async () => {
     if (!filePath) return;
-    const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+    const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
     if (desktop?.openPath) {
       await desktop.openPath(filePath);
     }

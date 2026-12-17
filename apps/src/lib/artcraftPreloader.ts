@@ -90,7 +90,7 @@ export function disableDefaultWebBehaviors(targetWindow: Window, isChildIframe =
     );
 
     targetWindow.print = () => {
-      window.top?.dispatchEvent(new CustomEvent("arunaki-quick-open-file"));
+      window.top?.dispatchEvent(new CustomEvent("arunika-quick-open-file"));
     };
     try {
       (targetWindow as any).find = () => false;
@@ -106,7 +106,7 @@ export function disableDefaultWebBehaviors(targetWindow: Window, isChildIframe =
           e.preventDefault();
           if (isChildIframe) {
             e.stopPropagation();
-            window.top?.dispatchEvent(new CustomEvent("arunaki-quick-open-file"));
+            window.top?.dispatchEvent(new CustomEvent("arunika-quick-open-file"));
           }
           return;
         }
@@ -115,7 +115,7 @@ export function disableDefaultWebBehaviors(targetWindow: Window, isChildIframe =
           e.preventDefault();
           if (isChildIframe) {
             e.stopPropagation();
-            window.top?.dispatchEvent(new CustomEvent("arunaki-workspace-search"));
+            window.top?.dispatchEvent(new CustomEvent("arunika-workspace-search"));
           }
           return;
         }

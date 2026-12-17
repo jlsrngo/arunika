@@ -29,14 +29,14 @@ export const WorkstationRightChatHeader = memo(function WorkstationRightChatHead
   useEffect(() => {
     const fetchTitle = () => {
       if (activeChatId) {
-        const saved = localStorage.getItem(`arunaki_chat_name_${activeChatId}`);
+        const saved = localStorage.getItem(`arunika_chat_name_${activeChatId}`);
         if (saved && saved !== "New Session" && saved !== "Chat") {
           setChatTitle(saved);
         } else {
           getSession(activeChatId).then((sess) => {
             if (sess?.title && sess.title !== "New Session" && sess.title !== "Chat") {
               setChatTitle(sess.title);
-              localStorage.setItem(`arunaki_chat_name_${activeChatId}`, sess.title);
+              localStorage.setItem(`arunika_chat_name_${activeChatId}`, sess.title);
             } else {
               setChatTitle("Chat");
             }
@@ -53,12 +53,12 @@ export const WorkstationRightChatHeader = memo(function WorkstationRightChatHead
       const targetId = e.detail?.sessionId || e.detail?.sessionID;
       if (targetId === activeChatId && e.detail?.title) {
         setChatTitle(e.detail.title);
-        localStorage.setItem(`arunaki_chat_name_${activeChatId}`, e.detail.title);
+        localStorage.setItem(`arunika_chat_name_${activeChatId}`, e.detail.title);
       }
     };
 
-    window.addEventListener("arunaki:session-updated", handleSessionUpdated);
-    return () => window.removeEventListener("arunaki:session-updated", handleSessionUpdated);
+    window.addEventListener("arunika:session-updated", handleSessionUpdated);
+    return () => window.removeEventListener("arunika:session-updated", handleSessionUpdated);
   }, [activeChatId]);
 
   const handleTitleSubmit = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -72,14 +72,14 @@ export const WorkstationRightChatHeader = memo(function WorkstationRightChatHead
     setChatTitle(newTitle);
     setIsEditingTitle(false);
     if (activeChatId) {
-      localStorage.setItem(`arunaki_chat_name_${activeChatId}`, newTitle);
+      localStorage.setItem(`arunika_chat_name_${activeChatId}`, newTitle);
       apiFetch(`${API_BASE}/session/${activeChatId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: newTitle }),
       }).catch(() => {});
       window.dispatchEvent(
-        new CustomEvent("arunaki:session-updated", {
+        new CustomEvent("arunika:session-updated", {
           detail: { sessionId: activeChatId, title: newTitle },
         })
       );

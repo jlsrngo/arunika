@@ -19,7 +19,7 @@ export async function triggerKnowledgeSync(explicitDirectory?: string, force = f
     return false;
   }
 
-  const folder = explicitDirectory || localStorage.getItem('arunaki_active_folder');
+  const folder = explicitDirectory || localStorage.getItem('arunika_active_folder');
   if (!folder) {
     return false;
   }

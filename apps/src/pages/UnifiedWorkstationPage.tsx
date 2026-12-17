@@ -73,9 +73,9 @@ export function UnifiedWorkstationPage() {
         chat.handleSendMessage(prompt);
       }
     };
-    window.addEventListener("arunaki:run-playbook-llm", handleRunPlaybookLlm);
+    window.addEventListener("arunika:run-playbook-llm", handleRunPlaybookLlm);
     return () => {
-      window.removeEventListener("arunaki:run-playbook-llm", handleRunPlaybookLlm);
+      window.removeEventListener("arunika:run-playbook-llm", handleRunPlaybookLlm);
     };
   }, [chat]);
 
@@ -90,7 +90,7 @@ export function UnifiedWorkstationPage() {
         /\.(docx|doc|odt|rtf|xlsx|xls|xlsm|xlsb|pptx|ppt|odp)(\b|$)/i.test(nameOrPath)
       ) {
         window.dispatchEvent(
-          new CustomEvent("arunaki:artcraft-trigger-save", {
+          new CustomEvent("arunika:artcraft-trigger-save", {
             detail: {
               tabId: activeTab.id,
               filePath: activeTab.path,
@@ -170,11 +170,11 @@ export function UnifiedWorkstationPage() {
       }
     };
 
-    window.addEventListener("arunaki-quick-open-file", handleQuickOpenEvent);
-    window.addEventListener("arunaki-workspace-search", handleWorkspaceSearchEvent);
+    window.addEventListener("arunika-quick-open-file", handleQuickOpenEvent);
+    window.addEventListener("arunika-workspace-search", handleWorkspaceSearchEvent);
     return () => {
-      window.removeEventListener("arunaki-quick-open-file", handleQuickOpenEvent);
-      window.removeEventListener("arunaki-workspace-search", handleWorkspaceSearchEvent);
+      window.removeEventListener("arunika-quick-open-file", handleQuickOpenEvent);
+      window.removeEventListener("arunika-workspace-search", handleWorkspaceSearchEvent);
     };
   }, [leftCollapsed, handleToggleLeft]);
 

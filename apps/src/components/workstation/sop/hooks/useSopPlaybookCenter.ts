@@ -119,7 +119,7 @@ export function useSopPlaybookCenter({
       });
       if (response.ok) {
         const data = await response.json();
-        window.dispatchEvent(new CustomEvent("arunaki:playbooks-updated"));
+        window.dispatchEvent(new CustomEvent("arunika:playbooks-updated"));
         if (data && Array.isArray(data.playbooks) && data.playbooks.length > 0) {
           const first = data.playbooks[0] as SopPlaybookDef;
           setPlaybook(first);
@@ -178,7 +178,7 @@ export function useSopPlaybookCenter({
           if (data?.playbook) {
             setPlaybook(data.playbook);
           }
-          window.dispatchEvent(new CustomEvent("arunaki:playbooks-updated"));
+          window.dispatchEvent(new CustomEvent("arunika:playbooks-updated"));
         }
       } catch {
       }
@@ -255,7 +255,7 @@ export function useSopPlaybookCenter({
           setPlaybook(data.playbook);
           setIsEditing(false);
         }
-        window.dispatchEvent(new CustomEvent("arunaki:playbooks-updated"));
+        window.dispatchEvent(new CustomEvent("arunika:playbooks-updated"));
         toast.success("Playbook saved to workspace.");
       } else {
         toast.error("Failed to save playbook.");
@@ -280,7 +280,7 @@ export function useSopPlaybookCenter({
         }),
       });
       if (response.ok) {
-        window.dispatchEvent(new CustomEvent("arunaki:playbooks-updated"));
+        window.dispatchEvent(new CustomEvent("arunika:playbooks-updated"));
         toast.success(`Removed playbook: ${playbook.title}`);
         onCloseCurrentTab?.();
       }
@@ -311,14 +311,14 @@ export function useSopPlaybookCenter({
       ].join("\n\n");
 
       window.dispatchEvent(
-        new CustomEvent("arunaki:run-playbook-llm", {
+        new CustomEvent("arunika:run-playbook-llm", {
           detail: {
             prompt: llmPrompt,
             playbookTitle: playbook.title,
           },
         })
       );
-      toast.info(`Sent "${playbook.title}" to Arunaki AI Agent...`);
+      toast.info(`Sent "${playbook.title}" to Arunika AI Agent...`);
     } finally {
       setTimeout(() => setExecuting(false), 1200);
     }
@@ -420,7 +420,7 @@ export function useSopPlaybookCenter({
           workspace_dir: activeFolder,
           session_id: "executive_center_exec",
           period: execPeriod,
-          prepared_by: "Arunaki Document Agent",
+          prepared_by: "Arunika Document Agent",
         }),
       });
       if (response.ok) {

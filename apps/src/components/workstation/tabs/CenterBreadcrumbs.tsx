@@ -62,10 +62,10 @@ export const CenterBreadcrumbs = memo(function CenterBreadcrumbs({
     const handleRefresh = () => {
       fetchGovernanceStatus();
     };
-    window.addEventListener("arunaki:file.edited", handleRefresh);
+    window.addEventListener("arunika:file.edited", handleRefresh);
     const interval = setInterval(fetchGovernanceStatus, 4000);
     return () => {
-      window.removeEventListener("arunaki:file.edited", handleRefresh);
+      window.removeEventListener("arunika:file.edited", handleRefresh);
       clearInterval(interval);
     };
   }, [fetchGovernanceStatus]);
@@ -86,7 +86,7 @@ export const CenterBreadcrumbs = memo(function CenterBreadcrumbs({
           filename: tabTitle,
           status: nextStatus,
           apply_stamp: applyStamp,
-          reviewer: "Arunaki Administration Manager",
+          reviewer: "Arunika Administration Manager",
         }),
       });
       if (res.ok) {

@@ -139,7 +139,7 @@ export const FileMenu = memo(function FileMenu({
           <MenuItem
             icon={LogOut}
             iconColor="bg-[#FF5964] text-white border border-[#141413]"
-            label={t("exitWindow", "Exit Arunaki")}
+            label={t("exitWindow", "Exit Arunika")}
             className="text-rose-500 hover:text-white hover:bg-rose-600"
             onClick={() => {
               onClose();

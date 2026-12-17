@@ -87,8 +87,8 @@ export function useDocumentChanges({
     const handleFileEdited = () => {
       fetchChanges();
     };
-    window.addEventListener("arunaki:file.edited", handleFileEdited);
-    return () => window.removeEventListener("arunaki:file.edited", handleFileEdited);
+    window.addEventListener("arunika:file.edited", handleFileEdited);
+    return () => window.removeEventListener("arunika:file.edited", handleFileEdited);
   }, [fetchChanges]);
 
   const combinedChanges = useMemo(() => {
@@ -201,7 +201,7 @@ export function useDocumentChanges({
       }
 
       window.dispatchEvent(
-        new CustomEvent("arunaki:diff-cleared", {
+        new CustomEvent("arunika:diff-cleared", {
           detail: {
             filePath: item.filePath,
             fileName: item.fileName,
@@ -237,7 +237,7 @@ export function useDocumentChanges({
           );
           refetchFiles?.();
         } else {
-          const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;
+          const desktop = typeof window !== "undefined" && (window as any).arunikaDesktop;
           if (desktop?.writeFile) {
             const fullPath =
               item.filePath.includes(":") || item.filePath.startsWith("/") || item.filePath.startsWith("\\")
