@@ -546,6 +546,32 @@ export function mapEngineEvent(
         },
       };
     }
+    case "permission.asked": {
+      const perm = payload.permission || event.permission || "action";
+      const patterns: string[] = Array.isArray(payload.patterns) ? payload.patterns : [];
+      const patLabel = patterns.length > 0 ? patterns.join(", ") : "*";
+      return {
+        type: "permission_asked",
+        data: {
+          id: payload.id || event.id,
+          sessionID: payload.sessionID || sessionID,
+          permission: perm,
+          patterns,
+          questions: [
+            {
+              header: `Permission: ${perm}`,
+              question: `Allow '${perm}' on ${patLabel}?`,
+              custom: false,
+              options: [
+                { label: "Allow once", description: "Allow this action once" },
+                { label: "Always allow", description: "Allow for the rest of this session" },
+                { label: "Reject", description: "Deny this action" },
+              ],
+            },
+          ],
+        },
+      };
+    }
     case "session.next.tool.called": {
       const callID = payload.callID || event.callID || payload.id || event.id;
       const toolName =
@@ -763,6 +789,31 @@ export async function replySessionQuestion(
     return false;
   } catch (err) {
     console.error("[replySessionQuestion] Failed:", err);
+    return false;
+  }
+}
+
+export async function replySessionPermission(
+  sessionId: string,
+  requestId: string,
+  reply: "once" | "always" | "reject"
+): Promise<boolean> {
+  try {
+    const res = await engineFetch(`/api/permission/${requestId}/reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reply }),
+    });
+    if (res.ok) return true;
+
+    const fallback = await engineFetch(`/api/session/${sessionId}/permissions/${requestId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reply }),
+    });
+    return fallback.ok;
+  } catch (err) {
+    console.error("[replySessionPermission] Failed:", err);
     return false;
   }
 }

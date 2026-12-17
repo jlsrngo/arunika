@@ -18,6 +18,7 @@ import {
   getSessionCanvases,
   switchSessionModel,
   replySessionQuestion,
+  replySessionPermission,
   isSessionActive,
   interruptSession,
 } from "../../../lib/engine";
@@ -546,7 +547,7 @@ export function useWorkstationChat({
               resetWatchdogRef.current?.(120000);
               accumulatedResponseText += event.data;
               scheduleAnswerUi();
-            } else if (event.type === "question_asked" && event.data) {
+            } else if ((event.type === "question_asked" || event.type === "permission_asked") && event.data) {
               flushAnswerUi();
               const qData: QuestionData = {
                 id: event.data?.id || `que_${Date.now()}`,
@@ -555,7 +556,13 @@ export function useWorkstationChat({
                 answered: false,
               };
               updatePendingQuestion(qData);
-              setLiveStatus({ type: "thinking", preview: "Waiting for your choice or input..." });
+              setLiveStatus({
+                type: "thinking",
+                preview:
+                  event.type === "permission_asked"
+                    ? "Waiting for permission approval..."
+                    : "Waiting for your choice or input...",
+              });
             } else if (event.type === "done") {
               finalizeContinuation();
             } else if (event.type === "error") {
@@ -566,7 +573,19 @@ export function useWorkstationChat({
           activeFolder
         );
 
-        const ok = await replySessionQuestion(targetChatId, requestId, [[selectedAnswer]]);
+        const isPermission = requestId.startsWith("perm_");
+        let ok = false;
+        if (isPermission) {
+          const normalized = selectedAnswer.trim().toLowerCase();
+          const permReply: "once" | "always" | "reject" = normalized.includes("always")
+            ? "always"
+            : normalized.includes("reject")
+            ? "reject"
+            : "once";
+          ok = await replySessionPermission(targetChatId, requestId, permReply);
+        } else {
+          ok = await replySessionQuestion(targetChatId, requestId, [[selectedAnswer]]);
+        }
         if (!ok) {
           console.warn("[handleAnswerQuestion] replySessionQuestion could not deliver reply:", targetChatId, requestId);
         }
@@ -1382,7 +1401,7 @@ export function useWorkstationChat({
               })
             );
           }
-        } else if (event.type === "question_asked" && event.data) {
+        } else if ((event.type === "question_asked" || event.type === "permission_asked") && event.data) {
           flushThrottledUpdate();
           if (textEndFinalizeTimeout) {
             clearTimeout(textEndFinalizeTimeout);
