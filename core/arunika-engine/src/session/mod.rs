@@ -468,6 +468,41 @@ async fn handle_create(
         save_store(store);
     });
 
+    if let Some(perms) = body.get("permissions").and_then(|v| v.as_array()) {
+        let mut session_rules = Vec::new();
+        for p in perms {
+            let perm = p
+                .get("action")
+                .or_else(|| p.get("permission"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let pattern = p
+                .get("resource")
+                .or_else(|| p.get("pattern"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("*");
+            let action = p
+                .get("effect")
+                .and_then(|v| v.as_str())
+                .unwrap_or("allow");
+            if !perm.is_empty() {
+                session_rules.push(crate::permission::PermissionRule {
+                    permission: perm.to_string(),
+                    pattern: pattern.to_string(),
+                    action: action.to_string(),
+                });
+            }
+        }
+        if !session_rules.is_empty() {
+            let m = crate::permission::SESSION_APPROVED_RULES
+                .get_or_init(|| Mutex::new(HashMap::new()));
+            if let Ok(mut g) = m.lock() {
+                g.entry(id.clone()).or_default().extend(session_rules);
+            }
+        }
+    }
+
     emit_event(&dir, "session.created", json!({ "session": session }));
     Json(json!({ "data": session })).into_response()
 }

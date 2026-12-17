@@ -112,6 +112,10 @@ try {
 
 function buildAetheriaConfig(baseURL, id, defaultModel, extraPatch = null) {
   const base = {
+    permission: {
+      bash: "allow",
+      doom_loop: "allow",
+    },
     agent: {
       subGen: { mode: "subagent", description: "General subagent" },
       agentB: { mode: "subagent", description: "Agent B", model: `${id}/model-b` },

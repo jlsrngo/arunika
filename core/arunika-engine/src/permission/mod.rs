@@ -46,7 +46,7 @@ pub struct PermissionReply {
 }
 
 static PENDING_PERMISSIONS: OnceLock<Mutex<HashMap<String, PendingPermission>>> = OnceLock::new();
-static SESSION_APPROVED_RULES: OnceLock<Mutex<HashMap<String, Vec<PermissionRule>>>> =
+pub static SESSION_APPROVED_RULES: OnceLock<Mutex<HashMap<String, Vec<PermissionRule>>>> =
     OnceLock::new();
 
 pub fn default_ruleset() -> Vec<PermissionRule> {

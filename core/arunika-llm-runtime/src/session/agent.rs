@@ -191,7 +191,7 @@ pub fn get_agent(name: &str) -> AgentInfo {
             mode: AgentMode::Primary,
             prompt: Some(include_str!("prompt/plan.txt")),
             permission_rules: PLAN_RULES,
-            steps: 25,
+            steps: 51,
         },
         "general" => AgentInfo {
             name: "general",
@@ -199,7 +199,7 @@ pub fn get_agent(name: &str) -> AgentInfo {
             mode: AgentMode::Subagent,
             prompt: None,
             permission_rules: GENERAL_RULES,
-            steps: 25,
+            steps: 51,
         },
         "explore" => AgentInfo {
             name: "explore",
@@ -207,7 +207,7 @@ pub fn get_agent(name: &str) -> AgentInfo {
             mode: AgentMode::Subagent,
             prompt: Some(include_str!("prompt/explore.txt")),
             permission_rules: EXPLORE_RULES,
-            steps: 25,
+            steps: 51,
         },
         _ => AgentInfo {
             name: "build",
@@ -215,7 +215,7 @@ pub fn get_agent(name: &str) -> AgentInfo {
             mode: AgentMode::Primary,
             prompt: None,
             permission_rules: BUILD_RULES,
-            steps: 25,
+            steps: 51,
         },
     }
 }
@@ -366,7 +366,7 @@ fn parse_agent_markdown(name: &str, raw: &str) -> Option<ResolvedAgent> {
         mode: AgentMode::Primary,
         prompt: if body.is_empty() { None } else { Some(body) },
         permission_rules: Vec::new(),
-        steps: 25,
+        steps: 51,
     };
 
     let mut in_permission = false;
@@ -517,7 +517,7 @@ pub fn list_agents_for_workspace(workspace_dir: &str) -> Vec<ResolvedAgent> {
                 mode: AgentMode::Primary,
                 prompt: None,
                 permission_rules: Vec::new(),
-                steps: 25,
+                steps: 51,
             });
             apply_agent_config_override(entry, val);
         }

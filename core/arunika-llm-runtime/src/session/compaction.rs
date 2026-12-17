@@ -157,6 +157,55 @@ pub fn should_compact(history: &[Value], context_limit: usize) -> bool {
     total_history_tokens(history) > threshold
 }
 
+pub const COMPACTION_CLIP_CHARS: usize = 2_000;
+
+pub fn clip_compaction_text(text: &str, max_chars: usize) -> String {
+    let total_chars = text.chars().count();
+    if total_chars <= max_chars {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max_chars).collect();
+    let omitted = total_chars - max_chars;
+    format!("{}\n... [{} characters omitted]", head, omitted)
+}
+
+pub fn build_compaction_llm_messages(
+    chat_messages: &[Value],
+    drop_oldest: usize,
+    clip_chars: usize,
+) -> Vec<Value> {
+    let mut non_sys: Vec<Value> = chat_messages
+        .iter()
+        .filter(|m| m.get("role").and_then(|v| v.as_str()) != Some("system"))
+        .cloned()
+        .collect();
+
+    if drop_oldest > 0 && non_sys.len() > 1 {
+        let to_drop = drop_oldest.min(non_sys.len() - 1);
+        non_sys.drain(..to_drop);
+    }
+
+    let mut out = Vec::with_capacity(non_sys.len() + 1);
+    for mut m in non_sys {
+        if let Some(s) = m.get("content").and_then(|v| v.as_str()) {
+            m["content"] = Value::String(clip_compaction_text(s, clip_chars));
+        } else if let Some(arr) = m.get_mut("content").and_then(|v| v.as_array_mut()) {
+            for item in arr.iter_mut() {
+                if let Some(s) = item.get("text").and_then(|v| v.as_str()) {
+                    item["text"] = Value::String(clip_compaction_text(s, clip_chars));
+                }
+            }
+        }
+        out.push(m);
+    }
+
+    out.push(json!({
+        "role": "user",
+        "content": "Provide a detailed summary of the conversation above. Your response MUST follow this structure:\n## Objective\n## Requirements\n## Decisions\n## Work State\n## Next Move\n## Relevant Files\n## Important Context"
+    }));
+    out
+}
+
 pub fn is_context_overflow_error(error_text: &str) -> bool {
     let lower = error_text.to_lowercase();
     if lower.contains("please wait")

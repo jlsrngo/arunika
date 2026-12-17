@@ -199,6 +199,220 @@ async fn send_abortable(
     }
 }
 
+static PENDING_BG_COMPACTIONS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, tokio::task::JoinHandle<Option<String>>>>,
+> = std::sync::OnceLock::new();
+
+fn bg_compactions() -> &'static std::sync::Mutex<
+    std::collections::HashMap<String, tokio::task::JoinHandle<Option<String>>>,
+> {
+    PENDING_BG_COMPACTIONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn model_context_limits(cfg: &Value, provider_id: &str, model_id: &str) -> (usize, usize) {
+    let lim = cfg
+        .pointer(&format!("/provider/{}/models/{}/limit", provider_id, model_id))
+        .or_else(|| cfg.pointer(&format!("/providers/{}/models/{}/limit", provider_id, model_id)));
+    let ctx = lim
+        .and_then(|v| v.get("context"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize)
+        .filter(|&n| n > 0)
+        .unwrap_or(crate::session::compaction::DEFAULT_CONTEXT_WINDOW);
+    let out = lim
+        .and_then(|v| v.get("output"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize)
+        .filter(|&n| n > 0)
+        .unwrap_or(16_000);
+    (ctx, out)
+}
+
+async fn run_compaction_llm_call(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: &str,
+    model_id: &str,
+    session_id: &str,
+    workspace_dir: &str,
+    source_messages: &[Value],
+    emit_events: bool,
+) -> Result<String, String> {
+    use futures_util::StreamExt;
+
+    if emit_events {
+        emit_event(
+            workspace_dir,
+            "session.compaction.started",
+            json!({ "sessionID": session_id }),
+        );
+    }
+
+    let mut last_err = String::from("Compaction failed");
+    for shrink in 0..4usize {
+        let msgs = crate::session::compaction::build_compaction_llm_messages(
+            source_messages,
+            shrink,
+            crate::session::compaction::COMPACTION_CLIP_CHARS,
+        );
+        let req_body = json!({
+            "model": model_id,
+            "messages": msgs,
+            "stream": true
+        });
+        let req_builder = client
+            .post(format!("{}/chat/completions", base_url))
+            .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {}", api_key))
+            .json(&req_body);
+
+        let resp = if emit_events {
+            match send_abortable(session_id, req_builder).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => {
+                    last_err = e.to_string();
+                    break;
+                }
+                Err(()) => {
+                    last_err = "Aborted".to_string();
+                    break;
+                }
+            }
+        } else {
+            match req_builder.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    last_err = e.to_string();
+                    break;
+                }
+            }
+        };
+
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let err_txt = resp.text().await.unwrap_or_default();
+            last_err = err_txt.clone();
+            if status == 400 && crate::session::compaction::is_context_overflow_error(&err_txt) {
+                continue;
+            }
+            break;
+        }
+
+        let is_sse = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|ct| ct.to_lowercase().contains("text/event-stream"))
+            .unwrap_or(false);
+
+        let mut summary = String::new();
+        if !is_sse {
+            let data: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            summary = data
+                .pointer("/choices/0/message/content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if emit_events && !summary.is_empty() {
+                emit_event(
+                    workspace_dir,
+                    "session.compaction.delta",
+                    json!({ "sessionID": session_id, "text": summary }),
+                );
+            }
+        } else {
+            let mut buffer = String::new();
+            let mut stream = resp.bytes_stream();
+            while let Some(chunk_res) = stream.next().await {
+                if !crate::global_host().is_active_run(session_id) {
+                    break;
+                }
+                let Ok(bytes) = chunk_res else {
+                    break;
+                };
+                buffer.push_str(&String::from_utf8_lossy(&bytes));
+                while let Some(nl) = buffer.find('\n') {
+                    let line = buffer[..nl].trim().to_string();
+                    buffer.drain(..=nl);
+                    if line.is_empty() || !line.starts_with("data:") {
+                        continue;
+                    }
+                    let payload = line.trim_start_matches("data:").trim();
+                    if payload == "[DONE]" {
+                        continue;
+                    }
+                    if let Ok(ev) = serde_json::from_str::<Value>(payload) {
+                        if let Some(c) = ev
+                            .pointer("/choices/0/delta/content")
+                            .and_then(|v| v.as_str())
+                        {
+                            if !c.is_empty() {
+                                summary.push_str(c);
+                                if emit_events {
+                                    emit_event(
+                                        workspace_dir,
+                                        "session.compaction.delta",
+                                        json!({ "sessionID": session_id, "text": c }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if summary.trim().is_empty() {
+            summary = "Session history compacted.".to_string();
+        }
+
+        if emit_events {
+            with_store(|store| {
+                if let Some(s) = store.sessions.get_mut(session_id) {
+                    s["lastInputTokens"] = json!(0);
+                }
+                let msgs = store.messages.entry(session_id.to_string()).or_default();
+                for m in msgs.iter_mut() {
+                    m["compacted"] = json!(true);
+                }
+                msgs.push(json!({
+                    "id": gen_id("msg"),
+                    "type": "assistant",
+                    "role": "assistant",
+                    "compacted": true,
+                    "summary": true,
+                    "text": summary,
+                    "content": [{ "type": "text", "text": summary }],
+                    "time": { "created": now_ms(), "completed": now_ms() }
+                }));
+                save_store(store);
+            });
+            emit_event(
+                workspace_dir,
+                "session.compacted",
+                json!({
+                    "sessionID": session_id,
+                    "originalTurns": source_messages.len(),
+                    "compactedTurns": 1
+                }),
+            );
+        }
+        return Ok(summary);
+    }
+
+    if emit_events {
+        emit_event(
+            workspace_dir,
+            "session.compaction.failed",
+            json!({
+                "sessionID": session_id,
+                "error": { "type": "compaction", "message": last_err }
+            }),
+        );
+    }
+    Err(last_err)
+}
+
 struct ActiveRunReset(String);
 
 impl Drop for ActiveRunReset {
@@ -560,6 +774,50 @@ fn run_agent_turn_inner(
         .build()
         .unwrap();
 
+    if let Some(bg_handle) = bg_compactions()
+        .lock()
+        .ok()
+        .and_then(|mut m| m.remove(session_id))
+    {
+        let _ = bg_handle.await;
+    }
+
+    let (ctx_limit, out_limit) = model_context_limits(&cfg, provider_id, model_id);
+    let compaction_threshold = ctx_limit.saturating_sub(out_limit.min(32_000));
+    let bg_threshold = (ctx_limit * 55) / 100;
+    let prev_input_tokens = with_store(|store| {
+        store
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.get("lastInputTokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize
+    });
+
+    if prev_input_tokens >= compaction_threshold && chat_messages.len() > 2 {
+        let hist_slice = &chat_messages[..chat_messages.len() - 1];
+        if let Ok(summary) = run_compaction_llm_call(
+            &client,
+            &base_url,
+            &api_key,
+            model_id,
+            session_id,
+            workspace_dir,
+            hist_slice,
+            true,
+        )
+        .await
+        {
+            let mut rebuilt = Vec::new();
+            if let Some(sys) = chat_messages.first() {
+                rebuilt.push(sys.clone());
+            }
+            rebuilt.push(json!({ "role": "assistant", "content": summary }));
+            rebuilt.push(user_turn_msg.clone());
+            chat_messages = rebuilt;
+        }
+    }
+
     let mut content_parts: Vec<Value> = Vec::new();
     let mut final_text = String::new();
     let mut streamed_final_text_id: Option<String> = None;
@@ -568,6 +826,8 @@ fn run_agent_turn_inner(
     let mut exited_early = false;
     let mut aborted = false;
     let mut terminal_error = false;
+    let mut max_step_rejected_tools = false;
+    let mut compacted_mid_turn = false;
     let mut last_finish = "stop".to_string();
     let mut last_usage = StepUsage::default();
     let mut last_cost = 0.0_f64;
@@ -575,6 +835,7 @@ fn run_agent_turn_inner(
     let mut step_retry_attempt: usize = 0;
 
     for _step in 0..agent.steps {
+        let is_last_step = _step + 1 >= agent.steps;
         if let Some(ref p_sid) = parent_session_id {
             if !crate::global_host().is_active_run(p_sid) {
                 aborted = true;
@@ -587,7 +848,7 @@ fn run_agent_turn_inner(
             exited_early = true;
             break;
         }
-        if _step > 0 {
+        if _step > 0 && !compacted_mid_turn {
             let store_msgs = with_store(|store| {
                 store.messages.get(session_id).cloned().unwrap_or_default()
             });
@@ -605,17 +866,27 @@ fn run_agent_turn_inner(
                 chat_messages = rebuilt;
             }
         }
+        compacted_mid_turn = false;
         let step_start = now_ms();
         arunika_contracts::paths::log_engine(
             "ai",
             &format!("⏳ Calling AI model '{}' (step {})...", model_id, _step + 1),
         );
+        let mut step_messages = chat_messages.clone();
+        if is_last_step {
+            step_messages.push(json!({
+                "role": "system",
+                "content": "MAXIMUM STEPS REACHED. You have reached the maximum number of steps and tools are disabled. Provide a concise final summary based on the work completed so far."
+            }));
+        }
         let mut req_body = json!({
             "model": model_id,
-            "messages": chat_messages,
+            "messages": step_messages,
             "stream": true
         });
-        if !tools_def.is_empty() {
+        if is_last_step {
+            req_body["tool_choice"] = json!("none");
+        } else if !tools_def.is_empty() {
             req_body["tools"] = Value::Array(tools_def.clone());
         }
 
@@ -729,20 +1000,36 @@ fn run_agent_turn_inner(
                     {
                         arunika_contracts::paths::log_engine(
                             "ai",
-                            "🩹 Context window overflow detected! Triggering emergency compaction auto-heal...",
+                            "🩹 Context window overflow detected! Triggering LLM compaction...",
                         );
-                        chat_messages =
-                            crate::session::compaction::emergency_compact_messages(&chat_messages);
-                        req_body["messages"] = Value::Array(chat_messages.clone());
-
-                        emit_event(
+                        match run_compaction_llm_call(
+                            &client,
+                            &base_url,
+                            &api_key,
+                            model_id,
+                            session_id,
                             workspace_dir,
-                            "session.overflow_healed",
-                            json!({
-                                "sessionID": session_id,
-                                "compactedMessages": chat_messages.len()
-                            }),
-                        );
+                            &chat_messages,
+                            true,
+                        )
+                        .await
+                        {
+                            Ok(summary) => {
+                                let mut rebuilt = Vec::new();
+                                if let Some(sys) = chat_messages.first() {
+                                    rebuilt.push(sys.clone());
+                                }
+                                rebuilt.push(json!({ "role": "assistant", "content": summary }));
+                                rebuilt.push(user_turn_msg.clone());
+                                chat_messages = rebuilt;
+                                req_body["messages"] = Value::Array(chat_messages.clone());
+                            }
+                            Err(_) => {
+                                chat_messages =
+                                    crate::session::compaction::emergency_compact_messages(&chat_messages);
+                                req_body["messages"] = Value::Array(chat_messages.clone());
+                            }
+                        }
 
                         let retry_req = client
                             .post(format!("{}/chat/completions", base_url))
@@ -759,7 +1046,7 @@ fn run_agent_turn_inner(
                             Ok(Ok(healed_r)) if healed_r.status().is_success() => {
                                 arunika_contracts::paths::log_engine(
                                     "ai",
-                                    "✅ Emergency context auto-heal succeeded! Continuing turn.",
+                                    "✅ Context compaction recovery succeeded! Continuing turn.",
                                 );
                                 let sse_res = consume_chat_completion_response(
                                     healed_r,
@@ -1161,6 +1448,66 @@ fn run_agent_turn_inner(
         chat_messages.push(msg.clone());
         turn_messages.push(msg.clone());
 
+        if is_last_step {
+            for tc in tool_calls {
+                let call_id = tc
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| gen_id("call"));
+                let fn_name = tc
+                    .pointer("/function/name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("tool")
+                    .to_string();
+                let args_str = tc
+                    .pointer("/function/arguments")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}");
+                let args_val = crate::global_tools()
+                    .repair_tool_args(args_str)
+                    .unwrap_or_else(|_| json!({}));
+                let err_msg = "Tools are disabled after the maximum agent steps";
+                emit_event(
+                    workspace_dir,
+                    "session.next.tool.called",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "id": call_id,
+                        "name": fn_name,
+                        "input": args_val
+                    }),
+                );
+                emit_event(
+                    workspace_dir,
+                    "session.next.tool.failed",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "id": call_id,
+                        "name": fn_name,
+                        "content": [{ "type": "text", "text": err_msg }],
+                        "error": { "message": err_msg }
+                    }),
+                );
+                content_parts.push(json!({
+                    "type": "tool",
+                    "id": call_id,
+                    "name": fn_name,
+                    "state": {
+                        "status": "error",
+                        "input": args_val,
+                        "content": [{ "type": "text", "text": err_msg }]
+                    },
+                    "time": { "created": now_ms(), "completed": now_ms() }
+                }));
+            }
+            max_step_rejected_tools = true;
+            exited_early = true;
+            break;
+        }
+
         for tc in tool_calls {
             let call_id = tc
                 .get("id")
@@ -1397,6 +1744,31 @@ fn run_agent_turn_inner(
                 "tokens": step_usage.to_json()
             }),
         );
+
+        let step_ctx = (step_usage.input + step_usage.cache_read + step_usage.cache_write) as usize;
+        if step_ctx >= compaction_threshold {
+            if let Ok(summary) = run_compaction_llm_call(
+                &client,
+                &base_url,
+                &api_key,
+                model_id,
+                session_id,
+                workspace_dir,
+                &chat_messages,
+                true,
+            )
+            .await
+            {
+                let mut rebuilt = Vec::new();
+                if let Some(sys) = chat_messages.first() {
+                    rebuilt.push(sys.clone());
+                }
+                rebuilt.push(json!({ "role": "assistant", "content": summary }));
+                chat_messages = rebuilt;
+                turn_messages.clear();
+                compacted_mid_turn = true;
+            }
+        }
     }
 
     if aborted {
@@ -1422,7 +1794,7 @@ fn run_agent_turn_inner(
     }
 
     let hit_step_limit = !exited_early;
-    if final_text.trim().is_empty() && streamed_final_text_id.is_none() {
+    if !max_step_rejected_tools && final_text.trim().is_empty() && streamed_final_text_id.is_none() {
         if hit_step_limit {
             arunika_contracts::paths::log_engine(
                 "session",
@@ -1489,49 +1861,51 @@ fn run_agent_turn_inner(
         }
     }
 
-    let txt_part_id = if let Some(existing_id) = streamed_final_text_id {
-        existing_id
-    } else {
-        let id = gen_id("txt");
-        emit_event(
-            workspace_dir,
-            "session.next.text.started",
-            json!({
-                "sessionID": session_id,
-                "messageID": assistant_msg_id,
-                "id": id
-            }),
-        );
-        if !final_text.is_empty() {
+    if !max_step_rejected_tools {
+        let txt_part_id = if let Some(existing_id) = streamed_final_text_id {
+            existing_id
+        } else {
+            let id = gen_id("txt");
             emit_event(
                 workspace_dir,
-                "session.next.text.delta",
+                "session.next.text.started",
+                json!({
+                    "sessionID": session_id,
+                    "messageID": assistant_msg_id,
+                    "id": id
+                }),
+            );
+            if !final_text.is_empty() {
+                emit_event(
+                    workspace_dir,
+                    "session.next.text.delta",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "id": id,
+                        "delta": final_text
+                    }),
+                );
+            }
+            emit_event(
+                workspace_dir,
+                "session.next.text.ended",
                 json!({
                     "sessionID": session_id,
                     "messageID": assistant_msg_id,
                     "id": id,
-                    "delta": final_text
+                    "text": final_text
                 }),
             );
-        }
-        emit_event(
-            workspace_dir,
-            "session.next.text.ended",
-            json!({
-                "sessionID": session_id,
-                "messageID": assistant_msg_id,
-                "id": id,
-                "text": final_text
-            }),
-        );
-        id
-    };
+            id
+        };
 
-    content_parts.push(json!({
-        "type": "text",
-        "id": txt_part_id,
-        "text": final_text
-    }));
+        content_parts.push(json!({
+            "type": "text",
+            "id": txt_part_id,
+            "text": final_text
+        }));
+    }
 
     let completed_ms = now_ms();
     let total_elapsed = completed_ms.saturating_sub(started_ms);
@@ -1561,9 +1935,11 @@ fn run_agent_turn_inner(
         }
     });
 
+    let end_ctx_tokens = (last_usage.input + last_usage.cache_read + last_usage.cache_write) as usize;
     with_store(|store| {
         if let Some(s) = store.sessions.get_mut(session_id) {
             s["time"]["updated"] = json!(completed_ms);
+            s["lastInputTokens"] = json!(end_ctx_tokens);
             let cur_title = s.get("title").and_then(|v| v.as_str()).unwrap_or("");
             if cur_title.is_empty()
                 || cur_title.eq_ignore_ascii_case("New Session")
@@ -1587,6 +1963,43 @@ fn run_agent_turn_inner(
             .push(assistant_msg);
         save_store(store);
     });
+
+    let bg_compaction_enabled = cfg
+        .pointer("/experimental/background_compaction")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if bg_compaction_enabled
+        && end_ctx_tokens >= bg_threshold
+        && end_ctx_tokens < compaction_threshold
+    {
+        let bg_client = client.clone();
+        let bg_base = base_url.clone();
+        let bg_key = api_key.clone();
+        let bg_model = model_id.to_string();
+        let bg_sid = session_id.to_string();
+        let bg_ws = workspace_dir.to_string();
+        let mut bg_msgs = chat_messages.clone();
+        if !final_text.is_empty() {
+            bg_msgs.push(json!({ "role": "assistant", "content": final_text }));
+        }
+        let handle = tokio::spawn(async move {
+            run_compaction_llm_call(
+                &bg_client,
+                &bg_base,
+                &bg_key,
+                &bg_model,
+                &bg_sid,
+                &bg_ws,
+                &bg_msgs,
+                false,
+            )
+            .await
+            .ok()
+        });
+        if let Ok(mut map) = bg_compactions().lock() {
+            map.insert(session_id.to_string(), handle);
+        }
+    }
 
     emit_event(
         workspace_dir,
