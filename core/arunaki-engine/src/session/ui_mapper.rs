@@ -1,16 +1,7 @@
-//! High-performance Rust UI Message Mapper & Reasoning Stripper.
-//!
-//! Offloads:
-//! 1. Regex stripping of `<think>...</think>` tags and reasoning extraction.
-//! 2. Antigravity-style tool step label formatting (`format_tool_step_label`).
-//! 3. Internal dotfile tool invocation suppression (`.arunaki`, `.git`, `arunaki.md`).
-//! 4. Thought timing calculation (`thoughtMs`, `thoughtSec`).
-//! 5. Consecutive assistant turn merging and reasoning paragraph deduplication.
 
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-/// Returns `true` if a tool invocation targets internal files like `.arunaki`, `.git`, or `ARUNAKI.md`.
 pub fn is_internal_tool_target(val: &Value) -> bool {
     let input = val
         .get("state")
@@ -49,7 +40,6 @@ pub fn is_internal_tool_target(val: &Value) -> bool {
     false
 }
 
-/// Cleans paired and unclosed `<think>...</think>` tags from text, returning `(clean_text, extracted_thoughts)`.
 pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
     if text.is_empty() {
         return (String::new(), Vec::new());
@@ -58,7 +48,6 @@ pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
     let mut thoughts = Vec::new();
     let mut remaining = text.to_string();
 
-    // 1. Extract closed <think>...</think> blocks (case-insensitive)
     loop {
         let lower = remaining.to_lowercase();
         if let Some(start_idx) = lower.find("<think>") {
@@ -78,7 +67,6 @@ pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
         break;
     }
 
-    // 2. Extract unclosed <think>... until end
     let lower = remaining.to_lowercase();
     if let Some(start_idx) = lower.find("<think>") {
         let after_open = start_idx + 7;
@@ -89,7 +77,6 @@ pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
         remaining = remaining[..start_idx].to_string();
     }
 
-    // 3. Strip any stray </think> tags
     let clean = remaining
         .replace("</think>", "")
         .replace("</THINK>", "")
@@ -101,7 +88,6 @@ pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
     (clean, thoughts)
 }
 
-/// Clean Antigravity-style label formatter for tool invocations.
 pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finished: bool) -> String {
     let t = tool_name.to_lowercase();
 
@@ -177,7 +163,6 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
 
     let file_name = if is_internal { "" } else { &raw_file_name };
 
-    // 1. POS / Retail
     if t.contains("pos") || t.contains("arunakizen") {
         if t.contains("search") || t.contains("product") || t.contains("katalog") || t.contains("catalog") {
             if batch_count > 1 {
@@ -223,7 +208,6 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
         }
     }
 
-    // 2. ArtCraft Document apps
     if t == "open_document_app" || t == "open_app" || t == "launch_app" {
         let raw_app = args_or_target
             .get("app")
@@ -245,12 +229,10 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
         return if is_finished { format!("Opened {}", app_name) } else { format!("Opening {}", app_name) };
     }
 
-    // 3. Questions
     if t == "question" || t.contains("ask_question") {
         return if is_finished { "Asked clarification question".to_string() } else { "Asking clarification question".to_string() };
     }
 
-    // 4. Read / view
     if t == "read" || t == "read_file" || t == "view_file" {
         if !file_name.is_empty() {
             return if is_finished { format!("Explored {}", file_name) } else { format!("Reading {}", file_name) };
@@ -264,7 +246,6 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
         return if is_finished { "Explored workspace".to_string() } else { "Exploring workspace".to_string() };
     }
 
-    // 5. Edit / write
     if t.contains("replace") || t == "edit" || t == "edit_file" {
         let name = if file_name.is_empty() { "file" } else { file_name };
         return if is_finished { format!("Edited {}", name) } else { format!("Editing {}", name) };
@@ -274,7 +255,6 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
         return if is_finished { format!("Created {}", name) } else { format!("Writing {}", name) };
     }
 
-    // 6. Excel
     if t.contains("excel") {
         let name = if file_name.is_empty() { "" } else { file_name };
         if t.contains("batch") {
@@ -286,7 +266,6 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
         return if is_finished { format!("Updated Excel {}", name).trim().to_string() } else { format!("Updating Excel {}", name).trim().to_string() };
     }
 
-    // 7. Word
     if t.contains("word") || t.contains("docx") {
         let name = if file_name.is_empty() { "" } else { file_name };
         if t.contains("read") || t.contains("view") {
@@ -295,14 +274,12 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
         return if is_finished { format!("Updated Word {}", name).trim().to_string() } else { format!("Updating Word {}", name).trim().to_string() };
     }
 
-    // 8. Command
     if t == "run_command" || t == "bash" || t == "powershell" {
         let preview: String = target.chars().take(30).collect();
         let cmd = if preview.is_empty() { "command" } else { &preview };
         return if is_finished { format!("Ran {}", cmd) } else { format!("Running {}", cmd) };
     }
 
-    // 9. Search
     if t.contains("knowledge") || t.contains("memory") {
         if !query_text.is_empty() {
             return if is_finished { format!("Searched knowledge: {}", query_text) } else { format!("Searching knowledge: {}", query_text) };
@@ -317,7 +294,6 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
         return if is_finished { "Searched workspace".to_string() } else { "Searching workspace".to_string() };
     }
 
-    // Fallback
     let disp = if tool_name.is_empty() { "action" } else { tool_name };
     if !file_name.is_empty() {
         if is_finished { format!("{}: {}", disp, file_name) } else { format!("Running {}: {}", disp, file_name) }
@@ -326,18 +302,11 @@ pub fn format_tool_step_label(tool_name: &str, args_or_target: &Value, is_finish
     }
 }
 
-/// Transforms raw stored session messages into clean, UI-ready messages:
-/// - Filters internal compaction/system noise.
-/// - Parses and cleans reasoning blocks (`<think>`).
-/// - Builds Antigravity step labels for tools.
-/// - Calculates thought duration in ms/sec.
-/// - Merges consecutive assistant messages.
 pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
     if raw_messages.is_empty() {
         return Vec::new();
     }
 
-    // 1. Filter out compaction, system, and summary messages
     let mut filtered: Vec<&Value> = raw_messages
         .iter()
         .filter(|m| {
@@ -360,7 +329,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
         })
         .collect();
 
-    // 2. Sort chronologically
     filtered.sort_by_key(|m| {
         m.pointer("/time/created")
             .or_else(|| m.get("time_created"))
@@ -382,7 +350,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
         let mut thought_ms: Option<u64> = None;
         let mut parts: Vec<Value> = Vec::new();
 
-        // A. Extract text & reasoning from msg.content
         if let Some(s) = msg.get("content").and_then(|v| v.as_str()) {
             content = s.to_string();
         } else if let Some(s) = msg.get("text").and_then(|v| v.as_str()) {
@@ -450,7 +417,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
             }
         }
 
-        // B. Calculate thought timing fallback
         if role == "assistant" && thought_sec.is_none() {
             let start = msg.pointer("/time/created")
                 .or_else(|| msg.get("time_created"))
@@ -472,7 +438,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
             }
         }
 
-        // C. Clean reasoning tags from content
         let (cleaned_content, extracted_thoughts) = clean_reasoning_tags(&content);
         if !extracted_thoughts.is_empty() {
             if !reasoning.is_empty() {
@@ -482,7 +447,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
         }
         content = cleaned_content;
 
-        // D. Build parts array
         if role == "assistant" {
             if !reasoning.is_empty() {
                 parts.push(json!({
@@ -547,7 +511,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
         }));
     }
 
-    // 3. Merge consecutive assistant messages belonging to the same turn
     let mut merged: Vec<Value> = Vec::with_capacity(individual_messages.len());
     for m in individual_messages {
         let is_asst = m.get("role").and_then(|v| v.as_str()) == Some("assistant");
@@ -569,7 +532,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                 last["content"] = Value::String(combined);
             }
 
-            // Merge reasoning with paragraph deduplication
             let new_reasoning = m.get("reasoning").and_then(|v| v.as_str()).unwrap_or("");
             if !new_reasoning.is_empty() {
                 let existing_reasoning = last
@@ -596,7 +558,6 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                 }
             }
 
-            // Append parts
             if let Some(new_parts) = m.get("parts").and_then(|v| v.as_array()) {
                 if let Some(old_parts) = last.get_mut("parts").and_then(|v| v.as_array_mut()) {
                     old_parts.extend(new_parts.clone());

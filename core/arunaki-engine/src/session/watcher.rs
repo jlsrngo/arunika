@@ -1,9 +1,3 @@
-//! Active Project Folder Ingestion Monitor & Background Heartbeat Daemon.
-//!
-//! Proactively monitors the active project folder for newly added administrative
-//! documents (invoices, receipts, bank statements, contracts, spreadsheets) without
-//! waiting for a manual user prompt, classifies each file, and emits SSE notifications
-//! for 1-click managerial processing.
 
 use crate::desktop::get_active_workspace_root;
 use crate::paths::now_ms;
@@ -15,7 +9,6 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// Administrative document classification for newly ingested files.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DetectedDocument {
     pub filename: String,
@@ -41,7 +34,6 @@ fn registry() -> &'static Mutex<HashMap<String, DirectoryWatchEntry>> {
     WATCHER_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// System-generated deliverables that should not be flagged as external incoming documents.
 const INTERNAL_DELIVERABLES: &[&str] = &[
     "daily_cash_recap.xlsx",
     "daily_cash_closing_memo.docx",
@@ -67,7 +59,6 @@ fn is_internal_deliverable(filename: &str) -> bool {
     INTERNAL_DELIVERABLES.iter().any(|&d| d == lower)
 }
 
-/// Classifies a newly detected file based on filename semantics and extension.
 pub fn classify_document(filename: &str, full_path: &str, size_bytes: u64) -> DetectedDocument {
     let lower = filename.to_ascii_lowercase();
     let ext = Path::new(filename)
@@ -186,8 +177,6 @@ fn list_candidate_files(workspace_dir: &str) -> Vec<(String, String, u64)> {
     results
 }
 
-/// Initializes the baseline file snapshot for a workspace directory so existing files
-/// are marked as known, and only subsequent file drops trigger proactive ingestion alerts.
 pub fn seed_baseline_snapshot(workspace_dir: &str) {
     let norm_dir = workspace_dir.replace('\\', "/");
     let files = list_candidate_files(workspace_dir);
@@ -200,9 +189,6 @@ pub fn seed_baseline_snapshot(workspace_dir: &str) {
     }
 }
 
-/// Scans the workspace directory for newly added files since the baseline snapshot.
-/// If the directory has never been initialized, the first scan seeds the baseline
-/// unless `detect_all_on_first_scan` is set to true.
 pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: bool) -> Value {
     let norm_dir = workspace_dir.replace('\\', "/");
     let current_files = list_candidate_files(workspace_dir);
@@ -213,7 +199,6 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
     if let Ok(mut reg) = registry().lock() {
         let entry = reg.entry(norm_dir.clone()).or_default();
 
-        // Prune pending documents that were deleted from disk
         let current_names: HashSet<String> = current_files.iter().map(|(n, _, _)| n.clone()).collect();
         entry
             .pending_detected
@@ -269,7 +254,6 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
     })
 }
 
-/// Marks pending detected documents in the workspace directory as acknowledged/processed.
 pub fn acknowledge_detected_documents(
     workspace_dir: &str,
     filenames: Option<Vec<String>>,
@@ -299,8 +283,6 @@ pub fn acknowledge_detected_documents(
     })
 }
 
-/// Starts the background Tokio heartbeat loop that periodically monitors the active
-/// workspace root for newly dropped documents.
 pub fn start_folder_watcher_daemon() {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
@@ -325,14 +307,11 @@ mod tests {
         let _ = std::fs::create_dir_all(&temp_dir);
         let dir_str = temp_dir.to_string_lossy().to_string();
 
-        // 1. Create an existing file before baseline initialization
         std::fs::write(temp_dir.join("existing_notes.txt"), "Existing file").unwrap();
 
-        // First scan initializes baseline without flagging existing files
         let initial_scan = scan_workspace_directory(&dir_str, false);
         assert_eq!(initial_scan["pendingCount"].as_u64().unwrap_or(99), 0);
 
-        // 2. Drop 3 new administrative files + 1 internal deliverable
         std::fs::write(temp_dir.join("INV-2026-881.pdf"), "Vendor Invoice PDF").unwrap();
         std::fs::write(temp_dir.join("bank_statement_october.pdf"), "Bank Statement").unwrap();
         std::fs::write(temp_dir.join("pos_receipt_shift1.jpg"), "Receipt Image").unwrap();
@@ -342,7 +321,6 @@ mod tests {
         )
         .unwrap();
 
-        // 3. Scan again — should detect the 3 external files and ignore the internal deliverable
         let second_scan = scan_workspace_directory(&dir_str, false);
         assert_eq!(second_scan["newCount"].as_u64().unwrap_or(0), 3);
         assert_eq!(second_scan["pendingCount"].as_u64().unwrap_or(0), 3);
@@ -356,14 +334,12 @@ mod tests {
         assert!(categories.contains(&"BANK_STATEMENT"));
         assert!(categories.contains(&"RECEIPT"));
 
-        // 4. Acknowledge 1 specific file
         let ack_one = acknowledge_detected_documents(
             &dir_str,
             Some(vec!["INV-2026-881.pdf".to_string()]),
         );
         assert_eq!(ack_one["remainingPending"].as_u64().unwrap_or(99), 2);
 
-        // 5. Acknowledge all remaining files
         let ack_all = acknowledge_detected_documents(&dir_str, None);
         assert_eq!(ack_all["remainingPending"].as_u64().unwrap_or(99), 0);
 

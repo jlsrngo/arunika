@@ -1,29 +1,18 @@
-//! Session History Compaction Engine — mirrors OpenCode `packages/core/src/session/compaction.ts`.
-//!
-//! Compacts older conversational turns into a structured, anchored summary
-//! (Objective, Relevant Files, Completed Actions, Findings) while preserving
-//! the most recent messages intact. This prevents context exhaustion on long sessions.
 
 use serde_json::{json, Value};
 
-/// Default buffer in tokens before context window exhaustion to trigger compaction.
 pub const DEFAULT_BUFFER_TOKENS: usize = 20_000;
 
-/// Number of tokens dedicated to keeping recent turns intact.
 pub const DEFAULT_KEEP_TOKENS: usize = 8_000;
 
-/// Minimum recent messages to preserve intact even under tight budgets.
 pub const MIN_RECENT_MESSAGES_TO_PRESERVE: usize = 6;
 
-/// Default assumed context window if not specified by provider (128k standard).
 pub const DEFAULT_CONTEXT_WINDOW: usize = 128_000;
 
-/// Approximates token count using character length (~4 characters per token).
 pub fn estimate_tokens(text: &str) -> usize {
     text.len().div_ceil(4)
 }
 
-/// Approximates token count of a JSON Value message.
 pub fn estimate_message_tokens(msg: &Value) -> usize {
     if let Some(txt) = msg.get("text").and_then(|v| v.as_str()) {
         return estimate_tokens(txt);
@@ -51,12 +40,10 @@ pub fn estimate_message_tokens(msg: &Value) -> usize {
     25
 }
 
-/// Computes the total estimated tokens across all messages in history.
 pub fn total_history_tokens(history: &[Value]) -> usize {
     history.iter().map(estimate_message_tokens).sum()
 }
 
-/// Checks if the history should be compacted based on context limits.
 pub fn should_compact(history: &[Value], context_limit: usize) -> bool {
     if history.len() <= MIN_RECENT_MESSAGES_TO_PRESERVE {
         return false;
@@ -65,7 +52,6 @@ pub fn should_compact(history: &[Value], context_limit: usize) -> bool {
     total_history_tokens(history) > threshold
 }
 
-/// Detects whether an error message from an AI provider represents a context length or token overflow.
 pub fn is_context_overflow_error(error_text: &str) -> bool {
     let lower = error_text.to_lowercase();
     lower.contains("context_length_exceeded")
@@ -81,11 +67,6 @@ pub fn is_context_overflow_error(error_text: &str) -> bool {
         || (lower.contains("400") && (lower.contains("context") || lower.contains("token")))
 }
 
-/// Compacts session history when approaching or exceeding context limits.
-///
-/// Returns `(compacted_history, was_compacted)`.
-/// - Older messages are synthesized into an anchored OpenCode summary block.
-/// - Recent messages (up to `DEFAULT_KEEP_TOKENS` or `MIN_RECENT_MESSAGES_TO_PRESERVE`) are kept intact.
 pub fn compact_session_history(history: &[Value], context_limit: usize) -> (Vec<Value>, bool) {
     if history.len() <= MIN_RECENT_MESSAGES_TO_PRESERVE {
         return (history.to_vec(), false);
@@ -98,7 +79,6 @@ pub fn compact_session_history(history: &[Value], context_limit: usize) -> (Vec<
         return (history.to_vec(), false);
     }
 
-    // Determine split point: count backwards from newest to fill DEFAULT_KEEP_TOKENS
     let mut keep_tokens = 0usize;
     let mut split_idx = history.len();
 
@@ -115,7 +95,6 @@ pub fn compact_session_history(history: &[Value], context_limit: usize) -> (Vec<
         split_idx = i;
     }
 
-    // Ensure at least 1 message is in head to compact
     if split_idx == 0 {
         split_idx = history.len().saturating_sub(MIN_RECENT_MESSAGES_TO_PRESERVE);
     }
@@ -142,19 +121,14 @@ pub fn compact_session_history(history: &[Value], context_limit: usize) -> (Vec<
     (compacted, true)
 }
 
-/// Performs aggressive emergency compaction on chat messages during a 400 overflow error.
-/// Preserves system instructions (msg 0), extracts key summary from middle turns,
-/// and retains the active prompt (final user message or turn).
 pub fn emergency_compact_messages(messages: &[Value]) -> Vec<Value> {
     if messages.len() <= 2 {
         return messages.to_vec();
     }
 
     let mut compacted = Vec::new();
-    // 1. Preserve Root System Prompt
     compacted.push(messages[0].clone());
 
-    // 2. Synthesize intermediate turns into an anchored emergency summary
     let middle = &messages[1..messages.len() - 1];
     let mut files_touched = Vec::new();
     let mut last_actions = Vec::new();
@@ -173,7 +147,6 @@ pub fn emergency_compact_messages(messages: &[Value]) -> Vec<Value> {
             }
         }
 
-        // Catch file references
         for word in content.split_whitespace() {
             let clean = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '.' && c != '_' && c != '-');
             if (clean.ends_with(".xlsx") || clean.ends_with(".csv") || clean.ends_with(".docx") || clean.ends_with(".pdf") || clean.ends_with(".md"))
@@ -200,20 +173,17 @@ pub fn emergency_compact_messages(messages: &[Value]) -> Vec<Value> {
         "content": summary_md
     }));
 
-    // 3. Preserve the final active message intact
     compacted.push(messages[messages.len() - 1].clone());
 
     compacted
 }
 
-/// Builds a structured OpenCode-standard markdown summary from older messages.
 fn synthesize_compact_summary(messages: &[Value]) -> String {
     let mut objective = String::from("(General workspace automation and document processing)");
     let mut files_touched = Vec::new();
     let mut completed_actions = Vec::new();
     let mut key_findings = Vec::new();
 
-    // Look for original user objective in the earliest user messages
     for msg in messages {
         let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
         if mtype == "user" {
@@ -238,7 +208,6 @@ fn synthesize_compact_summary(messages: &[Value]) -> String {
                         let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
                         let input = p.pointer("/state/input");
 
-                        // Extract file path if available
                         if let Some(inp) = input {
                             for key in &["filePath", "path", "file", "target"] {
                                 if let Some(fp) = inp.get(*key).and_then(|v| v.as_str()) {

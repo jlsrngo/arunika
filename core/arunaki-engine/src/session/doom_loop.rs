@@ -1,12 +1,6 @@
-//! Anti-Doom-Loop and Repeated Invocations Breaker.
-//!
-//! Prevents models from getting trapped in endless identical tool call loops
-//! (e.g. failing to edit a document and retrying with the exact same arguments 25 times),
-//! preserving user tokens, API budget, and system responsiveness.
 
 use std::collections::HashMap;
 
-/// Tracks tool calls within an agent turn and detects doom loops.
 #[derive(Debug, Clone)]
 pub struct DoomLoopDetector {
     call_counts: HashMap<(String, String), usize>,
@@ -22,7 +16,6 @@ impl Default for DoomLoopDetector {
 }
 
 impl DoomLoopDetector {
-    /// Creates a new detector with a given repetition threshold (default 3).
     pub fn new(threshold: usize) -> Self {
         Self {
             call_counts: HashMap::new(),
@@ -32,21 +25,15 @@ impl DoomLoopDetector {
         }
     }
 
-    /// Checks if a tool call constitutes a doom loop.
-    ///
-    /// If repetition exceeds the threshold, returns `Some(warning_message)`.
-    /// Otherwise returns `None` and records the invocation.
     pub fn check_and_record(&mut self, tool_name: &str, args_canonical: &str) -> Option<String> {
         let key = (
             tool_name.trim().to_lowercase(),
             args_canonical.trim().to_string(),
         );
 
-        // 1. Total count of this exact invocation in the entire turn
         let total = self.call_counts.entry(key.clone()).or_insert(0);
         *total += 1;
 
-        // 2. Consecutive identical invocations
         if let Some(ref prev) = self.consecutive_call {
             if prev == &key {
                 self.consecutive_count += 1;
@@ -70,7 +57,6 @@ impl DoomLoopDetector {
         }
     }
 
-    /// Resets detector counters between turns.
     pub fn reset(&mut self) {
         self.call_counts.clear();
         self.consecutive_call = None;
@@ -98,7 +84,6 @@ mod tests {
         assert!(detector.check_and_record("edit", r#"{"path":"doc.docx"}"#).is_none());
         assert!(detector.check_and_record("edit", r#"{"path":"doc.docx"}"#).is_none());
 
-        // 3rd consecutive call triggers the breaker
         let blocked = detector.check_and_record("edit", r#"{"path":"doc.docx"}"#);
         assert!(blocked.is_some());
         let msg = blocked.unwrap();
@@ -110,7 +95,6 @@ mod tests {
     fn test_blocks_alternating_repeated_calls() {
         let mut detector = DoomLoopDetector::new(3);
 
-        // A, B, A, B, A, B (threshold+1 = 4 total)
         assert!(detector.check_and_record("tool_a", "{}").is_none());
         assert!(detector.check_and_record("tool_b", "{}").is_none());
         assert!(detector.check_and_record("tool_a", "{}").is_none());
@@ -118,7 +102,6 @@ mod tests {
         assert!(detector.check_and_record("tool_a", "{}").is_none());
         assert!(detector.check_and_record("tool_b", "{}").is_none());
 
-        // 4th total invocation of tool_a triggers total count breaker
         let blocked = detector.check_and_record("tool_a", "{}");
         assert!(blocked.is_some());
     }

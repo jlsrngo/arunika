@@ -1,7 +1,3 @@
-//! Session Prompt HTTP Handlers & Synchronous Dispatcher.
-//!
-//! Exposes Axum HTTP routes for prompt submission, session title updating,
-//! and background task dispatch. Re-exports core runner submodules.
 
 pub use super::agent_turn::run_agent_turn;
 pub use super::model::{default_model_ref, handle_abort, handle_switch_model};
@@ -20,9 +16,6 @@ use axum::{
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-/// Axum HTTP handler for `/api/session/:id/prompt`.
-/// Records the user prompt into store, derives session title on first turn,
-/// and dispatches the autonomous agent turn in the background.
 pub async fn handle_prompt(
     AxumPath(session_id): AxumPath<String>,
     q: HashMap<String, String>,
@@ -213,8 +206,6 @@ pub async fn handle_prompt(
     .into_response()
 }
 
-/// Synchronous runner for headless or CLI bridge execution.
-/// Awaits completion and returns the final assistant text.
 pub async fn run_session_prompt_sync(
     session_id: &str,
     workspace_dir: &str,
@@ -258,9 +249,7 @@ pub async fn run_session_prompt_sync(
 
     let full_prompt = prompt_text.to_string();
 
-    // 1. Record user message in store and retrieve history
     let history = with_store(|store| {
-        // Ensure session exists in store.sessions so it appears in sidebar history
         if !store.sessions.contains_key(session_id) {
             let p_preview: String = if prompt_text.chars().count() > 40 {
                 format!("{}...", prompt_text.chars().take(40).collect::<String>())
@@ -296,7 +285,6 @@ pub async fn run_session_prompt_sync(
         hist
     });
 
-    // 2. Emit UI events so desktop workstation updates in real-time
     emit_event(
         &dir,
         "session.prompt.started",
@@ -307,7 +295,6 @@ pub async fn run_session_prompt_sync(
         }),
     );
 
-    // 3. Execute agent turn
     run_agent_turn(
         session_id,
         &dir,
@@ -319,7 +306,6 @@ pub async fn run_session_prompt_sync(
     )
     .await;
 
-    // 4. Retrieve final response text
     with_store(|store| {
         store
             .messages
@@ -336,7 +322,6 @@ pub async fn run_session_prompt_sync(
     })
 }
 
-/// Executes a direct prompt without persistent user session history.
 pub async fn run_direct_prompt(workspace_dir: &str, prompt_text: &str) -> String {
     let session_id = format!("ses_tg_{}", now_ms());
     run_session_prompt_sync(&session_id, workspace_dir, prompt_text, None).await

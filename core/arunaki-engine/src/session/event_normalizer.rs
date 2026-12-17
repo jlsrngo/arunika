@@ -5,7 +5,6 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// Normalized UI event envelope compatible with Arunaki Workstation Chat stream.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct NormalizedUiEvent {
     #[serde(rename = "type")]
@@ -13,8 +12,6 @@ pub struct NormalizedUiEvent {
     pub data: Value,
 }
 
-/// Normalizes raw internal engine events into clean Workstation Chat stream events.
-/// Returns `None` if the event is an internal/compaction event or belongs to a different session.
 pub fn normalize_engine_event(event: &Value, current_session_id: &str) -> Option<Value> {
     let inner_payload = event.get("payload");
 
@@ -28,14 +25,12 @@ pub fn normalize_engine_event(event: &Value, current_session_id: &str) -> Option
         })
         .unwrap_or("");
 
-    // Determine payload object: innerPayload.properties | innerPayload.data | event.data | event.properties | innerPayload | event
     let payload = inner_payload
         .and_then(|p| p.get("properties").or_else(|| p.get("data")))
         .or_else(|| event.get("data").or_else(|| event.get("properties")))
         .or(inner_payload)
         .unwrap_or(event);
 
-    // Session validation
     let session_id = payload
         .get("sessionID")
         .or_else(|| event.get("sessionID"))
@@ -47,7 +42,6 @@ pub fn normalize_engine_event(event: &Value, current_session_id: &str) -> Option
         return None;
     }
 
-    // Filter out internal compaction events from leaking into chat streams
     let is_compaction = event.get("agent").and_then(|v| v.as_str()) == Some("compaction")
         || payload.get("agent").and_then(|v| v.as_str()) == Some("compaction")
         || payload.get("summary").and_then(|v| v.as_bool()) == Some(true)
@@ -58,7 +52,6 @@ pub fn normalize_engine_event(event: &Value, current_session_id: &str) -> Option
         return None;
     }
 
-    // Strip trailing numeric suffixes like ".1", ".0"
     let normalized_type = if let Some(idx) = raw_type.rfind('.') {
         if raw_type[idx + 1..].chars().all(|c| c.is_ascii_digit()) {
             &raw_type[..idx]
@@ -322,7 +315,6 @@ fn extract_call_id(payload: &Value, event: &Value) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// Extracts a clean file basename preview or command snippet from tool arguments.
 pub fn extract_target_preview(args: &Value) -> Option<String> {
     if !args.is_object() {
         return None;
@@ -349,9 +341,6 @@ pub fn extract_target_preview(args: &Value) -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// HTTP Handler
-// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub struct NormalizeRequest {

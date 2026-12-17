@@ -1,12 +1,3 @@
-//! Agent Turn Execution Engine — mirrors OpenCode `packages/core/src/session/runner/llm.ts`.
-//!
-//! Handles the full lifecycle of an autonomous turn:
-//! - Context assembly (<env>, <living_memory>, <workspace_documents>, <knowledge_base>)
-//! - Multimodal attachment ingestion & OCR transcription
-//! - 25-step LLM completion loop with Doom-Loop breaker & Tool Output hard limits
-//! - JSON tool argument syntax recovery
-//! - Context overflow auto-healing and emergency compaction
-//! - Real-time SSE event emission and message persistence
 
 use crate::bridge::LOCAL_CLI_BRIDGE_PORT;
 use crate::knowledge::get_active_knowledge_for_workspace;
@@ -40,7 +31,6 @@ pub async fn run_agent_turn(
         }),
     );
 
-    // 1. Base system prompt from prompt/default.txt + environment block (OpenCode SystemPrompt.environment parity)
     let base_prompt_template = include_str!("prompt/default.txt");
     let now = chrono::Local::now();
     let today_date_str = now.format("%Y-%m-%d").to_string();
@@ -63,7 +53,6 @@ pub async fn run_agent_turn(
         current_time_str
     );
 
-    // Document Auto-Locator (Item 3a - Pre-LLM deterministic document indexing)
     if let Some(doc_block) = crate::files::doc_locator::format_workspace_documents_block(workspace_dir) {
         sys_prompt.push_str("
 
@@ -71,7 +60,6 @@ pub async fn run_agent_turn(
         sys_prompt.push_str(&doc_block);
     }
 
-    // 2. Workspace Instruction File (.arunaki/ARUNAKI.md)
     let living_mem = crate::session::memory::get_living_memory_for_workspace(workspace_dir);
     if !living_mem.trim().is_empty() {
         sys_prompt.push_str("\n\n<living_memory source=\".arunaki/ARUNAKI.md\">\n");
@@ -79,7 +67,6 @@ pub async fn run_agent_turn(
         sys_prompt.push_str("\n</living_memory>");
     }
 
-    // 3. Visual Knowledge Graph base
     let active_kn = get_active_knowledge_for_workspace(workspace_dir);
     if !active_kn.is_empty() {
         sys_prompt.push_str("\n\n<knowledge_base>\n");
@@ -92,7 +79,6 @@ pub async fn run_agent_turn(
         sys_prompt.push_str("</knowledge_base>");
     }
 
-    // Proactive Context Compaction (OpenCode Item 2a)
     let (effective_history, was_compacted) =
         crate::session::compaction::compact_session_history(history, crate::session::compaction::DEFAULT_CONTEXT_WINDOW);
     if was_compacted {
@@ -203,10 +189,6 @@ pub async fn run_agent_turn(
                 }
             }
 
-            // Standard OpenCode / OpenAI Message Structure:
-            // 1. Assistant message with tool_calls (if any tools were invoked)
-            // 2. Tool response messages for each tool call
-            // 3. Final assistant text message AFTER tool outputs (preserving strict user/assistant alternation)
             if !tool_calls.is_empty() {
                 chat_messages.push(json!({
                     "role": "assistant",
@@ -227,7 +209,6 @@ pub async fn run_agent_turn(
             }
         }
     }
-    // Process attached files (especially images) for OCR & Multimodal vision
     let mut ocr_transcriptions: Vec<String> = Vec::new();
     let mut image_urls: Vec<String> = Vec::new();
 
@@ -313,7 +294,6 @@ pub async fn run_agent_turn(
         }
     }
 
-    // Resolve @filename mentions from prompt_text into workspace file context
     let mut mentioned_files_context = Vec::new();
     for word in prompt_text.split_whitespace() {
         if let Some(m) = word.strip_prefix('@') {
@@ -365,7 +345,6 @@ pub async fn run_agent_turn(
         chat_messages.push(json!({ "role": "user", "content": enriched_user_text }));
     }
 
-    // Determine target base URL & API key
     let cfg = read_arunaki_config();
     let is_local_bridge = provider_id == "antigravity" || provider_id == "local-cli";
     let mut base_url = cfg
@@ -465,7 +444,6 @@ pub async fn run_agent_turn(
         let mut r = r;
         if !r.status().is_success() {
             let err_txt = r.text().await.unwrap_or_default();
-            // Context Overflow Auto-Healing (OpenCode Item 2b)
             if crate::session::compaction::is_context_overflow_error(&err_txt) && chat_messages.len() > 2 {
                 crate::paths::log_engine(
                     "ai",
@@ -530,7 +508,6 @@ pub async fn run_agent_turn(
             .trim()
             .to_string();
 
-        // Also extract inline <think>...</think> blocks if model emitted them inside content
         if let Some(s_idx) = msg_text.find("<think>") {
             if let Some(e_rel) = msg_text[s_idx + 7..].find("</think>") {
                 let e_idx = s_idx + 7 + e_rel;
@@ -617,7 +594,6 @@ pub async fn run_agent_turn(
             break;
         }
 
-        // Append assistant message with tool_calls to conversation
         chat_messages.push(msg.clone());
 
         for tc in tool_calls {
@@ -636,7 +612,6 @@ pub async fn run_agent_turn(
                 .and_then(|v| v.as_str())
                 .unwrap_or("{}");
 
-            // Robust JSON Tool Argument Repair & Syntax Recovery (Item 1c)
             let (args_val, syntax_error) = match crate::tool::json_repair::parse_or_repair_tool_args(args_str) {
                 Ok(val) => (val, None),
                 Err(err) => (json!({}), Some(err)),
@@ -661,7 +636,6 @@ pub async fn run_agent_turn(
                 &format!("🔧 Executing tool '{}' with input: {}", fn_name, args_str),
             );
 
-            // Doom-Loop Breaker & Syntax Guard
             let loop_warning = doom_loop_detector.check_and_record(&fn_name, args_str);
             let (tool_out, is_blocked) = if let Some(err_msg) = syntax_error {
                 crate::paths::log_engine(
@@ -761,7 +735,6 @@ pub async fn run_agent_turn(
         }
     }
 
-    // Ensure the user always receives a final response text (never leave an empty bubble after tool executions)
     if final_text.trim().is_empty() {
         chat_messages.push(json!({
             "role": "user",

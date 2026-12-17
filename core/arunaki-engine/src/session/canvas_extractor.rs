@@ -1,13 +1,6 @@
-//! Fast Rust Canvas Extractor & Session Canvas History Analyzer.
-//!
-//! Offloads:
-//! 1. Detection of `[CANVAS]...[/CANVAS]` blocks, markdown code blocks, and structured markdown tables.
-//! 2. Clean table/document title extraction and emoji stripping.
-//! 3. Extraction of recent canvas artifacts from stored session messages (`GET /api/session/:id/canvases`).
 
 use serde_json::{json, Value};
 
-/// Cleans markdown symbols and emojis to produce a clean canvas tab title.
 pub fn extract_canvas_title(content: &str) -> String {
     let lines: Vec<&str> = content
         .lines()
@@ -51,16 +44,11 @@ pub fn extract_canvas_title(content: &str) -> String {
     "Data Canvas".to_string()
 }
 
-/// Extracts canvas text from an LLM response string:
-/// 1. Explicit `[CANVAS]...[/CANVAS]` or streaming `[CANVAS]...`
-/// 2. Codeblocks tagged with `canvas`, `deliverable`, `document`, `table`, or `csv`.
-/// 3. Formatted markdown tables with header divider row `|---|`.
 pub fn extract_canvas_content(text: &str) -> Option<String> {
     if text.is_empty() {
         return None;
     }
 
-    // 1. Explicit completed [CANVAS]...[/CANVAS] (case-insensitive)
     let lower = text.to_lowercase();
     if let Some(open_idx) = lower.find("[canvas]") {
         let after_open = open_idx + 8;
@@ -71,7 +59,6 @@ pub fn extract_canvas_content(text: &str) -> Option<String> {
                 return Some(snippet.to_string());
             }
         } else {
-            // Streaming [CANVAS]...
             let snippet = text[after_open..].trim();
             if snippet.len() >= 15 {
                 return Some(snippet.to_string());
@@ -79,7 +66,6 @@ pub fn extract_canvas_content(text: &str) -> Option<String> {
         }
     }
 
-    // 2. Fenced codeblock ```canvas, ```deliverable, etc.
     let tags = ["```canvas", "```deliverable", "```document", "```table", "```csv"];
     for tag in tags {
         if let Some(start) = lower.find(tag) {
@@ -96,7 +82,6 @@ pub fn extract_canvas_content(text: &str) -> Option<String> {
         }
     }
 
-    // 3. Structured markdown tables
     let lines: Vec<&str> = text.lines().collect();
     let mut first_table_start: Option<usize> = None;
     let mut last_table_end: Option<usize> = None;
@@ -157,7 +142,6 @@ fn is_markdown_table_divider(line: &str) -> bool {
     true
 }
 
-/// Extracts `(latest_canvas_text, recent_canvases)` from a list of stored messages.
 pub fn extract_session_canvases(messages: &[Value]) -> (Option<String>, Vec<Value>) {
     let mut session_canvases: Vec<Value> = Vec::new();
     let mut latest_canvas_text: Option<String> = None;

@@ -1,4 +1,3 @@
-//! Session module — Axum router & public handlers.
 pub mod agent_turn;
 pub mod compaction;
 pub mod canvas_extractor;

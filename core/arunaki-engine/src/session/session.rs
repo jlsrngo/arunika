@@ -1,4 +1,3 @@
-//! Session data model, persistent store & run lifecycle.
 use crate::paths::arunaki_data_dir;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,7 +28,6 @@ pub fn load_store() -> SessionStoreData {
             }
         }
     }
-    // Auto-migrate from SQLite Arunaki-local.db if available
     let db_path = arunaki_data_dir().join("Arunaki-local.db");
     if db_path.exists() {
         let _ = std::process::Command::new("bun")

@@ -1,7 +1,3 @@
-//! Modular session statistics & batch empty-session cleanup for the History view.
-//!
-//! Computes conversational `messageCount` and normalized `lastMessagePreview` in a single
-//! pass on the Rust engine side, eliminating N+1 HTTP pagination loops in the React UI.
 
 use crate::session::{save_store, with_store};
 use axum::{
@@ -10,8 +6,6 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-/// Returns `true` if a stored message represents a real user/assistant conversational turn
-/// rather than internal telemetry (`system`, `compaction`, `model-switched`, `plan`, or `summary`).
 pub fn is_conversational_message(msg: &Value) -> bool {
     let msg_type = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
     if matches!(
@@ -40,7 +34,6 @@ pub fn is_conversational_message(msg: &Value) -> bool {
     true
 }
 
-/// Extracts plain text from a single message object (`content` string, `text` string, or `content` parts array).
 pub fn extract_message_text(msg: &Value) -> Option<String> {
     if let Some(s) = msg.get("content").and_then(|v| v.as_str()) {
         let trimmed = s.trim();
@@ -73,13 +66,11 @@ pub fn extract_message_text(msg: &Value) -> Option<String> {
     None
 }
 
-/// Normalizes whitespace and truncates a preview snippet to at most `max_chars` characters.
 pub fn normalize_preview(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     collapsed.chars().take(max_chars).collect()
 }
 
-/// Computes `(message_count, last_message_preview)` for a session's message slice.
 pub fn compute_session_stats(messages: Option<&Vec<Value>>) -> (usize, String) {
     let Some(msgs) = messages else {
         return (0, String::new());
@@ -99,7 +90,6 @@ pub fn compute_session_stats(messages: Option<&Vec<Value>>) -> (usize, String) {
         0
     };
 
-    // Walk from newest to oldest conversational message (or fallback to raw messages)
     let preview = chat_msgs
         .iter()
         .rev()
@@ -111,7 +101,6 @@ pub fn compute_session_stats(messages: Option<&Vec<Value>>) -> (usize, String) {
     (count, preview)
 }
 
-/// `POST /api/session/cleanup-empty` — Atomically deletes all sessions that have 0 conversational messages.
 pub async fn handle_cleanup_empty() -> Response {
     let (deleted_ids, deleted_count) = with_store(|store| {
         let empty_ids: Vec<String> = store
