@@ -231,7 +231,6 @@ pub fn build_pdf_map_from_bytes(file_path: &str, data: &[u8], max_pages: Option<
     }
     let raw_latin1: String = data.iter().map(|&b| b as char).collect();
 
-    // Count /Type /Page (excluding /Type /Pages)
     let mut page_count = 0usize;
     let mut search_idx = 0;
     while let Some(pos) = raw_latin1[search_idx..].find("/Type") {
@@ -246,12 +245,10 @@ pub fn build_pdf_map_from_bytes(file_path: &str, data: &[u8], max_pages: Option<
         page_count = 1;
     }
 
-    // Extract text from streams (both uncompressed and FlateDecode)
     let mut page_texts: Vec<String> = Vec::new();
     let mut s_pos = 0;
     while let Some(rel_stream) = raw_latin1[s_pos..].find("stream") {
         let abs_stream = s_pos + rel_stream;
-        // Ensure it's not "endstream"
         if abs_stream >= 3 && &raw_latin1[abs_stream - 3..abs_stream] == "end" {
             s_pos = abs_stream + 6;
             continue;

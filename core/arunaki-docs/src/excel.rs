@@ -164,7 +164,6 @@ pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<Strin
     let cursor = std::io::Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor).map_err(|e| e.to_string())?;
 
-    // 1. Read sharedStrings.xml if present
     let mut shared_strings: Vec<String> = Vec::new();
     if let Ok(mut sst_file) = archive.by_name("xl/sharedStrings.xml") {
         let mut sst_xml = String::new();
@@ -178,7 +177,6 @@ pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<Strin
         }
     }
 
-    // 2. Read workbook relationships (xl/_rels/workbook.xml.rels)
     let mut rel_targets: HashMap<String, String> = HashMap::new();
     if let Ok(mut rels_file) = archive.by_name("xl/_rels/workbook.xml.rels") {
         let mut rels_xml = String::new();
@@ -199,7 +197,6 @@ pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<Strin
         }
     }
 
-    // 3. Read workbook.xml for sheet names & r:id
     let mut wb_xml = String::new();
     archive
         .by_name("xl/workbook.xml")
