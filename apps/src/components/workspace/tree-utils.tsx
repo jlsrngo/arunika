@@ -82,7 +82,6 @@ export function getFileIcon(name: string) {
   const lowerName = name.toLowerCase();
   const ext = lowerName.split(".").pop() || "";
 
-  // Excel / Spreadsheets (GridCraft)
   if (["xlsx", "xls", "xlsm", "xlsb", "csv", "tsv"].includes(ext)) {
     return (
       <img
@@ -93,7 +92,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // Word Documents (WordCraft - Royal Blue)
   if (["docx", "doc", "rtf", "odt"].includes(ext)) {
     return (
       <img
@@ -104,7 +102,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // Plain Text Documents (TextCraft - Ocean Teal/Cyan)
   if (["txt", "text"].includes(ext)) {
     return (
       <img
@@ -115,7 +112,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // Markdown Documents (MarkdownCraft - Slate Graphite)
   if (["md"].includes(ext)) {
     return (
       <img
@@ -126,7 +122,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // PDF Documents (PdfCraft)
   if (["pdf"].includes(ext)) {
     return (
       <img
@@ -137,7 +132,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // Presentations / Slides (DeckCraft)
   if (["pptx", "ppt", "key"].includes(ext)) {
     return (
       <img
@@ -148,7 +142,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // Images / Media (Soft Teal / Cyan)
   if (["jpg", "jpeg", "png", "gif", "svg", "webp", "ico", "bmp", "tiff"].includes(ext)) {
     return (
       <FileImage
@@ -158,7 +151,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // Archives / Compressed (Soft Sand / Muted Orange)
   if (["zip", "rar", "7z", "tar", "gz", "bz2"].includes(ext)) {
     return (
       <FileArchive
@@ -168,7 +160,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // JSON / Config Data (Soft Warm Gold / Amber)
   if (["json", "yaml", "yml", "xml", "toml"].includes(ext)) {
     return (
       <FileCode
@@ -178,7 +169,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // Code / Scripts (Soft Lilac / Muted Violet)
   if (
     ["js", "jsx", "ts", "tsx", "html", "css", "py", "sh", "cmd", "ps1", "sql", "rs", "go", "java", "c", "cpp"].includes(ext) ||
     lowerName.startsWith(".env") ||
@@ -192,7 +182,6 @@ export function getFileIcon(name: string) {
     );
   }
 
-  // System Logs & Terminal Output (Soft Slate / Neutral)
   if (["log"].includes(ext)) {
     return (
       <FileText

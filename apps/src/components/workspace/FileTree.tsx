@@ -60,11 +60,6 @@ export default function FileTree({
 
   const handleItemClick = useCallback(async (filePath: string, fileName: string) => {
     try {
-      // One path, not two. This used to fall back to apiFetch(`/files/:id/content`) when the desktop
-      // bridge was missing - a route the engine has never had. It 500'd, was swallowed by an empty
-      // catch, and produced an empty document indistinguishable from an empty file. The fallback
-      // guarded a path with a different rule than the IPC one (resolveInsideWorkspace), so leaving
-      // both in place meant two sources of truth about what may be read.
       const desktop = (window as any).arunakiDesktop;
       if (!desktop?.readFile) {
         console.error("No desktop bridge available; cannot read", filePath);
