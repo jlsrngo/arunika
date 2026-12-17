@@ -125,9 +125,28 @@ Verifikasi dilakukan terhadap repo lokal `F:\JS\Arunika` (HEAD: `c2ff3c62`).
 
 ---
 
-## Perbedaan yang Disengaja (akan diisi setelah Tugas 1 selesai)
+## Perbedaan yang Disengaja (vs opencode `v1.18.35`)
 
-TBD setelah tag acuan ditemukan.
+1. **Domain Tools Khusus Arunika:** Arunika mempertahankan tool dokumen kantor (`excel_read`, `word_read`, `ppt_read`, `pdf_read`, `excel_com`, `word_com`, `ppt_com`, `image_ocr`, `open_document_app`) serta modul operasional (`sop`, `reconcile`, `synthesize`, `governance`, `telegram`, `tasks`).
+2. **POS `zen_*` Tools:** Dipertahankan tetapi hanya dikirim ke LLM ketika modul POS terdeteksi aktif (`zen::is_zen_active()`).
+3. **Shell `bash` (Windows-first):** Dipertahankan dengan permission `ask` dan deteksi path eksternal (`external_directory`), menggunakan `cmd.exe /C` di Windows dan `/bin/sh -c` di Unix.
+4. **Arsitektur Multi-Crate Rust:** Perilaku diimplementasikan across `arunika-contracts` (`ToolHost`, `LlmHostContext`), `arunika-tool-runtime`, `arunika-llm-runtime`, dan `arunika-engine`.
+5. **Tool `apply_patch`:** Tidak diekspos sebagai tool terpisah; alias keliru `apply_patch -> edit` dihapus.
+
+---
+
+## Status Akhir Temuan (F1–F8)
+
+| ID | Status | Commit | Verifikasi |
+|---|---|---|---|
+| **F1** | **DIPERBAIKI** | `dc63ded7`, `e833dd07` | Ruleset per-session (`SESSION_APPROVED_RULES`), `default_ruleset()`, evaluasi last-match-wins (`evaluate_rulesets`), terpasang di `ToolHost` & `LlmHostContext`. `cargo test -p arunika-engine --lib` (38 passed), `arunika-tool-runtime --lib` (33 passed), `runtime_integration` (2 passed). |
+| **F2** | **DIPERBAIKI** | `e833dd07` | `execute_tool_call` meminta permission `bash` dan memeriksa path argumen/workdir terhadap workspace (`external_directory`). `cargo test -p arunika-tool-runtime --lib` (33 passed). |
+| **F3** | **DIPERBAIKI** | `186b4e65`, `cb09a544` | Registry agent `build`/`plan`/`general`/`explore` (`session/agent.rs`), prompt per model & pengingat mode plan, event step memakai nama agent sebenarnya, serta tool `task` subagent dengan batas kedalaman & propagasi batal. `cargo test -p arunika-llm-runtime --lib` (19 passed). |
+| **F4** | **DIPERBAIKI** | `914aa26c`, `dc63ded7` | `wildcard_match` berbasis regex (`*` -> `.*`, `?` -> `.`, trailing ` *` opsional, normalisasi `\` -> `/`, case-insensitive di Windows). `cargo test -p arunika-engine --lib` (38 passed). |
+| **F5** | **DIPERBAIKI** | `914aa26c` | `truncator.rs` memotong baris panjang pada batas karakter UTF-8 (`char_indices()`), aman untuk teks non-ASCII/multibyte. `cargo test -p arunika-tool-runtime --lib` (33 passed). |
+| **F6** | **DIPERBAIKI** | `0628df0d` | `DoomLoopDetector` hanya memicu setelah 3 panggilan identik beruntun dan meminta permission `doom_loop` via `LlmHostContext::ask_permission` (bukan hard-block). `cargo test -p arunika-llm-runtime --lib` (19 passed). |
+| **F7** | **DIPERBAIKI** | `5f297426` | Loop step me-reload history dari `SessionStoreData` setiap iterasi (`_step > 0`) dan memberi pesan jelas + event `session.next.step.limit` saat batas step tercapai. `cargo test -p arunika-llm-runtime --lib` (19 passed). |
+| **F8** | **DIPERBAIKI** | `cb09a544` | Tool difilter per agent (`is_tool_allowed`), `zen_*` hanya aktif bila POS aktif, `should_attach_document_tools` & alias `apply_patch -> edit` dihapus. `cargo test --workspace` hijau. |
 
 ---
 
