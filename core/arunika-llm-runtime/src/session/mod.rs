@@ -5,6 +5,7 @@ pub mod doom_loop;
 pub mod memory;
 pub mod model;
 pub mod prompt;
+pub mod retry;
 pub mod summary;
 pub mod title;
 
