@@ -8,7 +8,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use crate::paths::{arunika_data_dir, normalize_workspace_path, now_ms};
@@ -232,6 +232,7 @@ pub fn router() -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn test_worktree_create_list_reset_and_remove() {
