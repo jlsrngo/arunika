@@ -387,94 +387,222 @@ fn run_agent_turn_inner(
             req_body["tools"] = Value::Array(tools_def.clone());
         }
 
-        let resp = client
-            .post(format!("{}/chat/completions", base_url))
-            .header("Content-Type", "application/json")
-            .header("Authorization", format!("Bearer {}", api_key))
-            .json(&req_body)
-            .send()
-            .await;
+        let mut attempt = 0usize;
+        let mut r_opt: Option<reqwest::Response> = None;
+        loop {
+            if !crate::global_host().is_active_run(session_id) {
+                final_text = "Session cancelled.".to_string();
+                exited_early = true;
+                break;
+            }
 
-        let r = match resp {
-            Ok(r) => r,
-            Err(e) => {
-                arunika_contracts::paths::log_engine(
-                    "ai",
-                    &format!("⚠️ Connection error to AI endpoint {}: {}", base_url, e),
-                );
-                if is_local_bridge || base_url.contains(&format!(":{}", LOCAL_CLI_BRIDGE_PORT)) {
-                    arunika_contracts::paths::log_engine("ai", "🔄 Auto-healing Local-CLI Bridge and retrying turn...");
-                    let new_port = crate::bridge::ensure_bridge_running().await;
-                    base_url = format!("http://127.0.0.1:{}/v1", new_port);
-                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-                    match client
-                        .post(format!("{}/chat/completions", base_url))
-                        .header("Content-Type", "application/json")
-                        .header("Authorization", format!("Bearer {}", api_key))
-                        .json(&req_body)
-                        .send()
-                        .await
+            let resp = client
+                .post(format!("{}/chat/completions", base_url))
+                .header("Content-Type", "application/json")
+                .header("Authorization", format!("Bearer {}", api_key))
+                .json(&req_body)
+                .send()
+                .await;
+
+            match resp {
+                Ok(resp_ok) if resp_ok.status().is_success() => {
+                    if attempt > 0 {
+                        emit_event(
+                            workspace_dir,
+                            "session.status",
+                            json!({
+                                "sessionID": session_id,
+                                "status": { "type": "busy" }
+                            }),
+                        );
+                    }
+                    r_opt = Some(resp_ok);
+                    break;
+                }
+                Ok(resp_err) => {
+                    let status_code = resp_err.status().as_u16();
+                    let retry_after_ms = resp_err
+                        .headers()
+                        .get("retry-after-ms")
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.to_string());
+                    let retry_after = resp_err
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.to_string());
+                    let err_txt = resp_err.text().await.unwrap_or_default();
+
+                    if crate::session::compaction::is_context_overflow_error(&err_txt)
+                        && chat_messages.len() > 2
                     {
-                        Ok(retried_r) => retried_r,
-                        Err(retry_err) => {
-                            final_text = format!("Error: Failed to reach AI provider ({}).", retry_err);
-                            break;
+                        arunika_contracts::paths::log_engine(
+                            "ai",
+                            "🩹 Context window overflow detected! Triggering emergency compaction auto-heal...",
+                        );
+                        chat_messages =
+                            crate::session::compaction::emergency_compact_messages(&chat_messages);
+                        req_body["messages"] = Value::Array(chat_messages.clone());
+
+                        emit_event(
+                            workspace_dir,
+                            "session.overflow_healed",
+                            json!({
+                                "sessionID": session_id,
+                                "compactedMessages": chat_messages.len()
+                            }),
+                        );
+
+                        let retry_resp = client
+                            .post(format!("{}/chat/completions", base_url))
+                            .header("Content-Type", "application/json")
+                            .header("Authorization", format!("Bearer {}", api_key))
+                            .json(&req_body)
+                            .send()
+                            .await;
+
+                        match retry_resp {
+                            Ok(healed_r) if healed_r.status().is_success() => {
+                                arunika_contracts::paths::log_engine(
+                                    "ai",
+                                    "✅ Emergency context auto-heal succeeded! Continuing turn.",
+                                );
+                                r_opt = Some(healed_r);
+                                break;
+                            }
+                            Ok(healed_r) => {
+                                let final_err = healed_r.text().await.unwrap_or_default();
+                                final_text = format!(
+                                    "Error from AI provider (after context compaction): {}",
+                                    final_err
+                                );
+                                break;
+                            }
+                            Err(retry_e) => {
+                                final_text = format!(
+                                    "Error reaching AI provider during auto-heal retry: {}",
+                                    retry_e
+                                );
+                                break;
+                            }
                         }
                     }
-                } else {
-                    final_text = format!("Error: Failed to reach AI provider ({}).", e);
+
+                    if attempt < crate::session::retry::RETRY_MAX_RETRIES {
+                        if let Some(retry_msg) = crate::session::retry::is_retryable_error(
+                            Some(status_code),
+                            &err_txt,
+                            &err_txt,
+                        ) {
+                            attempt += 1;
+                            let jitter = (now_ms() % 1000) as f64 / 1000.0;
+                            let wait_ms = crate::session::retry::retry_delay_ms(
+                                attempt,
+                                retry_after_ms.as_deref(),
+                                retry_after.as_deref(),
+                                jitter,
+                            );
+                            let next_at = now_ms() + wait_ms;
+                            arunika_contracts::paths::log_engine(
+                                "ai",
+                                &format!(
+                                    "⏳ Transient HTTP {} ({}), retrying in {}ms (attempt {}/{})...",
+                                    status_code,
+                                    retry_msg,
+                                    wait_ms,
+                                    attempt,
+                                    crate::session::retry::RETRY_MAX_RETRIES
+                                ),
+                            );
+                            emit_event(
+                                workspace_dir,
+                                "session.status",
+                                json!({
+                                    "sessionID": session_id,
+                                    "status": {
+                                        "type": "retry",
+                                        "attempt": attempt,
+                                        "message": retry_msg,
+                                        "next": next_at
+                                    }
+                                }),
+                            );
+                            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                            continue;
+                        }
+                    }
+
+                    final_text = format!("Error from AI provider: {}", err_txt);
+                    break;
+                }
+                Err(e) => {
+                    let err_str = e.to_string();
+                    arunika_contracts::paths::log_engine(
+                        "ai",
+                        &format!("⚠️ Connection error to AI endpoint {}: {}", base_url, err_str),
+                    );
+                    if (is_local_bridge
+                        || base_url.contains(&format!(":{}", LOCAL_CLI_BRIDGE_PORT)))
+                        && attempt == 0
+                    {
+                        arunika_contracts::paths::log_engine(
+                            "ai",
+                            "🔄 Auto-healing Local-CLI Bridge and retrying turn...",
+                        );
+                        let new_port = crate::bridge::ensure_bridge_running().await;
+                        base_url = format!("http://127.0.0.1:{}/v1", new_port);
+                        attempt += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        continue;
+                    }
+
+                    if attempt < crate::session::retry::RETRY_MAX_RETRIES {
+                        let retry_msg = crate::session::retry::is_retryable_error(
+                            None,
+                            &err_str,
+                            &err_str,
+                        )
+                        .unwrap_or_else(|| format!("Connection error: {}", err_str));
+                        attempt += 1;
+                        let jitter = (now_ms() % 1000) as f64 / 1000.0;
+                        let wait_ms =
+                            crate::session::retry::retry_delay_ms(attempt, None, None, jitter);
+                        let next_at = now_ms() + wait_ms;
+                        arunika_contracts::paths::log_engine(
+                            "ai",
+                            &format!(
+                                "⏳ Connection error ({}), retrying in {}ms (attempt {}/{})...",
+                                retry_msg,
+                                wait_ms,
+                                attempt,
+                                crate::session::retry::RETRY_MAX_RETRIES
+                            ),
+                        );
+                        emit_event(
+                            workspace_dir,
+                            "session.status",
+                            json!({
+                                "sessionID": session_id,
+                                "status": {
+                                    "type": "retry",
+                                    "attempt": attempt,
+                                    "message": retry_msg,
+                                    "next": next_at
+                                }
+                            }),
+                        );
+                        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                        continue;
+                    }
+
+                    final_text = format!("Error: Failed to reach AI provider ({}).", err_str);
                     break;
                 }
             }
-        };
-        let mut r = r;
-        if !r.status().is_success() {
-            let err_txt = r.text().await.unwrap_or_default();
-            if crate::session::compaction::is_context_overflow_error(&err_txt) && chat_messages.len() > 2 {
-                arunika_contracts::paths::log_engine(
-                    "ai",
-                    "🩹 Context window overflow detected! Triggering emergency compaction auto-heal...",
-                );
-                chat_messages = crate::session::compaction::emergency_compact_messages(&chat_messages);
-                req_body["messages"] = Value::Array(chat_messages.clone());
-
-                emit_event(
-                    workspace_dir,
-                    "session.overflow_healed",
-                    json!({
-                        "sessionID": session_id,
-                        "compactedMessages": chat_messages.len()
-                    }),
-                );
-
-                let retry_resp = client
-                    .post(format!("{}/chat/completions", base_url))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", format!("Bearer {}", api_key))
-                    .json(&req_body)
-                    .send()
-                    .await;
-
-                match retry_resp {
-                    Ok(healed_r) if healed_r.status().is_success() => {
-                        arunika_contracts::paths::log_engine("ai", "✅ Emergency context auto-heal succeeded! Continuing turn.");
-                        r = healed_r;
-                    }
-                    Ok(healed_r) => {
-                        let final_err = healed_r.text().await.unwrap_or_default();
-                        final_text = format!("Error from AI provider (after context compaction): {}", final_err);
-                        break;
-                    }
-                    Err(retry_e) => {
-                        final_text = format!("Error reaching AI provider during auto-heal retry: {}", retry_e);
-                        break;
-                    }
-                }
-            } else {
-                final_text = format!("Error from AI provider: {}", err_txt);
-                break;
-            }
         }
+        let Some(r) = r_opt else {
+            break;
+        };
         let (msg, streamed_rsn_id, streamed_txt_id) = consume_chat_completion_response(
             r,
             session_id,
