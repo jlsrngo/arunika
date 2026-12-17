@@ -98,6 +98,8 @@ pub fn router() -> Router {
         )
         .route("/api/command", get(handle_command_list))
         .route("/command", get(handle_command_list))
+        .route("/api/session/:id/context-usage", get(stats::handle_context_usage))
+        .route("/session/:id/context-usage", get(stats::handle_context_usage))
 }
 
 async fn handle_command_list(

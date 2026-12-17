@@ -1,10 +1,12 @@
 
 use crate::session::{save_store, with_store};
 use axum::{
+    extract::Path as AxumPath,
     response::{IntoResponse, Response},
     Json,
 };
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 pub fn is_conversational_message(msg: &Value) -> bool {
     let msg_type = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -171,5 +173,126 @@ mod tests {
         let (count, _) = compute_session_stats(Some(&msgs));
         assert_eq!(count, 0);
     }
+
+    #[test]
+    fn computes_context_usage_buckets() {
+        let msgs = vec![
+            json!({ "role": "user", "text": "Read Cargo.toml" }),
+            json!({
+                "role": "assistant",
+                "content": [
+                    { "type": "tool", "name": "read", "state": { "input": { "filePath": "Cargo.toml" }, "content": [{ "type": "text", "text": "package data here" }] } },
+                    { "type": "tool", "name": "bash", "state": { "input": { "command": "cargo test" }, "content": [{ "type": "text", "text": "test result ok" }] } },
+                    { "type": "tool", "name": "mcp_docs_search", "state": { "input": {}, "content": [{ "type": "text", "text": "mcp docs" }] } },
+                    { "type": "text", "text": "Done reading Cargo.toml." }
+                ]
+            }),
+        ];
+        let usage = compute_context_usage(&msgs);
+        assert!(usage["totalTokens"].as_u64().unwrap() > 0);
+        assert!(usage["buckets"]["user"].as_u64().unwrap() > 0);
+        assert!(usage["buckets"]["files"].as_u64().unwrap() > 0);
+        assert!(usage["buckets"]["shell"].as_u64().unwrap() > 0);
+        assert!(usage["buckets"]["mcp"].as_u64().unwrap() > 0);
+        assert!(usage["buckets"]["assistant"].as_u64().unwrap() > 0);
+    }
+}
+
+fn estimate_tokens_cpt(chars: usize, cpt: f64) -> u64 {
+    if chars == 0 {
+        0
+    } else {
+        ((chars as f64) / cpt).round().max(1.0) as u64
+    }
+}
+
+fn classify_tool_bucket(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "read" | "edit" | "write" | "apply_patch" | "grep" | "glob" | "ls" | "list"
+    ) {
+        "files"
+    } else if matches!(lower.as_str(), "bash" | "shell" | "terminal") {
+        "shell"
+    } else if lower.starts_with("mcp_") {
+        "mcp"
+    } else if lower == "skill" {
+        "skills"
+    } else {
+        "tools_other"
+    }
+}
+
+pub fn compute_context_usage(messages: &[Value]) -> Value {
+    let mut buckets: BTreeMap<&'static str, u64> = BTreeMap::new();
+    for key in [
+        "system",
+        "user",
+        "assistant",
+        "files",
+        "shell",
+        "mcp",
+        "skills",
+        "tools_other",
+    ] {
+        buckets.insert(key, 0);
+    }
+
+    for msg in messages {
+        let role = msg
+            .get("role")
+            .and_then(|v| v.as_str())
+            .or_else(|| msg.get("type").and_then(|v| v.as_str()))
+            .unwrap_or("");
+        if role == "system" || msg.get("compacted").and_then(|v| v.as_bool()) == Some(true) {
+            let chars = msg.to_string().len();
+            *buckets.entry("system").or_insert(0) += estimate_tokens_cpt(chars, 4.0);
+            continue;
+        }
+        if role == "user" {
+            let text_len = extract_message_text(msg)
+                .map(|s| s.len())
+                .unwrap_or_else(|| msg.to_string().len());
+            *buckets.entry("user").or_insert(0) += estimate_tokens_cpt(text_len, 4.0);
+            continue;
+        }
+        if let Some(arr) = msg.get("content").and_then(|v| v.as_array()) {
+            for part in arr {
+                let ptype = part.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                if ptype == "tool" || ptype == "tool_use" {
+                    let tname = part.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    let bucket = classify_tool_bucket(tname);
+                    let chars = part
+                        .get("state")
+                        .map(|s| s.to_string().len())
+                        .unwrap_or_else(|| part.to_string().len());
+                    *buckets.entry(bucket).or_insert(0) += estimate_tokens_cpt(chars, 3.5);
+                } else {
+                    let chars = part
+                        .get("text")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.len())
+                        .unwrap_or(0);
+                    *buckets.entry("assistant").or_insert(0) += estimate_tokens_cpt(chars, 4.0);
+                }
+            }
+        } else if let Some(text) = extract_message_text(msg) {
+            *buckets.entry("assistant").or_insert(0) += estimate_tokens_cpt(text.len(), 4.0);
+        }
+    }
+
+    let total: u64 = buckets.values().sum();
+    json!({
+        "totalTokens": total,
+        "buckets": buckets
+    })
+}
+
+pub async fn handle_context_usage(AxumPath(id): AxumPath<String>) -> Response {
+    let msgs = with_store(|store| store.messages.get(&id).cloned()).unwrap_or_default();
+    let mut usage = compute_context_usage(&msgs);
+    usage["sessionID"] = json!(id);
+    Json(usage).into_response()
 }
 
