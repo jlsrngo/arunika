@@ -94,6 +94,10 @@ impl LlmHostContext for EngineLlmHost {
         crate::files::doc_locator::format_workspace_documents_block(workspace_dir)
     }
 
+    fn available_skills_block(&self, workspace_dir: &str) -> Option<String> {
+        arunika_tool_runtime::skill::format_available_skills_block(workspace_dir)
+    }
+
     fn run_native_ocr(&self, image_path: &Path) -> Result<String, String> {
         arunika_tool_runtime::image_ocr::run_native_ocr(image_path)
     }

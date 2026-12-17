@@ -72,6 +72,9 @@ pub trait LlmHostContext: Send + Sync {
     fn event_sink(&self) -> &dyn EventSink;
     fn active_knowledge(&self, workspace_dir: &str) -> Vec<Value>;
     fn workspace_documents_block(&self, workspace_dir: &str) -> Option<String>;
+    fn available_skills_block(&self, _workspace_dir: &str) -> Option<String> {
+        None
+    }
     fn run_native_ocr(&self, image_path: &Path) -> Result<String, String>;
     fn open_loopback_ports<'a>(
         &'a self,

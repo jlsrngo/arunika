@@ -95,10 +95,13 @@ fn run_agent_turn_inner(
     );
 
     if let Some(doc_block) = crate::global_host().workspace_documents_block(workspace_dir) {
-        sys_prompt.push_str("
-
-");
+        sys_prompt.push_str("\n\n");
         sys_prompt.push_str(&doc_block);
+    }
+
+    if let Some(skills_block) = crate::global_host().available_skills_block(workspace_dir) {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(&skills_block);
     }
 
     let living_mem = crate::session::memory::get_living_memory_for_workspace(workspace_dir);
