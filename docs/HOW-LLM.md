@@ -1,24 +1,24 @@
-# Cara Kerja LLM Runtime (`arunaki-llm-runtime`)
+# How LLM Runtime Works (`arunaki-llm-runtime`)
 
-## 1. Siklus `agent_turn`
+## 1. `agent_turn` Lifecycle
 
-1. **Inisialisasi Host & Tools**: `arunaki-engine::ensure_runtime_registered()` mendaftarkan `EngineLlmHost` dan `ToolRuntime` ke `arunaki_llm_runtime::register_runtime(...)`.
+1. **Host & Tool Registration**: `arunaki-engine::ensure_runtime_registered()` registers `EngineLlmHost` and `ToolRuntime` via `arunaki_llm_runtime::register_runtime(...)`.
 2. **Context Assembly**:
-   - Menyuntikkan blok `<env>` (folder aktif, OS, tanggal, hari, jam lokal).
-   - Mengambil daftar dokumen workspace via `LlmHostContext::workspace_documents_block`.
-   - Memuat living memory (`.arunaki/ARUNAKI.md`) dari `arunaki::memory`.
-   - Memuat knowledge aktif via `LlmHostContext::active_knowledge`.
-   - Jika ada attachment gambar, mengekstrak teks melalui `LlmHostContext::run_native_ocr`.
+   - Injects the `<env>` block (active folder, OS, date, weekday, local time).
+   - Fetches workspace document summaries via `LlmHostContext::workspace_documents_block`.
+   - Loads living memory (`.arunaki/ARUNAKI.md`) via `arunaki::memory`.
+   - Loads active workspace knowledge via `LlmHostContext::active_knowledge`.
+   - Extracts text from image attachments via `LlmHostContext::run_native_ocr`.
 3. **Compaction & Context Budget**:
-   - Sebelum mengirim request ke model, `session::compaction` memeriksa panjang riwayat chat.
-   - Jika mendekati batas token atau terjadi context overflow error, `emergency_compact_messages` meringkas riwayat secara otomatis.
+   - Before dispatching to the model, `session::compaction` checks conversation length.
+   - When approaching token limits or encountering a context overflow error, `emergency_compact_messages` summarizes history automatically.
 4. **Provider Routing & Local-CLI Bridge**:
-   - `provider::config` membaca konfigurasi provider aktif dan `cred_store` melakukan harvesting/refresh token OAuth.
-   - Request diarahkan ke provider cloud langsung atau ke Local-CLI Bridge (`127.0.0.1:20188` pada `bridge/`) untuk adapter `antigravity`, `claude`, `codex`, dan `kiro`.
+   - `provider::config` resolves the active provider and `cred_store` performs OAuth token harvesting/refresh.
+   - Requests route either to direct cloud providers or the Local-CLI Bridge (`127.0.0.1:20188` in `bridge/`) for `antigravity`, `claude`, `codex`, and `kiro` adapters.
 5. **Tool-Call Orchestration**:
-   - `agent_turn` mengambil daftar schema dari `ToolExecutor::tool_definitions()`.
-   - Setiap tool call dari model melewati `ToolExecutor::repair_tool_args()`, dicek oleh `DoomLoopDetector`, lalu dieksekusi via `ToolExecutor::execute()`.
-   - Hasil tool dibatasi ukurannya menggunakan `ToolExecutor::bound_output()` sebelum dimasukkan kembali ke `chat_messages`.
+   - `agent_turn` retrieves tool schemas via `ToolExecutor::tool_definitions()`.
+   - Each tool call passes through `ToolExecutor::repair_tool_args()`, is checked by `DoomLoopDetector`, and executes via `ToolExecutor::execute()`.
+   - Tool outputs are bounded with `ToolExecutor::bound_output()` before being appended to `chat_messages`.
 6. **Event Streaming & Persistence**:
-   - Seluruh progres token, status thinking, dan hasil tool dipancarkan lewat `EventSink::emit(...)` ke SSE `/api/event` sehingga UI Panel Tengah ter-update secara real-time.
-   - Pesan sesi disimpan melalui `LlmHostContext::with_session_store` & `save_session_store`.
+   - Token deltas, reasoning states, and tool events are emitted via `EventSink::emit(...)` to SSE `/api/event` for live Center Panel updates.
+   - Session messages are persisted via `LlmHostContext::with_session_store` & `save_session_store`.

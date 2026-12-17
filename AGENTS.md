@@ -3,20 +3,20 @@
 Rules for AI agents and humans working in this repository (**Windows-first: Tauri v2 + Pure-Rust Engine + React UI**). If any rule conflicts with the codebase, **stop and report**.
 
 ## 1. Core Rules (Mandatory)
-1. **Strictly No Comments in Code:** **DILARANG KERAS** menulis komentar (`//`, `/* ... */`, `///`, `//!`, `{/* ... */}`) di seluruh kode aplikasi (`apps/src/**`, `core/**`, `src-tauri/src/**`).
-2. **TypeScript is UI-Only:** `apps/` hanya untuk UI (React + Vite). Dilarang menaruh engine, backend, atau logika server Node/TS di `apps/`.
-3. **No Terminal Sandbox:** Eksekusi shell via `bash` berjalan langsung tanpa sandbox/pembatasan terminal. Isolasi path dokumen (`contains_path` / `resolve_isolated_path`) tetap berlaku untuk tool file/dokumen.
-4. **Simple, Surgical & Evidence-Backed:** Ubah seperlunya, verifikasi dengan test nyata tanpa dummy/mocking layer yang diubah.
-5. **Approval-Gated Docs:** Jangan ubah aturan batas crate di [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) tanpa persetujuan user.
+1. **Strictly No Comments in Code:** **FORBIDDEN** to write comments (`//`, `/* ... */`, `///`, `//!`, `{/* ... */}`) in any application code (`apps/src/**`, `core/**`, `src-tauri/src/**`).
+2. **TypeScript is UI-Only:** `apps/` is strictly for UI (React + Vite). Forbidden to place any engine, backend, or Node/TS server logic in `apps/`.
+3. **No Terminal Sandbox:** Shell execution via `bash` runs directly without artificial terminal sandboxing or command restrictions. Document/file tools remain scoped to the active project folder via `contains_path` & `resolve_isolated_path`.
+4. **Simple, Surgical & Evidence-Backed:** Make minimal changes and verify with real tests without dummy implementations or mocking the modified layer.
+5. **Approval-Gated Docs:** Do not rewrite crate-boundary rules in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) without explicit user approval.
 
 ## 2. Execution & Testing
-- Commit & push **per topik**; jaga `git status --porcelain` bersih.
-- Test terisolasi: `cargo test -p arunaki-llm-runtime` | `cargo test -p arunaki-tool-runtime` | `cargo test -p arunaki-engine --test runtime_integration`.
-- Jangan jalankan dua perintah Cargo bersamaan; gunakan `.cargo/config.toml` (`rust-lld.exe`), hindari `--release` untuk dev/test.
+- Commit & push **per topic**; keep `git status --porcelain` clean.
+- Isolated tests: `cargo test -p arunaki-llm-runtime` | `cargo test -p arunaki-tool-runtime` | `cargo test -p arunaki-engine --test runtime_integration`.
+- Never run two Cargo commands concurrently; use `.cargo/config.toml` (`rust-lld.exe`), avoid `--release` for dev/test.
 
 ## 3. References
-- Indeks & Quick-Start: [`docs/README.md`](docs/README.md)
-- Arsitektur, Crate DAG & Kontrak: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- Index & Quick-Start: [`docs/README.md`](docs/README.md)
+- Architecture, Crate DAG & Contracts: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - LLM Runtime & Agent Loop: [`docs/HOW-LLM.md`](docs/HOW-LLM.md)
 - Audit & Diff-Aware CI: [`docs/AUDIT-GUIDE.md`](docs/AUDIT-GUIDE.md)
 

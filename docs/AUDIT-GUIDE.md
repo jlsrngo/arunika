@@ -1,29 +1,29 @@
-# Panduan Audit & Verifikasi
+# Audit & Verification Guide
 
-## 1. Checklist Audit Batas Crate
+## 1. Crate Boundary Checklist
 
-- [ ] `core/arunaki-llm-runtime/Cargo.toml` tidak memiliki dependency ke `arunaki-tool-runtime`, `arunaki-engine`, atau `arunaki-docs`.
-- [ ] `core/arunaki-tool-runtime/Cargo.toml` tidak memiliki dependency ke `arunaki-llm-runtime` atau `arunaki-engine`.
-- [ ] Tidak ada kode backend/engine di `apps/` (TypeScript murni UI).
-- [ ] Komunikasi lintas-crate hanya lewat trait di `core/arunaki-contracts`.
-- [ ] Test integrasi lintas-runtime berada di `core/arunaki-engine/tests/runtime_integration.rs`.
+- [ ] `core/arunaki-llm-runtime/Cargo.toml` has zero dependencies on `arunaki-tool-runtime`, `arunaki-engine`, or `arunaki-docs`.
+- [ ] `core/arunaki-tool-runtime/Cargo.toml` has zero dependencies on `arunaki-llm-runtime` or `arunaki-engine`.
+- [ ] Zero backend/engine code in `apps/` (TypeScript is UI-only).
+- [ ] Cross-crate communication uses only `core/arunaki-contracts` traits.
+- [ ] Cross-runtime integration tests live in `core/arunaki-engine/tests/runtime_integration.rs`.
 
 ---
 
 ## 2. Diff-Aware CI (`scripts/gate-plan.mjs`)
 
-CI (`.github/workflows/ci.yml`) menggunakan `scripts/gate-plan.mjs` untuk menguji crate yang terdampak saja:
+CI (`.github/workflows/ci.yml`) uses `scripts/gate-plan.mjs` to test only affected crates:
 
-- Perubahan di `core/arunaki-llm-runtime/**` → hanya menjalankan `cargo test -p arunaki-llm-runtime`.
-- Perubahan di `core/arunaki-tool-runtime/**` → hanya menjalankan `cargo test -p arunaki-tool-runtime`.
-- Perubahan di `core/arunaki-docs/**` → menjalankan `cargo test -p arunaki-docs -p arunaki-tool-runtime` + `runtime_integration`.
-- Perubahan di `core/arunaki-contracts/**`, `core/arunaki-engine/**`, `src-tauri/**`, atau `Cargo.*` → menjalankan `cargo test --workspace`.
-- Perubahan di `apps/**` → menjalankan `bun run build` di `apps/`.
+- Changes in `core/arunaki-llm-runtime/**` → runs `cargo test -p arunaki-llm-runtime`.
+- Changes in `core/arunaki-tool-runtime/**` → runs `cargo test -p arunaki-tool-runtime`.
+- Changes in `core/arunaki-docs/**` → runs `cargo test -p arunaki-docs -p arunaki-tool-runtime` + `runtime_integration`.
+- Changes in `core/arunaki-contracts/**`, `core/arunaki-engine/**`, `src-tauri/**`, or `Cargo.*` → runs `cargo test --workspace`.
+- Changes in `apps/**` → runs `bun run build` in `apps/`.
 
 ---
 
-## 3. Panduan Menambah Fitur Baru
+## 3. Adding New Capabilities
 
-- **Menambah Tool Baru**: Tambahkan modul di `core/arunaki-tool-runtime/src/`, daftarkan definisi di `build_tool_definitions()` dan dispatch di `execute_tool_call()`. Jika butuh akses host (SSE, file tracking, messaging, question), gunakan `&dyn ToolHost`.
-- **Menambah Provider / Bridge Baru**: Tambahkan adapter di `core/arunaki-llm-runtime/src/bridge/` atau `provider/` tanpa menyentuh `arunaki-tool-runtime`.
-- **Menambah Endpoint HTTP / UI**: Tambahkan route Axum di `core/arunaki-engine/src/` dan komponen React di `apps/src/`.
+- **Adding a Tool**: Add the module under `core/arunaki-tool-runtime/src/`, register it in `build_tool_definitions()` and `execute_tool_call()`. Use `&dyn ToolHost` for host services (SSE, file tracking, messaging, question).
+- **Adding a Provider / Bridge**: Add the adapter under `core/arunaki-llm-runtime/src/bridge/` or `provider/` without touching `arunaki-tool-runtime`.
+- **Adding HTTP Endpoints / UI**: Add Axum routes in `core/arunaki-engine/src/` and React components in `apps/src/`.

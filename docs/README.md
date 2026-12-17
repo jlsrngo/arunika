@@ -1,36 +1,36 @@
 # Arunika
 
-Arunika adalah **Autonomous Document Operating System & Desktop Computer Use Agent** berbasis **Tauri v2 + Pure-Rust Engine**.
+Arunika is an **Autonomous Document Operating System & Desktop Computer Use Agent** built with **Tauri v2 + Pure-Rust Engine**.
 
-Seluruh logika AI, eksekusi tool, automasi dokumen (ArtCraft 4-suite & Native Microsoft Office COM), dan HTTP/SSE server berjalan di backend Rust. Frontend TypeScript (`apps/`) murni berfungsi sebagai **UI Layer** tanpa engine atau backend TypeScript.
+All AI orchestration, tool execution, document automation (ArtCraft 4-suite & Native Microsoft Office COM), and HTTP/SSE servers run in the Rust backend. The TypeScript frontend (`apps/`) is strictly a **UI-only layer** with no TypeScript engine or backend.
 
 ---
 
-## Dokumentasi Utama
+## Documentation Index
 
-| Dokumen | Fokus |
+| Document | Focus |
 | --- | --- |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | Batas 5 crate Cargo, DAG dependensi, kontrak trait, prinsip TS UI-only, dan eksekusi terminal |
-| [HOW-LLM.md](./HOW-LLM.md) | Siklus `agent_turn`, context assembly, compaction, provider routing, Local-CLI Bridge, dan tool orchestration |
-| [AUDIT-GUIDE.md](./AUDIT-GUIDE.md) | Checklist audit crate, diff-aware CI (`gate-plan.mjs`), panduan menambah tool/provider, dan standar UI |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | 5-crate Cargo boundaries, dependency DAG, trait contracts, TS UI-only rule, and unrestricted terminal execution |
+| [HOW-LLM.md](./HOW-LLM.md) | `agent_turn` loop, context assembly, compaction, provider routing, Local-CLI Bridge, and tool orchestration |
+| [AUDIT-GUIDE.md](./AUDIT-GUIDE.md) | Crate boundary audit checklist, diff-aware CI (`gate-plan.mjs`), and guide for adding tools/providers |
 
 ---
 
-## Perintah Pengembangan & Pengujian
+## Development & Testing Commands
 
 ```bash
 # Build Frontend UI (TypeScript + Vite)
 npm run build -w apps
 
-# Test terisolasi LLM Runtime
+# Isolated LLM Runtime tests
 cargo test -p arunaki-llm-runtime
 
-# Test terisolasi Tool Runtime
+# Isolated Tool Runtime tests
 cargo test -p arunaki-tool-runtime
 
-# Test integrasi lintas-runtime
+# Cross-runtime integration tests
 cargo test -p arunaki-engine --test runtime_integration
 
-# Test seluruh Cargo workspace
+# Full Cargo workspace tests
 cargo test --workspace
 ```
