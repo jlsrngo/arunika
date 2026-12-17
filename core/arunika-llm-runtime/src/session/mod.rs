@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod agent_turn;
+pub mod command;
 pub mod compaction;
 pub mod doom_loop;
 pub mod memory;
