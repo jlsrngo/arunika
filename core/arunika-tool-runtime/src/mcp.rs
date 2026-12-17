@@ -93,7 +93,8 @@ pub fn parse_mcp_servers_from_value(mcp_map: &serde_json::Map<String, Value>) ->
         let timeout_ms = val
             .get("timeout")
             .and_then(|v| v.as_u64())
-            .unwrap_or(DEFAULT_MCP_TIMEOUT_MS);
+            .unwrap_or(DEFAULT_MCP_TIMEOUT_MS)
+            .clamp(1_000, 300_000);
         let kind = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
         if kind == "local" || val.get("command").is_some() {
             let command: Vec<String> = val
@@ -343,6 +344,9 @@ async fn remote_rpc_session(
     method: &str,
     params: Value,
 ) -> Result<Value, String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err(format!("Unsupported MCP remote URL scheme: {}", url));
+    }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(timeout_ms))
         .build()
@@ -380,6 +384,24 @@ async fn remote_rpc_session(
     }
     let init_body = init_resp.text().await.unwrap_or_default();
     let _ = parse_sse_or_json_rpc(&init_body, 1)?;
+
+    let mut notif_builder = client
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream");
+    if let Some(ref sid) = session_header {
+        notif_builder = notif_builder.header("mcp-session-id", sid);
+    }
+    for (k, v) in headers {
+        notif_builder = notif_builder.header(k.as_str(), v.as_str());
+    }
+    let _ = notif_builder
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .send()
+        .await;
 
     let mut req_builder = client
         .post(url)
@@ -595,5 +617,62 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sse_res["ok"], true);
+    }
+
+    #[tokio::test]
+    async fn test_remote_mcp_initialize_and_tool_call() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let invalid = remote_rpc_session("ftp://bad.local/mcp", &HashMap::new(), 2000, "tools/list", json!({})).await;
+        assert!(invalid.is_err());
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept() else { break };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let (status, headers_extra, body) = if req_str.contains("\"initialize\"") {
+                    (
+                        "200 OK",
+                        "mcp-session-id: sess-mcp-42\r\n",
+                        r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}"#,
+                    )
+                } else if req_str.contains("notifications/initialized") {
+                    ("202 Accepted", "", "")
+                } else if req_str.contains("\"tools/list\"") && req_str.to_lowercase().contains("mcp-session-id: sess-mcp-42") {
+                    (
+                        "200 OK",
+                        "",
+                        "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"ping\",\"description\":\"Ping tool\",\"inputSchema\":{\"type\":\"object\"}}]}}\n\n",
+                    )
+                } else {
+                    ("400 Bad Request", "", r#"{"error":"missing session header"}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status,
+                    headers_extra,
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let server = McpServerConfig {
+            name: "mockremote".to_string(),
+            enabled: true,
+            timeout_ms: 3000,
+            transport: McpTransport::Remote {
+                url: format!("http://{}/mcp", addr),
+                headers: HashMap::new(),
+            },
+        };
+        let res = rpc_call(".", &server, "tools/list", json!({})).await.unwrap();
+        assert_eq!(res["tools"][0]["name"], "ping");
     }
 }

@@ -754,4 +754,36 @@ mod tests {
         assert!(block.ends_with("</subagents>"));
         assert!(format_subagents_block(&[]).is_empty());
     }
+
+    #[test]
+    fn test_compaction_preserves_business_facts_and_instructions() {
+        let mut history = vec![
+            json!({ "type": "user", "text": "Prepare Q4 invoice reconciliation for PT Nusantara" }),
+            json!({
+                "type": "assistant",
+                "content": [
+                    { "type": "text", "text": "Opening ledger file now." },
+                    { "type": "tool", "name": "read", "state": { "input": { "filePath": "finance/q4_ledger.xlsx" }, "content": [{ "type": "text", "text": "row_data" }] } }
+                ]
+            }),
+        ];
+        for i in 0..8 {
+            history.push(json!({ "type": "user", "text": format!("Additional check batch {} with verbose appendix {}", i, "x".repeat(4000)) }));
+            history.push(json!({ "type": "assistant", "content": [{ "type": "text", "text": format!("Checked batch {} {}", i, "y".repeat(4000)) }] }));
+        }
+        history.push(json!({ "type": "user", "text": "Final rule: flag tax variance above IDR 100000" }));
+        history.push(json!({ "type": "assistant", "content": [{ "type": "text", "text": "Understood, applying threshold." }] }));
+
+        let (compacted, did_compact) = compact_session_history(&history, 24_000);
+        assert!(did_compact);
+        let summary = compacted[0]["text"].as_str().unwrap_or("");
+        assert!(summary.contains("PT Nusantara"));
+        assert!(summary.contains("finance/q4_ledger.xlsx"));
+        let joined: String = compacted
+            .iter()
+            .filter_map(|m| m.get("text").and_then(|v| v.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("flag tax variance above IDR 100000"));
+    }
 }

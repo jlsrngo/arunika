@@ -533,8 +533,12 @@ pub async fn execute_tool_call(
                     .ask_permission(
                         session_id,
                         other,
-                        vec!["*".to_string()],
-                        arguments.clone(),
+                        vec![spec.server.clone()],
+                        json!({
+                            "mcpServer": spec.server,
+                            "remoteTool": spec.remote_name,
+                            "arguments": arguments
+                        }),
                         workspace_dir,
                     )
                     .await

@@ -2,6 +2,18 @@ use crate::LlmRuntime;
 use arunika_contracts::paths::now_ms;
 use serde_json::{json, Value};
 
+const LIVING_MEMORY_CHAR_BUDGET: usize = 16_000;
+const KNOWLEDGE_TOTAL_CHAR_BUDGET: usize = 24_000;
+
+fn clip_with_budget(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let clipped: String = trimmed.chars().take(max_chars).collect();
+    format!("{}\n[...truncated to fit context budget]", clipped)
+}
+
 pub(super) struct TurnContext {
     pub(super) sys_prompt: String,
     pub(super) chat_messages: Vec<Value>,
@@ -65,21 +77,35 @@ pub(super) fn prepare_turn_context(
 
     let living_mem = rt.get_living_memory_for_workspace(workspace_dir);
     if !living_mem.trim().is_empty() {
-        sys_prompt.push_str("\n\n<living_memory source=\".arunika/ARUNIKA.md\">\n");
-        sys_prompt.push_str(living_mem.trim());
-        sys_prompt.push_str("\n</living_memory>");
+        let bounded_mem = clip_with_budget(&living_mem, LIVING_MEMORY_CHAR_BUDGET);
+        sys_prompt.push_str(&format!(
+            "\n\n<living_memory source=\".arunika/ARUNIKA.md\" workspace=\"{}\">\n{}\n</living_memory>",
+            workspace_dir, bounded_mem
+        ));
     }
 
     let active_kn = rt.host().active_knowledge(workspace_dir);
     if !active_kn.is_empty() {
-        sys_prompt.push_str("\n\n<knowledge_base>\n");
+        let mut kn_used = 0usize;
+        let mut kn_blocks = Vec::new();
         for n in active_kn.iter().take(10) {
+            if kn_used >= KNOWLEDGE_TOTAL_CHAR_BUDGET {
+                break;
+            }
             let t = n.get("title").and_then(|v| v.as_str()).unwrap_or("Note");
             let c = n.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            let snippet: String = c.chars().take(4000).collect();
-            sys_prompt.push_str(&format!("--- {} ---\n{}\n", t, snippet));
+            let avail = (KNOWLEDGE_TOTAL_CHAR_BUDGET - kn_used).min(4000);
+            let snippet = clip_with_budget(c, avail);
+            kn_used += snippet.chars().count();
+            kn_blocks.push(format!("--- {} ---\n{}\n", t, snippet));
         }
-        sys_prompt.push_str("</knowledge_base>");
+        if !kn_blocks.is_empty() {
+            sys_prompt.push_str("\n\n<knowledge_base>\n");
+            for b in kn_blocks {
+                sys_prompt.push_str(&b);
+            }
+            sys_prompt.push_str("</knowledge_base>");
+        }
     }
 
     let prev_agent = history
@@ -436,5 +462,14 @@ mod tests {
         let msgs = build_chat_messages_from_history("sys", &history);
         assert_eq!(msgs[3]["content"], "[Old tool result content cleared]");
         assert_eq!(msgs[4]["content"], "fresh contents");
+    }
+
+    #[test]
+    fn test_clip_with_budget_enforces_limit_without_truncating_short_inputs() {
+        assert_eq!(clip_with_budget("  short note  ", 100), "short note");
+        let long = "a".repeat(200);
+        let clipped = clip_with_budget(&long, 50);
+        assert!(clipped.starts_with(&"a".repeat(50)));
+        assert!(clipped.contains("truncated to fit context budget"));
     }
 }
