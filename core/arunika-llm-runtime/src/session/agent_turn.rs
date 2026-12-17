@@ -153,115 +153,7 @@ fn run_agent_turn_inner(
         );
     }
 
-    let mut chat_messages = vec![json!({ "role": "system", "content": sys_prompt })];
-    for m in &effective_history {
-        let mtype = m.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        if mtype == "synthetic" {
-            let txt = m.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            if !txt.is_empty() {
-                chat_messages.push(json!({ "role": "system", "content": txt }));
-            }
-        } else if mtype == "user" {
-            let txt = m.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            let mut hist_parts = Vec::new();
-            if let Some(f_arr) = m.get("files").and_then(|v| v.as_array()) {
-                for f_item in f_arr {
-                    if let Some(u) = f_item
-                        .get("uri")
-                        .or_else(|| f_item.get("url"))
-                        .and_then(|v| v.as_str())
-                    {
-                        if u.starts_with("data:image/") {
-                            hist_parts.push(json!({
-                                "type": "image_url",
-                                "image_url": { "url": u }
-                            }));
-                        }
-                    }
-                }
-            }
-            if !hist_parts.is_empty() {
-                let mut combined = vec![json!({ "type": "text", "text": txt })];
-                combined.extend(hist_parts);
-                chat_messages.push(json!({ "role": "user", "content": combined }));
-            } else {
-                chat_messages.push(json!({ "role": "user", "content": txt }));
-            }
-        } else if mtype == "assistant" {
-            let parts = m.get("content").and_then(|v| v.as_array());
-            let mut tool_calls = Vec::new();
-            let mut tool_results = Vec::new();
-            let mut text_parts = Vec::new();
-
-            if let Some(arr) = parts {
-                for p in arr {
-                    let ptype = p.get("type").and_then(|t| t.as_str()).unwrap_or("");
-                    if ptype == "text" {
-                        if let Some(t) = p.get("text").and_then(|s| s.as_str()) {
-                            text_parts.push(t);
-                        }
-                    } else if ptype == "tool" {
-                        let cid = p.get("id").and_then(|v| v.as_str()).unwrap_or("call_0");
-                        let fn_name = p.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
-                        let input_val = p.pointer("/state/input").cloned().unwrap_or_else(|| json!({}));
-                        let out_str = p
-                            .pointer("/state/content/0/text")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.to_string())
-                            .or_else(|| {
-                                p.pointer("/state/structured")
-                                    .map(|v| serde_json::to_string(v).unwrap_or_default())
-                            })
-                            .unwrap_or_else(|| "{}".to_string());
-
-                        tool_calls.push(json!({
-                            "id": cid,
-                            "type": "function",
-                            "function": {
-                                "name": fn_name,
-                                "arguments": serde_json::to_string(&input_val).unwrap_or_else(|_| "{}".to_string())
-                            }
-                        }));
-
-                        tool_results.push(json!({
-                            "role": "tool",
-                            "tool_call_id": cid,
-                            "name": fn_name,
-                            "content": out_str
-                        }));
-                    }
-                }
-            }
-
-            let mut clean_txt = text_parts.join("");
-            if clean_txt.starts_with("[Tools executed in this past turn:") {
-                if let Some(pos) = clean_txt.find("]\n") {
-                    clean_txt = clean_txt[pos + 2..].to_string();
-                } else if let Some(pos) = clean_txt.find(']') {
-                    clean_txt = clean_txt[pos + 1..].trim_start().to_string();
-                }
-            }
-
-            if !tool_calls.is_empty() {
-                chat_messages.push(json!({
-                    "role": "assistant",
-                    "content": Value::Null,
-                    "tool_calls": tool_calls
-                }));
-                for tr in tool_results {
-                    chat_messages.push(tr);
-                }
-                if !clean_txt.is_empty() {
-                    chat_messages.push(json!({
-                        "role": "assistant",
-                        "content": clean_txt
-                    }));
-                }
-            } else if !clean_txt.is_empty() {
-                chat_messages.push(json!({ "role": "assistant", "content": clean_txt }));
-            }
-        }
-    }
+    let mut chat_messages = build_chat_messages_from_history(&sys_prompt, &effective_history);
     let mut ocr_transcriptions: Vec<String> = Vec::new();
     let mut image_urls: Vec<String> = Vec::new();
 
@@ -385,7 +277,7 @@ fn run_agent_turn_inner(
         prompt_text.to_string()
     };
 
-    if !image_urls.is_empty() {
+    let user_turn_msg = if !image_urls.is_empty() {
         let mut user_parts = vec![json!({ "type": "text", "text": enriched_user_text })];
         for img_url in &image_urls {
             user_parts.push(json!({
@@ -393,10 +285,11 @@ fn run_agent_turn_inner(
                 "image_url": { "url": img_url }
             }));
         }
-        chat_messages.push(json!({ "role": "user", "content": user_parts }));
+        json!({ "role": "user", "content": user_parts })
     } else {
-        chat_messages.push(json!({ "role": "user", "content": enriched_user_text }));
-    }
+        json!({ "role": "user", "content": enriched_user_text })
+    };
+    chat_messages.push(user_turn_msg.clone());
 
     let cfg = read_arunika_config();
     let is_local_bridge = provider_id == "antigravity" || provider_id == "local-cli";
@@ -444,12 +337,31 @@ fn run_agent_turn_inner(
     let mut content_parts: Vec<Value> = Vec::new();
     let mut final_text = String::new();
     let mut doom_loop_detector = super::doom_loop::DoomLoopDetector::default();
+    let mut turn_messages: Vec<Value> = Vec::new();
+    let mut exited_early = false;
 
     for _step in 0..agent.steps {
         if let Some(ref p_sid) = parent_session_id {
             if !crate::global_host().is_active_run(p_sid) {
                 final_text = "Subagent cancelled because parent session stopped.".to_string();
+                exited_early = true;
                 break;
+            }
+        }
+        if _step > 0 {
+            let store_msgs = with_store(|store| {
+                store.messages.get(session_id).cloned().unwrap_or_default()
+            });
+            if !store_msgs.is_empty() {
+                let prior = &store_msgs[..store_msgs.len().saturating_sub(1)];
+                let (compacted_prior, _) = crate::session::compaction::compact_session_history(
+                    prior,
+                    crate::session::compaction::DEFAULT_CONTEXT_WINDOW,
+                );
+                let mut rebuilt = build_chat_messages_from_history(&sys_prompt, &compacted_prior);
+                rebuilt.push(user_turn_msg.clone());
+                rebuilt.extend(turn_messages.iter().cloned());
+                chat_messages = rebuilt;
             }
         }
         let step_start = now_ms();
@@ -656,10 +568,12 @@ fn run_agent_turn_inner(
 
         if tool_calls.is_empty() {
             final_text = msg_text;
+            exited_early = true;
             break;
         }
 
         chat_messages.push(msg.clone());
+        turn_messages.push(msg.clone());
 
         for tc in tool_calls {
             let call_id = tc
@@ -853,19 +767,48 @@ fn run_agent_turn_inner(
                 );
             }
 
-            chat_messages.push(json!({
+            let tool_result_msg = json!({
                 "role": "tool",
                 "tool_call_id": call_id,
                 "name": fn_name,
                 "content": bounded_tool_out_str
-            }));
+            });
+            chat_messages.push(tool_result_msg.clone());
+            turn_messages.push(tool_result_msg);
         }
     }
 
+    let hit_step_limit = !exited_early;
     if final_text.trim().is_empty() {
+        if hit_step_limit {
+            arunika_contracts::paths::log_engine(
+                "session",
+                &format!(
+                    "⚠️ Maximum step limit ({} steps) reached for session '{}'",
+                    agent.steps, session_id
+                ),
+            );
+            emit_event(
+                workspace_dir,
+                "session.next.step.limit",
+                json!({
+                    "sessionID": session_id,
+                    "messageID": assistant_msg_id,
+                    "maxSteps": agent.steps
+                }),
+            );
+        }
+        let summary_instruction = if hit_step_limit {
+            format!(
+                "Maximum step limit ({} steps) reached. Summarize what has been completed so far, what remains unfinished, and what the user should do next.",
+                agent.steps
+            )
+        } else {
+            "All requested document operations and tools have completed execution. Provide a clear, concise final summary and answer to the user.".to_string()
+        };
         chat_messages.push(json!({
             "role": "user",
-            "content": "All requested document operations and tools have completed execution. Provide a clear, concise final summary and answer to the user."
+            "content": summary_instruction
         }));
 
         let req_body = json!({
@@ -892,7 +835,14 @@ fn run_agent_turn_inner(
         }
 
         if final_text.trim().is_empty() {
-            final_text = "All requested document operations have been completed successfully.".to_string();
+            final_text = if hit_step_limit {
+                format!(
+                    "Stopped after reaching the maximum step limit ({} steps). Some requested operations may still be incomplete.",
+                    agent.steps
+                )
+            } else {
+                "All requested document operations have been completed successfully.".to_string()
+            };
         }
     }
 
@@ -1114,4 +1064,117 @@ async fn execute_task_subagent(
         "subagent_type": sub_agent.name,
         "output": output
     })
+}
+
+fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value]) -> Vec<Value> {
+    let mut chat_messages = vec![json!({ "role": "system", "content": sys_prompt })];
+    for m in effective_history {
+        let mtype = m.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if mtype == "synthetic" {
+            let txt = m.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            if !txt.is_empty() {
+                chat_messages.push(json!({ "role": "system", "content": txt }));
+            }
+        } else if mtype == "user" {
+            let txt = m.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let mut hist_parts = Vec::new();
+            if let Some(f_arr) = m.get("files").and_then(|v| v.as_array()) {
+                for f_item in f_arr {
+                    if let Some(u) = f_item
+                        .get("uri")
+                        .or_else(|| f_item.get("url"))
+                        .and_then(|v| v.as_str())
+                    {
+                        if u.starts_with("data:image/") {
+                            hist_parts.push(json!({
+                                "type": "image_url",
+                                "image_url": { "url": u }
+                            }));
+                        }
+                    }
+                }
+            }
+            if !hist_parts.is_empty() {
+                let mut combined = vec![json!({ "type": "text", "text": txt })];
+                combined.extend(hist_parts);
+                chat_messages.push(json!({ "role": "user", "content": combined }));
+            } else {
+                chat_messages.push(json!({ "role": "user", "content": txt }));
+            }
+        } else if mtype == "assistant" {
+            let parts = m.get("content").and_then(|v| v.as_array());
+            let mut tool_calls = Vec::new();
+            let mut tool_results = Vec::new();
+            let mut text_parts = Vec::new();
+
+            if let Some(arr) = parts {
+                for p in arr {
+                    let ptype = p.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                    if ptype == "text" {
+                        if let Some(t) = p.get("text").and_then(|s| s.as_str()) {
+                            text_parts.push(t);
+                        }
+                    } else if ptype == "tool" {
+                        let cid = p.get("id").and_then(|v| v.as_str()).unwrap_or("call_0");
+                        let fn_name = p.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
+                        let input_val = p.pointer("/state/input").cloned().unwrap_or_else(|| json!({}));
+                        let out_str = p
+                            .pointer("/state/content/0/text")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                            .or_else(|| {
+                                p.pointer("/state/structured")
+                                    .map(|v| serde_json::to_string(v).unwrap_or_default())
+                            })
+                            .unwrap_or_else(|| "{}".to_string());
+
+                        tool_calls.push(json!({
+                            "id": cid,
+                            "type": "function",
+                            "function": {
+                                "name": fn_name,
+                                "arguments": serde_json::to_string(&input_val).unwrap_or_else(|_| "{}".to_string())
+                            }
+                        }));
+
+                        tool_results.push(json!({
+                            "role": "tool",
+                            "tool_call_id": cid,
+                            "name": fn_name,
+                            "content": out_str
+                        }));
+                    }
+                }
+            }
+
+            let mut clean_txt = text_parts.join("");
+            if clean_txt.starts_with("[Tools executed in this past turn:") {
+                if let Some(pos) = clean_txt.find("]\n") {
+                    clean_txt = clean_txt[pos + 2..].to_string();
+                } else if let Some(pos) = clean_txt.find(']') {
+                    clean_txt = clean_txt[pos + 1..].trim_start().to_string();
+                }
+            }
+
+            if !tool_calls.is_empty() {
+                chat_messages.push(json!({
+                    "role": "assistant",
+                    "content": Value::Null,
+                    "tool_calls": tool_calls
+                }));
+                for tr in tool_results {
+                    chat_messages.push(tr);
+                }
+                if !clean_txt.is_empty() {
+                    chat_messages.push(json!({
+                        "role": "assistant",
+                        "content": clean_txt
+                    }));
+                }
+            } else if !clean_txt.is_empty() {
+                chat_messages.push(json!({ "role": "assistant", "content": clean_txt }));
+            }
+        }
+    }
+    chat_messages
 }
