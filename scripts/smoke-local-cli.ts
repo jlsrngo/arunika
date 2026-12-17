@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs'
 
-const BRIDGE = process.env.ARUNAKI_BRIDGE ?? "http://127.0.0.1:20188/v1/chat/completions"
+const BRIDGE = process.env.ARUNIKA_BRIDGE ?? "http://127.0.0.1:20188/v1/chat/completions"
 function resolveHealthUrl(): string {
-  if (process.env.ARUNAKI_HEALTH) return process.env.ARUNAKI_HEALTH
+  if (process.env.ARUNIKA_HEALTH) return process.env.ARUNIKA_HEALTH
   try {
-    const infoPath = `${process.env.USERPROFILE ?? process.env.HOME}/.arunaki/engine-info.json`
+    const infoPath = `${process.env.USERPROFILE ?? process.env.HOME}/.arunika/engine-info.json`
     const info = JSON.parse(readFileSync(infoPath, "utf8"))
     if (info?.url) return `${info.url}/api/health`
   } catch {}
@@ -13,8 +13,8 @@ function resolveHealthUrl(): string {
 
 const HEALTH = resolveHealthUrl()
 
-const PASSWORD_FILE = process.env.ARUNAKI_PASSWORD_FILE
-  ?? `${process.env.USERPROFILE ?? process.env.HOME}/.arunaki/dev-server-password`
+const PASSWORD_FILE = process.env.ARUNIKA_PASSWORD_FILE
+  ?? `${process.env.USERPROFILE ?? process.env.HOME}/.arunika/dev-server-password`
 
 function healthHeaders(): Record<string, string> {
   try {
@@ -92,9 +92,9 @@ async function ping(c: Case): Promise<string> {
 const CHAT_CASE = { label: "Kiro chat", providerID: "kiro", model: "kiro/auto", want: "391" }
 
 function resolveApiUrl(): string {
-  if (process.env.ARUNAKI_API) return process.env.ARUNAKI_API
+  if (process.env.ARUNIKA_API) return process.env.ARUNIKA_API
   try {
-    const infoPath = `${process.env.USERPROFILE ?? process.env.HOME}/.arunaki/engine-info.json`
+    const infoPath = `${process.env.USERPROFILE ?? process.env.HOME}/.arunika/engine-info.json`
     const info = JSON.parse(readFileSync(infoPath, "utf8"))
     if (info?.url) return `${info.url}/api`
   } catch {}
@@ -102,8 +102,8 @@ function resolveApiUrl(): string {
 }
 
 const API = resolveApiUrl()
-const QUERY = process.env.ARUNAKI_SMOKE_DIRECTORY
-  ? `?directory=${encodeURIComponent(process.env.ARUNAKI_SMOKE_DIRECTORY)}`
+const QUERY = process.env.ARUNIKA_SMOKE_DIRECTORY
+  ? `?directory=${encodeURIComponent(process.env.ARUNIKA_SMOKE_DIRECTORY)}`
   : ""
 
 async function api(path: string, init: RequestInit = {}) {

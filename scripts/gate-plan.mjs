@@ -26,17 +26,17 @@ if (forceFull || files.length === 0) {
     if (lower.startsWith("apps/") || lower === "package.json" || lower === "package-lock.json") {
       runFrontend = true;
     }
-    if (lower.startsWith("core/arunaki-llm-runtime/")) {
-      crates.add("arunaki-llm-runtime");
-    } else if (lower.startsWith("core/arunaki-tool-runtime/")) {
-      crates.add("arunaki-tool-runtime");
-    } else if (lower.startsWith("core/arunaki-docs/")) {
-      crates.add("arunaki-docs");
-      crates.add("arunaki-tool-runtime");
+    if (lower.startsWith("core/arunika-llm-runtime/")) {
+      crates.add("arunika-llm-runtime");
+    } else if (lower.startsWith("core/arunika-tool-runtime/")) {
+      crates.add("arunika-tool-runtime");
+    } else if (lower.startsWith("core/arunika-docs/")) {
+      crates.add("arunika-docs");
+      crates.add("arunika-tool-runtime");
       runIntegration = true;
     } else if (
-      lower.startsWith("core/arunaki-contracts/") ||
-      lower.startsWith("core/arunaki-engine/") ||
+      lower.startsWith("core/arunika-contracts/") ||
+      lower.startsWith("core/arunika-engine/") ||
       lower.startsWith("src-tauri/") ||
       lower === "cargo.toml" ||
       lower === "cargo.lock"

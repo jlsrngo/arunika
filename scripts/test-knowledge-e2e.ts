@@ -3,7 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { spawn } from "node:child_process"
 
-const PASSWORD_FILE = path.join(os.homedir(), ".arunaki", "dev-server-password")
+const PASSWORD_FILE = path.join(os.homedir(), ".arunika", "dev-server-password")
 const HEALTH_URL = "http://127.0.0.1:4096/api/health"
 const BASE_URL = "http://127.0.0.1:4096/api"
 
@@ -33,16 +33,16 @@ async function isEngineHealthy(): Promise<boolean> {
 
 async function ensureEngineRunning(): Promise<{ proc?: any; startedByUs: boolean }> {
   if (await isEngineHealthy()) {
-    console.log("-> Arunaki engine is already running and healthy.")
+    console.log("-> Arunika engine is already running and healthy.")
     return { startedByUs: false }
   }
 
-  console.log("-> Engine is not running. Starting Arunaki engine on port 4096...")
+  console.log("-> Engine is not running. Starting Arunika engine on port 4096...")
   const serverAuth = require("../scripts/server-auth.cjs")
   const auth = serverAuth.create()
 
   const repoDir = process.cwd()
-  const exeName = process.platform === "win32" ? "arunaki-engine.exe" : "arunaki-engine"
+  const exeName = process.platform === "win32" ? "arunika-engine.exe" : "arunika-engine"
   const engineBin = path.join(repoDir, "target", "release", exeName)
   const proc = spawn(
     engineBin,
@@ -70,7 +70,7 @@ async function ensureEngineRunning(): Promise<{ proc?: any; startedByUs: boolean
   const deadline = Date.now() + 60000
   while (Date.now() < deadline) {
     if (await isEngineHealthy()) {
-      console.log("-> Arunaki engine successfully started and healthy.")
+      console.log("-> Arunika engine successfully started and healthy.")
       return { proc, startedByUs: true }
     }
     await new Promise((r) => setTimeout(r, 1000))
@@ -81,12 +81,12 @@ async function ensureEngineRunning(): Promise<{ proc?: any; startedByUs: boolean
 
 async function main() {
   console.log("==================================================================")
-  console.log("🚀 ARUNAKI END-TO-END KNOWLEDGE LIVE TEST")
+  console.log("🚀 ARUNIKA END-TO-END KNOWLEDGE LIVE TEST")
   console.log("==================================================================")
 
-  const testDir = path.join(os.tmpdir(), `arunaki-test-katalog-${Date.now()}`)
-  const arunakiDir = path.join(testDir, ".arunaki")
-  fs.mkdirSync(arunakiDir, { recursive: true })
+  const testDir = path.join(os.tmpdir(), `arunika-test-katalog-${Date.now()}`)
+  const arunikaDir = path.join(testDir, ".arunika")
+  fs.mkdirSync(arunikaDir, { recursive: true })
   console.log(`\n1. Created new test directory:\n   ${testDir}`)
 
   const knowledgePayload = {
@@ -101,9 +101,9 @@ async function main() {
       },
     ],
   }
-  const knowledgeFile = path.join(arunakiDir, "knowledge.json")
+  const knowledgeFile = path.join(arunikaDir, "knowledge.json")
   fs.writeFileSync(knowledgeFile, JSON.stringify(knowledgePayload, null, 2), "utf8")
-  console.log(`2. Created Knowledge node in .arunaki/knowledge.json:\n   Title: "${knowledgePayload.nodes[0].title}"\n   Notes: "${knowledgePayload.nodes[0].content}"`)
+  console.log(`2. Created Knowledge node in .arunika/knowledge.json:\n   Title: "${knowledgePayload.nodes[0].title}"\n   Notes: "${knowledgePayload.nodes[0].content}"`)
 
   const { proc, startedByUs } = await ensureEngineRunning()
 
@@ -114,7 +114,7 @@ async function main() {
     }
     const query = `?directory=${encodeURIComponent(testDir)}`
 
-    console.log(`\n3. Connecting directory to Arunaki via POST /api/session...`)
+    console.log(`\n3. Connecting directory to Arunika via POST /api/session...`)
     const sessionRes = await fetch(`${BASE_URL}/session${query}`, {
       method: "POST",
       headers,
@@ -131,7 +131,7 @@ async function main() {
     console.log(`   Session created successfully! Session ID: ${sessionId}`)
     console.log(`   Location directory: ${sessionJson?.data?.location?.directory}`)
 
-    const question1 = "Halo Arunaki, apa menu andalan di Warung Kopi Senja, berapa harganya, dan siapa pemiliknya?"
+    const question1 = "Halo Arunika, apa menu andalan di Warung Kopi Senja, berapa harganya, dan siapa pemiliknya?"
     console.log(`\n4. Sending Prompt to LLM:\n   User: "${question1}"`)
 
     const promptRes = await fetch(`${BASE_URL}/session/${sessionId}/prompt${query}`, {
@@ -194,7 +194,7 @@ async function main() {
       console.log("\n🎉 LLM BERHASIL MENGETAHUI DATA DARI KNOWLEDGE NODE!")
     }
 
-    const question2 = "Di mana biasanya saya bisa mengelola atau menghubungkan data katalog seperti ini di Arunaki?"
+    const question2 = "Di mana biasanya saya bisa mengelola atau menghubungkan data katalog seperti ini di Arunika?"
     console.log(`\n5. Sending Prompt 2:\n   User: "${question2}"`)
 
     await fetch(`${BASE_URL}/session/${sessionId}/prompt${query}`, {
@@ -232,7 +232,7 @@ async function main() {
     const lower2 = reply2Text.toLowerCase()
     const knowsMenuAwareness = lower2.includes("knowledge") || lower2.includes("/knowledge")
     console.log("\n📊 Verification Checks (Question 2):")
-    console.log(`   - Sadar menu Knowledge di Arunaki (/knowledge): ${knowsMenuAwareness ? "✅ PASS" : "❌ FAIL"}`)
+    console.log(`   - Sadar menu Knowledge di Arunika (/knowledge): ${knowsMenuAwareness ? "✅ PASS" : "❌ FAIL"}`)
 
     await fetch(`${BASE_URL}/session/${sessionId}${query}`, {
       method: "DELETE",
@@ -245,7 +245,7 @@ async function main() {
     } catch {}
 
     if (startedByUs && proc) {
-      console.log("🧹 Stopping Arunaki engine process started by test...")
+      console.log("🧹 Stopping Arunika engine process started by test...")
       try {
         proc.kill("SIGTERM")
       } catch {}

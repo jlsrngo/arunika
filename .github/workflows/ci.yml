@@ -118,4 +118,4 @@ jobs:
       - name: Cargo Integration Tests
         if: needs.changes.outputs.integration == 'true' && needs.changes.outputs.cargo_workspace != 'true'
         run: |
-          cargo test -p arunaki-engine --test runtime_integration
+          cargo test -p arunika-engine --test runtime_integration

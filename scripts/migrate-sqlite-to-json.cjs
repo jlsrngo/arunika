@@ -2,12 +2,12 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const dataDir = path.join(os.homedir(), '.local', 'share', 'arunaki');
-const dbPath = path.join(dataDir, 'Arunaki-local.db');
+const dataDir = path.join(os.homedir(), '.local', 'share', 'arunika');
+const dbPath = path.join(dataDir, 'Arunika-local.db');
 const storePath = path.join(dataDir, 'sessions-store.json');
 
 if (!fs.existsSync(dbPath)) {
-  console.log('[migrate] No Arunaki-local.db found at', dbPath);
+  console.log('[migrate] No Arunika-local.db found at', dbPath);
   process.exit(0);
 }
 

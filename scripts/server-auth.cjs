@@ -3,11 +3,11 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const PASSWORD_FILE = path.join(os.homedir(), '.arunaki', 'dev-server-password');
-const ENGINE_INFO_FILE = path.join(os.homedir(), '.arunaki', 'engine-info.json');
+const PASSWORD_FILE = path.join(os.homedir(), '.arunika', 'dev-server-password');
+const ENGINE_INFO_FILE = path.join(os.homedir(), '.arunika', 'engine-info.json');
 
 function create() {
-  const username = process.env.ARUNAKI_SERVER_USERNAME || 'arunaki'
+  const username = process.env.ARUNIKA_SERVER_USERNAME || 'arunika'
   const password = crypto.randomBytes(24).toString('base64url')
 
   let written = false
@@ -24,10 +24,10 @@ function create() {
     password,
     written,
     file: PASSWORD_FILE,
-    engineEnv: { Arunaki_SERVER_USERNAME: username, Arunaki_SERVER_PASSWORD: password },
+    engineEnv: { Arunika_SERVER_USERNAME: username, Arunika_SERVER_PASSWORD: password },
     clientEnv: {
-      VITE_ARUNAKI_SERVER_USER: username,
-      VITE_ARUNAKI_SERVER_PASSWORD: password,
+      VITE_ARUNIKA_SERVER_USER: username,
+      VITE_ARUNIKA_SERVER_PASSWORD: password,
     },
     authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`,
   }

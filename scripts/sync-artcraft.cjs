@@ -3,9 +3,9 @@ const fs = require("fs");
 const path = require("path");
 
 const ARTCRAFT_REPOS = [
-  { name: "GridCraft", repo: "storytold/gridcraft", target: "core/arunaki-docs" },
-  { name: "WordCraft", repo: "storytold/wordcraft", target: "core/arunaki-docs" },
-  { name: "DeckCraft", repo: "storytold/deckcraft", target: "core/arunaki-docs" }
+  { name: "GridCraft", repo: "storytold/gridcraft", target: "core/arunika-docs" },
+  { name: "WordCraft", repo: "storytold/wordcraft", target: "core/arunika-docs" },
+  { name: "DeckCraft", repo: "storytold/deckcraft", target: "core/arunika-docs" }
 ];
 
 async function fetchLatestCommit(repo) {
@@ -14,7 +14,7 @@ async function fetchLatestCommit(repo) {
       hostname: "api.github.com",
       path: `/repos/${repo}/commits?per_page=1`,
       headers: {
-        "User-Agent": "Arunaki-ArtCraft-Sync/1.0"
+        "User-Agent": "Arunika-ArtCraft-Sync/1.0"
       }
     };
 
