@@ -44,7 +44,7 @@ describe("resolveNodeCollision", () => {
     };
     const nodeB: Node = {
       id: "node-2",
-      position: { x: 250, y: 100 }, // dx = -150, overlapX = 170 - 150 = 20 (much smaller than overlapY)
+      position: { x: 250, y: 100 },
       data: {},
     };
 

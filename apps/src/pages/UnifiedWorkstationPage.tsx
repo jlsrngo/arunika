@@ -186,7 +186,6 @@ export function UnifiedWorkstationPage() {
         className="flex-1 flex overflow-hidden relative"
         style={{ "--left-panel-width": "256px", "--right-panel-width": "320px" } as React.CSSProperties}
       >
-        {/* Activity Bar on far left (VS Code Parity) */}
         <WorkstationActivityBar
           activeView={activeSidebarView}
           isCollapsed={leftCollapsed}
@@ -194,7 +193,6 @@ export function UnifiedWorkstationPage() {
           changesCount={docChanges.changes.length}
         />
 
-        {/* Primary Sidebar Panel */}
         {!leftCollapsed && (
           <>
             {activeSidebarView === "explorer" && (

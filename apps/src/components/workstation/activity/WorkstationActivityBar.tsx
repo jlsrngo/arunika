@@ -28,9 +28,7 @@ export const WorkstationActivityBar = memo(function WorkstationActivityBar({
       className="w-12 h-full bg-[var(--bg-app)] border-r border-[var(--border-color)] flex flex-col justify-between shrink-0 select-none z-10"
       aria-label="Activity Bar"
     >
-      {/* Top Navigation Icons */}
       <div className="flex flex-col items-center py-2 gap-1.5 w-full">
-        {/* Explorer Button */}
         <button
           type="button"
           onClick={() => onSelectView("explorer")}
@@ -53,7 +51,6 @@ export const WorkstationActivityBar = memo(function WorkstationActivityBar({
           <Files className="w-4 h-4 stroke-[1.8]" />
         </button>
 
-        {/* Document Changes Button */}
         <button
           type="button"
           onClick={() => onSelectView("source-control")}
@@ -90,7 +87,6 @@ export const WorkstationActivityBar = memo(function WorkstationActivityBar({
           )}
         </button>
 
-        {/* Search Button */}
         <button
           type="button"
           onClick={() => onSelectView("search")}
@@ -113,7 +109,6 @@ export const WorkstationActivityBar = memo(function WorkstationActivityBar({
           <Search className="w-4 h-4 stroke-[1.8]" />
         </button>
 
-        {/* SOP Playbooks Button (Administration Manager) */}
         <button
           type="button"
           onClick={() => onSelectView("sop")}

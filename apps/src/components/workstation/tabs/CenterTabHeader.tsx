@@ -96,7 +96,6 @@ export const CenterTabHeader = memo(function CenterTabHeader({
 
   return (
     <div className="h-[35px] bg-[var(--bg-panel)] border-b border-[var(--border-color)] flex items-center justify-between px-0 gap-0 select-none shrink-0 overflow-hidden transition-colors">
-      {/* Left: VSCode Rectangular Flush Tabs */}
       <div className="flex items-center h-full overflow-x-auto no-scrollbar min-w-0">
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
@@ -157,7 +156,6 @@ export const CenterTabHeader = memo(function CenterTabHeader({
         })}
       </div>
 
-      {/* Right: VSCode Action Icons */}
       {activeTab && (
         <div className="flex items-center gap-1.5 shrink-0 px-2">
           {activeDiff && (

@@ -78,7 +78,6 @@ function WorkstationCenterPanelComponent({
 
   return (
     <main className="flex-1 flex flex-col min-w-0 bg-[var(--bg-app)] overflow-hidden select-none border-l border-r border-[var(--border-color)] transition-colors duration-150">
-      {/* 1. TOP TABS BAR */}
       <CenterTabHeader
         tabs={tabs}
         activeTabId={activeTabId}
@@ -95,7 +94,6 @@ function WorkstationCenterPanelComponent({
         copied={copied}
       />
 
-      {/* 2. BREADCRUMBS BAR */}
       {activeTab && (
         <CenterBreadcrumbs
           folderName={folderName}
@@ -115,7 +113,6 @@ function WorkstationCenterPanelComponent({
         />
       )}
 
-      {/* 3. DYNAMIC CONTENT BODY (KEEP-ALIVE MULTI-TAB ENGINE) */}
       <div className="flex-1 flex flex-col min-h-0 min-w-0 relative overflow-hidden bg-[var(--bg-card)]">
         {tabs.length > 0 ? (
           tabs.map((tab) => {
@@ -156,7 +153,6 @@ function WorkstationCenterPanelComponent({
         )}
       </div>
 
-      {/* 4. MONOCHROME BOTTOM STATUS BAR */}
       {activeTab && <CenterStatusBar cursorPos={cursorPos} langMode={langMode} />}
     </main>
   );

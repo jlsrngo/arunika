@@ -260,7 +260,6 @@ export function QuickOpenFileModal({
         hideCloseButton
         className="max-w-lg p-0 gap-0 rounded-xl overflow-hidden max-h-[68vh] transform-gpu"
       >
-        {/* Top Search Input Bar */}
         <div className="px-3.5 py-3 border-b border-[var(--border-color)] flex items-center gap-2.5 bg-[var(--bg-panel)] shrink-0">
           <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
           <input
@@ -292,7 +291,6 @@ export function QuickOpenFileModal({
           )}
         </div>
 
-        {/* Clean Plain File Results List (No Footer) */}
         <div
           ref={listRef}
           className="flex-1 overflow-y-auto p-1.5 space-y-0.5 max-h-[360px] overscroll-contain custom-scrollbar"
@@ -348,7 +346,6 @@ export function QuickOpenFileModal({
                     )}
                   </div>
 
-                  {/* Right Side: Optional Size / Open Tab Close Button */}
                   <div className="flex items-center gap-2 shrink-0">
                     {entry.sizeLabel && (
                       <span className="text-[10px] font-mono text-[var(--text-dim)]">

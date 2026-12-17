@@ -84,7 +84,6 @@ export const SopPlaybookStudioView = memo(function SopPlaybookStudioView({
   return (
     <div className="flex-1 overflow-y-auto p-6 bg-[var(--bg-app)]">
       <div className="max-w-3xl mx-auto space-y-5">
-        {/* Top Studio Toolbar (Icon-only Generate & Add buttons) */}
         <Card className="p-4 bg-[var(--bg-panel)] flex items-center justify-between gap-4">
           <div className="min-w-0">
             <h3 className="text-xs font-semibold text-[var(--text-primary)]">
@@ -122,7 +121,6 @@ export const SopPlaybookStudioView = memo(function SopPlaybookStudioView({
           </div>
         </Card>
 
-        {/* Selected Playbook Header Card */}
         {(isEditing || playbook) && (
           <Card className="p-5 bg-[var(--bg-panel)] space-y-4">
             <div className="flex items-start justify-between gap-4">
@@ -148,7 +146,6 @@ export const SopPlaybookStudioView = memo(function SopPlaybookStudioView({
                 </div>
               </div>
 
-              {/* Icon-Only Action Toolbar (Edit, Delete, Run with AI Agent) */}
               <div className="flex items-center gap-1.5 shrink-0">
                 {!isEditing && playbook && (
                   <>
@@ -223,7 +220,6 @@ export const SopPlaybookStudioView = memo(function SopPlaybookStudioView({
           </Card>
         )}
 
-        {/* EDIT / CREATE MODE IN CENTER PANEL (WITH DRAG & DROP REORDERING) */}
         {isEditing ? (
           <Card className="p-5 bg-[var(--bg-panel)] space-y-4">
             <h3 className="text-sm font-semibold text-[var(--text-primary)] border-b border-[var(--border-color)] pb-2.5">

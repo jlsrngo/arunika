@@ -188,7 +188,6 @@ export const WorkstationRightChat = memo(function WorkstationRightChat({
       className="relative bg-[var(--bg-panel)] border-l border-[var(--border-color)] flex flex-col h-full shrink-0 select-text overflow-hidden transition-colors duration-150"
       style={{ width: width || 320 }}
     >
-      {/* Panel Header */}
       <WorkstationRightChatHeader
         activeChatId={activeChatId}
         onNewChat={onNewChat}
@@ -198,7 +197,6 @@ export const WorkstationRightChat = memo(function WorkstationRightChat({
         onClose={onClose}
       />
 
-      {/* Messages List Area */}
       <div
         onScroll={handleScrollContainer}
         className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-4 font-sans text-xs min-w-0"
@@ -249,7 +247,6 @@ export const WorkstationRightChat = memo(function WorkstationRightChat({
           </>
         )}
 
-        {/* Live Execution Telemetry Badge & Mirror Card */}
         {isStreaming && (
           <div className="mr-auto items-start max-w-[92%] space-y-2">
             <LiveExecutionBadge status={liveStatus} />
@@ -264,7 +261,6 @@ export const WorkstationRightChat = memo(function WorkstationRightChat({
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Input Prompt Box & Queued Messages Card Area */}
       <div className="p-3 bg-[var(--bg-panel)] border-t border-[var(--border-color)] shrink-0 select-none transition-colors duration-150">
         <ChatQueuedPrompts
           queuedPrompts={queuedPrompts}
@@ -291,7 +287,6 @@ export const WorkstationRightChat = memo(function WorkstationRightChat({
         />
       </div>
 
-      {/* Scoped Chat-Only Image Preview Modal */}
       <ChatImageLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />
     </aside>
   );

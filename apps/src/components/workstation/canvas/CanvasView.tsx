@@ -204,9 +204,7 @@ export function CanvasView({
 
   return (
     <div className="w-full h-full flex flex-col bg-[var(--bg-card)] select-text text-[var(--text-primary)] overflow-hidden font-sans">
-      {/* 1. TOP TOOLBAR */}
       <div className="h-10 px-4 border-b border-[var(--border-color)] bg-[var(--bg-panel)] flex items-center justify-between shrink-0 gap-3 select-none">
-        {/* Left: Icon, Title, and Stats Badge */}
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-5 h-5 rounded-none bg-[var(--bg-panel-sub)] border border-[var(--border-color)] flex items-center justify-center shrink-0">
             {stats.hasTable ? (
@@ -230,7 +228,6 @@ export function CanvasView({
           )}
         </div>
 
-        {/* Right: Search, Mode Switcher & Proportional Action Icons */}
         <div className="flex items-center gap-2 shrink-0">
           {viewMode === "visual" && stats.hasTable && (
             <div className="relative flex items-center">
@@ -245,7 +242,6 @@ export function CanvasView({
             </div>
           )}
 
-          {/* Mode Switcher */}
           <div className="flex items-center bg-[var(--bg-panel-sub)] border border-[var(--border-color)] rounded-none p-0.5">
             <button
               onClick={() => {
@@ -283,7 +279,6 @@ export function CanvasView({
             </button>
           </div>
 
-          {/* Action Icons (Minimalist, Proportional, Matching CenterTabHeader) */}
           {viewMode === "edit" ? (
             <button
               onClick={handleManualSave}
@@ -325,7 +320,6 @@ export function CanvasView({
         </div>
       </div>
 
-      {/* 2. BODY CONTENT */}
       {viewMode === "visual" ? (
         <div className="flex-1 overflow-auto p-4 sm:p-6 space-y-6">
           {sections.map((section, idx) => {
@@ -341,7 +335,6 @@ export function CanvasView({
                   key={`table-${idx}`}
                   className="rounded-none border border-[var(--border-color)] bg-[var(--bg-panel)] overflow-hidden flex flex-col"
                 >
-                  {/* Table Header Bar */}
                   <div className="px-3.5 py-2 bg-[var(--bg-panel-sub)] border-b border-[var(--border-color)] flex items-center justify-between gap-3 text-xs select-none">
                     <div className="flex items-center gap-2">
                       <TableIcon className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -366,7 +359,6 @@ export function CanvasView({
                     </button>
                   </div>
 
-                  {/* Scrollable Data Grid */}
                   <div className="overflow-x-auto max-h-[560px]">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>

@@ -136,7 +136,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
         setArtcraftStatus(data);
       }
     } catch {
-      // offline fallback
     } finally {
       setCheckingArtcraft(false);
     }
@@ -207,9 +206,7 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
           isNeobrutalism && "bg-[#FFF9E6] border-2 border-[#141413] shadow-[5px_5px_0px_#141413] rounded-2xl"
         )}
       >
-        {/* Content layout: Left circle icon + Right content column */}
         <div className="flex items-start gap-5">
-          {/* Circular info badge */}
           <div
             className={cn(
               "shrink-0 pt-0.5 select-none text-[var(--text-primary)]",
@@ -244,13 +241,11 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
             </svg>
           </div>
 
-          {/* Right column: Title, Specs, Buttons */}
           <div className="flex-1 min-w-0">
             <h2 className="text-[19px] font-semibold text-[var(--text-primary)] leading-tight mb-4 select-text">
               Arunaki
             </h2>
 
-            {/* Spec lines */}
             <div className="space-y-[3px] text-[13px] leading-[22px] select-text">
               {specs.map((item) => (
                 <div key={item.label} className="break-all flex flex-wrap">
@@ -264,7 +259,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
               ))}
             </div>
 
-            {/* Auto-Updater Status Banner */}
             <div
               className={cn(
                 "mt-4 p-3 rounded-xl border text-xs flex items-center justify-between gap-3 select-none transition-all",
@@ -344,7 +338,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
               )}
             </div>
 
-            {/* ArtCraft 4-Core Upstream Suite Live Tracker */}
             <div
               className={cn(
                 "mt-3 p-3 rounded-xl border text-xs select-none transition-all space-y-2",
@@ -443,7 +436,6 @@ export const AboutArunakiModal = memo(function AboutArunakiModal({
               )}
             </div>
 
-            {/* Action buttons bottom-right */}
             <div className="flex items-center justify-end gap-2.5 mt-6 select-none">
               <Button
                 type="button"

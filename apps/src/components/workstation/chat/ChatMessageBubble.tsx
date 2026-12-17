@@ -526,7 +526,6 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         </>
       )}
 
-      {/* Dynamic active indicator while streaming - active, transparent, never passive */}
       {!isUser && isStreaming && (
         <div className="py-0.5 px-1">
           <LiveActionIndicator
@@ -536,7 +535,6 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
         </div>
       )}
 
-      {/* Action Toolbar & Timestamp - only rendered when there is visible bubble content */}
       {hasVisibleContent && (
         <div
           className={cn(

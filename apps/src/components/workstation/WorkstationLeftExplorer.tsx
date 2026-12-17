@@ -118,7 +118,6 @@ function WorkstationLeftExplorerComponent({
       className="bg-[var(--bg-panel)] text-[var(--text-primary)] border-r border-[var(--border-color)] flex flex-col shrink-0 transition-colors duration-150"
       style={{ width }}
     >
-      {/* Panel Header */}
       <div className="h-9 px-3 box-border border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
         <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2">
           <Folder className="w-3.5 h-3.5 text-[var(--text-primary)]" strokeWidth={2} />
@@ -170,7 +169,6 @@ function WorkstationLeftExplorerComponent({
         </div>
       </div>
 
-      {/* File Explorer Area */}
       {activeWorkspace ? (
         <div className="flex-1 flex flex-col overflow-y-auto min-h-0">
           {loadState === "loading" ? (
@@ -234,7 +232,6 @@ function WorkstationLeftExplorerComponent({
         </div>
       )}
 
-      {/* Outline / Recent Canvases Section */}
       <ExplorerRecentCanvases
         recentCanvases={recentCanvases}
         isOpen={isCanvasSectionOpen}
@@ -242,7 +239,6 @@ function WorkstationLeftExplorerComponent({
         onOpenCanvasTab={onOpenCanvasTab}
       />
 
-      {/* Custom Confirmation Modal replacing native browser confirm */}
       <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         {deleteTarget && (
           <DialogContent hideCloseButton className="max-w-[480px] p-6">

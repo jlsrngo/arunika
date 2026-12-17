@@ -59,7 +59,6 @@ export const WorkspaceSearchPanel = memo(function WorkspaceSearchPanel({
       style={{ width }}
       aria-label="Workspace Search Panel"
     >
-      {/* Top Header */}
       <div className="h-9 px-3 box-border border-b border-[var(--border-color)] flex items-center justify-between shrink-0 bg-[var(--bg-panel)]">
         <div className="flex items-center gap-2 min-w-0 flex-1 mr-1 overflow-hidden">
           <Search className="w-3.5 h-3.5 text-[var(--text-primary)] shrink-0" strokeWidth={1.8} />
@@ -93,7 +92,6 @@ export const WorkspaceSearchPanel = memo(function WorkspaceSearchPanel({
         </div>
       </div>
 
-      {/* Search Input Bar */}
       <div className="p-2.5 border-b border-[var(--border-color)] bg-[var(--bg-panel)] shrink-0">
         <div className="flex items-center bg-[var(--bg-input)] border border-[var(--border-strong)] focus-within:border-[var(--text-primary)] rounded-md px-2 h-7 gap-1.5 transition-colors">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
@@ -133,7 +131,6 @@ export const WorkspaceSearchPanel = memo(function WorkspaceSearchPanel({
           </button>
         </div>
 
-        {/* Status text */}
         <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--text-muted)]">
           <span>
             {isSearching ? (
@@ -152,9 +149,7 @@ export const WorkspaceSearchPanel = memo(function WorkspaceSearchPanel({
         </div>
       </div>
 
-      {/* Results Content Body */}
       <div className="flex-1 overflow-y-auto p-1.5 space-y-3">
-        {/* In-File Matches */}
         {contentGroups.length > 0 && (
           <div className="space-y-1">
             <div className="px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider flex items-center justify-between">
@@ -175,7 +170,6 @@ export const WorkspaceSearchPanel = memo(function WorkspaceSearchPanel({
           </div>
         )}
 
-        {/* File Name Matches */}
         <div className="space-y-0.5">
           {contentGroups.length > 0 && (
             <div className="px-2 py-0.5 text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider flex items-center justify-between mt-2">

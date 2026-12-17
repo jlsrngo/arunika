@@ -95,7 +95,6 @@ export default function FileTree({
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-panel)] overflow-hidden text-xs select-none transition-colors duration-150">
-      {/* 1. PROJECT ROOT BAR: Root Name + Chevron Toggle (Left) + 4 Quick Actions (Right) */}
       <div className="flex items-center justify-between px-3 h-8 bg-[var(--bg-panel-sub)] shrink-0 border-b border-[var(--border-color)] transition-colors duration-150">
         <button
           onClick={() => setIsRootExpanded(!isRootExpanded)}
@@ -114,7 +113,6 @@ export default function FileTree({
           </span>
         </button>
 
-        {/* 4 Quick Action Buttons */}
         <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
@@ -166,10 +164,8 @@ export default function FileTree({
         </div>
       </div>
 
-      {/* 2. FLAT TREE LIST (Direct Hierarchy List with Compact Indentation) */}
       {isRootExpanded && (
         <div className="flex-1 overflow-y-auto py-1 min-h-0">
-          {/* Inline New File / Folder Input (VS Code Parity) */}
           {inlineCreating && (
             <div className="flex items-center gap-1.5 px-3 py-1 bg-[var(--bg-hover)] rounded border border-[var(--border-strong)] mx-1 mb-1 select-none animate-in fade-in duration-100">
               {inlineCreating === "folder" ? (

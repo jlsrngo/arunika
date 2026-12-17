@@ -24,14 +24,14 @@ import type {
 } from "../types";
 
 const NEO_CLI_COLORS: Record<string, string> = {
-  opencode: "bg-[#EFF6FF]", // Soft Sky Blue
-  antigravity: "bg-[#FEFCE8]", // Soft Yellow
-  kiro: "bg-[#FFF7ED]", // Soft Orange
-  nineRouter: "bg-[#FAF5FF]", // Soft Purple
-  router9: "bg-[#FAF5FF]", // Soft Purple
-  "9router": "bg-[#FAF5FF]", // Soft Purple
-  claude: "bg-[#FFF1F2]", // Soft Rose
-  codex: "bg-[#ECFDF5]", // Soft Mint
+  opencode: "bg-[#EFF6FF]",
+  antigravity: "bg-[#FEFCE8]",
+  kiro: "bg-[#FFF7ED]",
+  nineRouter: "bg-[#FAF5FF]",
+  router9: "bg-[#FAF5FF]",
+  "9router": "bg-[#FAF5FF]",
+  claude: "bg-[#FFF1F2]",
+  codex: "bg-[#ECFDF5]",
 };
 
 interface CliProviderCardProps {
@@ -308,7 +308,6 @@ export const CliProviderCard = memo(function CliProviderCard({
         </div>
       </div>
 
-      {/* Action Bar */}
       <div className="px-4 pb-3 flex items-center gap-1.5 flex-wrap">
         <CliModelDropdown
           targetKey={id}
@@ -444,7 +443,6 @@ export const CliProviderCard = memo(function CliProviderCard({
         </button>
       </div>
 
-      {/* Expanded Details */}
       {expanded && (
         <div className="px-4 pb-3 pt-2 border-t border-[var(--border-color)] space-y-3">
           {renderSetupSteps()}

@@ -472,7 +472,6 @@ export function MessageThoughtBadge({
 
   return (
     <div className="w-full min-w-0 mb-1 font-sans select-none animate-in fade-in duration-150">
-      {/* 1. Live / Completed Function Calling Card */}
       {hasToolExecution && (
         <div className="mb-2 max-w-full w-full min-w-0 font-mono text-[11px] rounded-lg bg-[var(--bg-panel)] border border-[var(--border-color)] overflow-hidden select-none">
           <button
@@ -538,7 +537,6 @@ export function MessageThoughtBadge({
         </div>
       )}
 
-      {/* 2. Opencode / Antigravity Parity: Thought Block only rendered if LLM generated genuine reasoning */}
       {showThinking && hasReasoning && (
         <div className="w-full min-w-0 text-[11px] font-mono leading-relaxed select-text py-0.5 mb-1 whitespace-pre-wrap">
           <button

@@ -68,13 +68,11 @@ export const TaskCard = memo(function TaskCard({
         draggedTaskId === task.id && "opacity-40"
       )}
     >
-      {/* Title and Action Buttons */}
       <div className="flex items-start justify-between gap-2">
         <h3 className="text-xs font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
           {task.title}
         </h3>
         <div className="flex items-center gap-1 shrink-0">
-          {/* Quick Complete Button */}
           {onCompleteTask && (
             <Button
               type="button"
@@ -90,7 +88,6 @@ export const TaskCard = memo(function TaskCard({
             </Button>
           )}
 
-          {/* Google Calendar Quick Sync */}
           <Button
             type="button"
             variant="ghost"
@@ -104,7 +101,6 @@ export const TaskCard = memo(function TaskCard({
             <Calendar className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
           </Button>
 
-          {/* Telegram Dispatch */}
           <Button
             type="button"
             variant="ghost"
@@ -121,14 +117,12 @@ export const TaskCard = memo(function TaskCard({
         </div>
       </div>
 
-      {/* Description Preview */}
       {task.description && (
         <p className="text-[11px] text-[var(--text-muted)] line-clamp-2 leading-relaxed">
           {task.description}
         </p>
       )}
 
-      {/* Attached File Quick Open */}
       {task.attachedFile && (
         <div
           onClick={(e) => {
@@ -148,7 +142,6 @@ export const TaskCard = memo(function TaskCard({
         </div>
       )}
 
-      {/* Subtasks Progress */}
       {totalSubtasks > 0 && (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
@@ -185,9 +178,7 @@ export const TaskCard = memo(function TaskCard({
         </div>
       )}
 
-      {/* Footer Badges & Status Indicators */}
       <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-color)]/60 text-[10.5px]">
-        {/* Left: Scheduled Time, Overdue Alert & Telegram Bell */}
         <div className="flex items-center gap-1.5 min-w-0">
           {task.reminderTime ? (
             <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-secondary)] font-mono whitespace-nowrap">
@@ -229,7 +220,6 @@ export const TaskCard = memo(function TaskCard({
           )}
         </div>
 
-        {/* Right: Priority Indicator (Compact, Single-Line, No Wrap) */}
         <div className="flex items-center gap-1 shrink-0">
           {task.priority === "high" && (
             <Badge variant="brand" className="px-1.5 py-0.5 rounded text-[9.5px] uppercase tracking-wider whitespace-nowrap">

@@ -150,7 +150,6 @@ export function TaskModal({
           setIsPriorityDropdownOpen(false);
         }}
       >
-        {/* Modal Header */}
         <DialogHeader className="px-5 py-3 bg-[var(--bg-card)]/50">
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full bg-[#cf6613]" />
@@ -162,9 +161,7 @@ export function TaskModal({
           </div>
         </DialogHeader>
 
-        {/* Modal Body: 4-Column Responsive Layout, Zero Need to Scroll */}
         <div className="flex-1 overflow-y-auto p-5 space-y-3.5">
-          {/* Row 1: Judul Tugas */}
           <div className="space-y-1">
             <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
               {t("taskTitleLabel", isIndonesian ? "Judul Agenda Operasional" : "Operational Agenda Title")} <span className="text-[#cf6613]">*</span>
@@ -178,9 +175,7 @@ export function TaskModal({
             />
           </div>
 
-          {/* Row 2: 4 Kolom Rata Kiri-Kanan (Kolom Papan, Tanggal, Jam, Prioritas) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-            {/* 1. Kolom Papan */}
             <div className="space-y-1 relative">
               <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                 {t("taskColumnLabel", isIndonesian ? "Kolom Papan" : "Board Column")}
@@ -242,7 +237,6 @@ export function TaskModal({
               )}
             </div>
 
-            {/* 2. Tanggal Target */}
             <div className="space-y-1">
               <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                 {t("taskTargetDateLabel", isIndonesian ? "Tanggal Target" : "Target Date")}
@@ -269,7 +263,6 @@ export function TaskModal({
               </div>
             </div>
 
-            {/* 3. Jam Pelaksanaan WIB */}
             <div className="space-y-1 relative">
               <label className="block text-[11px] font-medium text-[var(--text-secondary)] flex items-center gap-1">
                 <Clock className="w-3 h-3 text-[#cf6613]" />
@@ -358,7 +351,6 @@ export function TaskModal({
               )}
             </div>
 
-            {/* 4. Prioritas */}
             <div className="space-y-1 relative">
               <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                 {t("taskPriorityLabel", isIndonesian ? "Tingkat Prioritas" : "Priority Level")}
@@ -430,9 +422,7 @@ export function TaskModal({
             </div>
           </div>
 
-          {/* Row 3: 2 Kolom Integrasi (Telegram & Google Calendar Bersebelahan) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* Telegram Reminder */}
             <div className="p-3 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-7 h-7 rounded-md bg-[var(--bg-hover)] border border-[var(--border-color)] flex items-center justify-center shrink-0">
@@ -455,7 +445,6 @@ export function TaskModal({
               />
             </div>
 
-            {/* Google Calendar Link & Auto-Sync Card */}
             <div className="p-2.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -533,11 +522,8 @@ export function TaskModal({
             </div>
           </div>
 
-          {/* Row 4: 2 Kolom Lebar (Kiri: Berkas & Catatan, Kanan: Checklist Subtugas) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1 border-t border-[var(--border-color)]/70">
-            {/* Sisi Kiri: Dokumen Terkait & Catatan Kerja */}
             <div className="space-y-2.5">
-              {/* Berkas Proyek */}
               <div className="space-y-1">
                 <label className="block text-[11px] font-medium text-[var(--text-secondary)] flex items-center justify-between">
                   <span className="flex items-center gap-1">
@@ -578,7 +564,6 @@ export function TaskModal({
                 )}
               </div>
 
-              {/* Catatan / Instruksi Kerja */}
               <div className="space-y-1">
                 <label className="block text-[11px] font-medium text-[var(--text-secondary)]">
                   {t("taskInstructions", isIndonesian ? "Instruksi Kerja / Catatan" : "Work Instructions / Notes")}
@@ -593,7 +578,6 @@ export function TaskModal({
               </div>
             </div>
 
-            {/* Sisi Kanan: Checklist Subtugas */}
             <div className="space-y-1.5 flex flex-col">
               <label className="block text-[11px] font-medium text-[var(--text-secondary)] flex items-center justify-between">
                 <span>{t("taskSubtasks", isIndonesian ? "Daftar Rincian Subtugas / Checklist" : "Actionable Subtasks Checklist")}</span>
@@ -602,7 +586,6 @@ export function TaskModal({
                 </span>
               </label>
 
-              {/* Subtask Input */}
               <div className="flex items-center gap-1.5">
                 <Input
                   type="text"
@@ -626,7 +609,6 @@ export function TaskModal({
                 </Button>
               </div>
 
-              {/* Subtask List Container */}
               <div className="flex-1 min-h-[96px] max-h-36 overflow-y-auto space-y-1 pr-0.5">
                 {modalSubtasks.length === 0 ? (
                   <div className="h-full flex items-center justify-center p-3 text-center border border-dashed border-[var(--border-color)]/60 rounded-lg text-[var(--text-muted)] text-[11px]">
@@ -670,7 +652,6 @@ export function TaskModal({
           </div>
         </div>
 
-        {/* Modal Footer */}
         <DialogFooter className="justify-between px-5 py-2.5 bg-[var(--bg-card)]/50">
           <div className="flex items-center gap-2">
             {editingTask && onDelete ? (
@@ -684,7 +665,6 @@ export function TaskModal({
               </Button>
             ) : null}
 
-            {/* Google Calendar Quick Sync Button */}
             <Button
               type="button"
               variant="outline"

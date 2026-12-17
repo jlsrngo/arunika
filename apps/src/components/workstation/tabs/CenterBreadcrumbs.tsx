@@ -54,7 +54,6 @@ export const CenterBreadcrumbs = memo(function CenterBreadcrumbs({
         setRecord(found);
       }
     } catch {
-      // Ignore background fetch error
     }
   }, [activeFolder, tabTitle, isGovernableFile]);
 

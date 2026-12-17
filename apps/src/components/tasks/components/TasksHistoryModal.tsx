@@ -50,7 +50,6 @@ export function TasksHistoryModal({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent onClose={onClose} className="max-w-2xl p-0 gap-0 max-h-[85vh] overflow-hidden">
-        {/* Modal Header */}
         <DialogHeader className="px-5 py-3.5 bg-[var(--bg-card)]/50">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[var(--bg-hover)] border border-[var(--border-color)] flex items-center justify-center">
@@ -72,7 +71,6 @@ export function TasksHistoryModal({
           </div>
         </DialogHeader>
 
-        {/* Search Header */}
         <div className="p-3 border-b border-[var(--border-color)] bg-[var(--bg-card)]/20">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -86,7 +84,6 @@ export function TasksHistoryModal({
           </div>
         </div>
 
-        {/* History Item List */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
           {filteredHistory.length === 0 ? (
             <div className="py-12 text-center text-[var(--text-muted)] space-y-1">
@@ -152,7 +149,6 @@ export function TasksHistoryModal({
                     </div>
                   </div>
 
-                  {/* Subtasks snippet */}
                   {totalSt > 0 && (
                     <div className="pl-6 pt-1 text-[11px] space-y-1">
                       <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)] font-mono">
@@ -177,7 +173,6 @@ export function TasksHistoryModal({
                     </div>
                   )}
 
-                  {/* Metadata footer */}
                   <div className="flex items-center justify-between pt-1 border-t border-[var(--border-color)]/60 text-[10px] text-[var(--text-muted)]">
                     <span className="font-mono">
                       Target: {hTask.targetDate || "-"} • {hTask.reminderTime || "-"} WIB
@@ -192,7 +187,6 @@ export function TasksHistoryModal({
           )}
         </div>
 
-        {/* Modal Footer */}
         <DialogFooter className="px-5 py-3 bg-[var(--bg-card)]/50">
           <Button variant="secondary" onClick={onClose}>
             {t("taskCancelBtn", "Tutup")}

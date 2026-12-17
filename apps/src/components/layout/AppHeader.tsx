@@ -104,7 +104,6 @@ export const AppHeader = memo(function AppHeader({
       className="h-10 bg-[var(--bg-header)] border-b border-[var(--border-color)] flex items-center justify-between px-3 shrink-0 transition-colors duration-150 select-none z-30"
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
-      {/* Left side: Brand Logo + Classic File/Edit/View/Help Menus */}
       <div className="flex items-center gap-4" data-tauri-drag-region="false">
         <div
           className="flex items-center gap-2 cursor-pointer"
@@ -118,7 +117,6 @@ export const AppHeader = memo(function AppHeader({
           </span>
         </div>
 
-        {/* Clean Dropdown Menus */}
         <div
           className="flex items-center gap-1"
           data-tauri-drag-region="false"
@@ -132,7 +130,6 @@ export const AppHeader = memo(function AppHeader({
         </div>
       </div>
 
-      {/* Right side: Quick Theme Switch, User Avatar & Frameless Window Controls */}
       <div
         className="flex items-center gap-2"
         data-tauri-drag-region="false"
@@ -178,7 +175,6 @@ export const AppHeader = memo(function AppHeader({
           <User className="w-3.5 h-3.5 text-[var(--text-primary)]" strokeWidth={2.25} />
         </button>
 
-        {/* Seamless Window Controls */}
         <div
           data-tauri-drag-region="false"
           className="flex items-center ml-1 border-l border-[var(--border-color)] pl-1.5 gap-0.5"

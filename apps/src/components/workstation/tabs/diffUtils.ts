@@ -44,7 +44,6 @@ export async function computeLineDiffRust(
       }
     }
   } catch {
-    // Fallback to synchronous LCS below
   }
 
   const diffLines = computeLineDiff(oldText, newText);

@@ -49,7 +49,6 @@ export const FolderIngestionBanner = memo(function FolderIngestionBanner({
         }
       }
     } catch {
-      // Ignore transient network errors during background poll
     }
   }, [activeFolder]);
 

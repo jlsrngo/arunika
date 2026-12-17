@@ -45,7 +45,6 @@ export function TelegramSetupGuideModal({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent onClose={onClose} className="max-w-xl bg-[var(--bg-panel)] p-6 space-y-5">
-        {/* Modal Header */}
         <DialogHeader>
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] flex items-center justify-center">
@@ -65,7 +64,6 @@ export function TelegramSetupGuideModal({
           </div>
         </DialogHeader>
 
-        {/* Stepper Tabs */}
         <div className="flex items-center gap-1.5 p-1 bg-[var(--bg-app)] rounded-xl border border-[var(--border-color)]">
           {[
             { step: 1, label: t("step1Title", "1. Create Bot") },
@@ -89,7 +87,6 @@ export function TelegramSetupGuideModal({
           ))}
         </div>
 
-        {/* Step Body Content */}
         <div className="p-4 rounded-xl bg-[var(--bg-card)] border border-[var(--border-color)] min-h-[220px] flex flex-col justify-between">
           {guideStep === 1 && (
             <div className="space-y-3">
@@ -280,7 +277,6 @@ export function TelegramSetupGuideModal({
             </div>
           )}
 
-          {/* Navigation Controls */}
           <div className="flex items-center justify-between pt-3 border-t border-[var(--border-color)] mt-3">
             {guideStep > 1 ? (
               <Button

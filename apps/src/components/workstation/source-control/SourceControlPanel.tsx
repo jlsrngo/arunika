@@ -33,7 +33,6 @@ export const SourceControlPanel = memo(function SourceControlPanel({
       style={{ width }}
       aria-label="Document Changes Panel"
     >
-      {/* Top Header (Exact Parity with Explorer & Playbooks) */}
       <div className="h-9 px-3 box-border border-b border-[var(--border-color)] flex items-center justify-between shrink-0 bg-[var(--bg-panel)]">
         <div className="flex items-center gap-2 min-w-0 flex-1 mr-1 overflow-hidden">
           <GitBranch className="w-3.5 h-3.5 text-[var(--text-primary)] shrink-0" strokeWidth={1.8} />
@@ -69,7 +68,6 @@ export const SourceControlPanel = memo(function SourceControlPanel({
         </div>
       </div>
 
-      {/* Changes Section Header (Title case) */}
       <div className="h-8 px-3 bg-[var(--bg-panel-sub)] border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1 mr-1 overflow-hidden">
           <span className="text-xs font-semibold text-[var(--text-primary)] truncate whitespace-nowrap">
@@ -83,7 +81,6 @@ export const SourceControlPanel = memo(function SourceControlPanel({
         </div>
       </div>
 
-      {/* Changes List */}
       <div className="flex-1 overflow-y-auto py-1">
         {count === 0 ? (
           <div className="flex flex-col items-center justify-center p-6 text-center text-[var(--text-muted)]">
@@ -110,7 +107,6 @@ export const SourceControlPanel = memo(function SourceControlPanel({
                 >
                   {item.fileName}
                 </span>
-                {/* Status Badge: N for New, M for Modified */}
                 {item.status === "new" || item.status === "added" || (!item.beforeContent && item.afterContent) ? (
                   <span
                     className="px-1.5 py-0.5 rounded bg-[var(--text-primary)] text-[var(--bg-card)] text-[10px] font-bold leading-none shrink-0 select-none"
@@ -133,7 +129,6 @@ export const SourceControlPanel = memo(function SourceControlPanel({
                   +{item.addedCount} -{item.deletedCount}
                 </span>
 
-                {/* Hover Quick Actions */}
                 <div className="hidden group-hover:flex group-focus-within:flex items-center gap-1">
                   {onRevertChange && (
                     <button

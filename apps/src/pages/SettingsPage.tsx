@@ -12,12 +12,12 @@ import { SettingsAutomationTab } from "../components/settings/SettingsAutomation
 import { SettingsMessagingTab } from "../components/settings/SettingsMessagingTab";
 
 const NEO_TAB_COLORS: Record<string, { bg: string; activeBg: string }> = {
-  models: { bg: "bg-[#EFF6FF]", activeBg: "bg-[#93C5FD]" }, // Sky Blue
-  cli: { bg: "bg-[#FAF5FF]", activeBg: "bg-[#D8B4FE]" }, // Lavender
-  apps: { bg: "bg-[#ECFDF5]", activeBg: "bg-[#86EFAC]" }, // Mint Green
-  integrations: { bg: "bg-[#FFF7ED]", activeBg: "bg-[#FDBA74]" }, // Warm Orange
-  messaging: { bg: "bg-[#F0F9FF]", activeBg: "bg-[#7DD3FC]" }, // Light Cyan
-  account: { bg: "bg-[#FEFCE8]", activeBg: "bg-[#FDE047]" }, // Warm Yellow
+  models: { bg: "bg-[#EFF6FF]", activeBg: "bg-[#93C5FD]" },
+  cli: { bg: "bg-[#FAF5FF]", activeBg: "bg-[#D8B4FE]" },
+  apps: { bg: "bg-[#ECFDF5]", activeBg: "bg-[#86EFAC]" },
+  integrations: { bg: "bg-[#FFF7ED]", activeBg: "bg-[#FDBA74]" },
+  messaging: { bg: "bg-[#F0F9FF]", activeBg: "bg-[#7DD3FC]" },
+  account: { bg: "bg-[#FEFCE8]", activeBg: "bg-[#FDE047]" },
 };
 
 export function SettingsPage() {
@@ -139,7 +139,6 @@ export function SettingsPage() {
   return (
     <div className="flex-1 flex flex-col h-full w-full bg-[var(--bg-app)] text-[var(--text-primary)] overflow-y-auto select-none p-6 transition-colors duration-150">
       <div className="max-w-5xl w-full mx-auto flex-1 flex flex-col min-h-0">
-        {/* Header Title */}
         <div className="mb-4">
           <h1 className="text-xl font-bold tracking-tight text-[var(--text-primary)]">
             {t("settingsTitle", "Workstation System Settings")}
@@ -149,7 +148,6 @@ export function SettingsPage() {
           </p>
         </div>
 
-        {/* Tab Navigation Pill Bar */}
         <div className="flex items-center gap-2 border-b border-[var(--border-color)] pb-3 mb-6 overflow-x-auto shrink-0">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -178,7 +176,6 @@ export function SettingsPage() {
           })}
         </div>
 
-        {/* Main Settings Panel Content */}
         <div
           className={cn(
             "flex-1 w-full rounded-2xl p-6 overflow-y-auto min-h-0 transition-colors duration-150",

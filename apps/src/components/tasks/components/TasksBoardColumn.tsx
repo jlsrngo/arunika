@@ -58,7 +58,6 @@ export const TasksBoardColumn = memo(function TasksBoardColumn({
       onDrop={() => onDrop(column.id)}
       className="flex flex-col flex-1 min-w-[260px] h-full min-h-0 bg-[var(--bg-panel)] rounded-xl border border-[var(--border-color)] overflow-hidden"
     >
-      {/* Column Header */}
       <div className="flex items-center justify-between px-3.5 py-3 border-b border-[var(--border-color)] bg-[var(--bg-card)]/40 shrink-0">
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full ${columnDot}`} />
@@ -80,7 +79,6 @@ export const TasksBoardColumn = memo(function TasksBoardColumn({
         </Button>
       </div>
 
-      {/* Task List / Drag Container */}
       <div className="flex-1 min-h-0 p-2.5 overflow-y-auto space-y-2.5 custom-scrollbar">
         {tasks.length === 0 ? (
           <div className="h-36 flex flex-col items-center justify-center text-center p-4 border border-dashed border-[var(--border-color)]/70 rounded-lg text-[var(--text-muted)]">

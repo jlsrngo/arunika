@@ -43,14 +43,12 @@ export function AppLayout() {
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)] select-none">
-      {/* 1. Header Bar */}
       <AppHeader
         activeFolder={activeFolder}
         onOpenFolder={handleOpenFolder}
         onCloseFolder={handleCloseFolder}
       />
 
-      {/* 2. Main Keep-Alive Container */}
       <main className="flex-1 min-h-0 w-full overflow-hidden flex flex-col relative bg-[var(--bg-app)]">
         <div
           className={cn(
@@ -85,7 +83,6 @@ export function AppLayout() {
         </Suspense>
       </main>
 
-      {/* 3. Footer Bar */}
       <AppFooter
         activeFolder={activeFolder}
         isOnline={isOnline}

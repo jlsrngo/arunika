@@ -40,7 +40,6 @@ export const SopPlaybookHeader = memo(function SopPlaybookHeader({
 }: SopPlaybookHeaderProps) {
   return (
     <>
-      {/* 1. Panel Header (Exact Explorer Parity) */}
       <div className="h-9 px-3 box-border border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
         <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-2 truncate">
           <ClipboardCheck
@@ -77,7 +76,6 @@ export const SopPlaybookHeader = memo(function SopPlaybookHeader({
         </div>
       </div>
 
-      {/* 2. Project Sub-Header Bar (Exact FileTree Parity: Folder Name on Left + Subtle Icon Actions on Right) */}
       <div className="flex items-center justify-between px-3 h-8 bg-[var(--bg-panel-sub)] shrink-0 border-b border-[var(--border-color)] transition-colors duration-150">
         <button
           type="button"
@@ -97,7 +95,6 @@ export const SopPlaybookHeader = memo(function SopPlaybookHeader({
           </span>
         </button>
 
-        {/* Icon-Only Actions (Generate, Add Playbook, Refresh) */}
         <div className="flex items-center gap-0.5 shrink-0">
           <Button
             type="button"

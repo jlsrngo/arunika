@@ -61,7 +61,6 @@ export function KnowledgeNodePanel({ nodeId, onClose, onUpdate, onDelete }: Know
       onClick={(e) => e.stopPropagation()} 
       className="max-h-[calc(100vh-8rem)] w-80 mt-4 mr-4 bg-[var(--bg-card)] text-[var(--text-primary)] rounded-2xl border border-[var(--border-strong)] flex flex-col overflow-hidden pointer-events-auto z-50"
     >
-      {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-[var(--border-color)] bg-[var(--bg-panel)] shrink-0">
         <h3 className="font-bold text-[var(--text-primary)] text-sm">Edit Node</h3>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onClose}>
@@ -73,7 +72,6 @@ export function KnowledgeNodePanel({ nodeId, onClose, onUpdate, onDelete }: Know
         <div className="p-8 text-center text-[var(--text-muted)] text-sm">Loading node details...</div>
       ) : nodeData ? (
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Status Toggle */}
           <div className="flex items-center justify-between p-3 bg-[var(--bg-panel)] rounded-xl border border-[var(--border-color)]">
             <div>
               <div className="font-semibold text-xs text-[var(--text-primary)]">AI Knowledge Scope</div>
@@ -102,7 +100,6 @@ export function KnowledgeNodePanel({ nodeId, onClose, onUpdate, onDelete }: Know
             </Button>
           </div>
 
-          {/* Form fields */}
           <div className="space-y-3 text-xs">
             <div>
               <label className="block text-[var(--text-secondary)] font-medium mb-1">
@@ -117,7 +114,6 @@ export function KnowledgeNodePanel({ nodeId, onClose, onUpdate, onDelete }: Know
               />
             </div>
 
-            {/* Location / City Tagging */}
             <div className="relative" ref={cityDropdownRef}>
               <label className="block text-[var(--text-secondary)] font-medium mb-1">
                 Location / City (Optional Tagging)
@@ -154,7 +150,6 @@ export function KnowledgeNodePanel({ nodeId, onClose, onUpdate, onDelete }: Know
               )}
             </div>
 
-            {/* URLs list */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-[var(--text-secondary)] font-medium">Reference URLs</label>
@@ -196,7 +191,6 @@ export function KnowledgeNodePanel({ nodeId, onClose, onUpdate, onDelete }: Know
               </div>
             </div>
 
-            {/* Content Field */}
             <div>
               <label className="block text-[var(--text-secondary)] font-medium mb-1">
                 Knowledge Instructions & Context
@@ -213,7 +207,6 @@ export function KnowledgeNodePanel({ nodeId, onClose, onUpdate, onDelete }: Know
         </div>
       ) : null}
 
-      {/* Footer Actions */}
       <div className="p-4 border-t border-[var(--border-color)] bg-[var(--bg-panel)] flex items-center justify-between gap-2 shrink-0">
         {showDeleteConfirm ? (
           <div className="flex items-center gap-2">

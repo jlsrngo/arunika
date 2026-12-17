@@ -35,7 +35,6 @@ export const TasksBoardHeader = memo(function TasksBoardHeader({
 }: TasksBoardHeaderProps) {
   return (
     <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[var(--border-color)]">
-      {/* Left side: Icon + Title + Count Badge + Folder Path */}
       <div className="flex items-center gap-2.5 shrink-0">
         <div className="w-8 h-8 rounded-lg bg-[var(--bg-panel)] border border-[var(--border-color)] flex items-center justify-center shrink-0">
           <Kanban className="w-4 h-4 text-[var(--text-primary)]" />
@@ -55,9 +54,7 @@ export const TasksBoardHeader = memo(function TasksBoardHeader({
         </div>
       </div>
 
-      {/* Right side: Search + Tab Pills + Action Buttons */}
       <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap min-w-0 justify-end">
-        {/* Search Input */}
         <div className="relative w-36 sm:w-44 md:w-52 shrink-0">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
@@ -69,7 +66,6 @@ export const TasksBoardHeader = memo(function TasksBoardHeader({
           />
         </div>
 
-        {/* View Mode Filters: Compact Segmented Control */}
         <div className="flex items-center p-0.5 rounded-lg bg-[var(--bg-card)] border border-[var(--border-color)] text-xs shrink-0">
           <button
             type="button"
@@ -109,7 +105,6 @@ export const TasksBoardHeader = memo(function TasksBoardHeader({
           </button>
         </div>
 
-        {/* Refresh Button */}
         <Button
           type="button"
           variant="outline"
@@ -122,7 +117,6 @@ export const TasksBoardHeader = memo(function TasksBoardHeader({
           <RefreshCw className={cn("w-3.5 h-3.5 text-[var(--text-secondary)]", isLoading && "animate-spin")} />
         </Button>
 
-        {/* History Archive Modal Button */}
         <Button
           type="button"
           variant="outline"
@@ -135,7 +129,6 @@ export const TasksBoardHeader = memo(function TasksBoardHeader({
           <span className="hidden sm:inline">{t("agendaHistory", isIndonesian ? "Riwayat" : "History")}</span>
         </Button>
 
-        {/* Add Agenda Button */}
         <Button
           type="button"
           variant="brand"

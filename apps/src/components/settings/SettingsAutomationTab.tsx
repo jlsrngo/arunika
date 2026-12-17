@@ -48,9 +48,7 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
         </p>
       </div>
 
-      {/* Interactive Setting Cards */}
       <div className="w-full space-y-4">
-        {/* 1. Launch Microsoft Office on Edit */}
         <Card
           className={cn(
             "p-5 flex items-start justify-between gap-4 transition-all",
@@ -132,7 +130,6 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
           </button>
         </Card>
 
-        {/* 2. Automatic Snapshot Backup Before Modifications */}
         <Card
           className={cn(
             "p-5 flex items-start justify-between gap-4 transition-all",
@@ -209,7 +206,6 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
           </button>
         </Card>
 
-        {/* 3. Desktop OS Notifications */}
         <Card
           className={cn(
             "p-5 flex items-start justify-between gap-4 transition-all",
@@ -317,7 +313,6 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
           </button>
         </Card>
 
-        {/* 4. Smart Context Compaction & Token Pruning */}
         <Card
           className={cn(
             "p-5 flex items-start justify-between gap-4 transition-all",
@@ -434,7 +429,6 @@ export const SettingsAutomationTab = memo(function SettingsAutomationTab() {
         </Card>
       </div>
 
-      {/* Desktop Diagnostic Bridge Status */}
       <div
         className={cn(
           "p-5 rounded-2xl flex items-center justify-between transition-all",

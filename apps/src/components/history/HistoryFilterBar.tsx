@@ -35,7 +35,6 @@ export function HistoryFilterBar({
           </p>
         </div>
 
-        {/* Batch Clean Up Button for Empty Sessions */}
         {emptyCount > 0 && (
           <Button
             type="button"
@@ -51,7 +50,6 @@ export function HistoryFilterBar({
         )}
       </div>
 
-      {/* Search Input */}
       <div className="relative mb-3">
         <Search
           size={14}
@@ -76,7 +74,6 @@ export function HistoryFilterBar({
         )}
       </div>
 
-      {/* Filter Tabs */}
       <div className="flex items-center gap-2">
         <Button
           type="button"

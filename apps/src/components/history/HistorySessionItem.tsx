@@ -88,7 +88,6 @@ export const HistorySessionItem = memo(function HistorySessionItem({
         </div>
       </div>
 
-      {/* Right side: Badge & Actions */}
       <div className="flex items-center gap-2 shrink-0">
         {session.isLoadingStats ? (
           <Badge variant="outline" className="animate-pulse">

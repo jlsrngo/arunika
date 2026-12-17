@@ -146,7 +146,6 @@ export const TasksBoardPage = memo(function TasksBoardPage() {
 
   return (
     <div className="flex-1 flex flex-col h-full bg-[var(--bg-main)] text-[var(--text-primary)] p-4 sm:p-6 overflow-hidden select-none">
-      {/* 1. Header Toolbar */}
       <TasksBoardHeader
         totalTasks={tasks.length}
         activeFolder={activeFolder}
@@ -162,7 +161,6 @@ export const TasksBoardPage = memo(function TasksBoardPage() {
         t={t}
       />
 
-      {/* 2. Interactive Kanban Columns Grid - Full Height Stretching */}
       <div className="flex-1 min-h-0 flex gap-4 overflow-x-auto pt-4 pb-2 custom-scrollbar">
         {ACTIVE_COLUMNS.map((col) => {
           const colTasks = filteredTasks.filter((task) => task.columnId === col.id);
@@ -190,7 +188,6 @@ export const TasksBoardPage = memo(function TasksBoardPage() {
         })}
       </div>
 
-      {/* 3. Task Creation & Edit Modal */}
       {isModalOpen && (
         <TaskModal
           isOpen={isModalOpen}

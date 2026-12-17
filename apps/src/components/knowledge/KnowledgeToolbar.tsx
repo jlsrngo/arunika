@@ -26,7 +26,6 @@ export function KnowledgeToolbar({ onAddNode }: KnowledgeToolbarProps) {
     <Panel position="top-center" className="mt-4 pointer-events-auto">
       <Card className="flex items-center gap-2 p-1.5 bg-[var(--bg-panel)] border-[var(--border-strong)] rounded-2xl">
         
-        {/* Search */}
         <div className="relative w-48 hidden sm:block">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.5} />
           <Input
@@ -38,7 +37,6 @@ export function KnowledgeToolbar({ onAddNode }: KnowledgeToolbarProps) {
 
         <div className="w-px h-6 bg-[var(--border-color)] mx-1 hidden sm:block" />
 
-        {/* Add Actions */}
         <div className="relative">
           <Button
             type="button"

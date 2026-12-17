@@ -97,32 +97,26 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
         onClick={() => data.onSelect?.(data.id)}
         className="relative group w-24 h-24 flex items-center justify-center cursor-pointer select-none"
       >
-        {/* Logo only, guaranteed 64x64 dimensions */}
         <ArunakiLogo
           size={64}
           className="text-[var(--text-primary)] transition-transform duration-300 group-hover:scale-110"
         />
 
-        {/* 4 Invisible Connection Ports on the edges */}
-        {/* Top */}
         <div style={{ position: 'absolute', left: '50%', top: '-2px', transform: 'translateX(-50%)' }}>
           <Handle type="target" position={Position.Top} id="target-top" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
           <Handle type="source" position={Position.Top} id="source-top" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
         </div>
         
-        {/* Bottom */}
         <div style={{ position: 'absolute', left: '50%', bottom: '-2px', transform: 'translateX(-50%)' }}>
           <Handle type="target" position={Position.Bottom} id="target-bottom" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
           <Handle type="source" position={Position.Bottom} id="source-bottom" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
         </div>
 
-        {/* Left */}
         <div style={{ position: 'absolute', left: '-2px', top: '50%', transform: 'translateY(-50%)' }}>
           <Handle type="target" position={Position.Left} id="in-left" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
           <Handle type="source" position={Position.Left} id="source-left" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
         </div>
 
-        {/* Right */}
         <div style={{ position: 'absolute', right: '-2px', top: '50%', transform: 'translateY(-50%)' }}>
           <Handle type="target" position={Position.Right} id="target-right" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
           <Handle type="source" position={Position.Right} id="out-right" className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 cursor-crosshair z-10" />
@@ -145,7 +139,6 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
         )}
 
         <div className="relative">
-          {/* Top Target Handle */}
           <Handle
             type="target"
             position={Position.Top}
@@ -190,7 +183,6 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
         !isActive && "opacity-60 grayscale"
       )}
     >
-      {/* 4-Directional Clean Connection Ports (Seamless & Invisible by default) */}
       <Handle
         type="target"
         position={Position.Left}
@@ -240,7 +232,6 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
         className="!w-6 !h-6 !bg-transparent !border-0 opacity-0 hover:!opacity-100 hover:!bg-[var(--text-primary)]/15 hover:!border hover:!border-[var(--text-primary)] !rounded-full !transition-all !-bottom-3 cursor-crosshair z-10"
       />
 
-      {/* Left Icon Box */}
       <div
         className={cn(
           "w-9 h-9 rounded-xl flex items-center justify-center transition-transform group-hover:scale-105 border shrink-0",
@@ -250,7 +241,6 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
         {getIconElement(data.type, data.icon)}
       </div>
 
-      {/* Node Title & Subtitle side-by-side */}
       <div className="flex flex-col text-left overflow-hidden">
         <h3 className="text-[11px] font-semibold text-[var(--text-primary)] truncate">
           {data.title}

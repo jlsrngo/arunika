@@ -95,12 +95,10 @@ export const ViewMenu = memo(function ViewMenu({
 
           <MenuSeparator />
 
-          {/* Dedicated Theme Submenu */}
           <ThemeSubmenu onClose={onClose} />
 
           <MenuSeparator />
 
-          {/* Dedicated Language Submenu */}
           <LanguageSubmenu onClose={onClose} />
 
           <MenuSeparator />

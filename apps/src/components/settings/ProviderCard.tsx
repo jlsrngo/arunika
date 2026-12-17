@@ -8,12 +8,12 @@ import { formatToastError } from "./constants";
 import { Card, Button, Badge } from "../ui";
 
 const NEO_CARD_TINTS = [
-  "bg-[#EFF6FF]", // Blue
-  "bg-[#FFF7ED]", // Orange
-  "bg-[#FAF5FF]", // Purple
-  "bg-[#FEFCE8]", // Yellow
-  "bg-[#ECFDF5]", // Mint
-  "bg-[#FFF1F2]", // Rose
+  "bg-[#EFF6FF]",
+  "bg-[#FFF7ED]",
+  "bg-[#FAF5FF]",
+  "bg-[#FEFCE8]",
+  "bg-[#ECFDF5]",
+  "bg-[#FFF1F2]",
 ];
 
 function getSelectedModels(modelStr: string): string[] {
@@ -64,10 +64,8 @@ export const ProviderCard = memo(function ProviderCard({
           : "bg-[var(--bg-card)] border-[var(--border-color)] opacity-90 hover:opacity-100"
       )}
     >
-      {/* Top Row: Priority Controls, Primary Status, Info */}
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-start gap-3 min-w-0">
-          {/* Priority Reordering Buttons */}
           {onMovePriority && totalProviders > 1 && (
             <div className="flex flex-col gap-1 items-center justify-center pt-0.5 shrink-0">
               <button
@@ -97,7 +95,6 @@ export const ProviderCard = memo(function ProviderCard({
             </div>
           )}
 
-          {/* Clean High-Contrast Switch & Status */}
           <div className="flex items-center gap-2 shrink-0 mt-0.5 select-none">
             <button
               type="button"
@@ -154,7 +151,6 @@ export const ProviderCard = memo(function ProviderCard({
                 {p.type}
               </Badge>
 
-              {/* Clickable Inline Test Result Badge */}
               {result && (
                 <button
                   type="button"
@@ -187,7 +183,6 @@ export const ProviderCard = memo(function ProviderCard({
           </div>
         </div>
 
-        {/* Right Action Buttons */}
         <div className="flex items-center gap-2 shrink-0">
           <Button
             type="button"
@@ -227,7 +222,6 @@ export const ProviderCard = memo(function ProviderCard({
         </div>
       </div>
 
-      {/* EXPANDABLE TEST RESULT INSPECTION CARD */}
       {result && showTestDetails && (
         <div className="p-3.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-strong)] text-xs font-mono space-y-2 animate-in fade-in zoom-in-95 duration-100">
           <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-1.5">

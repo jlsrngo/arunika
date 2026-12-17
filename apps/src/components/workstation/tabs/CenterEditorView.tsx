@@ -134,7 +134,6 @@ export const CenterEditorView = memo(function CenterEditorView({
   return (
     <div className="h-full w-full flex flex-col bg-[var(--bg-editor)] overflow-hidden transition-colors">
       <div className="flex-1 min-w-0 flex overflow-hidden bg-[var(--bg-editor)] relative font-mono text-[13px]">
-        {/* Memoized gutter that only re-renders when lineCount or active line changes */}
         <CenterEditorGutter
           lineCount={lineCount}
           cursorLine={cursorPos.line}
@@ -143,7 +142,6 @@ export const CenterEditorView = memo(function CenterEditorView({
           lineHeights={lineHeights}
         />
 
-        {/* Hidden mirror element to measure line heights for gutter alignment */}
         {wordWrap && lines.length <= 1000 && (
           <div
             ref={mirrorRef}
@@ -164,7 +162,6 @@ export const CenterEditorView = memo(function CenterEditorView({
           </div>
         )}
 
-        {/* Editable live document area */}
         <textarea
           ref={textareaRef}
           value={currentContent}

@@ -49,7 +49,6 @@ export function ArunakiZenSetupGuideModal({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent onClose={onClose} className="max-w-xl p-6 space-y-5">
-        {/* Modal Header */}
         <DialogHeader className="border-b border-[var(--border-color)] pb-3 pr-6">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)] flex items-center justify-center shrink-0">
@@ -69,7 +68,6 @@ export function ArunakiZenSetupGuideModal({
           </div>
         </DialogHeader>
 
-        {/* Stepper Tabs */}
         <div className="flex items-center gap-1.5 p-1 bg-[var(--bg-app)] rounded-xl border border-[var(--border-color)]">
           {[
             { step: 1, label: tr("zenStep1Tab", "1. Server Host") },
@@ -93,7 +91,6 @@ export function ArunakiZenSetupGuideModal({
           ))}
         </div>
 
-        {/* Step Body Content */}
         <div className="min-h-[220px]">
           {guideStep === 1 && (
             <div className="space-y-3 animate-in fade-in duration-150">
@@ -227,7 +224,6 @@ export function ArunakiZenSetupGuideModal({
           )}
         </div>
 
-        {/* Modal Footer Controls */}
         <DialogFooter className="justify-between pt-3">
           <Button
             type="button"

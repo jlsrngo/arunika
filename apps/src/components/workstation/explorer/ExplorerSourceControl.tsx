@@ -33,7 +33,6 @@ export const ExplorerSourceControl = memo(function ExplorerSourceControl({
 
   return (
     <div className="border-t border-[var(--border-color)] shrink-0 flex flex-col select-none transition-colors duration-150">
-      {/* Collapsible Section Header */}
       <button
         type="button"
         onClick={onToggle}
@@ -59,7 +58,6 @@ export const ExplorerSourceControl = memo(function ExplorerSourceControl({
         />
       </button>
 
-      {/* List of Modified Documents */}
       {isOpen && (
         <div className="flex flex-col py-1 overflow-y-auto max-h-44 text-xs font-mono">
           {count === 0 ? (
@@ -98,7 +96,6 @@ export const ExplorerSourceControl = memo(function ExplorerSourceControl({
                     +{item.addedCount} -{item.deletedCount}
                   </span>
 
-                  {/* Quick Action Buttons on Hover */}
                   <div className="hidden group-hover:flex group-focus-within:flex items-center gap-1">
                     {onRevertChange && (
                       <button

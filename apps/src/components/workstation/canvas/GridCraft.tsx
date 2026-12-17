@@ -322,7 +322,6 @@ export const GridCraft = memo(function GridCraft({
 
   return (
     <div className="relative w-full h-full flex flex-col bg-[#1f1f1f] overflow-hidden select-none">
-      {/* 1. Loading State */}
       {isLoading && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#f3f2f1] dark:bg-[#18181b] text-neutral-600 dark:text-neutral-400 gap-3">
           <div className="flex items-center gap-2">
@@ -337,7 +336,6 @@ export const GridCraft = memo(function GridCraft({
         </div>
       )}
 
-      {/* 2. Error Fallback State */}
       {loadError && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#f3f2f1] dark:bg-[#18181b] p-6 text-center">
           <AlertCircle className="w-10 h-10 text-rose-500 mb-3" />
@@ -371,7 +369,6 @@ export const GridCraft = memo(function GridCraft({
         </div>
       )}
 
-      {/* 3. Official GridCraft Pure-Rust WebAssembly Canvas */}
       <iframe
         ref={iframeRef}
         src="/artcraft/gridcraft/index.html?host=parent"

@@ -99,7 +99,6 @@ export function useSopPlaybookPanel(activeFolder: string | null) {
         }
       }
     } catch {
-      // Keep current list on transient error
     } finally {
       setLoading(false);
     }

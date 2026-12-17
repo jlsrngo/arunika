@@ -50,7 +50,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
 
   return (
     <div className="space-y-6 max-w-4xl">
-      {/* Header & Status Card */}
       <Card
         className={cn(
           "p-5 transition-all",
@@ -158,7 +157,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
         )}
       </Card>
 
-      {/* Configuration Form */}
       <Card
         className={cn(
           "p-5 space-y-5 transition-all",
@@ -218,7 +216,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
-          {/* Bot Token Field */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
@@ -256,7 +253,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
             </div>
           </div>
 
-          {/* Test Token Button */}
           <div className="flex items-center justify-between pt-1">
             <Button
               type="button"
@@ -301,7 +297,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
             )}
           </div>
 
-          {/* Allowed User ID Field */}
           <div className="space-y-1.5 pt-2 border-t border-[var(--border-color)]">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
@@ -333,7 +328,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
             </p>
           </div>
 
-          {/* Target Project Folder Field */}
           <div className="space-y-1.5 pt-2 border-t border-[var(--border-color)]">
             <div className="flex items-center justify-between">
               <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
@@ -373,7 +367,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
             </p>
           </div>
 
-          {/* Save Button */}
           <div className="pt-4 flex items-center justify-end gap-3 border-t border-[var(--border-color)]">
             <Button
               type="submit"
@@ -395,7 +388,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
         </form>
       </Card>
 
-      {/* Info notice */}
       <div className="p-3.5 bg-[var(--bg-card)] rounded-xl border border-[var(--border-color)] flex items-start gap-3 text-xs text-[var(--text-muted)]">
         <Info className="w-4 h-4 shrink-0 mt-0.5 text-[var(--text-secondary)]" />
         <div className="space-y-1">
@@ -408,7 +400,6 @@ export const SettingsMessagingTab = memo(function SettingsMessagingTab() {
         </div>
       </div>
 
-      {/* Interactive Setup Guide Modal */}
       <TelegramSetupGuideModal
         isOpen={showGuideModal}
         onClose={() => setShowGuideModal(false)}

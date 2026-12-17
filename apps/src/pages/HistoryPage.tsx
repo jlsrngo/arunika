@@ -103,7 +103,6 @@ export function HistoryPage() {
         onRequestCleanup={handleRequestCleanup}
       />
 
-      {/* Scrollable History List */}
       <div
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto w-full max-w-4xl mx-auto px-8 pb-8"

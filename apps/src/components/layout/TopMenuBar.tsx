@@ -121,13 +121,11 @@ export const TopMenuBar = memo(function TopMenuBar({
         />
       </nav>
 
-      {/* Keyboard Shortcuts Modal */}
       <KeyboardShortcutsModal
         isOpen={showShortcutsModal}
         onClose={() => setShowShortcutsModal(false)}
       />
 
-      {/* About Arunaki Modal */}
       <AboutArunakiModal
         isOpen={showAboutModal}
         onClose={() => setShowAboutModal(false)}

@@ -373,7 +373,6 @@ export const ChatInputBox = memo(function ChatInputBox({
       onPaste={handlePaste}
       className="relative bg-[var(--bg-card)] border border-[var(--border-color)] focus-within:border-[var(--border-strong)] rounded-2xl p-2.5 transition-[border-color] duration-150"
     >
-      {/* File Mentions Popup */}
       <ChatMentionsPopup
         showMentions={showMentions}
         mentionResults={mentionResults}
@@ -381,7 +380,6 @@ export const ChatInputBox = memo(function ChatInputBox({
         onSelectMention={insertMention}
       />
 
-      {/* Slash Commands Popup */}
       <ChatSlashCommandsPopup
         showCommands={showCommands}
         filteredCommands={filteredCommands}
@@ -389,16 +387,13 @@ export const ChatInputBox = memo(function ChatInputBox({
         onSelectCommand={handleCommandSelect}
       />
 
-      {/* Attached Files & Images Preview Chips */}
       <ChatAttachmentChips
         attachedFiles={attachedFiles}
         onRemoveFile={handleRemoveFile}
         onPreviewImage={onPreviewImage}
       />
 
-      {/* Zero-JS Auto-Sizing Input Container: CSS Grid Ghost Mirror + Native field-sizing: content */}
       <div className="grid grid-cols-1 relative min-h-[24px] max-h-[160px]">
-        {/* Invisible Ghost Sizer: sizes the grid row purely via browser layout engine with 0 JS */}
         <div
           aria-hidden="true"
           className="col-start-1 row-start-1 invisible whitespace-pre-wrap break-words text-xs leading-[20px] min-h-[24px] max-h-[160px] pointer-events-none select-none py-0.5 overflow-hidden"
@@ -406,7 +401,6 @@ export const ChatInputBox = memo(function ChatInputBox({
           {localPrompt ? localPrompt + "\n" : " "}
         </div>
 
-        {/* Textarea with native Chromium field-sizing: content for 120 FPS C++ auto-expansion */}
         <textarea
           ref={textareaRef}
           value={localPrompt}
@@ -426,7 +420,6 @@ export const ChatInputBox = memo(function ChatInputBox({
 
       <div className="flex items-center justify-between pt-1 border-t border-[var(--border-color)] mt-1">
         <div className="flex items-center gap-1.5 flex-wrap">
-          {/* Upload / Attach File Button */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -450,7 +443,6 @@ export const ChatInputBox = memo(function ChatInputBox({
             accept="*/*"
           />
 
-          {/* Model Selection Dropdown */}
           <ChatModelPickerDropdown
             isOpen={isModelDropdownOpen}
             onToggle={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
@@ -463,7 +455,6 @@ export const ChatInputBox = memo(function ChatInputBox({
             }}
           />
 
-          {/* Reasoning Effort Dropdown */}
           <ChatReasoningEffortDropdown
             isOpen={isEffortDropdownOpen}
             onToggle={() => setIsEffortDropdownOpen(!isEffortDropdownOpen)}

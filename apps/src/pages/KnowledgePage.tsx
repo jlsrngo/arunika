@@ -140,7 +140,6 @@ function FlowEditor() {
         </ReactFlow>
       )}
 
-      {/* Upload Modal */}
       <KnowledgeUploadModal
         isOpen={uploadOpen}
         onClose={() => setUploadOpen(false)}

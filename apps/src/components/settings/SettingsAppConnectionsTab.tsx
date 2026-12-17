@@ -49,7 +49,6 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
 
   return (
     <div className="space-y-6 max-w-4xl">
-      {/* Header & Status Card */}
       <Card
         className={cn(
           "p-5 transition-all",
@@ -161,7 +160,6 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
         )}
       </Card>
 
-      {/* Configuration Form Card */}
       <Card
         className={cn(
           "p-5 space-y-4 transition-all",
@@ -193,7 +191,6 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
-          {/* Host URL */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
               <Wifi className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -212,7 +209,6 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
             </p>
           </div>
 
-          {/* API Key */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
               <Key className="w-3.5 h-3.5 text-[var(--text-muted)]" />
@@ -236,7 +232,6 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
             </div>
           </div>
 
-          {/* Username & Password */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
@@ -276,7 +271,6 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
             </div>
           </div>
 
-          {/* Action Buttons */}
           <div className="pt-4 flex items-center justify-between border-t border-[var(--border-color)]">
             <Button
               type="button"
@@ -313,7 +307,6 @@ export const SettingsAppConnectionsTab = memo(function SettingsAppConnectionsTab
         </form>
       </Card>
 
-      {/* Guide Modal */}
       <ArunakiZenSetupGuideModal
         isOpen={showGuideModal}
         onClose={() => setShowGuideModal(false)}
