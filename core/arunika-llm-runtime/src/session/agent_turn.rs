@@ -336,6 +336,7 @@ fn run_agent_turn_inner(
 
     let mut content_parts: Vec<Value> = Vec::new();
     let mut final_text = String::new();
+    let mut streamed_final_text_id: Option<String> = None;
     let mut doom_loop_detector = super::doom_loop::DoomLoopDetector::default();
     let mut turn_messages: Vec<Value> = Vec::new();
     let mut exited_early = false;
@@ -377,7 +378,7 @@ fn run_agent_turn_inner(
         let mut req_body = json!({
             "model": model_id,
             "messages": chat_messages,
-            "stream": false
+            "stream": true
         });
         if !tools_def.is_empty() {
             req_body["tools"] = Value::Array(tools_def.clone());
@@ -471,11 +472,13 @@ fn run_agent_turn_inner(
                 break;
             }
         }
-        let data: Value = r.json().await.unwrap_or_else(|_| json!({}));
-        let msg = data
-            .pointer("/choices/0/message")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
+        let (msg, streamed_rsn_id, streamed_txt_id) = consume_chat_completion_response(
+            r,
+            session_id,
+            workspace_dir,
+            &assistant_msg_id,
+        )
+        .await;
         let mut msg_text = msg
             .get("content")
             .and_then(|v| v.as_str())
@@ -528,26 +531,29 @@ fn run_agent_turn_inner(
         );
 
         if !msg_reasoning.is_empty() {
-            let r_part_id = gen_id("rsn");
-            emit_event(
-                workspace_dir,
-                "session.next.reasoning.started",
-                json!({
-                    "sessionID": session_id,
-                    "messageID": assistant_msg_id,
-                    "id": r_part_id
-                }),
-            );
-            emit_event(
-                workspace_dir,
-                "session.next.reasoning.delta",
-                json!({
-                    "sessionID": session_id,
-                    "messageID": assistant_msg_id,
-                    "id": r_part_id,
-                    "delta": msg_reasoning
-                }),
-            );
+            let r_part_id = streamed_rsn_id.unwrap_or_else(|| {
+                let id = gen_id("rsn");
+                emit_event(
+                    workspace_dir,
+                    "session.next.reasoning.started",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "id": id
+                    }),
+                );
+                emit_event(
+                    workspace_dir,
+                    "session.next.reasoning.delta",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "id": id,
+                        "delta": msg_reasoning
+                    }),
+                );
+                id
+            });
             emit_event(
                 workspace_dir,
                 "session.next.reasoning.ended",
@@ -573,6 +579,7 @@ fn run_agent_turn_inner(
 
         if tool_calls.is_empty() {
             final_text = msg_text;
+            streamed_final_text_id = streamed_txt_id;
             exited_early = true;
             break;
         }
@@ -873,28 +880,33 @@ fn run_agent_turn_inner(
         }
     }
 
-    let txt_part_id = gen_id("txt");
-    emit_event(
-        workspace_dir,
-        "session.next.text.started",
-        json!({
-            "sessionID": session_id,
-            "messageID": assistant_msg_id,
-            "id": txt_part_id
-        }),
-    );
-    if !final_text.is_empty() {
+    let txt_part_id = if let Some(existing_id) = streamed_final_text_id {
+        existing_id
+    } else {
+        let id = gen_id("txt");
         emit_event(
             workspace_dir,
-            "session.next.text.delta",
+            "session.next.text.started",
             json!({
                 "sessionID": session_id,
                 "messageID": assistant_msg_id,
-                "id": txt_part_id,
-                "delta": final_text
+                "id": id
             }),
         );
-    }
+        if !final_text.is_empty() {
+            emit_event(
+                workspace_dir,
+                "session.next.text.delta",
+                json!({
+                    "sessionID": session_id,
+                    "messageID": assistant_msg_id,
+                    "id": id,
+                    "delta": final_text
+                }),
+            );
+        }
+        id
+    };
     emit_event(
         workspace_dir,
         "session.next.text.ended",
@@ -1206,4 +1218,178 @@ fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value
         }
     }
     chat_messages
+}
+
+async fn consume_chat_completion_response(
+    resp: reqwest::Response,
+    session_id: &str,
+    workspace_dir: &str,
+    assistant_msg_id: &str,
+) -> (Value, Option<String>, Option<String>) {
+    use futures_util::StreamExt;
+
+    let is_sse = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| ct.to_lowercase().contains("text/event-stream"))
+        .unwrap_or(false);
+
+    if !is_sse {
+        let data: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        let msg = data
+            .pointer("/choices/0/message")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        return (msg, None, None);
+    }
+
+    let mut content_acc = String::new();
+    let mut reasoning_acc = String::new();
+    let mut rsn_part_id: Option<String> = None;
+    let mut txt_part_id: Option<String> = None;
+    let mut tool_calls_map: std::collections::BTreeMap<usize, (String, String, String)> =
+        std::collections::BTreeMap::new();
+    let mut buffer = String::new();
+    let mut stream = resp.bytes_stream();
+
+    while let Some(chunk_res) = stream.next().await {
+        if !crate::global_host().is_active_run(session_id) {
+            break;
+        }
+        let Ok(bytes) = chunk_res else {
+            break;
+        };
+        buffer.push_str(&String::from_utf8_lossy(&bytes));
+
+        while let Some(nl) = buffer.find('\n') {
+            let line = buffer[..nl].trim().to_string();
+            buffer.drain(..=nl);
+            if line.is_empty() || !line.starts_with("data:") {
+                continue;
+            }
+            let payload = line.trim_start_matches("data:").trim();
+            if payload == "[DONE]" {
+                continue;
+            }
+            let Ok(ev) = serde_json::from_str::<Value>(payload) else {
+                continue;
+            };
+            let Some(delta) = ev.pointer("/choices/0/delta") else {
+                continue;
+            };
+
+            if let Some(rc) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .or_else(|| delta.get("thought"))
+                .and_then(|v| v.as_str())
+            {
+                if !rc.is_empty() {
+                    let id = rsn_part_id.get_or_insert_with(|| {
+                        let new_id = gen_id("rsn");
+                        emit_event(
+                            workspace_dir,
+                            "session.next.reasoning.started",
+                            json!({
+                                "sessionID": session_id,
+                                "messageID": assistant_msg_id,
+                                "id": new_id
+                            }),
+                        );
+                        new_id
+                    });
+                    reasoning_acc.push_str(rc);
+                    emit_event(
+                        workspace_dir,
+                        "session.next.reasoning.delta",
+                        json!({
+                            "sessionID": session_id,
+                            "messageID": assistant_msg_id,
+                            "id": id,
+                            "delta": rc
+                        }),
+                    );
+                }
+            }
+
+            if let Some(c) = delta.get("content").and_then(|v| v.as_str()) {
+                if !c.is_empty() {
+                    let id = txt_part_id.get_or_insert_with(|| {
+                        let new_id = gen_id("txt");
+                        emit_event(
+                            workspace_dir,
+                            "session.next.text.started",
+                            json!({
+                                "sessionID": session_id,
+                                "messageID": assistant_msg_id,
+                                "id": new_id
+                            }),
+                        );
+                        new_id
+                    });
+                    content_acc.push_str(c);
+                    emit_event(
+                        workspace_dir,
+                        "session.next.text.delta",
+                        json!({
+                            "sessionID": session_id,
+                            "messageID": assistant_msg_id,
+                            "id": id,
+                            "delta": c
+                        }),
+                    );
+                }
+            }
+
+            if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                for (pos, tc) in tcs.iter().enumerate() {
+                    let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(pos as u64) as usize;
+                    let entry = tool_calls_map
+                        .entry(idx)
+                        .or_insert_with(|| (String::new(), String::new(), String::new()));
+                    if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
+                        if !id.is_empty() {
+                            entry.0 = id.to_string();
+                        }
+                    }
+                    if let Some(name) = tc.pointer("/function/name").and_then(|v| v.as_str()) {
+                        if !name.is_empty() {
+                            entry.1.push_str(name);
+                        }
+                    }
+                    if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
+                        entry.2.push_str(args);
+                    }
+                }
+            }
+        }
+    }
+
+    let tool_calls: Vec<Value> = tool_calls_map
+        .into_iter()
+        .map(|(_, (id, name, args))| {
+            json!({
+                "id": if id.is_empty() { gen_id("call") } else { id },
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": if args.is_empty() { "{}".to_string() } else { args }
+                }
+            })
+        })
+        .collect();
+
+    let mut msg = json!({
+        "role": "assistant",
+        "content": content_acc
+    });
+    if !reasoning_acc.is_empty() {
+        msg["reasoning_content"] = json!(reasoning_acc);
+    }
+    if !tool_calls.is_empty() {
+        msg["tool_calls"] = Value::Array(tool_calls);
+    }
+
+    (msg, rsn_part_id, txt_part_id)
 }
