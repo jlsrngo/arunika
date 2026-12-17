@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
 
-/// Known Local CLI provider identifiers.
 pub const CLI_PROVIDER_IDS: &[&str] = &[
     "claude-code",
     "claude-cli",
@@ -22,8 +21,6 @@ pub const CLI_PROVIDER_IDS: &[&str] = &[
     "local-cli",
 ];
 
-/// Identifies whether a provider configuration belongs to a Local CLI/Bridge
-/// or a standard external Cloud API provider.
 pub fn is_cli_provider(id: &str, base_url: &str, name: &str, api_key: &str) -> bool {
     let id_lower = id.trim().to_lowercase();
     if CLI_PROVIDER_IDS.contains(&id_lower.as_str()) {
@@ -76,7 +73,6 @@ pub fn classify_provider(id: &str, base_url: &str, name: &str, api_key: &str) ->
     }
 }
 
-/// Splits a comma-separated model string into clean trimmed IDs.
 pub fn parse_model_list(model_str: &str) -> Vec<String> {
     model_str
         .split(',')
@@ -85,8 +81,6 @@ pub fn parse_model_list(model_str: &str) -> Vec<String> {
         .collect()
 }
 
-/// Toggles model selection in a pool while enforcing the rule that at least
-/// 1 model must remain selected.
 pub fn toggle_model_selection(
     current: &[String],
     target: &str,
@@ -108,8 +102,6 @@ pub fn toggle_model_selection(
     }
 }
 
-/// Combines existing, catalog, custom, and default model lists into a single deduplicated list
-/// preserving priority order.
 pub fn combine_model_pool(
     existing_models: &[String],
     catalog_models: &[String],
@@ -130,9 +122,6 @@ pub fn combine_model_pool(
     result
 }
 
-// ---------------------------------------------------------------------------
-// HTTP Handlers
-// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub struct ClassifyRequest {
@@ -209,7 +198,6 @@ mod tests {
         assert!(is_cli_provider("gemini", "", "Antigravity Bridge", ""));
         assert!(is_cli_provider("kenari", "", "OpenAI (ChatGPT Subscription)", ""));
         
-        // Pure cloud providers
         assert!(!is_cli_provider("groq", "https://api.groq.com/openai/v1", "Groq Cloud", "gsk_123"));
         assert!(!is_cli_provider("openrouter", "https://openrouter.ai/api/v1", "OpenRouter", "sk-or-123"));
     }
@@ -220,11 +208,9 @@ mod tests {
         let toggled = toggle_model_selection(&models, "claude-3.5").unwrap();
         assert_eq!(toggled, vec!["gpt-4o".to_string()]);
 
-        // Attempting to remove last model fails
         let err = toggle_model_selection(&toggled, "gpt-4o");
         assert!(err.is_err());
 
-        // Adding a new model
         let added = toggle_model_selection(&toggled, "deepseek-v3").unwrap();
         assert_eq!(added, vec!["gpt-4o".to_string(), "deepseek-v3".to_string()]);
     }

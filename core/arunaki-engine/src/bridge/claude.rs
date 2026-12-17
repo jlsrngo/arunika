@@ -8,9 +8,6 @@ use serde_json::{json, Value};
 use super::extract_content_text;
 use crate::cred_store::ensure_fresh_credential;
 
-// ============================================================================
-// 5. CLAUDE (Anthropic Messages API)
-// ============================================================================
 pub(crate) async fn handle_claude_request(body: Value, model: &str, is_stream: bool) -> Response {
     let cred = match ensure_fresh_credential("claude").await {
         Some(c) => c,

@@ -1,4 +1,3 @@
-//! Local-CLI Bridge (:20188) — OpenAI-compatible server that routes to vendor adapters.
 
 mod antigravity;
 mod claude;
@@ -27,8 +26,6 @@ use kiro::handle_kiro_request;
 
 pub const LOCAL_CLI_BRIDGE_PORT: u16 = 20188;
 
-/// Origin guard: Blocks arbitrary browser websites from making cross-site calls to the local bridge.
-/// CLI tools (Cursor IDE, Claude Code, curl, scripts) don't send an Origin header and are allowed.
 async fn origin_guard_middleware(req: Request, next: Next) -> Response {
     if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         let allowed = origin == "http://localhost"
@@ -53,7 +50,6 @@ async fn origin_guard_middleware(req: Request, next: Next) -> Response {
 pub async fn start_bridge_server(preferred_port: u16) -> Result<u16, String> {
     harvest_all();
 
-    // 1. Probe first: If an existing Arunaki Local-CLI Bridge is already running on preferred_port, reuse it!
     let probe_url = format!("http://127.0.0.1:{}/health", preferred_port);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(300))
@@ -70,7 +66,6 @@ pub async fn start_bridge_server(preferred_port: u16) -> Result<u16, String> {
         }
     }
 
-    // 2. Incremental fallback: Try preferred_port, preferred_port + 1 ... preferred_port + 5, then random port 0
     let candidate_ports = [
         preferred_port,
         preferred_port + 1,
@@ -97,7 +92,6 @@ pub async fn start_bridge_server(preferred_port: u16) -> Result<u16, String> {
 
     let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(preferred_port);
 
-    // 3. Write active bridge metadata to ~/.arunaki/bridge-info.json
     let info_path = crate::paths::arunaki_dot_dir().join("bridge-info.json");
     let _ = std::fs::write(
         info_path,
@@ -124,7 +118,6 @@ pub async fn start_bridge_server(preferred_port: u16) -> Result<u16, String> {
     Ok(actual_port)
 }
 
-/// Returns the current base URL for the Local-CLI Bridge, reading dynamic port if available.
 pub fn get_bridge_base_url() -> String {
     let info_path = crate::paths::arunaki_dot_dir().join("bridge-info.json");
     if let Ok(content) = std::fs::read_to_string(&info_path) {
@@ -137,7 +130,6 @@ pub fn get_bridge_base_url() -> String {
     format!("http://127.0.0.1:{}/v1", LOCAL_CLI_BRIDGE_PORT)
 }
 
-/// Ensures the Local-CLI Bridge server is responsive. If not responding, starts it immediately.
 pub async fn ensure_bridge_running() -> u16 {
     let info_path = crate::paths::arunaki_dot_dir().join("bridge-info.json");
     let recorded_port = std::fs::read_to_string(&info_path)
@@ -508,9 +500,6 @@ pub(crate) fn make_sse_response_with_reasoning(
 }
 
 
-// ============================================================================
-// 2. OPENCODE ZEN
-// ============================================================================
 fn mint_opencode_id(prefix: &str, seed: u64) -> String {
     let hex_part = format!("{:012x}", seed & 0xffff_ffff_ffff);
     const BASE62: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -533,7 +522,6 @@ async fn handle_opencode_request(mut body: Value, model: &str, is_stream: bool) 
 
     let clean_model = model.strip_prefix("opencode/").unwrap_or(model).to_string();
     body["model"] = Value::String(clean_model);
-    // OpenCode Zen gateway rejects non-stream requests on free tier; always stream upstream.
     body["stream"] = Value::Bool(true);
     if let Some(obj) = body.as_object_mut() {
         obj.remove("stream_options");
@@ -624,7 +612,7 @@ async fn handle_opencode_request(mut body: Value, model: &str, is_stream: bool) 
         let sse_txt = resp.text().await.unwrap_or_default();
         let mut full_text = String::new();
         let mut tool_order: Vec<usize> = Vec::new();
-        let mut tool_map: HashMap<usize, (String, String, String)> = HashMap::new(); // index -> (id, name, args)
+        let mut tool_map: HashMap<usize, (String, String, String)> = HashMap::new();
 
         for line in sse_txt.lines() {
             let trimmed = line.trim();

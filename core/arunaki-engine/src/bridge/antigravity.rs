@@ -33,9 +33,6 @@ fn lookup_signature(key: &str) -> Option<String> {
     m.lock().ok().and_then(|g| g.get(key).cloned())
 }
 
-// ============================================================================
-// 3. ANTIGRAVITY (Google Cloud Code v1internal)
-// ============================================================================
 fn map_antigravity_model(model: &str) -> (&'static str, Option<&'static str>) {
     match model {
         "gemini-3.8-pro-high" => ("gemini-3.1-pro-high", Some("high")),

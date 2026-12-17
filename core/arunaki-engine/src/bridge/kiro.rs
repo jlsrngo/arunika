@@ -10,9 +10,6 @@ use super::{extract_content_text, make_completion_response, make_sse_response_fr
 use crate::cred_store::{ensure_fresh_credential, refresh_credential_source};
 use crate::paths::gen_id;
 
-// ============================================================================
-// KIRO (AWS CodeWhisperer Binary EventStream)
-// ============================================================================
 
 pub(crate) async fn handle_kiro_request(body: Value, model: &str, is_stream: bool) -> Response {
     let cred = match ensure_fresh_credential("kiro").await {
@@ -365,7 +362,7 @@ pub(crate) async fn handle_kiro_request(body: Value, model: &str, is_stream: boo
 fn parse_kiro_event_stream(buf: &[u8]) -> (String, Vec<Value>) {
     let mut full_text = String::new();
     let mut tool_order: Vec<String> = Vec::new();
-    let mut tool_map: HashMap<String, (String, String)> = HashMap::new(); // id -> (name, input_acc)
+    let mut tool_map: HashMap<String, (String, String)> = HashMap::new();
 
     let mut offset = 0usize;
     while offset + 16 <= buf.len() {
@@ -391,7 +388,6 @@ fn parse_kiro_event_stream(buf: &[u8]) -> (String, Vec<Value>) {
         let payload_end = offset + total_len - 4;
 
         if payload_start <= payload_end && payload_end <= buf.len() {
-            // Parse headers to find :event-type
             let mut h_off = headers_start;
             let mut event_type = String::new();
             while h_off < payload_start {

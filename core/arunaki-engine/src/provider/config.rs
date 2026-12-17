@@ -3,9 +3,6 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
-/// Dynamically normalizes a provider entry from any config/db schema
-/// (OpenCode `api.url` / `request.body.apiKey` or modern `options.baseURL` / `options.apiKey`).
-/// Pure generic normalizer — zero hardcoded provider names.
 pub fn normalize_provider_entry(pid: &str, raw_val: &Value) -> Value {
     let name = raw_val
         .get("name")
@@ -89,8 +86,6 @@ pub fn read_arunaki_config() -> Value {
         val["provider"] = json!({});
     }
 
-    // Dynamically discover and merge all user-configured providers from all database & storage candidates.
-    // Zero hardcoded provider names — entirely database and config store driven.
     let db_candidates = [
         home_dir().join(".arunaki").join("arunaki.json"),
         arunaki_config_dir().join("config.json"),
@@ -144,7 +139,6 @@ pub fn read_arunaki_config() -> Value {
         }
     }
 
-    // Mirror to "providers" key for backward compatibility across all modules
     val["providers"] = val["provider"].clone();
 
     if changed {
@@ -160,7 +154,6 @@ mod tests {
 
     #[test]
     fn test_normalize_provider_entry_both_schemas() {
-        // Modern schema
         let modern = json!({
             "name": "Custom Provider",
             "type": "openai",
@@ -175,7 +168,6 @@ mod tests {
         assert_eq!(norm_modern.pointer("/options/baseURL").and_then(|v| v.as_str()), Some("https://api.custom.com/v1"));
         assert_eq!(norm_modern.pointer("/request/body/apiKey").and_then(|v| v.as_str()), Some("sk-123456"));
 
-        // OpenCode / DB schema
         let opencode_style = json!({
             "name": "Legacy DB Provider",
             "api": {
