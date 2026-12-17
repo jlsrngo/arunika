@@ -56,7 +56,6 @@ export const KnowledgeUploadModal = memo(function KnowledgeUploadModal({
 
       const formData = new FormData();
       formData.append("file", selectedFile);
-      // Place new node near center
       formData.append("positionX", "200");
       formData.append("positionY", "200");
 
@@ -71,7 +70,6 @@ export const KnowledgeUploadModal = memo(function KnowledgeUploadModal({
       setExtractStep("saving");
       await new Promise((r) => setTimeout(r, 400));
 
-      // Auto connect to main AI node
       const edgeRes = await apiFetch(`${API_BASE}/knowledge/edges`, {
         method: "POST",
         body: JSON.stringify({
@@ -127,7 +125,6 @@ export const KnowledgeUploadModal = memo(function KnowledgeUploadModal({
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent onClose={creating ? undefined : handleClose} className="max-w-lg p-6 space-y-4">
         {creating ? (
-          /* Loading State */
           <div className="py-10 space-y-6">
             <div className="flex items-center justify-center gap-3">
               <div className="w-5 h-5 border-2 border-[var(--border-strong)] border-t-[var(--text-primary)] rounded-full animate-spin" />
@@ -178,7 +175,6 @@ export const KnowledgeUploadModal = memo(function KnowledgeUploadModal({
             </div>
           </div>
         ) : (
-          /* Upload Form */
           <>
             <DialogHeader>
               <div className="flex items-center gap-2.5">

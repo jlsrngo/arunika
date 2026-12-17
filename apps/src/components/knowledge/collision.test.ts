@@ -32,7 +32,6 @@ describe("resolveNodeCollision", () => {
     };
 
     const res = resolveNodeCollision(nodeA, [nodeA, nodeB]);
-    // Node shifts to resolve collision (overlap along Y is 140 vs X 150)
     expect(res.y).toBe(240);
     expect(res.x).toBe(100);
   });
@@ -50,7 +49,7 @@ describe("resolveNodeCollision", () => {
     };
 
     const res = resolveNodeCollision(nodeA, [nodeA, nodeB]);
-    expect(res.x).toBe(80); // pushed left by 20
+    expect(res.x).toBe(80);
     expect(res.y).toBe(100);
   });
 });

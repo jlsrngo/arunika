@@ -1,16 +1,7 @@
-/**
- * Lightweight hybrid location catalog & autocomplete powered by Rust `engine::knowledge::locations`.
- *
- * 1. Instant zero-latency local catalog covering all 38 Indonesian provinces, major Indonesian
- *    cities/regencies, and major global business hubs.
- * 2. Native Rust hybrid lookup (`GET /api/knowledge/locations?q=...&limit=...`) that ranks
- *    prefix matches first and queries Open-Meteo Geocoding API in Rust when needed.
- */
 
 import { apiFetch } from "../../lib/api";
 
 export const LOCAL_LOCATIONS: readonly string[] = [
-  // 38 Provinsi di Indonesia
   "Aceh",
   "Sumatera Utara",
   "Sumatera Barat",
@@ -50,7 +41,6 @@ export const LOCAL_LOCATIONS: readonly string[] = [
   "Papua Pegunungan",
   "Papua Barat Daya",
 
-  // Kota & Kabupaten Utama di Indonesia
   "Jakarta",
   "Jakarta Pusat",
   "Jakarta Selatan",
@@ -151,7 +141,6 @@ export const LOCAL_LOCATIONS: readonly string[] = [
   "Prabumulih",
   "Metro",
 
-  // Kota Utama Dunia (Regional & Global)
   "Singapore",
   "Kuala Lumpur",
   "Penang",
@@ -191,10 +180,6 @@ export const LOCAL_LOCATIONS: readonly string[] = [
   "Vancouver",
 ];
 
-/**
- * Fast synchronous filter against the built-in province & city list.
- * Prefix matches are ranked first, followed by substring matches.
- */
 export function filterLocalLocations(query: string, limit = 7): string[] {
   const clean = query.trim().toLowerCase();
   if (clean.length < 2) return [];
@@ -215,10 +200,6 @@ export function filterLocalLocations(query: string, limit = 7): string[] {
   return [...prefixMatches, ...substringMatches].slice(0, limit);
 }
 
-/**
- * Queries the native Rust `engine::knowledge::locations` endpoint (`GET /api/knowledge/locations`)
- * which performs prefix + substring ranking and Open-Meteo Geocoding fallback in Rust.
- */
 export async function searchRemoteLocations(
   query: string,
   limit = 7,

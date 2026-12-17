@@ -1,10 +1,5 @@
 import { Node } from "@xyflow/react";
 
-/**
- * Anti-Collision Algorithm:
- * Prevents knowledge nodes from overlapping or stacking directly on top of each other.
- * Pushes dragged nodes along the axis of least penetration when proximity violates clearance margins.
- */
 export function resolveNodeCollision(
   draggedNode: Node,
   allNodes: Node[]
@@ -13,7 +8,7 @@ export function resolveNodeCollision(
   const isDraggedMain = draggedNode.id === "main-ai-node";
   const w1 = isDraggedMain ? 220 : 140;
   const h1 = isDraggedMain ? 75 : 110;
-  const padding = 30; // Minimum clearance margin between node borders
+  const padding = 30;
 
   for (const other of allNodes) {
     if (other.id === draggedNode.id) continue;
@@ -33,7 +28,6 @@ export function resolveNodeCollision(
     const dy = center1Y - center2Y;
 
     if (Math.abs(dx) < minDistanceX && Math.abs(dy) < minDistanceY) {
-      // Collision detected! Push along the axis of least penetration
       const overlapX = minDistanceX - Math.abs(dx);
       const overlapY = minDistanceY - Math.abs(dy);
 

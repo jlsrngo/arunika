@@ -17,7 +17,6 @@ interface KnowledgeToolbarProps {
 export function KnowledgeToolbar({ onAddNode }: KnowledgeToolbarProps) {
   const [isAdding, setIsAdding] = useState(false);
 
-  // Helper to place new nodes in the center of the viewport
   const handleAdd = (type: string) => {
     onAddNode(type, 0, 0);
     setIsAdding(false);

@@ -91,9 +91,6 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
   const isActive = data.active !== false;
   const isCircular = data.isCircular || ['tool', 'memory', 'model'].includes((data.type || '').toLowerCase());
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // 1. MAIN ASSISTANT / AGENT CORE NODE (Hub with All-Around 4-Way Connections)
-  // ─────────────────────────────────────────────────────────────────────────
   if (isMain) {
     return (
       <div
@@ -134,9 +131,6 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // 2. CIRCULAR SUB-NODE (Tool / Memory / Model Nodes)
-  // ─────────────────────────────────────────────────────────────────────────
   if (isCircular) {
     const colorTheme = getNodeColorTheme(data.type, data.icon);
     return (
@@ -183,9 +177,6 @@ export const KnowledgeNode = memo(function KnowledgeNode({ data, selected }: Kno
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // 3. STANDARD ACTION / DOCUMENT / KNOWLEDGE CARD NODE (Seamless Omnidirectional Ports)
-  // ─────────────────────────────────────────────────────────────────────────
   const colorTheme = getNodeColorTheme(data.type, data.icon);
 
   return (

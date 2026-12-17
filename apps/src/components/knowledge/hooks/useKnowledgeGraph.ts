@@ -43,7 +43,6 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
   const [loading, setLoading] = useState(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
-  // ─── Fetch Data ────────────────────────────────────────────────────────
 
   const fetchData = useCallback(async () => {
     try {
@@ -60,7 +59,6 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
           doc.id !== "arunaki-rulebook" && doc.type !== "rules"
       );
 
-      // Guarantee main-ai-node is always present in the graph
       if (!docs.some((d: KnowledgeDoc) => d.id === "main-ai-node")) {
         docs.unshift({
           id: "main-ai-node",
@@ -82,7 +80,6 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
           visibleNodeIds.has(e.sourceId) && visibleNodeIds.has(e.targetId)
       );
 
-      // Build nodes
       const initialNodes: Node[] = docs.map((doc: KnowledgeDoc) => ({
         id: doc.id,
         type: "knowledge",
@@ -101,7 +98,6 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
         draggable: doc.id !== "main-ai-node",
       }));
 
-      // Build edges with sleek floating auto-facing curves
       const initialEdges: Edge[] = dbEdges.map((e: KnowledgeEdgeData) => ({
         id: e.id,
         source: e.sourceId,
@@ -117,7 +113,6 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
       setNodes(initialNodes);
       setEdges(initialEdges);
 
-      // Smoothly center camera exactly on main AI node
       setTimeout(() => {
         const mainNode = initialNodes.find((n) => n.id === "main-ai-node");
         if (mainNode) {
@@ -149,9 +144,7 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
       window.removeEventListener("arunaki-folder-change", handleFolderChange);
   }, [fetchData]);
 
-  // ─── Flow Handlers ─────────────────────────────────────────────────────
 
-  // Validation: Knowledge nodes can ONLY connect to Agent Core node ('main-ai-node')
   const isValidConnection = useCallback((connection: Connection | Edge) => {
     if (connection.source === connection.target) return false;
     const isSourceMain = connection.source === "main-ai-node";
@@ -248,7 +241,6 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
     [nodes, setNodes]
   );
 
-  // ─── Node Actions ──────────────────────────────────────────────────────
 
   const handleAddNode = useCallback(
     async (type: string, x: number, y: number) => {
@@ -287,7 +279,6 @@ export function useKnowledgeGraph({ isLight }: UseKnowledgeGraphOptions) {
         if (res.ok) {
           const { data } = await res.json();
 
-          // Auto connect to main AI node
           const edgeRes = await apiFetch(`${API_BASE}/knowledge/edges`, {
             method: "POST",
             body: JSON.stringify({

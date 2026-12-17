@@ -1,6 +1,5 @@
 import { BaseEdge, getBezierPath, useInternalNode, Position, EdgeProps, InternalNode } from '@xyflow/react';
 
-// Returns the intersection point of the line between target and source with the node border
 function getNodeIntersection(intersectionNode: InternalNode, targetNode: InternalNode) {
   const { width = 150, height = 80 } = intersectionNode.measured || {};
   const { width: targetWidth = 150, height: targetHeight = 80 } = targetNode.measured || {};
@@ -28,7 +27,6 @@ function getNodeIntersection(intersectionNode: InternalNode, targetNode: Interna
   return { x, y };
 }
 
-// Returns the position (top, right, bottom, left) of the connection point
 function getEdgePosition(node: InternalNode, intersectionPoint: { x: number; y: number }): Position {
   const n = node.internals?.positionAbsolute || node.position;
   const { width = 150, height = 80 } = node.measured || {};

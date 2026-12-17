@@ -20,7 +20,6 @@ export function useKnowledgeNodeDetail({
   const [nodeData, setNodeData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
-  // Form state
   const [title, setTitle] = useState('');
   const [urls, setUrls] = useState<string[]>([]);
   const [city, setCity] = useState('');
