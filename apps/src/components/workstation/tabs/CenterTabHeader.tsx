@@ -6,7 +6,6 @@ import { CenterTab } from "./types";
 import { DiffLine } from "./diffUtils";
 import { usePanels, setPanel } from "../../../lib/panels";
 
-/** Returns the correct icon for ArtCraft app-type tabs, or falls back to file-extension icon */
 function getTabIcon(tab: CenterTab): ReactNode {
   const iconClass = "w-3.5 h-3.5 shrink-0 object-contain rounded-xs";
   if (tab.type === "app") {

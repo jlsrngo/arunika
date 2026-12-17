@@ -93,7 +93,6 @@ export const CenterEditorView = memo(function CenterEditorView({
     return currentContent.split("\n");
   }, [wordWrap, currentContent]);
 
-  // Track textarea clientWidth
   useEffect(() => {
     if (!wordWrap) {
       setLineHeights(null);
@@ -112,14 +111,12 @@ export const CenterEditorView = memo(function CenterEditorView({
     return () => ro.disconnect();
   }, [wordWrap, textareaRef]);
 
-  // Synchronize line heights when content or width changes
   useLayoutEffect(() => {
     if (!wordWrap || !mirrorRef.current || lines.length === 0) {
       setLineHeights(null);
       return;
     }
 
-    // Only compute heights if lines count is within reasonable threshold (< 1000)
     if (lines.length > 1000) {
       setLineHeights(null);
       return;

@@ -78,14 +78,12 @@ export function useDocumentChanges({
     }
   }, [activeFolder]);
 
-  // Initial load and periodic refresh
   useEffect(() => {
     fetchChanges();
     const interval = setInterval(fetchChanges, 3000);
     return () => clearInterval(interval);
   }, [fetchChanges]);
 
-  // Handle SSE file.edited events
   useEffect(() => {
     const handleFileEdited = () => {
       fetchChanges();
@@ -94,7 +92,6 @@ export function useDocumentChanges({
     return () => window.removeEventListener("arunaki:file.edited", handleFileEdited);
   }, [fetchChanges]);
 
-  // Live buffer integration: merge in-memory edited text tabs with disk changes
   const combinedChanges = useMemo(() => {
     const list = [...changes];
     if (tabs && tabs.length > 0) {
