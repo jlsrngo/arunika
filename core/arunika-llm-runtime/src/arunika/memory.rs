@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use arunika_contracts::paths::{arunika_dot_dir, now_iso};
-use arunika_contracts::LlmHostContext;
+use arunika_contracts::WorkspaceContextAccess;
 
 pub const ARUNIKA_MD_NAME: &str = "ARUNIKA.md";
 pub const CORRECTIONS_FILE_NAME: &str = "user-corrections.jsonl";
@@ -52,7 +52,10 @@ pub fn derive_syntax_invariants(extensions: &[&str]) -> Vec<String> {
     inv
 }
 
-pub fn get_living_memory_for_workspace_with(host: &dyn LlmHostContext, workspace_dir: &str) -> String {
+pub fn get_living_memory_for_workspace_with<W: WorkspaceContextAccess + ?Sized>(
+    host: &W,
+    workspace_dir: &str,
+) -> String {
     if workspace_dir.trim().is_empty() {
         return String::new();
     }
@@ -94,7 +97,10 @@ pub fn get_living_memory_for_workspace_with(host: &dyn LlmHostContext, workspace
     base_mem
 }
 
-pub fn synthesize_living_memory_with(host: &dyn LlmHostContext, workspace_dir: &str) -> String {
+pub fn synthesize_living_memory_with<W: WorkspaceContextAccess + ?Sized>(
+    host: &W,
+    workspace_dir: &str,
+) -> String {
     if workspace_dir.trim().is_empty() {
         return String::new();
     }

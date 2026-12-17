@@ -589,39 +589,6 @@ mod tests {
             let sink = Box::new(VecEventSink(leaked));
             Box::leak(sink)
         }
-
-        fn capture_baseline_before_write(&self, _workspace_dir: &str, _file: &str) {}
-        fn record_document_change(&self, _workspace_dir: &str, _file: &str, _before: &str, _after: &str) {}
-        fn validate_cell_updates(&self, _cells: &[(String, String)]) -> Result<(), Vec<String>> {
-            Ok(())
-        }
-        fn collect_files_recursive(&self, _dir: &Path, _base: &Path, _max_files: usize) -> Vec<PathBuf> {
-            Vec::new()
-        }
-        fn ask_question<'a>(
-            &'a self,
-            _session_id: &'a str,
-            _assistant_msg_id: &'a str,
-            _call_id: &'a str,
-            _questions: Vec<Value>,
-            _workspace_dir: &'a str,
-        ) -> BoxFuture<'a, Value> {
-            Box::pin(async { Value::Null })
-        }
-        fn read_messaging_config(&self) -> Value {
-            Value::Null
-        }
-        fn write_messaging_config(&self, _cfg: &Value) {}
-        fn ask_permission<'a>(
-            &'a self,
-            _session_id: &'a str,
-            _permission: &'a str,
-            _patterns: Vec<String>,
-            _metadata: Value,
-            _workspace_dir: &'a str,
-        ) -> BoxFuture<'a, Result<(), String>> {
-            Box::pin(async { Ok(()) })
-        }
     }
 
     #[tokio::test]

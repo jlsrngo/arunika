@@ -161,25 +161,10 @@ pub fn execute_grep(host: &dyn ToolHost, workspace_dir: &str, arguments: &Value)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arunika_contracts::{BoxFuture, EventSink};
     use std::path::PathBuf;
-
-    struct DummySink;
-    impl EventSink for DummySink {
-        fn emit(&self, _directory: &str, _event_type: &str, _properties: Value) {}
-    }
 
     struct DummyHost;
     impl ToolHost for DummyHost {
-        fn event_sink(&self) -> &dyn EventSink {
-            static SINK: DummySink = DummySink;
-            &SINK
-        }
-        fn capture_baseline_before_write(&self, _workspace_dir: &str, _file: &str) {}
-        fn record_document_change(&self, _workspace_dir: &str, _file: &str, _before: &str, _after: &str) {}
-        fn validate_cell_updates(&self, _cells: &[(String, String)]) -> Result<(), Vec<String>> {
-            Ok(())
-        }
         fn collect_files_recursive(&self, _base: &Path, dir: &Path, _max: usize) -> Vec<PathBuf> {
             let mut out = Vec::new();
             if let Ok(rd) = std::fs::read_dir(dir) {
@@ -190,30 +175,6 @@ mod tests {
                 }
             }
             out
-        }
-        fn ask_question<'a>(
-            &'a self,
-            _session_id: &'a str,
-            _assistant_msg_id: &'a str,
-            _call_id: &'a str,
-            _questions: Vec<Value>,
-            _workspace_dir: &'a str,
-        ) -> BoxFuture<'a, Value> {
-            Box::pin(async { json!({}) })
-        }
-        fn read_messaging_config(&self) -> Value {
-            json!({})
-        }
-        fn write_messaging_config(&self, _cfg: &Value) {}
-        fn ask_permission<'a>(
-            &'a self,
-            _session_id: &'a str,
-            _permission: &'a str,
-            _patterns: Vec<String>,
-            _metadata: Value,
-            _workspace_dir: &'a str,
-        ) -> BoxFuture<'a, Result<(), String>> {
-            Box::pin(async { Ok(()) })
         }
     }
 

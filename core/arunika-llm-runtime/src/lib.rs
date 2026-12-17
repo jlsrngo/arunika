@@ -71,11 +71,11 @@ impl LlmRuntime {
     }
 
     pub fn get_living_memory_for_workspace(&self, workspace_dir: &str) -> String {
-        arunika::memory::get_living_memory_for_workspace_with(self.host(), workspace_dir)
+        arunika::memory::get_living_memory_for_workspace_with(self.host.as_ref(), workspace_dir)
     }
 
     pub fn synthesize_living_memory(&self, workspace_dir: &str) -> String {
-        arunika::memory::synthesize_living_memory_with(self.host(), workspace_dir)
+        arunika::memory::synthesize_living_memory_with(self.host.as_ref(), workspace_dir)
     }
 
     pub fn snapshot_inflight_recoveries(&self) -> Vec<session::agent_turn::PendingRecovery> {
@@ -143,7 +143,6 @@ mod runtime_isolation_tests {
     use arunika_contracts::{BoxFuture, EventSink, LlmHostContext, SessionStoreData, ToolExecutionContext, ToolExecutor};
     use serde_json::json;
     use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
 
     struct MockEventSink {
         events: Mutex<Vec<(String, String, Value)>>,
@@ -186,33 +185,10 @@ mod runtime_isolation_tests {
         fn event_sink(&self) -> &dyn EventSink {
             &self.sink
         }
-        fn active_knowledge(&self, _workspace_dir: &str) -> Vec<Value> {
-            Vec::new()
-        }
-        fn workspace_documents_block(&self, _workspace_dir: &str) -> Option<String> {
-            None
-        }
-        fn run_native_ocr(&self, _image_path: &Path) -> Result<String, String> {
-            Err("mock".to_string())
-        }
-        fn open_loopback_ports<'a>(
-            &'a self,
-            _ports: &'a [u16],
-            _timeout: std::time::Duration,
-        ) -> BoxFuture<'a, Vec<u16>> {
-            Box::pin(async { Vec::new() })
-        }
-        fn collect_files_recursive(&self, _dir: &Path, _base: &Path, _max_files: usize) -> Vec<PathBuf> {
-            Vec::new()
-        }
-        fn active_workspace_root(&self) -> Option<String> {
-            None
-        }
         fn with_session_store(&self, f: &mut dyn FnMut(&mut SessionStoreData)) {
             let mut g = self.store.lock().unwrap();
             f(&mut g);
         }
-        fn save_session_store(&self, _store: &SessionStoreData) {}
         fn set_active_run(&self, session_id: &str, running: bool) {
             let mut g = self.runs.lock().unwrap();
             if running {
@@ -223,16 +199,6 @@ mod runtime_isolation_tests {
         }
         fn is_active_run(&self, session_id: &str) -> bool {
             self.runs.lock().unwrap().get(session_id).copied().unwrap_or(false)
-        }
-        fn ask_permission<'a>(
-            &'a self,
-            _session_id: &'a str,
-            _permission: &'a str,
-            _patterns: Vec<String>,
-            _metadata: Value,
-            _workspace_dir: &'a str,
-        ) -> BoxFuture<'a, Result<(), String>> {
-            Box::pin(async { Ok(()) })
         }
     }
 
