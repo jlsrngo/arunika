@@ -20,6 +20,7 @@ pub mod telegram;
 pub mod tasks;
 pub mod todo;
 pub mod truncator;
+pub mod webfetch;
 pub mod websearch;
 pub mod write;
 
@@ -144,6 +145,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
         glob::glob_tool_definition(),
         grep::grep_tool_definition(),
         todo::todo_tool_definition(),
+        webfetch::webfetch_tool_definition(),
         websearch::websearch_tool_definition(),
         question::question_tool_definition(),
         bash::bash_tool_definition(),
@@ -372,6 +374,22 @@ pub async fn execute_tool_call(
                 }
             }
         }
+        "webfetch" => {
+            if let Some(url) = arguments.get("url").and_then(|v| v.as_str()) {
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        "webfetch",
+                        vec![url.to_string()],
+                        json!({ "url": url }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
+            }
+        }
         _ => {}
     }
 
@@ -390,6 +408,7 @@ pub async fn execute_tool_call(
         "grep" | "search" | "search_files" => grep::execute_grep(host, workspace_dir, arguments),
         "todowrite" | "todo" => todo::execute_todowrite(host, session_id, workspace_dir, arguments),
         "websearch" => websearch::execute_websearch(arguments).await,
+        "webfetch" => webfetch::execute_webfetch(arguments).await,
         "question" => {
             question::execute_question(
                 host,

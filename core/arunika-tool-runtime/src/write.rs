@@ -44,6 +44,7 @@ pub fn execute_write(host: &dyn ToolHost, session_id: &str, workspace_dir: &str,
             if let Some(parent) = p.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
+            host.capture_baseline_before_write(workspace_dir, fp);
             host.record_document_change(workspace_dir, fp, &before_content, content);
             let ext = p
                 .extension()

@@ -22,6 +22,14 @@ pub fn bash_tool_definition() -> Value {
                     "workdir": {
                         "type": "string",
                         "description": "Relative working directory inside workspace. Defaults to '.arunika/scratch'."
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "description": "Optional timeout in milliseconds (default 120000, max 600000)."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "Clear, concise description of what this command does in 5-10 words."
                     }
                 },
                 "required": ["command"]
@@ -59,12 +67,18 @@ pub async fn execute_bash(
         scratch_dir.clone()
     };
 
+    let timeout_ms = arguments
+        .get("timeout")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(120_000)
+        .clamp(100, 600_000);
+
     let cmd_str = command.to_string();
     let cwd = workdir.clone();
     let session_id_owned = session_id.to_string();
     let workspace_dir_owned = workspace_dir.to_string();
 
-    let res = tokio::task::spawn_blocking(move || {
+    let blocking = tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
         use std::os::windows::process::CommandExt;
         #[cfg(windows)]
@@ -88,9 +102,16 @@ pub async fn execute_bash(
         cmd.env("PYTHONUTF8", "1");
 
         cmd.output()
-    })
-    .await
-    .unwrap_or_else(|e| Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string())));
+    });
+
+    let res = match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), blocking).await {
+        Ok(join_res) => join_res
+            .unwrap_or_else(|e| Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))),
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("Command timed out after {}ms", timeout_ms),
+        )),
+    };
 
     let _ = std::fs::remove_dir_all(&scratch_dir);
 
