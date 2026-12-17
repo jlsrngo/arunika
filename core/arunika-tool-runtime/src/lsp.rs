@@ -102,8 +102,8 @@ fn send_lsp_message(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
         .map_err(|e| format!("LSP write failed: {}", e))
 }
 
-fn read_lsp_response(reader: &mut BufReader<ChildStdout>, expected_id: u64) -> Result<Value, String> {
-    for _ in 0..64 {
+fn read_lsp_message(reader: &mut BufReader<ChildStdout>) -> Result<Value, String> {
+    loop {
         let mut content_length: usize = 0;
         loop {
             let mut line = String::new();
@@ -130,8 +130,13 @@ fn read_lsp_response(reader: &mut BufReader<ChildStdout>, expected_id: u64) -> R
         reader
             .read_exact(&mut buf)
             .map_err(|e| format!("LSP body read failed: {}", e))?;
-        let msg: Value =
-            serde_json::from_slice(&buf).map_err(|e| format!("LSP JSON parse failed: {}", e))?;
+        return serde_json::from_slice(&buf).map_err(|e| format!("LSP JSON parse failed: {}", e));
+    }
+}
+
+fn read_lsp_response(reader: &mut BufReader<ChildStdout>, expected_id: u64) -> Result<Value, String> {
+    for _ in 0..64 {
+        let msg = read_lsp_message(reader)?;
         if msg.get("id").and_then(|v| v.as_u64()) == Some(expected_id) {
             if let Some(err) = msg.get("error") {
                 return Err(format!("LSP error: {}", err));
@@ -427,6 +432,196 @@ pub async fn execute_lsp(
     }
 }
 
+pub const MAX_DIAGNOSTICS_PER_FILE: usize = 20;
+
+pub fn format_diagnostics_report(file_path: &str, issues: &[Value]) -> Option<String> {
+    let errors: Vec<&Value> = issues
+        .iter()
+        .filter(|item| item.get("severity").and_then(|v| v.as_u64()).unwrap_or(1) == 1)
+        .collect();
+    if errors.is_empty() {
+        return None;
+    }
+
+    let lines: Vec<String> = errors
+        .iter()
+        .take(MAX_DIAGNOSTICS_PER_FILE)
+        .map(|diag| {
+            let line = diag
+                .pointer("/range/start/line")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                + 1;
+            let col = diag
+                .pointer("/range/start/character")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+                + 1;
+            let msg = diag
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unknown error");
+            format!("ERROR [{}:{}] {}", line, col, msg)
+        })
+        .collect();
+
+    let more = errors.len().saturating_sub(MAX_DIAGNOSTICS_PER_FILE);
+    let suffix = if more > 0 {
+        format!("\n... and {} more", more)
+    } else {
+        String::new()
+    };
+
+    Some(format!(
+        "<diagnostics file=\"{}\">\n{}{}\n</diagnostics>",
+        file_path,
+        lines.join("\n"),
+        suffix
+    ))
+}
+
+pub fn collect_file_diagnostics(workspace_dir: &str, file_path: &Path) -> Vec<Value> {
+    let ext = file_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let Some((bin, args)) = server_command_for_ext(&ext) else {
+        return Vec::new();
+    };
+    if !file_path.exists() {
+        return Vec::new();
+    }
+
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .current_dir(workspace_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+
+    let Ok(mut child) = cmd.spawn() else {
+        return Vec::new();
+    };
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Vec::new();
+    };
+
+    let file_uri = path_to_file_uri(file_path);
+    let target_uri_lower = file_uri.to_lowercase();
+    let root_uri = path_to_file_uri(Path::new(workspace_dir));
+    let content = std::fs::read_to_string(file_path).unwrap_or_default();
+
+    let (tx, rx) = std::sync::mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        while let Ok(msg) = read_lsp_message(&mut reader) {
+            if tx.send(msg).is_err() {
+                break;
+            }
+        }
+    });
+
+    let init_ok = send_lsp_message(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": std::process::id(),
+                "rootUri": root_uri,
+                "capabilities": {
+                    "textDocument": {
+                        "publishDiagnostics": { "versionSupport": true }
+                    }
+                }
+            }
+        }),
+    )
+    .is_ok();
+
+    let mut diagnostics = Vec::new();
+    if init_ok {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+        let mut initialized = false;
+        while let Ok(msg) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            if msg.get("id").and_then(|v| v.as_u64()) == Some(1) {
+                initialized = msg.get("error").is_none();
+                break;
+            }
+        }
+        if initialized {
+            let _ = send_lsp_message(
+                &mut stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "initialized",
+                    "params": {}
+                }),
+            );
+            let _ = send_lsp_message(
+                &mut stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": file_uri,
+                            "languageId": language_id_for_ext(&ext),
+                            "version": 1,
+                            "text": content
+                        }
+                    }
+                }),
+            );
+
+            let diag_deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+            while let Some(rem) = diag_deadline.checked_duration_since(std::time::Instant::now()) {
+                if rem.is_zero() {
+                    break;
+                }
+                let Ok(msg) = rx.recv_timeout(rem) else {
+                    break;
+                };
+                if msg.get("method").and_then(|v| v.as_str()) == Some("textDocument/publishDiagnostics") {
+                    let uri = msg
+                        .pointer("/params/uri")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if uri == target_uri_lower {
+                        if let Some(arr) = msg.pointer("/params/diagnostics").and_then(|v| v.as_array()) {
+                            diagnostics = arr.clone();
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = send_lsp_message(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": Value::Null }),
+    );
+    let _ = send_lsp_message(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "exit", "params": Value::Null }),
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+
+    diagnostics
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,5 +636,32 @@ mod tests {
         assert!(server_command_for_ext("unknown_xyz").is_none());
         let uri = path_to_file_uri(Path::new("F:/JS/Arunika/Cargo.toml"));
         assert!(uri.starts_with("file:///"));
+    }
+
+    #[test]
+    fn test_format_diagnostics_report_filters_errors_and_caps() {
+        assert_eq!(format_diagnostics_report("a.ts", &[]), None);
+        let warn_only = vec![json!({
+            "severity": 2,
+            "range": { "start": { "line": 0, "character": 0 } },
+            "message": "unused variable"
+        })];
+        assert_eq!(format_diagnostics_report("a.ts", &warn_only), None);
+
+        let mut issues = Vec::new();
+        for i in 0..22 {
+            issues.push(json!({
+                "severity": 1,
+                "range": { "start": { "line": i, "character": 4 } },
+                "message": format!("type error {}", i)
+            }));
+        }
+        let report = format_diagnostics_report("src/app.ts", &issues).unwrap();
+        assert!(report.starts_with("<diagnostics file=\"src/app.ts\">"));
+        assert!(report.contains("ERROR [1:5] type error 0"));
+        assert!(report.contains("ERROR [20:5] type error 19"));
+        assert!(!report.contains("type error 20"));
+        assert!(report.contains("... and 2 more"));
+        assert!(report.ends_with("</diagnostics>"));
     }
 }
