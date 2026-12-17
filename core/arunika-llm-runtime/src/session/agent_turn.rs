@@ -6,6 +6,207 @@ use arunika_contracts::paths::{gen_id, now_ms};
 use arunika_contracts::ToolExecutionContext;
 use serde_json::{json, Value};
 
+#[derive(Debug, Clone, Default)]
+struct StepUsage {
+    input: u64,
+    output: u64,
+    reasoning: u64,
+    cache_read: u64,
+    cache_write: u64,
+}
+
+impl StepUsage {
+    fn from_value(u: &Value) -> Self {
+        let input = u
+            .get("prompt_tokens")
+            .or_else(|| u.get("input_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let output = u
+            .get("completion_tokens")
+            .or_else(|| u.get("output_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let reasoning = u
+            .pointer("/completion_tokens_details/reasoning_tokens")
+            .or_else(|| u.get("reasoning_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_read = u
+            .pointer("/prompt_tokens_details/cached_tokens")
+            .or_else(|| u.get("cache_read_input_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_write = u
+            .get("cache_creation_input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        Self {
+            input,
+            output,
+            reasoning,
+            cache_read,
+            cache_write,
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "input": self.input,
+            "output": self.output,
+            "reasoning": self.reasoning,
+            "cache": {
+                "read": self.cache_read,
+                "write": self.cache_write
+            }
+        })
+    }
+}
+
+struct SseResponseResult {
+    msg: Value,
+    rsn_part_id: Option<String>,
+    had_streamed_reasoning: bool,
+    txt_part_id: Option<String>,
+    finish_reason: Option<String>,
+    usage: StepUsage,
+    interrupted: bool,
+    stream_incomplete: bool,
+}
+
+fn emit_terminal_error(workspace_dir: &str, session_id: &str, cat: &str, message: &str) {
+    let err_obj = json!({ "type": cat, "message": message });
+    emit_event(
+        workspace_dir,
+        "session.step.failed",
+        json!({
+            "sessionID": session_id,
+            "category": cat,
+            "error": err_obj
+        }),
+    );
+    emit_event(
+        workspace_dir,
+        "session.execution.failed",
+        json!({
+            "sessionID": session_id,
+            "category": cat,
+            "error": { "type": cat, "message": message }
+        }),
+    );
+}
+
+fn provider_timeout_ms(cfg: &Value, provider_id: &str) -> u64 {
+    cfg.pointer(&format!("/provider/{}/options/timeout", provider_id))
+        .or_else(|| cfg.pointer(&format!("/providers/{}/options/timeout", provider_id)))
+        .and_then(|v| v.as_u64())
+        .filter(|&t| t > 0)
+        .unwrap_or(120_000)
+}
+
+fn compute_step_cost(cfg: &Value, provider_id: &str, model_id: &str, usage: &StepUsage) -> f64 {
+    let cost_val = cfg
+        .pointer(&format!("/provider/{}/models/{}/cost", provider_id, model_id))
+        .or_else(|| cfg.pointer(&format!("/providers/{}/models/{}/cost", provider_id, model_id)));
+    let Some(cost_val) = cost_val else {
+        return 0.0;
+    };
+
+    let selected = if let Some(arr) = cost_val.as_array() {
+        let ctx_tokens = usage.input + usage.cache_read + usage.cache_write;
+        let mut base_tier: Option<&Value> = None;
+        let mut best_tier: Option<(u64, &Value)> = None;
+        for entry in arr {
+            if let Some(size) = entry.pointer("/tier/size").and_then(|v| v.as_u64()) {
+                if ctx_tokens >= size && best_tier.map(|(s, _)| size > s).unwrap_or(true) {
+                    best_tier = Some((size, entry));
+                }
+            } else if base_tier.is_none() {
+                base_tier = Some(entry);
+            }
+        }
+        best_tier.map(|(_, e)| e).or(base_tier)
+    } else if cost_val.is_object() {
+        Some(cost_val)
+    } else {
+        None
+    };
+
+    let Some(tier) = selected else {
+        return 0.0;
+    };
+    let in_rate = tier.get("input").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let out_rate = tier.get("output").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let cr_rate = tier.pointer("/cache/read").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let cw_rate = tier.pointer("/cache/write").and_then(|v| v.as_f64()).unwrap_or(0.0);
+
+    let raw = (usage.input as f64 * in_rate
+        + usage.output as f64 * out_rate
+        + usage.cache_read as f64 * cr_rate
+        + usage.cache_write as f64 * cw_rate)
+        / 1_000_000.0;
+    (raw * 10_000_000_000.0).round() / 10_000_000_000.0
+}
+
+fn classify_provider_error(status: Option<u16>, err_txt: &str) -> &'static str {
+    let lower = err_txt.to_lowercase();
+    if lower.contains("usage policy")
+        || lower.contains("content policy")
+        || lower.contains("content-filter")
+        || lower.contains("content_filter")
+        || lower.contains("safety")
+    {
+        return "provider.content-filter";
+    }
+    match status {
+        Some(401 | 403) => "provider.auth",
+        Some(429) => "provider.rate-limit",
+        Some(413) => "provider.payload-too-large",
+        None => "provider.transport",
+        Some(s) if s >= 500 => "provider.server",
+        _ => "provider.error",
+    }
+}
+
+async fn sleep_abortable(session_id: &str, total_ms: u64) -> bool {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(total_ms);
+    loop {
+        if !crate::global_host().is_active_run(session_id) {
+            return false;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return true;
+        }
+        let step = (deadline - now).min(std::time::Duration::from_millis(25));
+        tokio::time::sleep(step).await;
+    }
+}
+
+async fn send_abortable(
+    session_id: &str,
+    req: reqwest::RequestBuilder,
+) -> Result<Result<reqwest::Response, reqwest::Error>, ()> {
+    let mut fut = Box::pin(req.send());
+    loop {
+        if !crate::global_host().is_active_run(session_id) {
+            return Err(());
+        }
+        tokio::select! {
+            res = &mut fut => return Ok(res),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {}
+        }
+    }
+}
+
+struct ActiveRunReset(String);
+
+impl Drop for ActiveRunReset {
+    fn drop(&mut self) {
+        crate::global_host().set_active_run(&self.0, false);
+    }
+}
+
 pub async fn run_agent_turn(
     session_id: &str,
     workspace_dir: &str,
@@ -16,6 +217,7 @@ pub async fn run_agent_turn(
     prompt_text: &str,
     files: Option<&Value>,
 ) {
+    let _reset = ActiveRunReset(session_id.to_string());
     let _ = run_agent_turn_inner(
         session_id.to_string(),
         workspace_dir.to_string(),
@@ -352,8 +554,9 @@ fn run_agent_turn_inner(
         })
         .collect();
 
+    let req_timeout_ms = provider_timeout_ms(&cfg, provider_id);
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout(std::time::Duration::from_millis(req_timeout_ms))
         .build()
         .unwrap();
 
@@ -363,17 +566,24 @@ fn run_agent_turn_inner(
     let mut doom_loop_detector = super::doom_loop::DoomLoopDetector::default();
     let mut turn_messages: Vec<Value> = Vec::new();
     let mut exited_early = false;
+    let mut aborted = false;
+    let mut terminal_error = false;
+    let mut last_finish = "stop".to_string();
+    let mut last_usage = StepUsage::default();
+    let mut last_cost = 0.0_f64;
+    let mut length_continuations: usize = 0;
+    let mut step_retry_attempt: usize = 0;
 
     for _step in 0..agent.steps {
         if let Some(ref p_sid) = parent_session_id {
             if !crate::global_host().is_active_run(p_sid) {
-                final_text = "Subagent cancelled because parent session stopped.".to_string();
+                aborted = true;
                 exited_early = true;
                 break;
             }
         }
         if !crate::global_host().is_active_run(session_id) {
-            final_text = "Session cancelled.".to_string();
+            aborted = true;
             exited_early = true;
             break;
         }
@@ -409,22 +619,29 @@ fn run_agent_turn_inner(
             req_body["tools"] = Value::Array(tools_def.clone());
         }
 
-        let mut attempt = 0usize;
-        let mut r_opt: Option<reqwest::Response> = None;
+        let mut attempt = step_retry_attempt;
+        let mut sse_res_opt: Option<SseResponseResult> = None;
         loop {
             if !crate::global_host().is_active_run(session_id) {
-                final_text = "Session cancelled.".to_string();
+                aborted = true;
                 exited_early = true;
                 break;
             }
 
-            let resp = client
+            let req_builder = client
                 .post(format!("{}/chat/completions", base_url))
                 .header("Content-Type", "application/json")
                 .header("Authorization", format!("Bearer {}", api_key))
-                .json(&req_body)
-                .send()
-                .await;
+                .json(&req_body);
+
+            let resp = match send_abortable(session_id, req_builder).await {
+                Ok(r) => r,
+                Err(()) => {
+                    aborted = true;
+                    exited_early = true;
+                    break;
+                }
+            };
 
             match resp {
                 Ok(resp_ok) if resp_ok.status().is_success() => {
@@ -438,11 +655,63 @@ fn run_agent_turn_inner(
                             }),
                         );
                     }
-                    r_opt = Some(resp_ok);
+                    let sse_res = consume_chat_completion_response(
+                        resp_ok,
+                        session_id,
+                        workspace_dir,
+                        &assistant_msg_id,
+                    )
+                    .await;
+                    if sse_res.interrupted {
+                        aborted = true;
+                        exited_early = true;
+                        break;
+                    }
+                    if sse_res.stream_incomplete && attempt < crate::session::retry::RETRY_MAX_RETRIES {
+                        attempt += 1;
+                        let jitter = (now_ms() % 1000) as f64 / 1000.0;
+                        let wait_ms = crate::session::retry::retry_delay_ms(attempt, None, None, jitter).min(500);
+                        let next_at = now_ms() + wait_ms;
+                        emit_event(
+                            workspace_dir,
+                            "session.retry.scheduled",
+                            json!({
+                                "sessionID": session_id,
+                                "attempt": attempt + 1,
+                                "message": "Stream ended prematurely",
+                                "next": next_at
+                            }),
+                        );
+                        emit_event(
+                            workspace_dir,
+                            "session.status",
+                            json!({
+                                "sessionID": session_id,
+                                "status": {
+                                    "type": "retry",
+                                    "attempt": attempt + 1,
+                                    "message": "Stream ended prematurely",
+                                    "next": next_at
+                                }
+                            }),
+                        );
+                        if !sleep_abortable(session_id, wait_ms).await {
+                            aborted = true;
+                            exited_early = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    sse_res_opt = Some(sse_res);
                     break;
                 }
                 Ok(resp_err) => {
                     let status_code = resp_err.status().as_u16();
+                    let should_retry_hdr = resp_err
+                        .headers()
+                        .get("x-should-retry")
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.trim().to_ascii_lowercase());
                     let retry_after_ms = resp_err
                         .headers()
                         .get("retry-after-ms")
@@ -455,8 +724,8 @@ fn run_agent_turn_inner(
                         .map(|s| s.to_string());
                     let err_txt = resp_err.text().await.unwrap_or_default();
 
-                    if crate::session::compaction::is_context_overflow_error(&err_txt)
-                        && chat_messages.len() > 2
+                    if status_code == 400
+                        && crate::session::compaction::is_context_overflow_error(&err_txt)
                     {
                         arunika_contracts::paths::log_engine(
                             "ai",
@@ -475,42 +744,63 @@ fn run_agent_turn_inner(
                             }),
                         );
 
-                        let retry_resp = client
+                        let retry_req = client
                             .post(format!("{}/chat/completions", base_url))
                             .header("Content-Type", "application/json")
                             .header("Authorization", format!("Bearer {}", api_key))
-                            .json(&req_body)
-                            .send()
-                            .await;
+                            .json(&req_body);
 
-                        match retry_resp {
-                            Ok(healed_r) if healed_r.status().is_success() => {
+                        match send_abortable(session_id, retry_req).await {
+                            Err(()) => {
+                                aborted = true;
+                                exited_early = true;
+                                break;
+                            }
+                            Ok(Ok(healed_r)) if healed_r.status().is_success() => {
                                 arunika_contracts::paths::log_engine(
                                     "ai",
                                     "✅ Emergency context auto-heal succeeded! Continuing turn.",
                                 );
-                                r_opt = Some(healed_r);
+                                let sse_res = consume_chat_completion_response(
+                                    healed_r,
+                                    session_id,
+                                    workspace_dir,
+                                    &assistant_msg_id,
+                                )
+                                .await;
+                                if sse_res.interrupted {
+                                    aborted = true;
+                                    exited_early = true;
+                                    break;
+                                }
+                                sse_res_opt = Some(sse_res);
                                 break;
                             }
-                            Ok(healed_r) => {
+                            Ok(Ok(healed_r)) => {
+                                let healed_status = healed_r.status().as_u16();
                                 let final_err = healed_r.text().await.unwrap_or_default();
-                                final_text = format!(
-                                    "Error from AI provider (after context compaction): {}",
-                                    final_err
-                                );
+                                let cat = classify_provider_error(Some(healed_status), &final_err);
+                                emit_terminal_error(workspace_dir, session_id, cat, &final_err);
+                                terminal_error = true;
+                                exited_early = true;
                                 break;
                             }
-                            Err(retry_e) => {
-                                final_text = format!(
-                                    "Error reaching AI provider during auto-heal retry: {}",
-                                    retry_e
-                                );
+                            Ok(Err(retry_e)) => {
+                                let msg_str = retry_e.to_string();
+                                let cat = classify_provider_error(None, &msg_str);
+                                emit_terminal_error(workspace_dir, session_id, cat, &msg_str);
+                                terminal_error = true;
+                                exited_early = true;
                                 break;
                             }
                         }
                     }
 
-                    if attempt < crate::session::retry::RETRY_MAX_RETRIES {
+                    let header_forbids = matches!(
+                        should_retry_hdr.as_deref(),
+                        Some("false") | Some("0")
+                    );
+                    if !header_forbids && attempt < crate::session::retry::RETRY_MAX_RETRIES {
                         if let Some(retry_msg) = crate::session::retry::is_retryable_error(
                             Some(status_code),
                             &err_txt,
@@ -538,23 +828,40 @@ fn run_agent_turn_inner(
                             );
                             emit_event(
                                 workspace_dir,
+                                "session.retry.scheduled",
+                                json!({
+                                    "sessionID": session_id,
+                                    "attempt": attempt + 1,
+                                    "message": retry_msg,
+                                    "next": next_at
+                                }),
+                            );
+                            emit_event(
+                                workspace_dir,
                                 "session.status",
                                 json!({
                                     "sessionID": session_id,
                                     "status": {
                                         "type": "retry",
-                                        "attempt": attempt,
+                                        "attempt": attempt + 1,
                                         "message": retry_msg,
                                         "next": next_at
                                     }
                                 }),
                             );
-                            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                            if !sleep_abortable(session_id, wait_ms).await {
+                                aborted = true;
+                                exited_early = true;
+                                break;
+                            }
                             continue;
                         }
                     }
 
-                    final_text = format!("Error from AI provider: {}", err_txt);
+                    let cat = classify_provider_error(Some(status_code), &err_txt);
+                    emit_terminal_error(workspace_dir, session_id, cat, &err_txt);
+                    terminal_error = true;
+                    exited_early = true;
                     break;
                 }
                 Err(e) => {
@@ -574,11 +881,20 @@ fn run_agent_turn_inner(
                         let new_port = crate::bridge::ensure_bridge_running().await;
                         base_url = format!("http://127.0.0.1:{}/v1", new_port);
                         attempt += 1;
-                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        if !sleep_abortable(session_id, 300).await {
+                            aborted = true;
+                            exited_early = true;
+                            break;
+                        }
                         continue;
                     }
 
-                    if attempt < crate::session::retry::RETRY_MAX_RETRIES {
+                    let max_transport_retries = if e.is_timeout() {
+                        3
+                    } else {
+                        crate::session::retry::RETRY_MAX_RETRIES
+                    };
+                    if attempt < max_transport_retries {
                         let retry_msg = crate::session::retry::is_retryable_error(
                             None,
                             &err_str,
@@ -587,8 +903,11 @@ fn run_agent_turn_inner(
                         .unwrap_or_else(|| format!("Connection error: {}", err_str));
                         attempt += 1;
                         let jitter = (now_ms() % 1000) as f64 / 1000.0;
-                        let wait_ms =
-                            crate::session::retry::retry_delay_ms(attempt, None, None, jitter);
+                        let wait_ms = if e.is_timeout() {
+                            500
+                        } else {
+                            crate::session::retry::retry_delay_ms(attempt, None, None, jitter)
+                        };
                         let next_at = now_ms() + wait_ms;
                         arunika_contracts::paths::log_engine(
                             "ai",
@@ -597,8 +916,18 @@ fn run_agent_turn_inner(
                                 retry_msg,
                                 wait_ms,
                                 attempt,
-                                crate::session::retry::RETRY_MAX_RETRIES
+                                max_transport_retries
                             ),
+                        );
+                        emit_event(
+                            workspace_dir,
+                            "session.retry.scheduled",
+                            json!({
+                                "sessionID": session_id,
+                                "attempt": attempt + 1,
+                                "message": retry_msg,
+                                "next": next_at
+                            }),
                         );
                         emit_event(
                             workspace_dir,
@@ -607,31 +936,40 @@ fn run_agent_turn_inner(
                                 "sessionID": session_id,
                                 "status": {
                                     "type": "retry",
-                                    "attempt": attempt,
+                                    "attempt": attempt + 1,
                                     "message": retry_msg,
                                     "next": next_at
                                 }
                             }),
                         );
-                        tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+                        if !sleep_abortable(session_id, wait_ms).await {
+                            aborted = true;
+                            exited_early = true;
+                            break;
+                        }
                         continue;
                     }
 
-                    final_text = format!("Error: Failed to reach AI provider ({}).", err_str);
+                    let cat = classify_provider_error(None, &err_str);
+                    emit_terminal_error(workspace_dir, session_id, cat, &err_str);
+                    terminal_error = true;
+                    exited_early = true;
                     break;
                 }
             }
         }
-        let Some(r) = r_opt else {
+        let Some(sse_res) = sse_res_opt else {
             break;
         };
-        let (msg, streamed_rsn_id, streamed_txt_id) = consume_chat_completion_response(
-            r,
-            session_id,
-            workspace_dir,
-            &assistant_msg_id,
-        )
-        .await;
+        let msg = sse_res.msg;
+        let streamed_rsn_id = sse_res.rsn_part_id;
+        let had_streamed_reasoning = sse_res.had_streamed_reasoning;
+        let streamed_txt_id = sse_res.txt_part_id;
+        let step_usage = sse_res.usage;
+        let step_cost = compute_step_cost(&cfg, provider_id, model_id, &step_usage);
+        last_usage = step_usage.clone();
+        last_cost = step_cost;
+        step_retry_attempt = attempt;
         let mut msg_text = msg
             .get("content")
             .and_then(|v| v.as_str())
@@ -684,39 +1022,43 @@ fn run_agent_turn_inner(
         );
 
         if !msg_reasoning.is_empty() {
-            let r_part_id = streamed_rsn_id.unwrap_or_else(|| {
-                let id = gen_id("rsn");
-                emit_event(
-                    workspace_dir,
-                    "session.next.reasoning.started",
-                    json!({
-                        "sessionID": session_id,
-                        "messageID": assistant_msg_id,
-                        "id": id
-                    }),
-                );
-                emit_event(
-                    workspace_dir,
-                    "session.next.reasoning.delta",
-                    json!({
-                        "sessionID": session_id,
-                        "messageID": assistant_msg_id,
-                        "id": id,
-                        "delta": msg_reasoning
-                    }),
-                );
-                id
-            });
-            emit_event(
-                workspace_dir,
-                "session.next.reasoning.ended",
-                json!({
-                    "sessionID": session_id,
-                    "messageID": assistant_msg_id,
-                    "id": r_part_id,
-                    "text": msg_reasoning
-                }),
-            );
+            let r_part_id = if had_streamed_reasoning {
+                streamed_rsn_id.unwrap_or_else(|| gen_id("rsn"))
+            } else {
+                streamed_rsn_id.unwrap_or_else(|| {
+                    let id = gen_id("rsn");
+                    emit_event(
+                        workspace_dir,
+                        "session.next.reasoning.started",
+                        json!({
+                            "sessionID": session_id,
+                            "messageID": assistant_msg_id,
+                            "id": id
+                        }),
+                    );
+                    emit_event(
+                        workspace_dir,
+                        "session.next.reasoning.delta",
+                        json!({
+                            "sessionID": session_id,
+                            "messageID": assistant_msg_id,
+                            "id": id,
+                            "delta": msg_reasoning
+                        }),
+                    );
+                    emit_event(
+                        workspace_dir,
+                        "session.next.reasoning.ended",
+                        json!({
+                            "sessionID": session_id,
+                            "messageID": assistant_msg_id,
+                            "id": id,
+                            "text": msg_reasoning
+                        }),
+                    );
+                    id
+                })
+            };
             content_parts.push(json!({
                 "type": "reasoning",
                 "id": r_part_id,
@@ -730,13 +1072,92 @@ fn run_agent_turn_inner(
             }));
         }
 
+        let raw_finish = match sse_res.finish_reason.as_deref().unwrap_or("stop") {
+            "content_filter" => "content-filter",
+            "tool_calls" => "tool-calls",
+            other => other,
+        };
+        let step_finish = if !tool_calls.is_empty() {
+            "tool-calls"
+        } else {
+            raw_finish
+        };
+
+        if step_finish == "content-filter" {
+            emit_terminal_error(
+                workspace_dir,
+                session_id,
+                "provider.content-filter",
+                "Content filtered by provider",
+            );
+            terminal_error = true;
+            exited_early = true;
+            break;
+        }
+
         if tool_calls.is_empty() {
+            if step_finish == "length" {
+                last_finish = "length".to_string();
+                emit_event(
+                    workspace_dir,
+                    "session.next.step.ended",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "finish": "length",
+                        "cost": step_cost,
+                        "tokens": step_usage.to_json()
+                    }),
+                );
+                if length_continuations < 2 {
+                    length_continuations += 1;
+                    if !msg_text.is_empty() {
+                        let a_msg = json!({ "role": "assistant", "content": msg_text });
+                        chat_messages.push(a_msg.clone());
+                        turn_messages.push(a_msg);
+                    }
+                    let cont_msg = json!({ "role": "user", "content": "Continue." });
+                    chat_messages.push(cont_msg.clone());
+                    turn_messages.push(cont_msg);
+                    final_text = msg_text;
+                    streamed_final_text_id = streamed_txt_id;
+                    continue;
+                }
+                emit_terminal_error(
+                    workspace_dir,
+                    session_id,
+                    "provider.length",
+                    "Response truncated due to max length",
+                );
+                terminal_error = true;
+                exited_early = true;
+                break;
+            }
+
+            if !matches!(step_finish, "stop" | "tool-calls") {
+                if step_retry_attempt < crate::session::retry::RETRY_MAX_RETRIES {
+                    step_retry_attempt += 1;
+                    continue;
+                }
+                emit_terminal_error(
+                    workspace_dir,
+                    session_id,
+                    "provider.error",
+                    &format!("Unexpected finish reason: {}", step_finish),
+                );
+                terminal_error = true;
+                exited_early = true;
+                break;
+            }
+
+            last_finish = "stop".to_string();
             final_text = msg_text;
             streamed_final_text_id = streamed_txt_id;
             exited_early = true;
             break;
         }
 
+        last_finish = "tool-calls".to_string();
         chat_messages.push(msg.clone());
         turn_messages.push(msg.clone());
 
@@ -964,10 +1385,44 @@ fn run_agent_turn_inner(
                 });
             }
         }
+
+        emit_event(
+            workspace_dir,
+            "session.next.step.ended",
+            json!({
+                "sessionID": session_id,
+                "messageID": assistant_msg_id,
+                "finish": "tool-calls",
+                "cost": step_cost,
+                "tokens": step_usage.to_json()
+            }),
+        );
+    }
+
+    if aborted {
+        emit_event(
+            workspace_dir,
+            "session.error",
+            json!({
+                "sessionID": session_id,
+                "category": "aborted",
+                "error": { "type": "aborted", "message": "Session aborted" }
+            }),
+        );
+        emit_event(
+            workspace_dir,
+            "session.execution.interrupted",
+            json!({ "sessionID": session_id }),
+        );
+        return String::new();
+    }
+
+    if terminal_error {
+        return String::new();
     }
 
     let hit_step_limit = !exited_early;
-    if final_text.trim().is_empty() {
+    if final_text.trim().is_empty() && streamed_final_text_id.is_none() {
         if hit_step_limit {
             arunika_contracts::paths::log_engine(
                 "session",
@@ -1059,18 +1514,18 @@ fn run_agent_turn_inner(
                 }),
             );
         }
+        emit_event(
+            workspace_dir,
+            "session.next.text.ended",
+            json!({
+                "sessionID": session_id,
+                "messageID": assistant_msg_id,
+                "id": id,
+                "text": final_text
+            }),
+        );
         id
     };
-    emit_event(
-        workspace_dir,
-        "session.next.text.ended",
-        json!({
-            "sessionID": session_id,
-            "messageID": assistant_msg_id,
-            "id": txt_part_id,
-            "text": final_text
-        }),
-    );
 
     content_parts.push(json!({
         "type": "text",
@@ -1097,14 +1552,9 @@ fn run_agent_turn_inner(
             "id": model_id
         },
         "content": content_parts,
-        "finish": "stop",
-        "cost": 0,
-        "tokens": {
-            "input": 0,
-            "output": 0,
-            "reasoning": 0,
-            "cache": { "read": 0, "write": 0 }
-        },
+        "finish": last_finish,
+        "cost": last_cost,
+        "tokens": last_usage.to_json(),
         "time": {
             "created": started_ms,
             "completed": completed_ms
@@ -1144,9 +1594,9 @@ fn run_agent_turn_inner(
         json!({
             "sessionID": session_id,
             "messageID": assistant_msg_id,
-            "finish": "stop",
-            "cost": 0,
-            "tokens": { "input": 0, "output": 0, "reasoning": 0, "cache": { "read": 0, "write": 0 } }
+            "finish": last_finish,
+            "cost": last_cost,
+            "tokens": last_usage.to_json()
         }),
     );
     emit_event(
@@ -1382,7 +1832,7 @@ async fn consume_chat_completion_response(
     session_id: &str,
     workspace_dir: &str,
     assistant_msg_id: &str,
-) -> (Value, Option<String>, Option<String>) {
+) -> SseResponseResult {
     use futures_util::StreamExt;
 
     let is_sse = resp
@@ -1398,22 +1848,105 @@ async fn consume_chat_completion_response(
             .pointer("/choices/0/message")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        return (msg, None, None);
+        let finish_reason = data
+            .pointer("/choices/0/finish_reason")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let usage = data
+            .get("usage")
+            .map(StepUsage::from_value)
+            .unwrap_or_default();
+        return SseResponseResult {
+            msg,
+            rsn_part_id: None,
+            had_streamed_reasoning: false,
+            txt_part_id: None,
+            finish_reason,
+            usage,
+            interrupted: false,
+            stream_incomplete: false,
+        };
     }
 
     let mut content_acc = String::new();
     let mut reasoning_acc = String::new();
     let mut rsn_part_id: Option<String> = None;
+    let mut had_streamed_reasoning = false;
     let mut txt_part_id: Option<String> = None;
-    let mut tool_calls_map: std::collections::BTreeMap<usize, (String, String, String)> =
+    let mut pending_text = String::new();
+    let mut flush_deadline: Option<tokio::time::Instant> = None;
+    let mut tool_calls_map: std::collections::BTreeMap<usize, (String, String, String, bool)> =
         std::collections::BTreeMap::new();
+    let mut finish_reason: Option<String> = None;
+    let mut usage = StepUsage::default();
+    let mut saw_done = false;
+    let mut interrupted = false;
     let mut buffer = String::new();
     let mut stream = resp.bytes_stream();
 
-    while let Some(chunk_res) = stream.next().await {
+    let flush_text = |pending: &mut String,
+                      txt_id: &mut Option<String>,
+                      deadline: &mut Option<tokio::time::Instant>| {
+        if !pending.is_empty() {
+            let id = txt_id.get_or_insert_with(|| {
+                let new_id = gen_id("txt");
+                emit_event(
+                    workspace_dir,
+                    "session.next.text.started",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "id": new_id
+                    }),
+                );
+                new_id
+            });
+            let chunk = std::mem::take(pending);
+            emit_event(
+                workspace_dir,
+                "session.next.text.delta",
+                json!({
+                    "sessionID": session_id,
+                    "messageID": assistant_msg_id,
+                    "id": id,
+                    "delta": chunk
+                }),
+            );
+        }
+        *deadline = None;
+    };
+
+    loop {
         if !crate::global_host().is_active_run(session_id) {
+            interrupted = true;
             break;
         }
+
+        let next_bytes = match flush_deadline {
+            Some(dl) => {
+                tokio::select! {
+                    item = stream.next() => Some(item),
+                    _ = tokio::time::sleep_until(dl) => {
+                        flush_text(&mut pending_text, &mut txt_part_id, &mut flush_deadline);
+                        None
+                    }
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => None,
+                }
+            }
+            None => {
+                tokio::select! {
+                    item = stream.next() => Some(item),
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => None,
+                }
+            }
+        };
+
+        let Some(chunk_opt) = next_bytes else {
+            continue;
+        };
+        let Some(chunk_res) = chunk_opt else {
+            break;
+        };
         let Ok(bytes) = chunk_res else {
             break;
         };
@@ -1427,11 +1960,18 @@ async fn consume_chat_completion_response(
             }
             let payload = line.trim_start_matches("data:").trim();
             if payload == "[DONE]" {
+                saw_done = true;
                 continue;
             }
             let Ok(ev) = serde_json::from_str::<Value>(payload) else {
                 continue;
             };
+            if let Some(u) = ev.get("usage").filter(|v| v.is_object()) {
+                usage = StepUsage::from_value(u);
+            }
+            if let Some(fr) = ev.pointer("/choices/0/finish_reason").and_then(|v| v.as_str()) {
+                finish_reason = Some(fr.to_string());
+            }
             let Some(delta) = ev.pointer("/choices/0/delta") else {
                 continue;
             };
@@ -1443,8 +1983,10 @@ async fn consume_chat_completion_response(
                 .and_then(|v| v.as_str())
             {
                 if !rc.is_empty() {
+                    flush_text(&mut pending_text, &mut txt_part_id, &mut flush_deadline);
                     let id = rsn_part_id.get_or_insert_with(|| {
                         let new_id = gen_id("rsn");
+                        had_streamed_reasoning = true;
                         emit_event(
                             workspace_dir,
                             "session.next.reasoning.started",
@@ -1472,7 +2014,7 @@ async fn consume_chat_completion_response(
 
             if let Some(c) = delta.get("content").and_then(|v| v.as_str()) {
                 if !c.is_empty() {
-                    let id = txt_part_id.get_or_insert_with(|| {
+                    if txt_part_id.is_none() {
                         let new_id = gen_id("txt");
                         emit_event(
                             workspace_dir,
@@ -1483,28 +2025,61 @@ async fn consume_chat_completion_response(
                                 "id": new_id
                             }),
                         );
-                        new_id
-                    });
+                        txt_part_id = Some(new_id);
+                    }
+                    if let Some(r_id) = rsn_part_id.take() {
+                        emit_event(
+                            workspace_dir,
+                            "session.next.reasoning.ended",
+                            json!({
+                                "sessionID": session_id,
+                                "messageID": assistant_msg_id,
+                                "id": r_id,
+                                "text": reasoning_acc
+                            }),
+                        );
+                    }
                     content_acc.push_str(c);
-                    emit_event(
-                        workspace_dir,
-                        "session.next.text.delta",
-                        json!({
-                            "sessionID": session_id,
-                            "messageID": assistant_msg_id,
-                            "id": id,
-                            "delta": c
-                        }),
-                    );
+                    pending_text.push_str(c);
+                    if flush_deadline.is_none() {
+                        flush_deadline = Some(
+                            tokio::time::Instant::now() + std::time::Duration::from_millis(100),
+                        );
+                    }
                 }
             }
 
             if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                flush_text(&mut pending_text, &mut txt_part_id, &mut flush_deadline);
+                if let Some(r_id) = rsn_part_id.take() {
+                    emit_event(
+                        workspace_dir,
+                        "session.next.reasoning.ended",
+                        json!({
+                            "sessionID": session_id,
+                            "messageID": assistant_msg_id,
+                            "id": r_id,
+                            "text": reasoning_acc
+                        }),
+                    );
+                }
+                if let Some(t_id) = txt_part_id.take() {
+                    emit_event(
+                        workspace_dir,
+                        "session.next.text.ended",
+                        json!({
+                            "sessionID": session_id,
+                            "messageID": assistant_msg_id,
+                            "id": t_id,
+                            "text": content_acc
+                        }),
+                    );
+                }
                 for (pos, tc) in tcs.iter().enumerate() {
                     let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(pos as u64) as usize;
                     let entry = tool_calls_map
                         .entry(idx)
-                        .or_insert_with(|| (String::new(), String::new(), String::new()));
+                        .or_insert_with(|| (String::new(), String::new(), String::new(), false));
                     if let Some(id) = tc.get("id").and_then(|v| v.as_str()) {
                         if !id.is_empty() {
                             entry.0 = id.to_string();
@@ -1518,24 +2093,93 @@ async fn consume_chat_completion_response(
                     if let Some(args) = tc.pointer("/function/arguments").and_then(|v| v.as_str()) {
                         entry.2.push_str(args);
                     }
+                    if !entry.3 && !entry.1.is_empty() {
+                        entry.3 = true;
+                        let call_id = if entry.0.is_empty() {
+                            gen_id("call")
+                        } else {
+                            entry.0.clone()
+                        };
+                        entry.0 = call_id.clone();
+                        emit_event(
+                            workspace_dir,
+                            "session.next.tool.input.started",
+                            json!({
+                                "sessionID": session_id,
+                                "messageID": assistant_msg_id,
+                                "id": call_id,
+                                "callID": call_id,
+                                "name": entry.1,
+                                "tool": entry.1
+                            }),
+                        );
+                    }
                 }
             }
         }
     }
 
-    let tool_calls: Vec<Value> = tool_calls_map
-        .into_iter()
-        .map(|(_, (id, name, args))| {
-            json!({
-                "id": if id.is_empty() { gen_id("call") } else { id },
-                "type": "function",
-                "function": {
+    let stream_incomplete = !interrupted && !saw_done && finish_reason.is_none();
+
+    if !interrupted && !stream_incomplete {
+        if let Some(r_id) = rsn_part_id.take() {
+            emit_event(
+                workspace_dir,
+                "session.next.reasoning.ended",
+                json!({
+                    "sessionID": session_id,
+                    "messageID": assistant_msg_id,
+                    "id": r_id,
+                    "text": reasoning_acc
+                }),
+            );
+        }
+        flush_text(&mut pending_text, &mut txt_part_id, &mut flush_deadline);
+        if let Some(ref t_id) = txt_part_id {
+            emit_event(
+                workspace_dir,
+                "session.next.text.ended",
+                json!({
+                    "sessionID": session_id,
+                    "messageID": assistant_msg_id,
+                    "id": t_id,
+                    "text": content_acc
+                }),
+            );
+        }
+    }
+
+    let mut tool_calls: Vec<Value> = Vec::with_capacity(tool_calls_map.len());
+    for (_, (id, name, args, _)) in tool_calls_map {
+        let final_id = if id.is_empty() { gen_id("call") } else { id };
+        let final_args = if args.is_empty() {
+            "{}".to_string()
+        } else {
+            args
+        };
+        if !interrupted && !stream_incomplete {
+            emit_event(
+                workspace_dir,
+                "session.next.tool.input.ended",
+                json!({
+                    "sessionID": session_id,
+                    "messageID": assistant_msg_id,
+                    "id": final_id,
+                    "callID": final_id,
                     "name": name,
-                    "arguments": if args.is_empty() { "{}".to_string() } else { args }
-                }
-            })
-        })
-        .collect();
+                    "text": final_args
+                }),
+            );
+        }
+        tool_calls.push(json!({
+            "id": final_id,
+            "type": "function",
+            "function": {
+                "name": name,
+                "arguments": final_args
+            }
+        }));
+    }
 
     let mut msg = json!({
         "role": "assistant",
@@ -1548,7 +2192,16 @@ async fn consume_chat_completion_response(
         msg["tool_calls"] = Value::Array(tool_calls);
     }
 
-    (msg, rsn_part_id, txt_part_id)
+    SseResponseResult {
+        msg,
+        rsn_part_id,
+        had_streamed_reasoning,
+        txt_part_id,
+        finish_reason,
+        usage,
+        interrupted,
+        stream_incomplete,
+    }
 }
 
 #[cfg(test)]

@@ -212,6 +212,7 @@ pub async fn handle_prompt(
 
     let files_c = files_val.clone();
     let agent_c = agent_name.clone();
+    crate::global_host().set_active_run(&sid_c, true);
     tokio::spawn(async move {
         run_agent_turn(
             &sid_c,
@@ -331,6 +332,7 @@ pub async fn run_session_prompt_sync(
         }),
     );
 
+    crate::global_host().set_active_run(session_id, true);
     run_agent_turn(
         session_id,
         &dir,

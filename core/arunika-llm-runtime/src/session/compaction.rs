@@ -159,6 +159,13 @@ pub fn should_compact(history: &[Value], context_limit: usize) -> bool {
 
 pub fn is_context_overflow_error(error_text: &str) -> bool {
     let lower = error_text.to_lowercase();
+    if lower.contains("please wait")
+        || lower.contains("try again")
+        || lower.contains("rate limit")
+        || lower.contains("slow down")
+    {
+        return false;
+    }
     lower.contains("context_length_exceeded")
         || lower.contains("maximum context length")
         || lower.contains("prompt is too long")
