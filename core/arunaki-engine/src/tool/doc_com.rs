@@ -1,5 +1,3 @@
-//! Document COM Automation Tool — Windows COM automation for Excel, Word, PowerPoint.
-//! Controls desktop applications for high-fidelity formatting, tables, and editing.
 
 use serde_json::{json, Value};
 
@@ -51,7 +49,6 @@ fn col_index_to_letter(mut idx: usize) -> String {
 fn parse_cells_arg(arguments: &Value) -> Vec<(String, String)> {
     let mut result = Vec::new();
 
-    // 1. Array of objects or arrays: cells: [{"cell": "A1", "value": "x"}] or [["A1", "x"]]
     if let Some(arr) = arguments.get("cells").and_then(|v| v.as_array()) {
         for item in arr {
             if let Some(obj) = item.as_object() {
@@ -88,7 +85,6 @@ fn parse_cells_arg(arguments: &Value) -> Vec<(String, String)> {
             }
         }
     } else if let Some(map) = arguments.get("cells").and_then(|v| v.as_object()) {
-        // 2. Object map {"A1": "val", "B1": "val"}
         for (k, v) in map {
             let v_str = if let Some(s) = v.as_str() {
                 s.to_string()
@@ -99,7 +95,6 @@ fn parse_cells_arg(arguments: &Value) -> Vec<(String, String)> {
         }
     }
 
-    // 3. Row-based batch writing: rows: [["a", "b"], ["c", "d"]] with startCell (e.g. "A14")
     if let Some(rows) = arguments.get("rows").and_then(|v| v.as_array()) {
         let start_cell = arguments
             .get("startCell")
@@ -241,7 +236,6 @@ pub async fn execute_doc_com(
             let script = if name == "excel_com" {
                 let parsed_cells = parse_cells_arg(arguments);
 
-                // Post-Edit Formula & AST Validator (Item 3b)
                 if !parsed_cells.is_empty() {
                     if let Err(validation_errors) = crate::files::formula_eval::validate_cell_updates(&parsed_cells) {
                         return json!({

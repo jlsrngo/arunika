@@ -1,9 +1,3 @@
-//! Document Governance, Lifecycle & Digital Approval Stamping Engine.
-//!
-//! Manages `.arunaki/governance.json` inside the active workspace folder,
-//! tracks lifecycle states (`DRAFT`, `UNDER_REVIEW`, `VERIFIED`, `FINAL_LOCKED`),
-//! computes SHA-256 integrity hashes, injects official digital managerial stamps,
-//! and enforces read-only mutation locks on `FINAL_LOCKED` documents.
 
 use crate::paths::now_ms;
 use crate::session::emit_event;
@@ -140,7 +134,6 @@ fn normalize_rel_filename(workspace_dir: &str, raw_file: &str) -> String {
     }
 }
 
-/// Returns `true` if the specified file in `workspace_dir` is currently in `FINAL_LOCKED` state.
 pub fn is_document_locked(workspace_dir: &str, raw_file: &str) -> bool {
     let key = normalize_rel_filename(workspace_dir, raw_file);
     let manifest = load_governance_manifest(workspace_dir);
@@ -151,7 +144,6 @@ pub fn is_document_locked(workspace_dir: &str, raw_file: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Injects an official digital approval stamp into text-compatible office documents.
 fn apply_digital_approval_stamp(
     file_path: &Path,
     reviewer: &str,
@@ -367,7 +359,6 @@ mod tests {
         let doc_path = temp_dir.join("daily_cash_closing_memo.docx");
         std::fs::write(&doc_path, "# Daily Cash Closing Memo\nInitial draft content.").unwrap();
 
-        // 1. Set status to DRAFT
         let r1 = execute_manage_governance(
             "s1",
             &dir_str,
@@ -381,7 +372,6 @@ mod tests {
         assert_eq!(r1["record"]["status"], "DRAFT");
         assert!(!is_document_locked(&dir_str, "daily_cash_closing_memo.docx"));
 
-        // 2. Transition to VERIFIED with digital stamp
         let r2 = execute_manage_governance(
             "s1",
             &dir_str,
@@ -396,7 +386,6 @@ mod tests {
         let stamped_text = std::fs::read_to_string(&doc_path).unwrap();
         assert!(stamped_text.contains("VERIFIED BY ARUNAKI ADMINISTRATION MANAGER"));
 
-        // 3. Transition to FINAL_LOCKED
         let r3 = execute_manage_governance(
             "s1",
             &dir_str,
@@ -409,7 +398,6 @@ mod tests {
         assert_eq!(r3["record"]["status"], "FINAL_LOCKED");
         assert!(is_document_locked(&dir_str, "daily_cash_closing_memo.docx"));
 
-        // 4. Verify write tool blocks editing a FINAL_LOCKED document
         let write_attempt = crate::tool::write::execute_write(
             "s1",
             &dir_str,

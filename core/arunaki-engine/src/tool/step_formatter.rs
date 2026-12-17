@@ -1,10 +1,9 @@
 use axum::{response::IntoResponse, response::Response, Json};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub use crate::session::ui_mapper::format_tool_step_label;
 
-/// Classifies a tool and label into a standardized UI semantic icon category.
 pub fn classify_tool_icon_type(tool_name: &str, label: &str) -> &'static str {
     let t = tool_name.to_lowercase();
     let l = label.to_lowercase();
@@ -46,7 +45,6 @@ pub fn classify_tool_icon_type(tool_name: &str, label: &str) -> &'static str {
         return "question";
     }
 
-    // Office & Documents
     if t.contains("excel") || t.contains("csv") || t.contains("xlsx") || t.contains("xls") || t.contains("grid") || l.contains("gridcraft") {
         return "spreadsheet";
     }
@@ -63,7 +61,6 @@ pub fn classify_tool_icon_type(tool_name: &str, label: &str) -> &'static str {
         return "database";
     }
 
-    // Edit/Write tool priority over generic "file"
     if t.contains("edit") || t.contains("write") || t.contains("replace") || t.contains("modify") {
         return "keyboard";
     }
@@ -106,6 +103,8 @@ pub async fn handle_format_step_label(Json(req): Json<FormatStepRequest>) -> Res
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

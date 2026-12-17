@@ -1,5 +1,3 @@
-//! Document Tools module — mirrors `packages/engine/engine/src/tool/`.
-//! All tool execution is strictly isolated to the active workspace folder.
 
 pub mod bash;
 pub mod doc_com;
@@ -11,7 +9,6 @@ pub mod grep;
 pub mod image_ocr;
 pub mod json_repair;
 pub mod zen;
-#[allow(unused_imports)]
 pub mod open_app;
 pub mod question;
 pub mod read;
@@ -32,9 +29,6 @@ use std::path::{Path, PathBuf};
 use crate::paths::contains_path;
 
 pub fn should_attach_document_tools(_prompt_text: &str, _history: &[Value]) -> bool {
-    // In Arunaki desktop document agent, tools are ALWAYS attached
-    // so any concise user instruction (e.g. "recap to excel", "fuel expense 100")
-    // can autonomously discover, read, calculate, and modify workspace documents.
     true
 }
 

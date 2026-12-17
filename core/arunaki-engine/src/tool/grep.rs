@@ -1,5 +1,3 @@
-//! Document Grep Tool — mirrors `packages/engine/engine/src/tool/grep.ts`.
-//! Fast file content search using regex or substring matching within the workspace.
 
 use serde_json::{json, Value};
 use std::path::Path;

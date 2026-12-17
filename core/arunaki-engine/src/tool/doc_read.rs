@@ -1,5 +1,3 @@
-//! Document Extraction Tool — specialized readers for Excel, Word, PowerPoint, and PDF files.
-//! Integrates native parser sidecar `arunaki_docs`.
 
 use serde_json::{json, Value};
 

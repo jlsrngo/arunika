@@ -1,21 +1,10 @@
-//! Tool Output Truncator & Bounded Ingestion Guard.
-//!
-//! Enforces OpenCode/Claude Code standard limits (50 KB / 2,000 lines) on all tool outputs
-//! before they enter the model context, preventing sudden context window exhaustion.
 
-/// Maximum byte limit for a single tool response in the model context.
-pub const MAX_TOOL_OUTPUT_BYTES: usize = 50 * 1024; // 50 KB
+pub const MAX_TOOL_OUTPUT_BYTES: usize = 50 * 1024;
 
-/// Maximum lines allowed in a single tool response.
 pub const MAX_TOOL_OUTPUT_LINES: usize = 2_000;
 
-/// Maximum character length for a single line before truncating.
 pub const MAX_LINE_LENGTH: usize = 2_000;
 
-/// Bounds a tool output string to standard limits.
-///
-/// Returns `(bounded_string, was_truncated)`.
-/// If truncated, appends an actionable continuation hint with line and byte metrics.
 pub fn bound_tool_output(tool_name: &str, raw_output: &str) -> (String, bool) {
     if raw_output.len() <= MAX_TOOL_OUTPUT_BYTES && !raw_output.contains('\n') {
         return (raw_output.to_string(), false);
@@ -94,7 +83,7 @@ mod tests {
 
     #[test]
     fn test_truncates_giant_single_line() {
-        let giant = "A".repeat(80 * 1024); // 80 KB
+        let giant = "A".repeat(80 * 1024);
         let (output, truncated) = bound_tool_output("read", &giant);
 
         assert!(truncated);

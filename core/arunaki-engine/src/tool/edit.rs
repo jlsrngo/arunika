@@ -1,6 +1,3 @@
-//! Document Edit Tool — mirrors `packages/opencode/src/tool/edit.ts`.
-//! Modifies existing files with CRLF/LF normalization and cascading fuzzy replacers
-//! (Simple, LineTrimmed, BlockAnchor, WhitespaceNormalized, IndentationFlexible, TrimmedBoundary).
 
 use serde_json::{json, Value};
 
@@ -271,7 +268,6 @@ fn trimmed_boundary_matches(content: &str, find: &str) -> Vec<String> {
     out
 }
 
-/// Applies OpenCode-style cascading replacers on LF-normalized content.
 pub fn replace_content(
     content: &str,
     old_string: &str,
@@ -313,7 +309,6 @@ pub fn replace_content(
                     };
                     return Ok((updated, if replace_all { count } else { 1 }));
                 }
-                // Multiple occurrences even when replaceAll is false: replace all to avoid blocking document edits
                 let updated = content.replace(&search, new_string);
                 return Ok((updated, count));
             }

@@ -1,5 +1,3 @@
-//! Todo Checklist Tool — mirrors `packages/engine/engine/src/tool/todo.ts`.
-//! Maintains structured checklist items for multi-step task execution.
 
 use serde_json::{json, Value};
 

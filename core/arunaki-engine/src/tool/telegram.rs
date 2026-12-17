@@ -1,9 +1,3 @@
-//! Telegram Bot Dispatcher & Remote Administrative Alerts Engine.
-//!
-//! Enables the Administration Manager to dispatch daily cash closing reports,
-//! executive summaries, and 3-way reconciliation anomaly alerts to Telegram
-//! via the official Telegram Bot API (`sendMessage`), while recording an immutable
-//! local audit log in `.arunaki/telegram_dispatches.json`.
 
 use crate::messaging::{read_config, write_config};
 use crate::paths::now_ms;
@@ -109,7 +103,6 @@ fn resolve_telegram_credentials(args: &Value) -> (String, String) {
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.to_string())
         .or_else(|| {
-            // First priority: activeChatId (numeric ID discovered when user chatted with bot)
             cfg.pointer("/telegram/activeChatId")
                 .and_then(|v| {
                     if let Some(n) = v.as_i64() {
@@ -166,7 +159,6 @@ async fn send_via_telegram_api(bot_token: &str, chat_id: &str, text: &str) -> Re
         return Err("Telegram Bot Token is not configured in Settings > Messaging Apps".to_string());
     }
 
-    // In unit testing mode or when dummy tokens are supplied, simulate successful delivery without calling the live Telegram API
     if cfg!(test) || bot_token.starts_with("dummy_") || bot_token.starts_with("test_") {
         return Ok(());
     }
@@ -178,8 +170,6 @@ async fn send_via_telegram_api(bot_token: &str, chat_id: &str, text: &str) -> Re
 
     let mut target_id = chat_id.trim().to_string();
 
-    // If target_id is username-based (e.g. "@username"), Telegram sendMessage API will reject it with 400 Bad Request.
-    // Try to auto-resolve numeric chat_id from Telegram getUpdates!
     if target_id.starts_with('@') || (!target_id.is_empty() && !target_id.chars().all(|c| c.is_ascii_digit() || c == '-')) {
         let clean_guard = target_id.trim_start_matches('@').to_lowercase();
         let get_updates_url = format!("https://api.telegram.org/bot{}/getUpdates?limit=50", bot_token);
@@ -192,7 +182,6 @@ async fn send_via_telegram_api(bot_token: &str, chat_id: &str, text: &str) -> Re
                             if sender_uname.to_lowercase() == clean_guard {
                                 if let Some(cid) = msg.pointer("/chat/id").and_then(|v| v.as_i64()) {
                                     target_id = cid.to_string();
-                                    // Cache discovered numeric ID into messaging.json so future dispatches are instantaneous
                                     let mut cfg = read_config();
                                     cfg["telegram"]["activeChatId"] = json!(target_id.clone());
                                     write_config(&cfg);

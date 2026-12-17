@@ -1,8 +1,3 @@
-//! Executive Summarizer & Multi-Format Synthesis Engine (WordCraft & DeckCraft).
-//!
-//! Transforms raw spreadsheet ledgers and operational records into a 1-page A4
-//! Executive Memorandum (`executive_summary_memo.docx`) and a 16:9 Executive Slide
-//! Deck (`executive_presentation_deck.pptx`), opening both in the Center Panel.
 
 use crate::paths::now_ms;
 use crate::session::emit_event;
@@ -63,7 +58,6 @@ pub struct ExecutiveKpiSummary {
     pub recommendations: Vec<String>,
 }
 
-/// Scans the workspace folder or parses explicit parameters to compute executive KPIs.
 pub fn compute_executive_kpis(workspace_dir: &str, args: &Value) -> ExecutiveKpiSummary {
     let period = args
         .get("period")
@@ -89,7 +83,6 @@ pub fn compute_executive_kpis(workspace_dir: &str, args: &Value) -> ExecutiveKpi
         .and_then(|v| v.as_f64())
         .unwrap_or(0.0);
 
-    // If not explicitly provided, inspect workspace files for existing ledger figures
     let root = Path::new(workspace_dir);
     if gross_revenue <= 0.0 {
         let recap_path = root.join("daily_cash_recap.xlsx");
@@ -115,7 +108,6 @@ pub fn compute_executive_kpis(workspace_dir: &str, args: &Value) -> ExecutiveKpi
     }
 
     if gross_revenue <= 0.0 {
-        // Default representative executive benchmark when workspace has no prior ledger
         gross_revenue = 148_500_000.0;
         operating_expenses = 92_350_000.0;
         accounts_payable_total = 18_400_000.0;
@@ -189,7 +181,6 @@ pub fn compute_executive_kpis(workspace_dir: &str, args: &Value) -> ExecutiveKpi
     }
 }
 
-/// Executes multi-format executive synthesis, writing both `.docx` (WordCraft) and `.pptx` (DeckCraft).
 pub fn execute_generate_executive_summary(
     session_id: &str,
     workspace_dir: &str,
@@ -289,7 +280,6 @@ pub fn execute_generate_executive_summary(
     let _ = std::fs::write(&memo_path, &memo_content);
     let _ = std::fs::write(&deck_path, &deck_content);
 
-    // Emit SSE events to open both WordCraft and DeckCraft tabs in Center Panel
     emit_event(
         workspace_dir,
         "workstation:open-file",

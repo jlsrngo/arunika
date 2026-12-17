@@ -1,7 +1,3 @@
-//! Fallback Script Execution Tool — Level-2 fallback for document & calculation tasks.
-//! Native tools (excel_com, word_com, etc.) remain top priority.
-//! When native tools fail or cannot fulfill a complex calculation, this tool serves as a Level-2 fallback.
-//! Execution and script storage are strictly bound to `.arunaki/scratch/` inside the active workspace.
 
 use serde_json::{json, Value};
 use std::path::Path;
@@ -50,11 +46,9 @@ pub async fn execute_bash(
         return json!({ "error": "Command is required" });
     }
 
-    // Ensure .arunaki/scratch exists
     let scratch_dir = Path::new(workspace_dir).join(".arunaki").join("scratch");
     let _ = std::fs::create_dir_all(&scratch_dir);
 
-    // Determine working directory (strictly inside workspace)
     let workdir = if let Some(wd) = arguments.get("workdir").and_then(|v| v.as_str()) {
         match resolve_isolated_path(workspace_dir, wd) {
             Ok(p) => p,
@@ -97,7 +91,6 @@ pub async fn execute_bash(
     .await
     .unwrap_or_else(|e| Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string())));
 
-    // Automatically clean up temporary scratch scripts in .arunaki/scratch after execution
     let _ = std::fs::remove_dir_all(&scratch_dir);
 
     match res {

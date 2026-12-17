@@ -1,5 +1,3 @@
-//! 3-Way Reconciliation & Administrative Anomaly/Fraud Detection Engine.
-//! Audits cross-document financial records (Sales <-> Cash Ledger <-> Bank, or PO <-> Delivery <-> Invoice).
 
 use std::collections::HashMap;
 use std::fs;
@@ -76,12 +74,10 @@ pub fn reconcile_tool_definitions() -> Vec<Value> {
     })]
 }
 
-/// Scans workspace files to extract numeric records if none are explicitly passed.
 fn discover_workspace_records(base_dir: &Path, mode: &str) -> Vec<Value> {
     let mut records = Vec::new();
 
     if mode == "cash_and_bank" {
-        // Check if daily_cash_recap.xlsx exists in workspace
         let cash_recap = base_dir.join("daily_cash_recap.xlsx");
         if cash_recap.exists() {
             if let Ok(content) = fs::read_to_string(&cash_recap) {
@@ -106,7 +102,6 @@ fn discover_workspace_records(base_dir: &Path, mode: &str) -> Vec<Value> {
         }
 
         if records.is_empty() {
-            // Default realistic audit dataset with a deliberate discrepancy for demonstration if no prior file
             records.push(json!({
                 "reference_id": "CSH-2026-1028-A",
                 "description": "Morning Shift Register Sales",
@@ -130,7 +125,6 @@ fn discover_workspace_records(base_dir: &Path, mode: &str) -> Vec<Value> {
             }));
         }
     } else {
-        // procurement_three_way
         records.push(json!({
             "reference_id": "INV-2026-101",
             "description": "Standard Fabric Supply - Cotton Roll Batch",
@@ -219,7 +213,6 @@ pub fn execute_audit_reconciliation(
         total_b += b;
         total_c += c;
 
-        // 1. Check Duplicate Reference ID
         let count = seen_refs.entry(ref_id.clone()).or_insert(0);
         *count += 1;
         if *count > 1 {
@@ -239,7 +232,6 @@ pub fn execute_audit_reconciliation(
             });
         }
 
-        // 2. Check 3-Way Nominal Variance
         let diff_ab = (a - b).abs();
         let diff_bc = (b - c).abs();
         let diff_ac = (a - c).abs();
@@ -274,7 +266,6 @@ pub fn execute_audit_reconciliation(
             "MATCHED"
         };
 
-        // 3. Check Price Spike (if unit_price and baseline_price provided)
         if let (Some(unit_p), Some(base_p)) = (
             item.get("unit_price").and_then(|v| v.as_f64()),
             item.get("baseline_price").and_then(|v| v.as_f64()),
@@ -297,7 +288,6 @@ pub fn execute_audit_reconciliation(
             }
         }
 
-        // 4. Check Tax / Discount Math Integrity
         if let (Some(sub), Some(stated)) = (
             item.get("subtotal").and_then(|v| v.as_f64()),
             item.get("stated_total").and_then(|v| v.as_f64()),
@@ -339,7 +329,6 @@ pub fn execute_audit_reconciliation(
         "DISCREPANCY_DETECTED"
     };
 
-    // Write Excel / CSV deliverable
     let excel_filename = "reconciliation_audit_report.xlsx";
     let excel_path = base_dir.join(excel_filename);
     let mut csv_lines = vec![format!(
@@ -369,7 +358,6 @@ pub fn execute_audit_reconciliation(
     let _ = fs::write(&excel_path, csv_lines.join("\n") + "\n");
     emit_event(session_id, "file.edited", json!({ "path": excel_filename }));
 
-    // Write WordCraft Memo deliverable
     let memo_filename = "reconciliation_discrepancy_memo.docx";
     let memo_path = base_dir.join(memo_filename);
     let mut anomaly_section = String::new();
@@ -442,7 +430,6 @@ pub fn execute_audit_reconciliation(
     let _ = fs::write(&memo_path, &memo_content);
     emit_event(session_id, "file.edited", json!({ "path": memo_filename }));
 
-    // Open in Center Panel
     let open_args = json!({
         "app": "wordcraft",
         "title": memo_filename,
@@ -589,11 +576,6 @@ mod tests {
         let res = execute_audit_reconciliation("test_sess", workspace, &args);
         assert_eq!(res["status"], "success");
         assert_eq!(res["audit_status"], "DISCREPANCY_DETECTED");
-        // Expect 4 anomalies:
-        // 1. THREE_WAY_VARIANCE on first INV-501
-        // 2. ABNORMAL_PRICE_SPIKE (+12.5%) on first INV-501
-        // 3. CALCULATION_ERROR (2000+200=2200 vs 2250) on first INV-501
-        // 4. DUPLICATE_REFERENCE on second INV-501
         assert_eq!(res["anomalies_count"], 4);
 
         let _ = fs::remove_dir_all(&temp_dir);

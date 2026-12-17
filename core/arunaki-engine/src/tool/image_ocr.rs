@@ -1,5 +1,3 @@
-//! Native High-Speed Image OCR Tool using Windows Runtime OCR.
-//! Mirrors OCR capability for receipts, invoices, and table scans.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -27,7 +25,6 @@ pub fn image_ocr_tool_definition() -> Value {
     })
 }
 
-/// Runs Windows Media OCR on any image file path.
 pub fn run_native_ocr(image_path: &Path) -> Result<String, String> {
     if !image_path.exists() {
         return Err(format!("Image file not found: {}", image_path.display()));
@@ -96,7 +93,6 @@ pub fn execute_image_ocr(workspace_dir: &str, arguments: &Value) -> Value {
         return json!({ "error": "Missing required 'file' parameter for image_ocr" });
     }
 
-    // Check workspace first, then .arunaki/scratch
     let target_path: PathBuf = match resolve_isolated_path(workspace_dir, file_param) {
         Ok(p) if p.exists() => p,
         _ => {

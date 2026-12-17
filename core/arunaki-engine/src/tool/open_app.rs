@@ -1,5 +1,3 @@
-//! Document App Launch Tool — opens in-app document applications in Arunaki Center Panel.
-//! Supports WordCraft, GridCraft, PdfCraft, and DeckCraft.
 
 use std::path::Path;
 use serde_json::{json, Value};
@@ -120,8 +118,6 @@ pub fn execute_open_app(session_id: &str, workspace_dir: &str, arguments: &Value
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    // If workspace_dir is valid and content or a specific document file is specified,
-    // write the file to the workspace folder so it physically exists in File Explorer!
     if !workspace_dir.trim().is_empty() && (!content.trim().is_empty() || final_title != default_title) {
         let target_file_path = Path::new(workspace_dir).join(&final_path);
         if let Some(parent) = target_file_path.parent() {

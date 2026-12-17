@@ -1,9 +1,3 @@
-//! SOP Playbook & Administrative Workflow Engine.
-//!
-//! Supports workspace-specific custom & auto-generated playbooks stored in
-//! `.arunaki/playbooks.json`. Inspects actual document contents (Excel headers,
-//! Word paragraphs, PDF text, and plain-text notes) to classify and synthesize
-//! tailored SOP Playbooks that the user can freely edit and execute.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -47,8 +41,6 @@ fn playbooks_file_path(workspace_dir: &str) -> PathBuf {
         .join("playbooks.json")
 }
 
-/// Loads user-created and folder-generated playbooks from `.arunaki/playbooks.json`.
-/// Returns an empty vector if no playbooks have been created for this workspace yet.
 pub fn load_workspace_playbooks(workspace_dir: &str) -> Vec<SopPlaybook> {
     if workspace_dir.trim().is_empty() || workspace_dir == "." {
         return Vec::new();
@@ -86,9 +78,6 @@ fn detect_app_for_file(filename: &str) -> String {
     }
 }
 
-/// Cleans a line/header extracted from a document, removing markdown symbols,
-/// trailing colons, and rejecting decorative separator lines like `----` or `====`
-/// or purely numeric values.
 fn clean_heading_or_topic(raw: &str) -> Option<String> {
     let trimmed = raw
         .trim()
@@ -106,9 +95,6 @@ fn clean_heading_or_topic(raw: &str) -> Option<String> {
     Some(clean)
 }
 
-/// Classification helper that inspects extracted text/headers from inside a file
-/// to determine its operational domain (`Finance & Sales`, `Inventory & Stock`,
-/// `HR & Payroll`, `Procurement & AP`, or `Operations & Reporting`).
 fn classify_domain_from_content(filename: &str, content_sample: &str) -> String {
     let combined = format!("{} {}", filename, content_sample).to_ascii_lowercase();
     if combined.contains("rekap")
@@ -165,8 +151,6 @@ fn push_unique_heading(headings: &mut Vec<String>, candidate: &str, max_count: u
     }
 }
 
-/// Reads the actual content inside a workspace document (Excel cells/headers, Word paragraphs,
-/// PDF text, or plain-text lines) so the playbook generator understands what each file contains.
 fn inspect_document_semantics(full_path: &Path, filename: &str, ext: &str) -> InspectedDoc {
     let path_str = full_path.to_string_lossy().to_string();
     let mut raw_text = String::new();
@@ -292,8 +276,6 @@ fn inspect_document_semantics(full_path: &Path, filename: &str, ext: &str) -> In
     }
 }
 
-/// Scans and reads the actual contents of documents in `workspace_dir` to synthesize
-/// tailored SOP Playbooks that the user can review, edit, and execute.
 pub fn generate_playbooks_from_folder(workspace_dir: &str) -> Value {
     let root = Path::new(workspace_dir);
     if !root.exists() {
@@ -351,7 +333,6 @@ pub fn generate_playbooks_from_folder(workspace_dir: &str) -> Value {
     let mut generated: Vec<SopPlaybook> = Vec::new();
     let ts = now_ms() % 100_000;
 
-    // 1. Pair raw notes/documents with spreadsheets based on inspected content
     if !spreadsheets.is_empty() && (!text_notes.is_empty() || !word_docs.is_empty()) {
         let source = text_notes.first().or_else(|| word_docs.first()).unwrap();
         let sheet = spreadsheets.first().unwrap();
@@ -398,7 +379,6 @@ pub fn generate_playbooks_from_folder(workspace_dir: &str) -> Value {
             ],
         });
     } else {
-        // Create an individual audit playbook for each spreadsheet found in the folder
         for (i, sheet) in spreadsheets.iter().take(3).enumerate() {
             let memo_name = format!(
                 "{}_review.docx",
@@ -436,7 +416,6 @@ pub fn generate_playbooks_from_folder(workspace_dir: &str) -> Value {
         }
     }
 
-    // 2. If PDF documents exist, create a PDF Extraction Playbook using inspected PDF text
     if !pdf_files.is_empty() {
         let first_pdf = pdf_files.first().unwrap();
         let target_sheet = spreadsheets
@@ -471,7 +450,6 @@ pub fn generate_playbooks_from_folder(workspace_dir: &str) -> Value {
         });
     }
 
-    // 3. If only Word/Text files exist (no spreadsheets yet)
     if generated.is_empty() && (!word_docs.is_empty() || !text_notes.is_empty()) {
         let source = word_docs.first().or_else(|| text_notes.first()).unwrap();
         let recap_sheet = "workspace_recap.xlsx".to_string();
@@ -503,7 +481,6 @@ pub fn generate_playbooks_from_folder(workspace_dir: &str) -> Value {
         });
     }
 
-    // 4. If folder has no office documents at all, create 1 editable starter playbook
     if generated.is_empty() {
         generated.push(SopPlaybook {
             id: format!("starter_sop_{}", ts + 30),
@@ -547,7 +524,6 @@ pub fn generate_playbooks_from_folder(workspace_dir: &str) -> Value {
     })
 }
 
-/// Saves or updates a custom or edited SOP playbook in `.arunaki/playbooks.json`.
 pub fn save_custom_playbook(workspace_dir: &str, payload: &Value) -> Value {
     let title = payload
         .get("title")
@@ -661,7 +637,6 @@ pub fn save_custom_playbook(workspace_dir: &str, payload: &Value) -> Value {
     })
 }
 
-/// Deletes a playbook by ID from `.arunaki/playbooks.json`.
 pub fn delete_custom_playbook(workspace_dir: &str, playbook_id: &str) -> Value {
     let mut playbooks = load_workspace_playbooks(workspace_dir);
     playbooks.retain(|p| p.id != playbook_id);
@@ -674,7 +649,6 @@ pub fn delete_custom_playbook(workspace_dir: &str, playbook_id: &str) -> Value {
     })
 }
 
-/// Standard built-in playbooks used as fallback for direct AI tool invocations or unit tests.
 pub fn get_standard_playbooks() -> Vec<SopPlaybook> {
     vec![
         SopPlaybook {
@@ -1097,7 +1071,6 @@ pub fn execute_sop_playbook(
         }
 
         _ => {
-            // Dynamic execution for custom or folder-generated playbooks!
             let mut source_excerpts = Vec::new();
             for st in &playbook.steps {
                 let target_path = base_dir.join(&st.target_file);
@@ -1237,11 +1210,9 @@ mod tests {
         let _ = fs::create_dir_all(&temp_dir);
         let workspace = temp_dir.to_str().unwrap();
 
-        // Initially empty!
         let initial = load_workspace_playbooks(workspace);
         assert!(initial.is_empty());
 
-        // Add sample files with internal headers/text to folder
         fs::write(
             temp_dir.join("daily_sales.txt"),
             "# Daily Sales Summary\nCash: 2500\nCard: 1200",
@@ -1253,7 +1224,6 @@ mod tests {
         )
         .unwrap();
 
-        // Generate playbooks by reading document contents
         let gen_res = generate_playbooks_from_folder(workspace);
         assert_eq!(gen_res["status"], "success");
         let list = gen_res["playbooks"].as_array().unwrap();
@@ -1261,7 +1231,6 @@ mod tests {
         assert!(list[0]["title"].as_str().unwrap().contains("daily_sales.txt"));
         assert!(list[0]["description"].as_str().unwrap().contains("Date"));
 
-        // Edit the generated playbook (passing its existing ID)
         let gen_id = list[0]["id"].as_str().unwrap().to_string();
         let edit_res = save_custom_playbook(
             workspace,

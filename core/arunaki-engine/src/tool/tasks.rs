@@ -1,6 +1,3 @@
-//! Autonomous Operational Tasks & Agenda Board Tool
-//! Manages `.arunaki/tasks.json` in the active workspace.
-//! Allows the AI Assistant to autonomously inspect, create, update, and check off task checklist items.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -106,7 +103,6 @@ pub fn execute_manage_tasks(
 
     let tasks_file_path = Path::new(workspace_dir).join(".arunaki").join("tasks.json");
 
-    // Load existing tasks
     let mut tasks: Vec<Value> = if tasks_file_path.exists() {
         match fs::read_to_string(&tasks_file_path) {
             Ok(content) => serde_json::from_str(&content).unwrap_or_else(|_| Vec::new()),
@@ -159,7 +155,6 @@ pub fn execute_manage_tasks(
             let reminder_datetime = format!("{}T{}:00", target_date, reminder_time);
             let now_iso = now.to_rfc3339();
 
-            // Build standard Google Calendar URL with Asia/Jakarta timezone
             let gcal_title = format!("[Arunaki] {}", new_title);
             let gcal_details = format!(
                 "Instruksi / Catatan Kerja:\n{}\n\nTingkat Prioritas: {}\nDikelola oleh Arunaki Autonomous Document Assistant",
@@ -245,7 +240,6 @@ pub fn execute_manage_tasks(
                     found_task = true;
                     matched_task_title = task.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
-                    // Check subtasks
                     if let Some(subtasks) = task.get_mut("subtasks").and_then(|v| v.as_array_mut()) {
                         for st in subtasks.iter_mut() {
                             let st_title = st.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
@@ -257,7 +251,6 @@ pub fn execute_manage_tasks(
                             }
                         }
 
-                        // If subtask not found by name but subtask_query provided, add it as checked
                         if !found_subtask && !subtask_query.is_empty() {
                             let new_id = format!("st_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
                             subtasks.push(json!({
@@ -268,7 +261,6 @@ pub fn execute_manage_tasks(
                             matched_subtask_title = subtask_query.clone();
                         }
 
-                        // Check if all subtasks are completed
                         let all_done = !subtasks.is_empty() && subtasks.iter().all(|st| st.get("completed").and_then(|v| v.as_bool()).unwrap_or(false));
                         if all_done {
                             task["columnId"] = json!("done");
@@ -278,7 +270,6 @@ pub fn execute_manage_tasks(
                         }
                     }
 
-                    // Append note if provided
                     if !notes.is_empty() {
                         let prev_desc = task.get("description").and_then(|v| v.as_str()).unwrap_or("");
                         let new_desc = if prev_desc.is_empty() {
@@ -303,13 +294,11 @@ pub fn execute_manage_tasks(
                 });
             }
 
-            // Save back
             if let Some(parent) = tasks_file_path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
             let _ = fs::write(&tasks_file_path, serde_json::to_string_pretty(&tasks).unwrap_or_default());
 
-            // Emit live event to UI
             emit_event(
                 workspace_dir,
                 "tasks.updated",
@@ -358,7 +347,7 @@ pub fn execute_manage_tasks(
                         task["reminderTime"] = json!(r_time);
                         let t_date = task.get("targetDate").and_then(|v| v.as_str()).unwrap_or("2026-10-30");
                         task["reminderDateTime"] = json!(format!("{}T{}:00", t_date, r_time));
-                        task["notifiedAt"] = Value::Null; // Reset notification trigger on reschedule
+                        task["notifiedAt"] = Value::Null;
                     }
                     if let Some(prio) = arguments.get("priority").and_then(|v| v.as_str()) {
                         task["priority"] = json!(prio);
@@ -452,7 +441,6 @@ pub fn execute_manage_tasks(
             })
         }
         _ => {
-            // list
             json!({
                 "status": "success",
                 "totalTasks": tasks.len(),
@@ -489,7 +477,6 @@ mod tests {
         let _ = fs::create_dir_all(&tmp);
         let ws = tmp.to_str().unwrap();
 
-        // 1. Create a task with specific date, time, priority
         let create_args = json!({
             "action": "create_task",
             "new_task_title": "Ketemu client",
@@ -506,12 +493,10 @@ mod tests {
         assert_eq!(res["targetDate"], "2099-12-31");
         assert_eq!(res["columnId"], "upcoming");
 
-        // 2. List tasks
         let list_args = json!({ "action": "list" });
         let list_res = execute_manage_tasks("s1", ws, &list_args);
         assert_eq!(list_res["totalTasks"], 1);
 
-        // 3. Update task time
         let update_args = json!({
             "action": "update_task",
             "task_query": "Ketemu client",
@@ -520,7 +505,6 @@ mod tests {
         let update_res = execute_manage_tasks("s1", ws, &update_args);
         assert_eq!(update_res["status"], "success");
 
-        // 4. Delete task
         let del_args = json!({
             "action": "delete_task",
             "task_query": "Ketemu client"

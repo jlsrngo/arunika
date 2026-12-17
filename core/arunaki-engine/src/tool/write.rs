@@ -1,5 +1,3 @@
-//! Document Write Tool — mirrors `packages/engine/engine/src/tool/write.ts`.
-//! Creates or updates a file inside the isolated active project folder.
 
 use serde_json::{json, Value};
 

@@ -1,5 +1,3 @@
-//! Document Read Tool — mirrors `packages/opencode/src/tool/read.ts`.
-//! Reads text files or lists directory entries within the isolated active project folder.
 
 use serde_json::{json, Value};
 

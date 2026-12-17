@@ -1,13 +1,3 @@
-//! ArunakiZen Integration Tools
-//!
-//! Provides OpenAI-compatible function tools to interact with local ArunakiZen engine:
-//! - `arunakizen_search_product`: Catalog search by barcode, item code, or name
-//! - `arunakizen_create_sale_order`: Atomic cashier retail sales order (R43 invoice)
-//! - `arunakizen_get_shift_summary`: Cash register shift drawer turnover and cash balance
-//! - `arunakizen_print_receipt`: Thermal receipt printing and optional drawer kick
-//! - `arunakizen_open_drawer`: Standalone cash drawer kick pulse
-//! - `arunakizen_adjust_stock`: Correct stock inventory balance
-//! - `arunakizen_void_sale_order`: Void / cancel and rollback cashier sales invoice
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -82,7 +72,6 @@ pub fn load_pos_config() -> ZenConfig {
     let mut cfg = PosConfig::default();
     let mut has_user_host = false;
 
-    // 1. Read user custom config from ~/.arunaki/pos-config.json
     let p = arunaki_dot_dir().join("pos-config.json");
     if let Ok(raw) = std::fs::read_to_string(&p) {
         if let Ok(val) = serde_json::from_str::<Value>(&raw) {
@@ -108,7 +97,6 @@ pub fn load_pos_config() -> ZenConfig {
         }
     }
 
-    // 2. Auto-discovery from active ArunakiZen runtime configuration (only for missing fields or if user host is unreachable)
     let mut runtime_candidates = vec![
         std::path::PathBuf::from("pos-runtime.json"),
         arunaki_dot_dir().join("pos-runtime.json"),
@@ -151,8 +139,6 @@ pub fn load_pos_config() -> ZenConfig {
         }
     }
 
-    // 3. Dynamic Localhost Port Fallback:
-    // Only hunt for an alternative localhost port if the configured localhost URL is not reachable.
     if (cfg.host_url.starts_with("http://127.0.0.1") || cfg.host_url.starts_with("http://localhost"))
         && !is_local_url_reachable(&cfg.host_url)
     {
@@ -480,7 +466,6 @@ async fn try_fuzzy_suggest_products(
     ];
     let detected_size = words.iter().find(|w| sizes.contains(w)).copied();
 
-    // Significant content words (non-size, >= 3 chars)
     let content_words: Vec<&str> = words
         .iter()
         .filter(|w| !sizes.contains(w) && w.len() >= 3)
@@ -490,7 +475,6 @@ async fn try_fuzzy_suggest_products(
         return None;
     }
 
-    // Query candidate products from POS by searching content word prefixes (3 chars) or full word
     let mut candidate_items: Vec<Value> = Vec::new();
     let mut seen_codes = std::collections::HashSet::new();
 
@@ -522,7 +506,6 @@ async fn try_fuzzy_suggest_products(
         return None;
     }
 
-    // Score candidates against the query words
     struct Scored {
         item: Value,
         score: i32,
@@ -543,14 +526,12 @@ async fn try_fuzzy_suggest_products(
         let mut item_score = 0;
         let mut has_typo_match = false;
 
-        // Check size match bonus
         if let Some(target_sz) = detected_size {
             if item_words.iter().any(|iw| iw.eq_ignore_ascii_case(target_sz)) {
                 item_score += 15;
             }
         }
 
-        // Check word similarity
         for qw in &content_words {
             let mut min_dist = 999;
             for iw in &item_words {
@@ -560,9 +541,9 @@ async fn try_fuzzy_suggest_products(
                 }
             }
             if min_dist == 0 {
-                item_score += 30; // Exact word match
+                item_score += 30;
             } else if min_dist <= 2 && qw.len() >= 4 {
-                item_score += 20 - (min_dist as i32 * 5); // Fuzzy typo match!
+                item_score += 20 - (min_dist as i32 * 5);
                 has_typo_match = true;
             }
         }
@@ -656,7 +637,6 @@ async fn search_single_query(
                         return json_val;
                     }
 
-                    // Query returned 0 results: try intelligent fuzzy typo detection!
                     if let Some(fuzzy_res) =
                         try_fuzzy_suggest_products(client, cfg, query, limit).await
                     {
@@ -688,7 +668,6 @@ pub async fn execute_search_product(args: &Value) -> Value {
 
     let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(5);
 
-    // Extract queries: either batch array 'queries' or single 'query'
     let mut queries_list: Vec<String> = Vec::new();
     if let Some(arr) = args.get("queries").and_then(|v| v.as_array()) {
         for it in arr {
@@ -717,12 +696,10 @@ pub async fn execute_search_product(args: &Value) -> Value {
         return json!({ "error": "Search parameter 'query' or 'queries' array is required." });
     }
 
-    // Single query mode (backward compatible output format)
     if queries_list.len() == 1 && args.get("queries").is_none() {
         return search_single_query(&client, &cfg, &queries_list[0], limit).await;
     }
 
-    // Batch query mode: execute all queries concurrently in parallel!
     use futures_util::future::join_all;
     let futures: Vec<_> = queries_list
         .iter()
@@ -795,7 +772,6 @@ pub async fn execute_create_sale_order(args: &Value) -> Value {
         Err(e) => return json!({ "error": format!("HTTP client initialization failed: {}", e) }),
     };
 
-    // Normalize parameters for ArunakiZen backend
     let customer = args
         .get("customer")
         .or_else(|| args.get("pelanggan"))
@@ -858,8 +834,6 @@ pub async fn execute_create_sale_order(args: &Value) -> Value {
         }
     }
 
-    // Merge duplicate rows with identical (kode, harga, diskon) to comply with POS standard:
-    // Identical items must combine their quantity into 1 row, unless price/discount differs.
     let mut merged_items: Vec<Value> = Vec::new();
     for it in raw_items {
         let code = it.get("kode").and_then(|v| v.as_str()).unwrap_or("");
@@ -1311,8 +1285,8 @@ mod tests {
         let raw_items = vec![
             json!({ "kode": "1001", "qty": 1.0, "harga": 50.0, "diskon": 0.0 }),
             json!({ "kode": "1002", "qty": 1.0, "harga": 50.0, "diskon": 0.0 }),
-            json!({ "kode": "1001", "qty": 1.0, "harga": 50.0, "diskon": 0.0 }), // duplicate of 1001
-            json!({ "kode": "1001", "qty": 1.0, "harga": 40.0, "diskon": 0.0 }), // different price, should stay separate
+            json!({ "kode": "1001", "qty": 1.0, "harga": 50.0, "diskon": 0.0 }),
+            json!({ "kode": "1001", "qty": 1.0, "harga": 40.0, "diskon": 0.0 }),
         ];
 
         let mut merged_items: Vec<Value> = Vec::new();
