@@ -1,34 +1,28 @@
-# Parity harness (OpenCode ↔ Aetheria)
+# Parity harness (OpenCode ↔ Arunika)
 
-Menjalankan engine Aetheria terhadap provider palsu yang skripnya deterministik, lalu
-mencocokkan perilakunya dengan 57 skenario di `docs/llm_parity_opencode_vs_aetheria.md` §13.
+Menjalankan `arunika-engine` terhadap provider palsu yang skripnya deterministik, lalu mencocokkan perilakunya pada **58 skenario** (`K01`–`K58`, didefinisikan di `scripts/parity/lib/scenarios-w1-w5.mjs` dan `scripts/parity/lib/scenarios-w6-w12.mjs`).
 
 ## Perintah
 
 ```bash
-npm run test:parity:self          # uji harness sendiri, tanpa engine (25 assert)
-npm run test:parity               # spawn engine terisolasi, jalankan 57 skenario
-npm run test:parity -- --only K01,K08
-node scripts/parity/run-conformance.mjs --engine http://127.0.0.1:4196   # attach
-npm run test:parity:golden              # record OpenCode oracle
-node scripts/parity/run-conformance.mjs --golden scripts/parity/golden
+node scripts/parity/self-test.mjs                                      # uji harness sendiri, tanpa engine
+node scripts/parity/run-conformance.mjs                                # spawn engine terisolasi (spec-derived oracle, 58 skenario)
+node scripts/parity/run-conformance.mjs --only K01,K08                 # jalankan subset skenario
+node scripts/parity/run-conformance.mjs --engine http://127.0.0.1:4196 # attach ke engine aktif
+node scripts/parity/record-golden.mjs                                  # rekam ulang OpenCode oracle ke golden/
+node scripts/parity/run-conformance.mjs --golden scripts/parity/golden # exact conformance terhadap rekaman OpenCode
 ```
 
-Default memakai `e2e/live-stack.mjs`: HOME sementara, `aetheria.json` sendiri yang menunjuk
-ke fake provider, engine di `127.0.0.1:4196`, Vite tidak dijalankan. Butuh binary engine
-(`target/debug`/`target/release`).
+Mode default memakai `scripts/parity/live-stack.mjs`: `HOME` sementara, `arunika.json` terisolasi yang menunjuk ke `fake-provider.mjs`, dan `arunika-engine` pada port sementara (tanpa menjalankan Vite). Membutuhkan binary `arunika-engine` (`cargo build -p arunika-engine --bin arunika-engine`).
 
-Mode `--engine` memakai engine yang sudah hidup (kredensial dari env
-`AETHERIA_SERVER_USERNAME`/`AETHERIA_SERVER_PASSWORD` atau `~/.aetheria/dev-server-password`);
-runner mencetak potongan config provider yang harus ditambahkan ke `aetheria.json`.
+Mode `--engine` memakai engine yang sudah berjalan (kredensial dari `ARUNIKA_SERVER_USERNAME`/`ARUNIKA_SERVER_PASSWORD` atau `~/.arunika/dev-server-password`); runner mencetak potongan konfigurasi provider yang harus ditambahkan ke `arunika.json`.
 
-## Arti hasil
+## Oracle Golden & Status
 
-- Skor = `lulus / 57`. Skenario `implemented: false` **dihitung gagal**, tidak pernah di-skip.
-- Tanpa `--golden`, ekspektasi diturunkan dari spesifikasi, jadi hasilnya **self-check engine**.
-- `npm run test:parity:golden` merekam OpenCode ke `golden/`; perintah butuh Bun, checkout OpenCode, dan dependensi OpenCode terpasang.
-- Dengan `--golden <dir>`, runner membandingkan event + request aktual secara exact setelah normalisasi. Golden tidak mengisi skenario `NOT_IMPLEMENTED` sebagai bukti lulus.
-- Exit code 0 hanya bila 57/57.
+- Rekaman golden pada `scripts/parity/golden/` (K01–K58) direkam dari commit OpenCode yang tercatat di `scripts/parity/golden/manifest.json` (`opencodeCommit: 4f51455a5da7859e4f1a1b6abcc54b67bf7b7a4b`).
+- Tanpa `--golden`, ekspektasi diturunkan dari spesifikasi (`ORACLE spec-derived`, self-check Arunika).
+- Dengan `--golden scripts/parity/golden`, runner membandingkan event ternormalisasi + request provider secara exact terhadap baseline OpenCode tersebut.
+- Skor = `lulus / 58`. Skenario `implemented: false` **dihitung gagal**, tidak pernah di-skip. Exit code `0` hanya bila `58/58`.
 
 ## Artefak
 
@@ -39,4 +33,4 @@ runner mencetak potongan config provider yang harus ditambahkan ke `aetheria.jso
 | `report/engine.log` | stdout/stderr engine selama run (mode spawn) |
 | `actual/K*.ndjson` | event ternormalisasi + request provider per tes |
 
-`actual/` dan `report/` tidak di-commit; hapus kapan saja, runner membuatnya lagi.
+Folder `actual/` dan artefak `report/score.txt` / `report/failures.ndjson` bersifat sementara dan tidak di-commit.
