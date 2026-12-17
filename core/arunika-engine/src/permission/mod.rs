@@ -177,6 +177,16 @@ pub fn evaluate_for_session(
     permission: &str,
     pattern: &str,
 ) -> String {
+    evaluate_for_session_with_config(session_id, &[], agent_rules, permission, pattern)
+}
+
+pub fn evaluate_for_session_with_config(
+    session_id: &str,
+    config_rules: &[PermissionRule],
+    agent_rules: &[PermissionRule],
+    permission: &str,
+    pattern: &str,
+) -> String {
     let defaults = default_ruleset();
     let approved = SESSION_APPROVED_RULES
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -185,7 +195,48 @@ pub fn evaluate_for_session(
         .and_then(|g| g.get(session_id).cloned())
         .unwrap_or_default();
 
-    evaluate_rulesets(&[&defaults, agent_rules, &approved], permission, pattern)
+    evaluate_rulesets(&[&defaults, config_rules, agent_rules, &approved], permission, pattern)
+}
+
+pub fn rules_from_config(permission_val: &Value) -> Vec<PermissionRule> {
+    let mut rules = Vec::new();
+    if let Some(action) = permission_val.as_str() {
+        rules.push(PermissionRule {
+            permission: "*".to_string(),
+            pattern: "*".to_string(),
+            action: action.to_string(),
+        });
+        return rules;
+    }
+    if let Some(map) = permission_val.as_object() {
+        for (perm, val) in map {
+            if let Some(action) = val.as_str() {
+                rules.push(PermissionRule {
+                    permission: perm.clone(),
+                    pattern: "*".to_string(),
+                    action: action.to_string(),
+                });
+            } else if let Some(pat_map) = val.as_object() {
+                for (pat, act_val) in pat_map {
+                    if let Some(action) = act_val.as_str() {
+                        rules.push(PermissionRule {
+                            permission: perm.clone(),
+                            pattern: pat.clone(),
+                            action: action.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    rules
+}
+
+pub fn config_rules_for_workspace(workspace_dir: &str) -> Vec<PermissionRule> {
+    let cfg = arunika_llm_runtime::provider::config::read_project_config(workspace_dir);
+    cfg.get("permission")
+        .map(rules_from_config)
+        .unwrap_or_default()
 }
 
 pub fn evaluate(permission: &str, pattern: &str) -> String {
@@ -219,9 +270,16 @@ pub async fn ask_permission_with_rules(
     metadata: Value,
     workspace_dir: &str,
 ) -> Result<(), String> {
+    let config_rules = config_rules_for_workspace(workspace_dir);
     let mut needs_ask = false;
     for pat in &patterns {
-        let action = evaluate_for_session(session_id, agent_rules, permission, pat);
+        let action = evaluate_for_session_with_config(
+            session_id,
+            &config_rules,
+            agent_rules,
+            permission,
+            pat,
+        );
         if action == "deny" {
             return Err(format!("Permission denied by rule for pattern '{}'", pat));
         }
@@ -348,4 +406,32 @@ pub async fn handle_session_permission_respond(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     handle_permission_reply_global(AxumPath(req_id.to_string()), Json(body)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_rules_from_config_overrides_defaults() {
+        let cfg_rules = rules_from_config(&json!({
+            "bash": "allow",
+            "edit": {
+                "*.lock": "deny"
+            }
+        }));
+        let defaults = default_ruleset();
+        assert_eq!(
+            evaluate_rulesets(&[&defaults, &cfg_rules], "bash", "npm test"),
+            "allow"
+        );
+        assert_eq!(
+            evaluate_rulesets(&[&defaults, &cfg_rules], "edit", "Cargo.lock"),
+            "deny"
+        );
+        assert_eq!(
+            evaluate_rulesets(&[&defaults, &cfg_rules], "edit", "src/main.rs"),
+            "allow"
+        );
+    }
 }

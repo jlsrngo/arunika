@@ -151,6 +151,48 @@ pub fn read_arunika_config() -> Value {
     val
 }
 
+pub fn merge_json_value(base: &mut Value, overlay: &Value) {
+    match (base, overlay) {
+        (Value::Object(base_map), Value::Object(overlay_map)) => {
+            for (k, v) in overlay_map {
+                match base_map.get_mut(k) {
+                    Some(existing) if existing.is_object() && v.is_object() => {
+                        merge_json_value(existing, v);
+                    }
+                    _ => {
+                        base_map.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        (b, o) => *b = o.clone(),
+    }
+}
+
+pub fn read_project_config(workspace_dir: &str) -> Value {
+    let mut cfg = read_arunika_config();
+    if workspace_dir.trim().is_empty() {
+        return cfg;
+    }
+    let root = std::path::Path::new(workspace_dir);
+    let candidates = [
+        root.join("opencode.json"),
+        root.join(".opencode").join("opencode.json"),
+        root.join("arunika.json"),
+        root.join(".arunika").join("arunika.json"),
+    ];
+    for p in candidates {
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            if let Ok(overlay) = serde_json::from_str::<Value>(&raw) {
+                if overlay.is_object() {
+                    merge_json_value(&mut cfg, &overlay);
+                }
+            }
+        }
+    }
+    cfg
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,8 +238,26 @@ mod tests {
         let map = providers_obj.unwrap();
         if map.contains_key("kenari") {
             let key = map["kenari"].pointer("/options/apiKey").and_then(|v| v.as_str()).unwrap_or("");
-            assert!(!key.is_empty(), "API key must not be empty");
+            assert!(!key.is_empty(), "API key must not not be empty");
         }
+    }
+
+    #[test]
+    fn test_read_project_config_merges_workspace_overrides() {
+        let dir = std::env::temp_dir().join(format!("arunika_cfg_test_{}", now_ms()));
+        let _ = std::fs::create_dir_all(dir.join(".arunika"));
+        std::fs::write(
+            dir.join(".arunika").join("arunika.json"),
+            r#"{"permission":{"bash":"allow","edit":{"*.md":"deny"}},"agent":{"build":{"steps":42}}}"#,
+        )
+        .unwrap();
+
+        let cfg = read_project_config(&dir.to_string_lossy());
+        assert_eq!(cfg.pointer("/permission/bash").and_then(|v| v.as_str()), Some("allow"));
+        assert_eq!(cfg.pointer("/permission/edit/*.md").and_then(|v| v.as_str()), Some("deny"));
+        assert_eq!(cfg.pointer("/agent/build/steps").and_then(|v| v.as_u64()), Some(42));
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
