@@ -10,8 +10,10 @@ pub mod paths;
 pub mod permission;
 pub mod question;
 pub mod session;
+pub mod snapshot;
 pub mod tasks;
 pub mod tool;
+pub mod worktree;
 
 pub fn ensure_runtime_registered() {
     static INIT: std::sync::Once = std::sync::Once::new();
@@ -140,6 +142,7 @@ pub fn build_router() -> Router {
         .merge(tasks::router())
         .merge(question::router())
         .merge(permission::router())
+        .merge(worktree::router())
         .fallback(handle_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(cors_and_auth_middleware))
