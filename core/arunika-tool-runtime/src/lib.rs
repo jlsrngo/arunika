@@ -10,6 +10,7 @@ pub mod grep;
 pub mod image_ocr;
 pub mod json_repair;
 pub mod lsp;
+pub mod mcp;
 pub mod zen;
 pub mod open_app;
 pub mod plan;
