@@ -13,7 +13,6 @@ use std::sync::Mutex;
 
 use crate::paths::{arunika_data_dir, gen_id, normalize_workspace_path, now_ms};
 use crate::session::message::emit_event;
-use crate::session::prompt::run_session_prompt_sync;
 use crate::session::{save_store, with_store};
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
@@ -149,13 +148,10 @@ pub async fn run_automation_now(id: &str) -> Result<AutomationItem, String> {
         save_store(store);
     });
 
-    let reply = run_session_prompt_sync(
-        &run_sid,
-        &target.directory,
-        &target.prompt,
-        Some("automation"),
-    )
-    .await;
+    let reply = crate::EngineRuntime::shared()
+        .llm
+        .run_session_prompt_sync(&run_sid, &target.directory, &target.prompt, Some("automation"))
+        .await;
 
     let snippet: String = reply.chars().take(500).collect();
     let finished = now_ms();

@@ -2,9 +2,13 @@ use arunika_contracts::{LlmHostContext, ToolExecutionContext, ToolExecutor};
 use arunika_engine::bridge::schema::{normalize_openai_schema, sanitize_gemini_schema};
 use arunika_engine::host::{EngineEventSink, EngineLlmHost, EngineToolHost};
 use arunika_engine::session::session::EngineSessionState;
+use arunika_engine::{build_router_with_runtime, EngineRuntime};
 use arunika_tool_runtime::{build_tool_definitions, ToolRuntime};
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
 use std::sync::Arc;
+use tower::ServiceExt;
 
 fn assert_valid_schema_recursive(val: &Value, path: &str) {
     if let Some(obj) = val.as_object() {
@@ -110,8 +114,8 @@ async fn test_isolated_host_and_tool_contract_delegation() {
     let tool_rt: Arc<dyn ToolExecutor> = Arc::new(ToolRuntime::new(Arc::new(EngineToolHost::default())));
     let state_a = Arc::new(EngineSessionState::in_memory());
     let state_b = Arc::new(EngineSessionState::in_memory());
-    let host_a = EngineLlmHost::new(Arc::new(EngineEventSink), tool_rt.clone(), state_a);
-    let host_b = EngineLlmHost::new(Arc::new(EngineEventSink), tool_rt, state_b);
+    let host_a = EngineLlmHost::new(Arc::new(EngineEventSink::default()), tool_rt.clone(), state_a);
+    let host_b = EngineLlmHost::new(Arc::new(EngineEventSink::default()), tool_rt, state_b);
 
     host_a.set_active_run("ses_iso_1", true);
     assert!(host_a.is_active_run("ses_iso_1"));
@@ -125,4 +129,62 @@ async fn test_isolated_host_and_tool_contract_delegation() {
         found_in_b = s.sessions.contains_key("ses_iso_1");
     });
     assert!(!found_in_b);
+}
+
+#[tokio::test]
+async fn test_isolated_routers_and_abort_lifecycle() {
+    let rt_a = EngineRuntime::in_memory();
+    let rt_b = EngineRuntime::in_memory();
+    rt_a.session_state.set_active_run("ses_iso_router_a", true);
+    rt_b.session_state.set_active_run("ses_iso_router_b", true);
+
+    let router_a = build_router_with_runtime(rt_a.clone());
+    let router_b = build_router_with_runtime(rt_b.clone());
+
+    let resp_a = router_a
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/session/active")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_a.status(), StatusCode::OK);
+    let body_a = axum::body::to_bytes(resp_a.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let json_a: Value = serde_json::from_slice(&body_a).unwrap();
+    assert!(json_a["data"].get("ses_iso_router_a").is_some());
+    assert!(json_a["data"].get("ses_iso_router_b").is_none());
+
+    let abort_resp = router_b
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/ses_iso_router_a/abort")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(abort_resp.status(), StatusCode::OK);
+    assert!(rt_a.session_state.is_active_run("ses_iso_router_a"));
+
+    let abort_a_resp = router_a
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/ses_iso_router_a/abort")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(abort_a_resp.status(), StatusCode::OK);
+    assert!(!rt_a.session_state.is_active_run("ses_iso_router_a"));
+    assert!(rt_b.session_state.is_active_run("ses_iso_router_b"));
 }

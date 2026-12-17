@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use arunika_contracts::paths::{arunika_dot_dir, now_iso};
+use arunika_contracts::LlmHostContext;
 
 pub const ARUNIKA_MD_NAME: &str = "ARUNIKA.md";
 pub const CORRECTIONS_FILE_NAME: &str = "user-corrections.jsonl";
@@ -51,7 +52,7 @@ pub fn derive_syntax_invariants(extensions: &[&str]) -> Vec<String> {
     inv
 }
 
-pub fn get_living_memory_for_workspace(workspace_dir: &str) -> String {
+pub fn get_living_memory_for_workspace_with(host: &dyn LlmHostContext, workspace_dir: &str) -> String {
     if workspace_dir.trim().is_empty() {
         return String::new();
     }
@@ -79,7 +80,7 @@ pub fn get_living_memory_for_workspace(workspace_dir: &str) -> String {
                 }
             }
         }
-        base_mem = synthesize_living_memory(workspace_dir);
+        base_mem = synthesize_living_memory_with(host, workspace_dir);
     } else if living_txt.exists() {
         if let Ok(txt) = std::fs::read_to_string(&living_txt) {
             let trimmed_txt = txt.trim();
@@ -93,7 +94,7 @@ pub fn get_living_memory_for_workspace(workspace_dir: &str) -> String {
     base_mem
 }
 
-pub fn synthesize_living_memory(workspace_dir: &str) -> String {
+pub fn synthesize_living_memory_with(host: &dyn LlmHostContext, workspace_dir: &str) -> String {
     if workspace_dir.trim().is_empty() {
         return String::new();
     }
@@ -103,7 +104,7 @@ pub fn synthesize_living_memory(workspace_dir: &str) -> String {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "Active Folder".to_string());
 
-    let all_files = crate::global_host().collect_files_recursive(ws_path, ws_path, 200);
+    let all_files = host.collect_files_recursive(ws_path, ws_path, 200);
 
     let mut extensions = HashSet::new();
     let mut clean_files = Vec::new();

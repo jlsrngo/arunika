@@ -11,38 +11,15 @@ pub mod retry;
 pub mod summary;
 pub mod title;
 
-pub use model::{default_model_ref, handle_abort, handle_switch_model};
-pub use prompt::{handle_prompt, run_session_prompt_sync};
+pub use model::{default_model_ref_with, handle_abort_with, handle_switch_model_with};
+pub use prompt::{handle_prompt, run_direct_prompt, run_session_prompt_sync};
 pub use summary::handle_summarize;
 pub use title::{derive_session_title, is_emoji_char};
 
-use arunika_contracts::SessionStoreData;
-use serde_json::Value;
+use crate::LlmRuntime;
 
-pub(crate) fn emit_event(directory: &str, event_type: &str, properties: Value) {
-    crate::global_host().event_sink().emit(directory, event_type, properties);
-}
-
-pub(crate) fn with_store<F, R>(f: F) -> R
-where
-    F: FnOnce(&mut SessionStoreData) -> R,
-{
-    let mut f_opt = Some(f);
-    let mut res: Option<R> = None;
-    crate::global_host().with_session_store(&mut |store| {
-        if let Some(func) = f_opt.take() {
-            res = Some(func(store));
-        }
-    });
-    res.expect("with_session_store must invoke callback once")
-}
-
-pub(crate) fn save_store(store: &SessionStoreData) {
-    crate::global_host().save_session_store(store);
-}
-
-pub fn session_ancestor_ids(session_id: &str) -> Vec<String> {
-    with_store(|store| {
+pub fn session_ancestor_ids_in(rt: &LlmRuntime, session_id: &str) -> Vec<String> {
+    rt.with_store(|store| {
         let mut ancestors = Vec::new();
         let mut cur = session_id.to_string();
         for _ in 0..8 {
@@ -63,8 +40,4 @@ pub fn session_ancestor_ids(session_id: &str) -> Vec<String> {
         }
         ancestors
     })
-}
-
-pub(crate) fn set_active_run(session_id: &str, running: bool) {
-    crate::global_host().set_active_run(session_id, running);
 }

@@ -1,12 +1,11 @@
 
 pub use super::agent_turn::run_agent_turn;
-pub use super::model::{default_model_ref, handle_abort, handle_switch_model};
+pub use super::model::{default_model_ref_with, handle_abort_with, handle_switch_model_with};
 pub use super::title::{derive_session_title, is_emoji_char};
 
+use crate::LlmRuntime;
 use arunika_contracts::paths::urlencoding_decode;
 use arunika_contracts::paths::{gen_id, normalize_workspace_path, now_ms};
-use crate::session::emit_event;
-use crate::session::{save_store, with_store};
 use axum::{
     extract::Path as AxumPath,
     http::{HeaderMap, StatusCode},
@@ -15,8 +14,10 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub async fn handle_prompt(
+    rt: &Arc<LlmRuntime>,
     AxumPath(session_id): AxumPath<String>,
     q: HashMap<String, String>,
     headers: HeaderMap,
@@ -61,7 +62,7 @@ pub async fn handle_prompt(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let session_val = with_store(|store| store.sessions.get(&session_id).cloned());
+    let session_val = rt.with_store(|store| store.sessions.get(&session_id).cloned());
     let Some(session) = session_val else {
         return (
             StatusCode::NOT_FOUND,
@@ -92,7 +93,7 @@ pub async fn handle_prompt(
     {
         prompt_text = expanded_prompt;
         cmd_agent = cmd_info.agent.clone();
-        emit_event(
+        rt.emit_event(
             &workspace_dir,
             "command.executed",
             json!({
@@ -113,7 +114,7 @@ pub async fn handle_prompt(
     )
     .name;
 
-    let model_val = session.get("model").cloned().unwrap_or_else(default_model_ref);
+    let model_val = session.get("model").cloned().unwrap_or_else(|| default_model_ref_with(rt));
     let provider_id = model_val
         .get("providerID")
         .and_then(|v| v.as_str())
@@ -145,7 +146,7 @@ pub async fn handle_prompt(
     }
 
     let mut updated_title: Option<String> = None;
-    let history = with_store(|store| {
+    let history = rt.with_store(|store| {
         if let Some(sess) = store.sessions.get_mut(&session_id) {
             let current_title = sess.get("title").and_then(|v| v.as_str()).unwrap_or("");
             if current_title.is_empty()
@@ -165,12 +166,12 @@ pub async fn handle_prompt(
         let msgs = store.messages.entry(session_id.clone()).or_default();
         let hist = msgs.clone();
         msgs.push(user_msg.clone());
-        save_store(store);
+        rt.save_store(store);
         hist
     });
 
     if let Some(ref title) = updated_title {
-        emit_event(
+        rt.emit_event(
             &workspace_dir,
             "session.updated",
             json!({
@@ -180,7 +181,7 @@ pub async fn handle_prompt(
         );
     }
 
-    emit_event(
+    rt.emit_event(
         &workspace_dir,
         "session.prompt.started",
         json!({
@@ -212,9 +213,11 @@ pub async fn handle_prompt(
 
     let files_c = files_val.clone();
     let agent_c = agent_name.clone();
-    crate::global_host().set_active_run(&sid_c, true);
+    rt.set_active_run(&sid_c, true);
+    let rt_spawn = rt.clone();
     tokio::spawn(async move {
         run_agent_turn(
+            rt_spawn,
             &sid_c,
             &ws_c,
             &pid_c,
@@ -244,13 +247,14 @@ pub async fn handle_prompt(
 }
 
 pub async fn run_session_prompt_sync(
+    rt: &Arc<LlmRuntime>,
     session_id: &str,
     workspace_dir: &str,
     prompt_text: &str,
     user_tag: Option<&str>,
 ) -> String {
     let dir = normalize_workspace_path(workspace_dir);
-    let model_ref = default_model_ref();
+    let model_ref = default_model_ref_with(rt);
     let provider_id = model_ref
         .get("providerID")
         .and_then(|v| v.as_str())
@@ -286,7 +290,7 @@ pub async fn run_session_prompt_sync(
 
     let full_prompt = prompt_text.to_string();
 
-    let history = with_store(|store| {
+    let history = rt.with_store(|store| {
         if !store.sessions.contains_key(session_id) {
             let p_preview: String = if prompt_text.chars().count() > 40 {
                 format!("{}...", prompt_text.chars().take(40).collect::<String>())
@@ -318,11 +322,11 @@ pub async fn run_session_prompt_sync(
         let msgs = store.messages.entry(session_id.to_string()).or_default();
         let hist = msgs.clone();
         msgs.push(user_msg);
-        save_store(store);
+        rt.save_store(store);
         hist
     });
 
-    emit_event(
+    rt.emit_event(
         &dir,
         "session.prompt.started",
         json!({
@@ -332,8 +336,9 @@ pub async fn run_session_prompt_sync(
         }),
     );
 
-    crate::global_host().set_active_run(session_id, true);
+    rt.set_active_run(session_id, true);
     run_agent_turn(
+        rt.clone(),
         session_id,
         &dir,
         &provider_id,
@@ -345,7 +350,7 @@ pub async fn run_session_prompt_sync(
     )
     .await;
 
-    with_store(|store| {
+    rt.with_store(|store| {
         store
             .messages
             .get(session_id)
@@ -361,7 +366,11 @@ pub async fn run_session_prompt_sync(
     })
 }
 
-pub async fn run_direct_prompt(workspace_dir: &str, prompt_text: &str) -> String {
+pub async fn run_direct_prompt(
+    rt: &Arc<LlmRuntime>,
+    workspace_dir: &str,
+    prompt_text: &str,
+) -> String {
     let session_id = format!("ses_tg_{}", now_ms());
-    run_session_prompt_sync(&session_id, workspace_dir, prompt_text, None).await
+    run_session_prompt_sync(rt, &session_id, workspace_dir, prompt_text, None).await
 }

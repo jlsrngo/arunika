@@ -1,10 +1,11 @@
 
 use crate::bridge::LOCAL_CLI_BRIDGE_PORT;
 use crate::provider::read_arunika_config;
-use crate::session::{emit_event, save_store, with_store};
+use crate::LlmRuntime;
 use arunika_contracts::paths::{gen_id, now_ms};
 use arunika_contracts::ToolExecutionContext;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 struct StepUsage {
@@ -74,9 +75,15 @@ struct SseResponseResult {
     stream_incomplete: bool,
 }
 
-fn emit_terminal_error(workspace_dir: &str, session_id: &str, cat: &str, message: &str) {
+fn emit_terminal_error(
+    rt: &LlmRuntime,
+    workspace_dir: &str,
+    session_id: &str,
+    cat: &str,
+    message: &str,
+) {
     let err_obj = json!({ "type": cat, "message": message });
-    emit_event(
+    rt.emit_event(
         workspace_dir,
         "session.step.failed",
         json!({
@@ -85,7 +92,7 @@ fn emit_terminal_error(workspace_dir: &str, session_id: &str, cat: &str, message
             "error": err_obj
         }),
     );
-    emit_event(
+    rt.emit_event(
         workspace_dir,
         "session.execution.failed",
         json!({
@@ -168,10 +175,10 @@ fn classify_provider_error(status: Option<u16>, err_txt: &str) -> &'static str {
     }
 }
 
-async fn sleep_abortable(session_id: &str, total_ms: u64) -> bool {
+async fn sleep_abortable(rt: &LlmRuntime, session_id: &str, total_ms: u64) -> bool {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(total_ms);
     loop {
-        if !crate::global_host().is_active_run(session_id) {
+        if !rt.is_active_run(session_id) {
             return false;
         }
         let now = tokio::time::Instant::now();
@@ -184,12 +191,13 @@ async fn sleep_abortable(session_id: &str, total_ms: u64) -> bool {
 }
 
 async fn send_abortable(
+    rt: &LlmRuntime,
     session_id: &str,
     req: reqwest::RequestBuilder,
 ) -> Result<Result<reqwest::Response, reqwest::Error>, ()> {
     let mut fut = Box::pin(req.send());
     loop {
-        if !crate::global_host().is_active_run(session_id) {
+        if !rt.is_active_run(session_id) {
             return Err(());
         }
         tokio::select! {
@@ -197,16 +205,6 @@ async fn send_abortable(
             _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {}
         }
     }
-}
-
-static PENDING_BG_COMPACTIONS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, tokio::task::JoinHandle<Option<String>>>>,
-> = std::sync::OnceLock::new();
-
-fn bg_compactions() -> &'static std::sync::Mutex<
-    std::collections::HashMap<String, tokio::task::JoinHandle<Option<String>>>,
-> {
-    PENDING_BG_COMPACTIONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 fn model_context_limits(cfg: &Value, provider_id: &str, model_id: &str) -> (usize, usize) {
@@ -229,6 +227,7 @@ fn model_context_limits(cfg: &Value, provider_id: &str, model_id: &str) -> (usiz
 }
 
 async fn run_compaction_llm_call(
+    rt: &LlmRuntime,
     client: &reqwest::Client,
     base_url: &str,
     api_key: &str,
@@ -241,13 +240,13 @@ async fn run_compaction_llm_call(
     use futures_util::StreamExt;
 
     if emit_events {
-        with_store(|store| {
+        rt.with_store(|store| {
             if let Some(s) = store.sessions.get_mut(session_id) {
                 s["inflightCompaction"] = json!(true);
             }
-            save_store(store);
+            rt.save_store(store);
         });
-        emit_event(
+        rt.emit_event(
             workspace_dir,
             "session.compaction.started",
             json!({ "sessionID": session_id }),
@@ -273,7 +272,7 @@ async fn run_compaction_llm_call(
             .json(&req_body);
 
         let resp = if emit_events {
-            match send_abortable(session_id, req_builder).await {
+            match send_abortable(rt, session_id, req_builder).await {
                 Ok(Ok(r)) => r,
                 Ok(Err(e)) => {
                     last_err = e.to_string();
@@ -320,7 +319,7 @@ async fn run_compaction_llm_call(
                 .unwrap_or("")
                 .to_string();
             if emit_events && !summary.is_empty() {
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.compaction.delta",
                     json!({ "sessionID": session_id, "text": summary }),
@@ -330,7 +329,7 @@ async fn run_compaction_llm_call(
             let mut buffer = String::new();
             let mut stream = resp.bytes_stream();
             while let Some(chunk_res) = stream.next().await {
-                if !crate::global_host().is_active_run(session_id) {
+                if !rt.is_active_run(session_id) {
                     break;
                 }
                 let Ok(bytes) = chunk_res else {
@@ -355,7 +354,7 @@ async fn run_compaction_llm_call(
                             if !c.is_empty() {
                                 summary.push_str(c);
                                 if emit_events {
-                                    emit_event(
+                                    rt.emit_event(
                                         workspace_dir,
                                         "session.compaction.delta",
                                         json!({ "sessionID": session_id, "text": c }),
@@ -373,7 +372,7 @@ async fn run_compaction_llm_call(
         }
 
         if emit_events {
-            with_store(|store| {
+            rt.with_store(|store| {
                 if let Some(s) = store.sessions.get_mut(session_id) {
                     s["lastInputTokens"] = json!(0);
                     s["inflightCompaction"] = json!(false);
@@ -392,9 +391,9 @@ async fn run_compaction_llm_call(
                     "content": [{ "type": "text", "text": summary }],
                     "time": { "created": now_ms(), "completed": now_ms() }
                 }));
-                save_store(store);
+                rt.save_store(store);
             });
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.compacted",
                 json!({
@@ -408,13 +407,13 @@ async fn run_compaction_llm_call(
     }
 
     if emit_events {
-        with_store(|store| {
+        rt.with_store(|store| {
             if let Some(s) = store.sessions.get_mut(session_id) {
                 s["inflightCompaction"] = json!(false);
             }
-            save_store(store);
+            rt.save_store(store);
         });
-        emit_event(
+        rt.emit_event(
             workspace_dir,
             "session.compaction.failed",
             json!({
@@ -426,13 +425,13 @@ async fn run_compaction_llm_call(
     Err(last_err)
 }
 
-async fn run_tool_abortable<F, T>(session_id: &str, fut: F) -> Result<T, ()>
+async fn run_tool_abortable<F, T>(rt: &LlmRuntime, session_id: &str, fut: F) -> Result<T, ()>
 where
     F: std::future::Future<Output = T>,
 {
     let mut pinned = Box::pin(fut);
     loop {
-        if !crate::global_host().is_active_run(session_id) {
+        if !rt.is_active_run(session_id) {
             return Err(());
         }
         tokio::select! {
@@ -442,8 +441,13 @@ where
     }
 }
 
-fn pop_inbox_items(session_id: &str, delivery: &str, limit: Option<usize>) -> Vec<Value> {
-    with_store(|store| {
+fn pop_inbox_items(
+    rt: &LlmRuntime,
+    session_id: &str,
+    delivery: &str,
+    limit: Option<usize>,
+) -> Vec<Value> {
+    rt.with_store(|store| {
         let Some(sess) = store.sessions.get_mut(session_id) else {
             return Vec::new();
         };
@@ -473,7 +477,7 @@ fn pop_inbox_items(session_id: &str, delivery: &str, limit: Option<usize>) -> Ve
         }
         *arr = remaining;
         if !taken.is_empty() {
-            save_store(store);
+            rt.save_store(store);
         }
         taken
     })
@@ -493,8 +497,8 @@ pub struct PendingRecovery {
     pub first_q: Option<Value>,
 }
 
-pub fn snapshot_inflight_recoveries() -> Vec<PendingRecovery> {
-    with_store(|store| {
+pub fn snapshot_inflight_recoveries(rt: &LlmRuntime) -> Vec<PendingRecovery> {
+    rt.with_store(|store| {
         let mut list = Vec::new();
         for (sid, s) in store.sessions.iter_mut() {
             let inflight = s.get("inflight").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -571,13 +575,13 @@ pub fn snapshot_inflight_recoveries() -> Vec<PendingRecovery> {
             }
         }
         if !list.is_empty() {
-            save_store(store);
+            rt.save_store(store);
         }
         list
     })
 }
 
-pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
+pub async fn execute_inflight_recoveries(rt: Arc<LlmRuntime>, to_recover: Vec<PendingRecovery>) {
     for item in to_recover {
         let sid = item.session_id;
         let dir = item.directory;
@@ -587,7 +591,7 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
         let depth = item.depth;
         let parent_sid = item.parent_session_id;
         if item.inflight_comp {
-            emit_event(
+            rt.emit_event(
                 &dir,
                 "session.step.failed",
                 json!({
@@ -606,7 +610,7 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
                 .get("name")
                 .and_then(|v| v.as_str())
                 .unwrap_or("tool");
-            emit_event(
+            rt.emit_event(
                 &dir,
                 "session.next.tool.failed",
                 json!({
@@ -618,7 +622,7 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
                     "error": { "message": "Interrupted by server restart" }
                 }),
             );
-            with_store(|store| {
+            rt.with_store(|store| {
                 let msgs = store.messages.entry(sid.clone()).or_default();
                 msgs.push(json!({
                     "id": gen_id("msg"),
@@ -628,7 +632,7 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
                     "content": [{ "type": "text", "text": format!("Previous '{}' tool execution was interrupted by server restart. Continue.", name) }],
                     "time": { "created": now_ms() }
                 }));
-                save_store(store);
+                rt.save_store(store);
             });
         }
 
@@ -638,7 +642,7 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let hist = with_store(|store| {
+            let hist = rt.with_store(|store| {
                 let msgs = store.messages.entry(sid.clone()).or_default();
                 let h = msgs.clone();
                 msgs.push(json!({
@@ -649,12 +653,12 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
                     "content": [{ "type": "text", "text": q_txt }],
                     "time": { "created": now_ms() }
                 }));
-                save_store(store);
+                rt.save_store(store);
                 h
             });
             (q_txt, hist)
         } else {
-            let mut msgs = with_store(|store| store.messages.get(&sid).cloned().unwrap_or_default());
+            let mut msgs = rt.with_store(|store| store.messages.get(&sid).cloned().unwrap_or_default());
             let last_txt = msgs
                 .pop()
                 .and_then(|m| m.get("text").and_then(|v| v.as_str()).map(|s| s.to_string()))
@@ -662,9 +666,11 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
             (last_txt, msgs)
         };
 
-        crate::global_host().set_active_run(&sid, true);
+        rt.set_active_run(&sid, true);
+        let rt_c = rt.clone();
         tokio::spawn(async move {
             run_agent_turn_with_context(
+                rt_c,
                 &sid,
                 &dir,
                 &pid,
@@ -681,29 +687,33 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
     }
 }
 
-pub async fn recover_inflight_sessions() {
-    let to_recover = snapshot_inflight_recoveries();
-    execute_inflight_recoveries(to_recover).await;
+pub async fn recover_inflight_sessions(rt: Arc<LlmRuntime>) {
+    let to_recover = snapshot_inflight_recoveries(&rt);
+    execute_inflight_recoveries(rt, to_recover).await;
 }
 
-struct ActiveRunReset(String);
+struct ActiveRunReset {
+    rt: Arc<LlmRuntime>,
+    session_id: String,
+}
 
 impl Drop for ActiveRunReset {
     fn drop(&mut self) {
-        crate::global_host().set_active_run(&self.0, false);
-        with_store(|store| {
-            if let Some(s) = store.sessions.get_mut(&self.0) {
+        self.rt.set_active_run(&self.session_id, false);
+        self.rt.with_store(|store| {
+            if let Some(s) = store.sessions.get_mut(&self.session_id) {
                 s["inflight"] = json!(false);
                 s["inflightTool"] = Value::Null;
                 s["inflightCompaction"] = json!(false);
                 s["spawningTools"] = json!(false);
             }
-            save_store(store);
+            self.rt.save_store(store);
         });
     }
 }
 
 pub async fn run_agent_turn(
+    rt: Arc<LlmRuntime>,
     session_id: &str,
     workspace_dir: &str,
     provider_id: &str,
@@ -714,6 +724,7 @@ pub async fn run_agent_turn(
     files: Option<&Value>,
 ) {
     run_agent_turn_with_context(
+        rt,
         session_id,
         workspace_dir,
         provider_id,
@@ -729,6 +740,7 @@ pub async fn run_agent_turn(
 }
 
 async fn run_agent_turn_with_context(
+    rt: Arc<LlmRuntime>,
     session_id: &str,
     workspace_dir: &str,
     provider_id: &str,
@@ -740,12 +752,15 @@ async fn run_agent_turn_with_context(
     depth: usize,
     parent_session_id: Option<String>,
 ) {
-    let _reset = ActiveRunReset(session_id.to_string());
-    with_store(|store| {
+    let _reset = ActiveRunReset {
+        rt: rt.clone(),
+        session_id: session_id.to_string(),
+    };
+    rt.with_store(|store| {
         if let Some(s) = store.sessions.get_mut(session_id) {
             s["inflight"] = json!(true);
         }
-        save_store(store);
+        rt.save_store(store);
     });
     let mut current_history = history.to_vec();
     let mut current_prompt = prompt_text.to_string();
@@ -754,6 +769,7 @@ async fn run_agent_turn_with_context(
 
     loop {
         last_output = run_agent_turn_inner(
+            rt.clone(),
             session_id.to_string(),
             workspace_dir.to_string(),
             provider_id.to_string(),
@@ -767,10 +783,10 @@ async fn run_agent_turn_with_context(
         )
         .await;
 
-        if !crate::global_host().is_active_run(session_id) {
+        if !rt.is_active_run(session_id) {
             break;
         }
-        let next_queued = pop_inbox_items(session_id, "queue", Some(1));
+        let next_queued = pop_inbox_items(&rt, session_id, "queue", Some(1));
         if let Some(item) = next_queued.into_iter().next() {
             let next_txt = item
                 .get("text")
@@ -780,7 +796,7 @@ async fn run_agent_turn_with_context(
             if next_txt.trim().is_empty() {
                 break;
             }
-            current_history = with_store(|store| {
+            current_history = rt.with_store(|store| {
                 let msgs = store.messages.entry(session_id.to_string()).or_default();
                 let hist = msgs.clone();
                 msgs.push(json!({
@@ -793,7 +809,7 @@ async fn run_agent_turn_with_context(
                     "content": [{ "type": "text", "text": next_txt }],
                     "time": { "created": now_ms() }
                 }));
-                save_store(store);
+                rt.save_store(store);
                 hist
             });
             current_prompt = next_txt;
@@ -802,9 +818,9 @@ async fn run_agent_turn_with_context(
         break;
     }
 
-    let still_active = crate::global_host().is_active_run(session_id);
+    let still_active = rt.is_active_run(session_id);
     if still_active {
-        emit_event(
+        rt.emit_event(
             workspace_dir,
             "session.idle",
             json!({ "sessionID": session_id }),
@@ -814,7 +830,7 @@ async fn run_agent_turn_with_context(
 
     if still_active {
         if let Some(ref p_sid) = parent_session_id {
-            record_and_maybe_wake_parent(workspace_dir, p_sid, session_id, &last_output).await;
+            record_and_maybe_wake_parent(&rt, workspace_dir, p_sid, session_id, &last_output).await;
         }
     }
 }
@@ -822,6 +838,7 @@ async fn run_agent_turn_with_context(
 const MAX_SUBAGENT_DEPTH: usize = 1;
 
 fn run_agent_turn_inner(
+    rt: Arc<LlmRuntime>,
     session_id: String,
     workspace_dir: String,
     provider_id: String,
@@ -834,6 +851,7 @@ fn run_agent_turn_inner(
     _parent_session_id: Option<String>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send>> {
     Box::pin(async move {
+    let rt = &rt;
     let session_id = session_id.as_str();
     let workspace_dir = workspace_dir.as_str();
     let provider_id = provider_id.as_str();
@@ -846,7 +864,7 @@ fn run_agent_turn_inner(
     let assistant_msg_id = gen_id("msg");
     let started_ms = now_ms();
     let mut agent = super::agent::resolve_agent(workspace_dir, agent_name);
-    with_store(|store| {
+    rt.with_store(|store| {
         if let Some(inh) = store
             .sessions
             .get(session_id)
@@ -866,7 +884,7 @@ fn run_agent_turn_inner(
         }
     });
 
-    emit_event(
+    rt.emit_event(
         workspace_dir,
         "session.next.step.started",
         json!({
@@ -902,12 +920,16 @@ fn run_agent_turn_inner(
         current_time_str
     );
 
-    if let Some(doc_block) = crate::global_host().workspace_documents_block(workspace_dir) {
+    if let Some(doc_block) = rt.host().workspace_documents_block(workspace_dir) {
         sys_prompt.push_str("\n\n");
         sys_prompt.push_str(&doc_block);
     }
 
-    if let Some(skills_block) = crate::global_host().available_skills_block(workspace_dir) {
+    if let Some(skills_block) = rt
+        .tools()
+        .available_skills_block(workspace_dir)
+        .or_else(|| rt.host().available_skills_block(workspace_dir))
+    {
         sys_prompt.push_str("\n\n");
         sys_prompt.push_str(&skills_block);
     }
@@ -917,14 +939,14 @@ fn run_agent_turn_inner(
         sys_prompt.push_str(&instr_block);
     }
 
-    let living_mem = crate::session::memory::get_living_memory_for_workspace(workspace_dir);
+    let living_mem = rt.get_living_memory_for_workspace(workspace_dir);
     if !living_mem.trim().is_empty() {
         sys_prompt.push_str("\n\n<living_memory source=\".arunika/ARUNIKA.md\">\n");
         sys_prompt.push_str(living_mem.trim());
         sys_prompt.push_str("\n</living_memory>");
     }
 
-    let active_kn = crate::global_host().active_knowledge(workspace_dir);
+    let active_kn = rt.host().active_knowledge(workspace_dir);
     if !active_kn.is_empty() {
         sys_prompt.push_str("\n\n<knowledge_base>\n");
         for n in active_kn.iter().take(10) {
@@ -959,6 +981,7 @@ fn run_agent_turn_inner(
 
     let (effective_history, was_compacted) =
         crate::session::compaction::compact_session_history_with_subagents(
+            rt,
             &pruned_history,
             crate::session::compaction::DEFAULT_CONTEXT_WINDOW,
             session_id,
@@ -971,7 +994,7 @@ fn run_agent_turn_inner(
                 history.len()
             ),
         );
-        emit_event(
+        rt.emit_event(
             workspace_dir,
             "session.compacted",
             json!({
@@ -1016,7 +1039,11 @@ fn run_agent_turn_inner(
                                 "ocr",
                                 &format!("📸 Processing attached image '{}' via Windows native OCR", img_path.display()),
                             );
-                            match crate::global_host().run_native_ocr(&img_path) {
+                            match rt
+                                .tools()
+                                .run_native_ocr(&img_path)
+                                .or_else(|_| rt.host().run_native_ocr(&img_path))
+                            {
                                 Ok(text) if !text.trim().is_empty() => {
                                     arunika_contracts::paths::log_engine(
                                         "ocr",
@@ -1053,7 +1080,11 @@ fn run_agent_turn_inner(
                         || uri.ends_with(".webp")
                         || uri.ends_with(".bmp");
                     if is_img {
-                        if let Ok(text) = crate::global_host().run_native_ocr(&candidate) {
+                        if let Ok(text) = rt
+                            .tools()
+                            .run_native_ocr(&candidate)
+                            .or_else(|_| rt.host().run_native_ocr(&candidate))
+                        {
                             if !text.trim().is_empty() {
                                 ocr_transcriptions.push(format!(
                                     "[Attached Image: {} (Native OCR Transcribed Content)]:\n\"\"\"\n{}\n\"\"\"",
@@ -1145,7 +1176,8 @@ fn run_agent_turn_inner(
         .unwrap_or("local-cli-bridge")
         .to_string();
 
-    let mut tools_def: Vec<Value> = crate::global_tools()
+    let mut tools_def: Vec<Value> = rt
+        .tools()
         .active_tool_definitions_for_workspace(workspace_dir)
         .await
         .into_iter()
@@ -1165,7 +1197,8 @@ fn run_agent_turn_inner(
         .build()
         .unwrap();
 
-    if let Some(bg_handle) = bg_compactions()
+    if let Some(bg_handle) = rt
+        .bg_compactions
         .lock()
         .ok()
         .and_then(|mut m| m.remove(session_id))
@@ -1176,7 +1209,7 @@ fn run_agent_turn_inner(
     let (ctx_limit, out_limit) = model_context_limits(&cfg, provider_id, model_id);
     let compaction_threshold = ctx_limit.saturating_sub(out_limit.min(32_000));
     let bg_threshold = (ctx_limit * 55) / 100;
-    let prev_input_tokens = with_store(|store| {
+    let prev_input_tokens = rt.with_store(|store| {
         store
             .sessions
             .get(session_id)
@@ -1192,6 +1225,7 @@ fn run_agent_turn_inner(
             &chat_messages[..]
         };
         if let Ok(summary) = run_compaction_llm_call(
+            rt,
             &client,
             &base_url,
             &api_key,
@@ -1231,19 +1265,20 @@ fn run_agent_turn_inner(
 
     for _step in 0..agent.steps {
         let is_last_step = _step + 1 >= agent.steps;
-        if !crate::global_host().is_active_run(session_id) {
+        if !rt.is_active_run(session_id) {
             aborted = true;
             exited_early = true;
             break;
         }
         if _step > 0 && !compacted_mid_turn {
-            let store_msgs = with_store(|store| {
+            let store_msgs = rt.with_store(|store| {
                 store.messages.get(session_id).cloned().unwrap_or_default()
             });
             if !store_msgs.is_empty() {
                 let mut prior = store_msgs[..store_msgs.len().saturating_sub(1)].to_vec();
                 crate::session::compaction::prune_tool_outputs(&mut prior, now_ms());
                 let (compacted_prior, _) = crate::session::compaction::compact_session_history_with_subagents(
+                    rt,
                     &prior,
                     crate::session::compaction::DEFAULT_CONTEXT_WINDOW,
                     session_id,
@@ -1255,14 +1290,14 @@ fn run_agent_turn_inner(
             }
         }
         compacted_mid_turn = false;
-        let steer_items = pop_inbox_items(session_id, "steer", None);
+        let steer_items = pop_inbox_items(rt, session_id, "steer", None);
         if !steer_items.is_empty() {
             for item in steer_items {
                 if let Some(stxt) = item.get("text").and_then(|v| v.as_str()) {
                     let steer_msg = json!({ "role": "user", "content": stxt });
                     chat_messages.push(steer_msg.clone());
                     turn_messages.push(steer_msg);
-                    with_store(|store| {
+                    rt.with_store(|store| {
                         store
                             .messages
                             .entry(session_id.to_string())
@@ -1275,7 +1310,7 @@ fn run_agent_turn_inner(
                                 "content": [{ "type": "text", "text": stxt }],
                                 "time": { "created": now_ms() }
                             }));
-                        save_store(store);
+                        rt.save_store(store);
                     });
                 }
             }
@@ -1306,7 +1341,7 @@ fn run_agent_turn_inner(
         let mut attempt = step_retry_attempt;
         let mut sse_res_opt: Option<SseResponseResult> = None;
         loop {
-            if !crate::global_host().is_active_run(session_id) {
+            if !rt.is_active_run(session_id) {
                 aborted = true;
                 exited_early = true;
                 break;
@@ -1318,7 +1353,7 @@ fn run_agent_turn_inner(
                 .header("Authorization", format!("Bearer {}", api_key))
                 .json(&req_body);
 
-            let resp = match send_abortable(session_id, req_builder).await {
+            let resp = match send_abortable(rt, session_id, req_builder).await {
                 Ok(r) => r,
                 Err(()) => {
                     aborted = true;
@@ -1330,7 +1365,7 @@ fn run_agent_turn_inner(
             match resp {
                 Ok(resp_ok) if resp_ok.status().is_success() => {
                     if attempt > 0 {
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.status",
                             json!({
@@ -1340,6 +1375,7 @@ fn run_agent_turn_inner(
                         );
                     }
                     let sse_res = consume_chat_completion_response(
+                        rt,
                         resp_ok,
                         session_id,
                         workspace_dir,
@@ -1356,7 +1392,7 @@ fn run_agent_turn_inner(
                         let jitter = (now_ms() % 1000) as f64 / 1000.0;
                         let wait_ms = crate::session::retry::retry_delay_ms(attempt, None, None, jitter).min(500);
                         let next_at = now_ms() + wait_ms;
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.retry.scheduled",
                             json!({
@@ -1366,7 +1402,7 @@ fn run_agent_turn_inner(
                                 "next": next_at
                             }),
                         );
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.status",
                             json!({
@@ -1379,7 +1415,7 @@ fn run_agent_turn_inner(
                                 }
                             }),
                         );
-                        if !sleep_abortable(session_id, wait_ms).await {
+                        if !sleep_abortable(rt, session_id, wait_ms).await {
                             aborted = true;
                             exited_early = true;
                             break;
@@ -1416,6 +1452,7 @@ fn run_agent_turn_inner(
                             "🩹 Context window overflow detected! Triggering LLM compaction...",
                         );
                         match run_compaction_llm_call(
+                            rt,
                             &client,
                             &base_url,
                             &api_key,
@@ -1450,7 +1487,7 @@ fn run_agent_turn_inner(
                             .header("Authorization", format!("Bearer {}", api_key))
                             .json(&req_body);
 
-                        match send_abortable(session_id, retry_req).await {
+                        match send_abortable(rt, session_id, retry_req).await {
                             Err(()) => {
                                 aborted = true;
                                 exited_early = true;
@@ -1462,6 +1499,7 @@ fn run_agent_turn_inner(
                                     "✅ Context compaction recovery succeeded! Continuing turn.",
                                 );
                                 let sse_res = consume_chat_completion_response(
+                                    rt,
                                     healed_r,
                                     session_id,
                                     workspace_dir,
@@ -1480,7 +1518,7 @@ fn run_agent_turn_inner(
                                 let healed_status = healed_r.status().as_u16();
                                 let final_err = healed_r.text().await.unwrap_or_default();
                                 let cat = classify_provider_error(Some(healed_status), &final_err);
-                                emit_terminal_error(workspace_dir, session_id, cat, &final_err);
+                                emit_terminal_error(rt, workspace_dir, session_id, cat, &final_err);
                                 terminal_error = true;
                                 exited_early = true;
                                 break;
@@ -1488,7 +1526,7 @@ fn run_agent_turn_inner(
                             Ok(Err(retry_e)) => {
                                 let msg_str = retry_e.to_string();
                                 let cat = classify_provider_error(None, &msg_str);
-                                emit_terminal_error(workspace_dir, session_id, cat, &msg_str);
+                                emit_terminal_error(rt, workspace_dir, session_id, cat, &msg_str);
                                 terminal_error = true;
                                 exited_early = true;
                                 break;
@@ -1526,7 +1564,7 @@ fn run_agent_turn_inner(
                                     crate::session::retry::RETRY_MAX_RETRIES
                                 ),
                             );
-                            emit_event(
+                            rt.emit_event(
                                 workspace_dir,
                                 "session.retry.scheduled",
                                 json!({
@@ -1536,7 +1574,7 @@ fn run_agent_turn_inner(
                                     "next": next_at
                                 }),
                             );
-                            emit_event(
+                            rt.emit_event(
                                 workspace_dir,
                                 "session.status",
                                 json!({
@@ -1549,7 +1587,7 @@ fn run_agent_turn_inner(
                                     }
                                 }),
                             );
-                            if !sleep_abortable(session_id, wait_ms).await {
+                            if !sleep_abortable(rt, session_id, wait_ms).await {
                                 aborted = true;
                                 exited_early = true;
                                 break;
@@ -1559,7 +1597,7 @@ fn run_agent_turn_inner(
                     }
 
                     let cat = classify_provider_error(Some(status_code), &err_txt);
-                    emit_terminal_error(workspace_dir, session_id, cat, &err_txt);
+                    emit_terminal_error(rt, workspace_dir, session_id, cat, &err_txt);
                     terminal_error = true;
                     exited_early = true;
                     break;
@@ -1581,7 +1619,7 @@ fn run_agent_turn_inner(
                         let new_port = crate::bridge::ensure_bridge_running().await;
                         base_url = format!("http://127.0.0.1:{}/v1", new_port);
                         attempt += 1;
-                        if !sleep_abortable(session_id, 300).await {
+                        if !sleep_abortable(rt, session_id, 300).await {
                             aborted = true;
                             exited_early = true;
                             break;
@@ -1619,7 +1657,7 @@ fn run_agent_turn_inner(
                                 max_transport_retries
                             ),
                         );
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.retry.scheduled",
                             json!({
@@ -1629,7 +1667,7 @@ fn run_agent_turn_inner(
                                 "next": next_at
                             }),
                         );
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.status",
                             json!({
@@ -1642,7 +1680,7 @@ fn run_agent_turn_inner(
                                 }
                             }),
                         );
-                        if !sleep_abortable(session_id, wait_ms).await {
+                        if !sleep_abortable(rt, session_id, wait_ms).await {
                             aborted = true;
                             exited_early = true;
                             break;
@@ -1651,7 +1689,7 @@ fn run_agent_turn_inner(
                     }
 
                     let cat = classify_provider_error(None, &err_str);
-                    emit_terminal_error(workspace_dir, session_id, cat, &err_str);
+                    emit_terminal_error(rt, workspace_dir, session_id, cat, &err_str);
                     terminal_error = true;
                     exited_early = true;
                     break;
@@ -1727,7 +1765,7 @@ fn run_agent_turn_inner(
             } else {
                 streamed_rsn_id.unwrap_or_else(|| {
                     let id = gen_id("rsn");
-                    emit_event(
+                    rt.emit_event(
                         workspace_dir,
                         "session.next.reasoning.started",
                         json!({
@@ -1736,7 +1774,7 @@ fn run_agent_turn_inner(
                             "id": id
                         }),
                     );
-                    emit_event(
+                    rt.emit_event(
                         workspace_dir,
                         "session.next.reasoning.delta",
                         json!({
@@ -1746,7 +1784,7 @@ fn run_agent_turn_inner(
                             "delta": msg_reasoning
                         }),
                     );
-                    emit_event(
+                    rt.emit_event(
                         workspace_dir,
                         "session.next.reasoning.ended",
                         json!({
@@ -1785,6 +1823,7 @@ fn run_agent_turn_inner(
 
         if step_finish == "content-filter" {
             emit_terminal_error(
+                rt,
                 workspace_dir,
                 session_id,
                 "provider.content-filter",
@@ -1798,7 +1837,7 @@ fn run_agent_turn_inner(
         if tool_calls.is_empty() {
             if step_finish == "length" {
                 last_finish = "length".to_string();
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.step.ended",
                     json!({
@@ -1824,6 +1863,7 @@ fn run_agent_turn_inner(
                     continue;
                 }
                 emit_terminal_error(
+                    rt,
                     workspace_dir,
                     session_id,
                     "provider.length",
@@ -1840,6 +1880,7 @@ fn run_agent_turn_inner(
                     continue;
                 }
                 emit_terminal_error(
+                    rt,
                     workspace_dir,
                     session_id,
                     "provider.error",
@@ -1862,14 +1903,7 @@ fn run_agent_turn_inner(
         turn_messages.push(msg.clone());
 
         if is_last_step {
-            with_store(|store| {
-            if let Some(s) = store.sessions.get_mut(session_id) {
-                s["spawningTools"] = json!(true);
-            }
-            save_store(store);
-        });
-
-        for tc in tool_calls {
+            for tc in tool_calls {
                 let call_id = tc
                     .get("id")
                     .and_then(|v| v.as_str())
@@ -1884,11 +1918,12 @@ fn run_agent_turn_inner(
                     .pointer("/function/arguments")
                     .and_then(|v| v.as_str())
                     .unwrap_or("{}");
-                let args_val = crate::global_tools()
+                let args_val = rt
+                    .tools()
                     .repair_tool_args(args_str)
                     .unwrap_or_else(|_| json!({}));
                 let err_msg = "Tools are disabled after the maximum agent steps";
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.tool.called",
                     json!({
@@ -1899,7 +1934,7 @@ fn run_agent_turn_inner(
                         "input": args_val
                     }),
                 );
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.tool.failed",
                     json!({
@@ -1928,11 +1963,11 @@ fn run_agent_turn_inner(
             break;
         }
 
-        with_store(|store| {
+        rt.with_store(|store| {
             if let Some(s) = store.sessions.get_mut(session_id) {
                 s["spawningTools"] = json!(true);
             }
-            save_store(store);
+            rt.save_store(store);
         });
 
         for tc in tool_calls {
@@ -1951,14 +1986,14 @@ fn run_agent_turn_inner(
                 .and_then(|v| v.as_str())
                 .unwrap_or("{}");
 
-            let (args_val, syntax_error) = match crate::global_tools().repair_tool_args(args_str) {
+            let (args_val, syntax_error) = match rt.tools().repair_tool_args(args_str) {
                 Ok(val) => (val, None),
                 Err(err) => (json!({}), Some(err)),
             };
 
             let tool_start = now_ms();
 
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.tool.called",
                 json!({
@@ -1975,7 +2010,7 @@ fn run_agent_turn_inner(
                 &format!("🔧 Executing tool '{}' with input: {}", fn_name, args_str),
             );
 
-            with_store(|store| {
+            rt.with_store(|store| {
                 if let Some(s) = store.sessions.get_mut(session_id) {
                     s["inflightTool"] = json!({
                         "callID": call_id,
@@ -1983,7 +2018,7 @@ fn run_agent_turn_inner(
                         "input": args_val
                     });
                 }
-                save_store(store);
+                rt.save_store(store);
             });
 
             let loop_warning = doom_loop_detector.check_and_record(&fn_name, args_str);
@@ -2002,7 +2037,8 @@ fn run_agent_turn_inner(
                     "tool",
                     &format!("⚠️ Doom-loop detected for '{}' with args: {}; asking permission", fn_name, args_str),
                 );
-                match crate::global_host()
+                match rt
+                    .host()
                     .ask_permission(
                         session_id,
                         "doom_loop",
@@ -2015,8 +2051,10 @@ fn run_agent_turn_inner(
                     Ok(()) => {
                         let res = if fn_name == "task" || fn_name == "subagent" {
                             run_tool_abortable(
+                                rt,
                                 session_id,
                                 execute_task_subagent(
+                                    rt,
                                     session_id,
                                     workspace_dir,
                                     provider_id,
@@ -2029,8 +2067,9 @@ fn run_agent_turn_inner(
                             .await
                         } else {
                             run_tool_abortable(
+                                rt,
                                 session_id,
-                                crate::global_tools().execute(
+                                rt.tools().execute(
                                     ToolExecutionContext {
                                         session_id: session_id.to_string(),
                                         assistant_msg_id: assistant_msg_id.clone(),
@@ -2062,8 +2101,10 @@ fn run_agent_turn_inner(
             } else {
                 let res = if fn_name == "task" || fn_name == "subagent" {
                     run_tool_abortable(
+                        rt,
                         session_id,
                         execute_task_subagent(
+                            rt,
                             session_id,
                             workspace_dir,
                             provider_id,
@@ -2076,8 +2117,9 @@ fn run_agent_turn_inner(
                     .await
                 } else {
                     run_tool_abortable(
+                        rt,
                         session_id,
-                        crate::global_tools().execute(
+                        rt.tools().execute(
                             ToolExecutionContext {
                                 session_id: session_id.to_string(),
                                 assistant_msg_id: assistant_msg_id.clone(),
@@ -2099,15 +2141,15 @@ fn run_agent_turn_inner(
                 }
             };
 
-            with_store(|store| {
+            rt.with_store(|store| {
                 if let Some(s) = store.sessions.get_mut(session_id) {
                     s["inflightTool"] = Value::Null;
                 }
-                save_store(store);
+                rt.save_store(store);
             });
 
             if tool_aborted {
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.tool.failed",
                     json!({
@@ -2135,7 +2177,7 @@ fn run_agent_turn_inner(
                     "tool",
                     &format!("⚠️ Tool '{}' was halted by DoomLoopDetector in {}ms", fn_name, tool_dur),
                 );
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.tool.failed",
                     json!({
@@ -2152,7 +2194,7 @@ fn run_agent_turn_inner(
                     "tool",
                     &format!("✅ Tool '{}' completed in {}ms", fn_name, tool_dur),
                 );
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.tool.success",
                     json!({
@@ -2181,7 +2223,7 @@ fn run_agent_turn_inner(
             }));
 
             let (bounded_tool_out_str, was_truncated) =
-                crate::global_tools().bound_output(&fn_name, &tool_out_str);
+                rt.tools().bound_output(&fn_name, &tool_out_str);
             if was_truncated {
                 arunika_contracts::paths::log_engine(
                     "tool",
@@ -2200,7 +2242,8 @@ fn run_agent_turn_inner(
 
             if let Some(next_agent_name) = tool_out.get("switched_agent").and_then(|v| v.as_str()) {
                 agent = super::agent::resolve_agent(workspace_dir, next_agent_name);
-                tools_def = crate::global_tools()
+                tools_def = rt
+                    .tools()
                     .active_tool_definitions_for_workspace(workspace_dir)
                     .await
                     .into_iter()
@@ -2213,16 +2256,16 @@ fn run_agent_turn_inner(
                         agent.is_tool_allowed(name)
                     })
                     .collect();
-                with_store(|store| {
+                rt.with_store(|store| {
                     if let Some(s) = store.sessions.get_mut(session_id) {
                         s["agent"] = json!(agent.name);
                     }
-                    save_store(store);
+                    rt.save_store(store);
                 });
             }
         }
 
-        let maybe_wake = with_store(|store| {
+        let maybe_wake = rt.with_store(|store| {
             let mut wake_payload: Option<(String, String, String, String)> = None;
             if let Some(s) = store.sessions.get_mut(session_id) {
                 s["spawningTools"] = json!(false);
@@ -2240,18 +2283,18 @@ fn run_agent_turn_inner(
                     wake_payload = take_parent_wake_payload(s);
                 }
             }
-            save_store(store);
+            rt.save_store(store);
             wake_payload
         });
         if let Some((dir, pid, mid, ag)) = maybe_wake {
-            spawn_parent_wakeup_after_idle(session_id.to_string(), dir, pid, mid, ag);
+            spawn_parent_wakeup_after_idle(rt.clone(), session_id.to_string(), dir, pid, mid, ag);
         }
 
         if aborted {
             break;
         }
 
-        emit_event(
+        rt.emit_event(
             workspace_dir,
             "session.next.step.ended",
             json!({
@@ -2265,13 +2308,14 @@ fn run_agent_turn_inner(
 
         let step_ctx = (step_usage.input + step_usage.cache_read + step_usage.cache_write) as usize;
         if step_ctx >= compaction_threshold {
-            with_store(|store| {
+            rt.with_store(|store| {
                 if let Some(s) = store.sessions.get_mut(session_id) {
                     s["lastInputTokens"] = json!(step_ctx);
                 }
-                save_store(store);
+                rt.save_store(store);
             });
             if let Ok(summary) = run_compaction_llm_call(
+                rt,
                 &client,
                 &base_url,
                 &api_key,
@@ -2296,7 +2340,7 @@ fn run_agent_turn_inner(
     }
 
     if aborted {
-        emit_event(
+        rt.emit_event(
             workspace_dir,
             "session.error",
             json!({
@@ -2305,7 +2349,7 @@ fn run_agent_turn_inner(
                 "error": { "type": "aborted", "message": "Session aborted" }
             }),
         );
-        emit_event(
+        rt.emit_event(
             workspace_dir,
             "session.execution.interrupted",
             json!({ "sessionID": session_id }),
@@ -2327,7 +2371,7 @@ fn run_agent_turn_inner(
                     agent.steps, session_id
                 ),
             );
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.step.limit",
                 json!({
@@ -2390,7 +2434,7 @@ fn run_agent_turn_inner(
             existing_id
         } else {
             let id = gen_id("txt");
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.text.started",
                 json!({
@@ -2400,7 +2444,7 @@ fn run_agent_turn_inner(
                 }),
             );
             if !final_text.is_empty() {
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.text.delta",
                     json!({
@@ -2411,7 +2455,7 @@ fn run_agent_turn_inner(
                     }),
                 );
             }
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.text.ended",
                 json!({
@@ -2460,7 +2504,7 @@ fn run_agent_turn_inner(
     });
 
     let end_ctx_tokens = (last_usage.input + last_usage.cache_read + last_usage.cache_write) as usize;
-    with_store(|store| {
+    rt.with_store(|store| {
         if let Some(s) = store.sessions.get_mut(session_id) {
             s["time"]["updated"] = json!(completed_ms);
             s["lastInputTokens"] = json!(end_ctx_tokens);
@@ -2485,7 +2529,7 @@ fn run_agent_turn_inner(
             .entry(session_id.to_string())
             .or_default()
             .push(assistant_msg);
-        save_store(store);
+        rt.save_store(store);
     });
 
     let bg_compaction_enabled = cfg
@@ -2496,6 +2540,7 @@ fn run_agent_turn_inner(
         && end_ctx_tokens >= bg_threshold
         && end_ctx_tokens < compaction_threshold
     {
+        let bg_rt = rt.clone();
         let bg_client = client.clone();
         let bg_base = base_url.clone();
         let bg_key = api_key.clone();
@@ -2508,6 +2553,7 @@ fn run_agent_turn_inner(
         }
         let handle = tokio::spawn(async move {
             run_compaction_llm_call(
+                &bg_rt,
                 &bg_client,
                 &bg_base,
                 &bg_key,
@@ -2520,12 +2566,12 @@ fn run_agent_turn_inner(
             .await
             .ok()
         });
-        if let Ok(mut map) = bg_compactions().lock() {
+        if let Ok(mut map) = rt.bg_compactions.lock() {
             map.insert(session_id.to_string(), handle);
         }
     }
 
-    emit_event(
+    rt.emit_event(
         workspace_dir,
         "session.next.step.ended",
         json!({
@@ -2601,6 +2647,7 @@ fn take_parent_wake_payload(s: &mut Value) -> Option<(String, String, String, St
 }
 
 fn spawn_parent_wakeup_after_idle(
+    rt: Arc<LlmRuntime>,
     parent_sid: String,
     dir: String,
     pid: String,
@@ -2609,12 +2656,12 @@ fn spawn_parent_wakeup_after_idle(
 ) {
     tokio::spawn(async move {
         for _ in 0..200 {
-            if !crate::global_host().is_active_run(&parent_sid) {
+            if !rt.is_active_run(&parent_sid) {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
-        let wake_opt = with_store(|store| {
+        let wake_opt = rt.with_store(|store| {
             let wake_text = store
                 .sessions
                 .get_mut(&parent_sid)
@@ -2633,12 +2680,13 @@ fn spawn_parent_wakeup_after_idle(
                 "content": [{ "type": "text", "text": wake_text }],
                 "time": { "created": now_ms() }
             }));
-            save_store(store);
+            rt.save_store(store);
             Some((wake_text, hist))
         });
         if let Some((wake_text, hist)) = wake_opt {
-            crate::global_host().set_active_run(&parent_sid, true);
+            rt.set_active_run(&parent_sid, true);
             run_agent_turn_with_context(
+                rt,
                 &parent_sid,
                 &dir,
                 &pid,
@@ -2656,12 +2704,13 @@ fn spawn_parent_wakeup_after_idle(
 }
 
 async fn record_and_maybe_wake_parent(
+    rt: &Arc<LlmRuntime>,
     _workspace_dir: &str,
     parent_sid: &str,
     child_sid: &str,
     child_output: &str,
 ) {
-    let maybe_wake = with_store(|store| {
+    let maybe_wake = rt.with_store(|store| {
         let Some(p) = store.sessions.get_mut(parent_sid) else {
             return None;
         };
@@ -2695,16 +2744,17 @@ async fn record_and_maybe_wake_parent(
         } else {
             None
         };
-        save_store(store);
+        rt.save_store(store);
         out
     });
 
     if let Some((dir, pid, mid, ag)) = maybe_wake {
-        spawn_parent_wakeup_after_idle(parent_sid.to_string(), dir, pid, mid, ag);
+        spawn_parent_wakeup_after_idle(rt.clone(), parent_sid.to_string(), dir, pid, mid, ag);
     }
 }
 
 async fn execute_task_subagent(
+    rt: &Arc<LlmRuntime>,
     parent_session_id: &str,
     workspace_dir: &str,
     provider_id: &str,
@@ -2786,7 +2836,7 @@ async fn execute_task_subagent(
     let child_depth = depth + 1;
     let created_ms = now_ms();
 
-    let (spawn_history, should_spawn) = with_store(|store| {
+    let (spawn_history, should_spawn) = rt.with_store(|store| {
         if let Some(p_inh) = store
             .sessions
             .get(parent_session_id)
@@ -2817,7 +2867,7 @@ async fn execute_task_subagent(
             .and_then(|s| s.get("inflight"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
-            && crate::global_host().is_active_run(&child_session_id);
+            && rt.is_active_run(&child_session_id);
 
         if !store.sessions.contains_key(&child_session_id) {
             store.sessions.insert(
@@ -2863,7 +2913,7 @@ async fn execute_task_subagent(
                     }));
                 }
             }
-            save_store(store);
+            rt.save_store(store);
             (Vec::new(), false)
         } else {
             let msgs = store.messages.entry(child_session_id.clone()).or_default();
@@ -2878,13 +2928,14 @@ async fn execute_task_subagent(
                 "content": [{ "type": "text", "text": sub_prompt }],
                 "time": { "created": created_ms }
             }));
-            save_store(store);
+            rt.save_store(store);
             (hist, true)
         }
     });
 
     if should_spawn {
-        crate::global_host().set_active_run(&child_session_id, true);
+        rt.set_active_run(&child_session_id, true);
+        let rt_c = rt.clone();
         let c_sid = child_session_id.clone();
         let ws = workspace_dir.to_string();
         let pid = target_pid.clone();
@@ -2894,6 +2945,7 @@ async fn execute_task_subagent(
         let p_sid = parent_session_id.to_string();
         tokio::spawn(async move {
             run_agent_turn_with_context(
+                rt_c,
                 &c_sid,
                 &ws,
                 &pid,
@@ -3035,6 +3087,7 @@ fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value
 }
 
 async fn consume_chat_completion_response(
+    rt: &LlmRuntime,
     resp: reqwest::Response,
     session_id: &str,
     workspace_dir: &str,
@@ -3097,7 +3150,7 @@ async fn consume_chat_completion_response(
         if !pending.is_empty() {
             let id = txt_id.get_or_insert_with(|| {
                 let new_id = gen_id("txt");
-                emit_event(
+                rt.emit_event(
                     workspace_dir,
                     "session.next.text.started",
                     json!({
@@ -3109,7 +3162,7 @@ async fn consume_chat_completion_response(
                 new_id
             });
             let chunk = std::mem::take(pending);
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.text.delta",
                 json!({
@@ -3124,7 +3177,7 @@ async fn consume_chat_completion_response(
     };
 
     loop {
-        if !crate::global_host().is_active_run(session_id) {
+        if !rt.is_active_run(session_id) {
             interrupted = true;
             break;
         }
@@ -3194,7 +3247,7 @@ async fn consume_chat_completion_response(
                     let id = rsn_part_id.get_or_insert_with(|| {
                         let new_id = gen_id("rsn");
                         had_streamed_reasoning = true;
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.next.reasoning.started",
                             json!({
@@ -3206,7 +3259,7 @@ async fn consume_chat_completion_response(
                         new_id
                     });
                     reasoning_acc.push_str(rc);
-                    emit_event(
+                    rt.emit_event(
                         workspace_dir,
                         "session.next.reasoning.delta",
                         json!({
@@ -3223,7 +3276,7 @@ async fn consume_chat_completion_response(
                 if !c.is_empty() {
                     if txt_part_id.is_none() {
                         let new_id = gen_id("txt");
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.next.text.started",
                             json!({
@@ -3235,7 +3288,7 @@ async fn consume_chat_completion_response(
                         txt_part_id = Some(new_id);
                     }
                     if let Some(r_id) = rsn_part_id.take() {
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.next.reasoning.ended",
                             json!({
@@ -3259,7 +3312,7 @@ async fn consume_chat_completion_response(
             if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
                 flush_text(&mut pending_text, &mut txt_part_id, &mut flush_deadline);
                 if let Some(r_id) = rsn_part_id.take() {
-                    emit_event(
+                    rt.emit_event(
                         workspace_dir,
                         "session.next.reasoning.ended",
                         json!({
@@ -3271,7 +3324,7 @@ async fn consume_chat_completion_response(
                     );
                 }
                 if let Some(t_id) = txt_part_id.take() {
-                    emit_event(
+                    rt.emit_event(
                         workspace_dir,
                         "session.next.text.ended",
                         json!({
@@ -3308,7 +3361,7 @@ async fn consume_chat_completion_response(
                             entry.0.clone()
                         };
                         entry.0 = call_id.clone();
-                        emit_event(
+                        rt.emit_event(
                             workspace_dir,
                             "session.next.tool.input.started",
                             json!({
@@ -3330,7 +3383,7 @@ async fn consume_chat_completion_response(
 
     if !interrupted && !stream_incomplete {
         if let Some(r_id) = rsn_part_id.take() {
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.reasoning.ended",
                 json!({
@@ -3343,7 +3396,7 @@ async fn consume_chat_completion_response(
         }
         flush_text(&mut pending_text, &mut txt_part_id, &mut flush_deadline);
         if let Some(ref t_id) = txt_part_id {
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.text.ended",
                 json!({
@@ -3365,7 +3418,7 @@ async fn consume_chat_completion_response(
             args
         };
         if !interrupted && !stream_incomplete {
-            emit_event(
+            rt.emit_event(
                 workspace_dir,
                 "session.next.tool.input.ended",
                 json!({

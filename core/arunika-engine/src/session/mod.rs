@@ -13,25 +13,23 @@ pub mod watcher;
 #[allow(unused_imports)]
 pub use memory::*;
 pub use message::*;
-pub use model::{default_model_ref, handle_abort, handle_switch_model};
-pub use prompt::{handle_prompt, run_session_prompt_sync};
 pub use session::*;
-pub use summary::handle_summarize;
 pub use title::{derive_session_title, is_emoji_char};
 
 use crate::files::urlencoding_decode;
 use crate::paths::{gen_id, normalize_workspace_path, now_ms};
+use arunika_llm_runtime::LlmRuntime;
 use axum::{
     extract::{Path as AxumPath, Query},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub fn router() -> Router {
     Router::new()
@@ -49,10 +47,10 @@ pub fn router() -> Router {
             "/session/:id",
             get(handle_get).patch(handle_patch).delete(handle_delete),
         )
-        .route("/api/session/:id/abort", post(handle_abort))
-        .route("/session/:id/abort", post(handle_abort))
-        .route("/api/session/:id/interrupt", post(handle_abort))
-        .route("/session/:id/interrupt", post(handle_abort))
+        .route("/api/session/:id/abort", post(handle_abort_route))
+        .route("/session/:id/abort", post(handle_abort_route))
+        .route("/api/session/:id/interrupt", post(handle_abort_route))
+        .route("/session/:id/interrupt", post(handle_abort_route))
         .route(
             "/api/session/:id/message",
             get(handle_messages).post(handle_prompt_route),
@@ -64,8 +62,8 @@ pub fn router() -> Router {
         .route("/api/session/:id/prompt", post(handle_prompt_route))
         .route("/session/:id/prompt", post(handle_prompt_route))
         .route("/session/:id/prompt_async", post(handle_prompt_route))
-        .route("/api/session/:id/model", post(handle_switch_model))
-        .route("/session/:id/model", post(handle_switch_model))
+        .route("/api/session/:id/model", post(handle_switch_model_route))
+        .route("/session/:id/model", post(handle_switch_model_route))
         .route("/api/session/:id/todo", get(handle_todo))
         .route("/session/:id/todo", get(handle_todo))
         .route("/api/session/:id/diff", get(handle_diff))
@@ -90,11 +88,11 @@ pub fn router() -> Router {
         )
         .route(
             "/api/session/:id/summarize",
-            post(summary::handle_summarize),
+            post(handle_summarize_route),
         )
         .route(
             "/session/:id/summarize",
-            post(summary::handle_summarize),
+            post(handle_summarize_route),
         )
         .route("/api/command", get(handle_command_list))
         .route("/command", get(handle_command_list))
@@ -218,12 +216,36 @@ async fn handle_command_list(
 }
 
 async fn handle_prompt_route(
+    Extension(llm): Extension<Arc<LlmRuntime>>,
     axum_path: AxumPath<String>,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    handle_prompt(axum_path, q, headers, body).await
+    prompt::handle_prompt(&llm, axum_path, q, headers, body).await
+}
+
+async fn handle_switch_model_route(
+    Extension(llm): Extension<Arc<LlmRuntime>>,
+    axum_path: AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    model::handle_switch_model_with(&llm, axum_path, Json(body)).await
+}
+
+async fn handle_abort_route(
+    Extension(llm): Extension<Arc<LlmRuntime>>,
+    axum_path: AxumPath<String>,
+) -> Response {
+    model::handle_abort_with(&llm, axum_path).await
+}
+
+async fn handle_summarize_route(
+    Extension(llm): Extension<Arc<LlmRuntime>>,
+    axum_path: AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    summary::handle_summarize(&llm, axum_path, Json(body)).await
 }
 
 fn resolve_dir(q: &HashMap<String, String>, headers: &HeaderMap) -> String {
@@ -526,7 +548,7 @@ async fn handle_create(
         .get("model")
         .filter(|v| v.is_object())
         .cloned()
-        .unwrap_or_else(default_model_ref);
+        .unwrap_or_else(|| crate::EngineRuntime::shared().llm.default_model_ref());
     let agent = body
         .get("agent")
         .and_then(|v| v.as_str())
@@ -604,9 +626,13 @@ async fn handle_create(
     Json(json!({ "data": session })).into_response()
 }
 
-async fn handle_active() -> Response {
+async fn handle_active(rt: Option<Extension<Arc<crate::EngineRuntime>>>) -> Response {
     let mut data = serde_json::Map::new();
-    for sid in crate::session::session::active_run_ids() {
+    let ids = match rt {
+        Some(Extension(r)) => r.session_state.active_run_ids(),
+        None => crate::session::session::active_run_ids(),
+    };
+    for sid in ids {
         data.insert(sid, json!({ "type": "running" }));
     }
     Json(json!({ "data": data })).into_response()

@@ -7,16 +7,16 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::bridge::LOCAL_CLI_BRIDGE_PORT;
-use arunika_contracts::paths::{gen_id, now_ms};
 use crate::provider::config::read_arunika_config;
-use crate::session::emit_event;
-use crate::session::{save_store, with_store};
+use crate::LlmRuntime;
+use arunika_contracts::paths::{gen_id, now_ms};
 
 pub async fn handle_summarize(
+    rt: &LlmRuntime,
     AxumPath(sid): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let messages = with_store(|s| s.messages.get(&sid).cloned().unwrap_or_default());
+    let messages = rt.with_store(|s| s.messages.get(&sid).cloned().unwrap_or_default());
     if messages.is_empty() {
         return Json(json!({
             "ok": true,
@@ -143,7 +143,7 @@ pub async fn handle_summarize(
         }
     });
 
-    let (compacted_count, directory) = with_store(|s| {
+    let (compacted_count, directory) = rt.with_store(|s| {
         let dir = s.sessions.get(&sid)
             .and_then(|sess| sess.get("directory").or_else(|| sess.get("workspacePath")))
             .and_then(|v| v.as_str())
@@ -171,12 +171,12 @@ pub async fn handle_summarize(
             count = list.len();
         }
         if count > 0 {
-            save_store(s);
+            rt.save_store(s);
         }
         (count, dir)
     });
 
-    emit_event(&directory, "session.compacted", json!({
+    rt.emit_event(&directory, "session.compacted", json!({
         "sessionID": sid,
         "summary": summary_text,
         "message": summary_msg

@@ -1,7 +1,6 @@
 use super::{get_active_session_folder, get_active_session_info, read_config};
 use crate::files::collect_files_recursive;
 use crate::paths::{now_iso, now_ms};
-use crate::session::run_session_prompt_sync;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -282,7 +281,10 @@ pub async fn handle_telegram_message(client: &reqwest::Client, token: &str, msg:
                 (format!("ses_tg_{}", now_ms()), target_dir.clone())
             };
 
-            run_session_prompt_sync(&target_sid, &dir_to_use, &text, Some(&user_tag)).await
+            crate::EngineRuntime::shared()
+                .llm
+                .run_session_prompt_sync(&target_sid, &dir_to_use, &text, Some(&user_tag))
+                .await
         }
     };
 

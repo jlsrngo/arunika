@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 
 use crate::paths::{gen_id, normalize_workspace_path, now_ms};
-use crate::session::prompt::run_session_prompt_sync;
 use crate::session::{save_store, with_store};
 
 fn rpc_ok(id: Value, result: Value) -> Value {
@@ -170,7 +169,10 @@ pub async fn handle_rpc(req: &Value) -> Value {
             let Some(workspace_dir) = dir else {
                 return rpc_err(id, -32004, "Session not found");
             };
-            let reply = run_session_prompt_sync(&sid, &workspace_dir, &prompt_text, Some("acp")).await;
+            let reply = crate::EngineRuntime::shared()
+                .llm
+                .run_session_prompt_sync(&sid, &workspace_dir, &prompt_text, Some("acp"))
+                .await;
             rpc_ok(
                 id,
                 json!({
@@ -185,7 +187,7 @@ pub async fn handle_rpc(req: &Value) -> Value {
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             if !sid.is_empty() {
-                let _ = crate::session::handle_abort(axum::extract::Path(sid.to_string())).await;
+                crate::EngineRuntime::shared().llm.abort_session(sid);
             }
             rpc_ok(id, json!({ "cancelled": true }))
         }

@@ -290,71 +290,79 @@ pub struct SubagentSnapshot {
     pub status: String,
 }
 
-pub fn collect_session_subagents(session_id: &str) -> Vec<SubagentSnapshot> {
+pub fn collect_session_subagents_from_store(
+    store: &arunika_contracts::SessionStoreData,
+    session_id: &str,
+) -> Vec<SubagentSnapshot> {
     if session_id.trim().is_empty() {
         return Vec::new();
     }
     let mut running = Vec::new();
     let mut idle = Vec::new();
-    crate::session::with_store(|store| {
-        let mut children: Vec<&Value> = store
-            .sessions
-            .values()
-            .filter(|s| {
-                s.get("parentID").and_then(|v| v.as_str()) == Some(session_id)
-                    && s.pointer("/time/archived").is_none()
-            })
-            .collect();
-        children.sort_by(|a, b| {
-            let ta = a.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
-            let tb = b.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
-            tb.cmp(&ta)
-        });
-        for child in children {
-            let Some(cid) = child.get("id").and_then(|v| v.as_str()) else {
-                continue;
-            };
-            let is_busy = child
-                .get("status")
-                .and_then(|v| v.as_str())
-                .map(|t| t == "busy" || t == "retry" || t == "running")
-                .unwrap_or_else(|| {
-                    store
-                        .messages
-                        .get(cid)
-                        .and_then(|msgs| msgs.last())
-                        .map(|m| {
-                            m.get("role").and_then(|v| v.as_str()) == Some("assistant")
-                                && m.pointer("/time/completed").is_none()
-                        })
-                        .unwrap_or(false)
-                });
-            let agent = child
-                .get("agent")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let title = child
-                .get("title")
-                .and_then(|v| v.as_str())
-                .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
-                .map(|s| s.chars().take(120).collect::<String>())
-                .filter(|s| !s.is_empty());
-            let snap = SubagentSnapshot {
-                id: cid.to_string(),
-                agent,
-                title,
-                status: if is_busy { "running" } else { "idle" }.to_string(),
-            };
-            if is_busy {
-                running.push(snap);
-            } else if idle.len() < 10 {
-                idle.push(snap);
-            }
-        }
+    let mut children: Vec<&Value> = store
+        .sessions
+        .values()
+        .filter(|s| {
+            s.get("parentID").and_then(|v| v.as_str()) == Some(session_id)
+                && s.pointer("/time/archived").is_none()
+        })
+        .collect();
+    children.sort_by(|a, b| {
+        let ta = a.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
+        let tb = b.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
+        tb.cmp(&ta)
     });
+    for child in children {
+        let Some(cid) = child.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let is_busy = child
+            .get("status")
+            .and_then(|v| v.as_str())
+            .map(|t| t == "busy" || t == "retry" || t == "running")
+            .unwrap_or_else(|| {
+                store
+                    .messages
+                    .get(cid)
+                    .and_then(|msgs| msgs.last())
+                    .map(|m| {
+                        m.get("role").and_then(|v| v.as_str()) == Some("assistant")
+                            && m.pointer("/time/completed").is_none()
+                    })
+                    .unwrap_or(false)
+            });
+        let agent = child
+            .get("agent")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let title = child
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(|s| s.chars().take(120).collect::<String>())
+            .filter(|s| !s.is_empty());
+        let snap = SubagentSnapshot {
+            id: cid.to_string(),
+            agent,
+            title,
+            status: if is_busy { "running" } else { "idle" }.to_string(),
+        };
+        if is_busy {
+            running.push(snap);
+        } else if idle.len() < 10 {
+            idle.push(snap);
+        }
+    }
     running.extend(idle);
     running.truncate(20);
     running
+}
+
+pub fn collect_session_subagents(rt: &crate::LlmRuntime, session_id: &str) -> Vec<SubagentSnapshot> {
+    if session_id.trim().is_empty() {
+        return Vec::new();
+    }
+    rt.with_store(|store| collect_session_subagents_from_store(store, session_id))
 }
 
 pub fn format_subagents_block(entries: &[SubagentSnapshot]) -> String {
@@ -377,13 +385,14 @@ pub fn format_subagents_block(entries: &[SubagentSnapshot]) -> String {
 }
 
 pub fn compact_session_history_with_subagents(
+    rt: &crate::LlmRuntime,
     history: &[Value],
     context_limit: usize,
     session_id: &str,
 ) -> (Vec<Value>, bool) {
     let (mut compacted, did_compact) = compact_session_history(history, context_limit);
     if did_compact {
-        let block = format_subagents_block(&collect_session_subagents(session_id));
+        let block = format_subagents_block(&collect_session_subagents(rt, session_id));
         if !block.is_empty() {
             if let Some(first) = compacted.first_mut() {
                 let prev = first

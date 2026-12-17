@@ -1,7 +1,7 @@
 
-use arunika_contracts::paths::now_ms;
 use crate::provider::read_arunika_config;
-use crate::session::{save_store, set_active_run, with_store};
+use crate::LlmRuntime;
+use arunika_contracts::paths::now_ms;
 use axum::{
     extract::Path as AxumPath,
     http::StatusCode,
@@ -10,8 +10,8 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-pub fn default_model_ref() -> Value {
-    let recent_model = with_store(|store| {
+pub fn default_model_ref_with(rt: &LlmRuntime) -> Value {
+    let recent_model = rt.with_store(|store| {
         let mut list: Vec<&Value> = store.sessions.values().collect();
         list.sort_by_key(|s| s.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0));
         list.last().and_then(|s| s.get("model")).cloned()
@@ -43,17 +43,18 @@ pub fn default_model_ref() -> Value {
     })
 }
 
-pub async fn handle_switch_model(
+pub async fn handle_switch_model_with(
+    rt: &LlmRuntime,
     AxumPath(id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
     let model = body.get("model").cloned().unwrap_or_else(|| body.clone());
-    let updated = with_store(|store| {
+    let updated = rt.with_store(|store| {
         if let Some(s) = store.sessions.get_mut(&id) {
             s["model"] = model.clone();
             s["time"]["updated"] = json!(now_ms());
             let cloned = s.clone();
-            save_store(store);
+            rt.save_store(store);
             Some(cloned)
         } else {
             None
@@ -70,8 +71,8 @@ pub async fn handle_switch_model(
     }
 }
 
-pub async fn handle_abort(AxumPath(id): AxumPath<String>) -> Response {
-    set_active_run(&id, false);
+pub async fn handle_abort_with(rt: &LlmRuntime, AxumPath(id): AxumPath<String>) -> Response {
+    rt.set_active_run(&id, false);
     Json(json!({ "data": { "aborted": true } })).into_response()
 }
 

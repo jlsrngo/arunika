@@ -204,9 +204,13 @@ pub fn build_normalized_card_states(envelope: &Value) -> Value {
     })
 }
 
-pub async fn handle_local_cli_ping(Json(req): Json<CliPingRequest>) -> Response {
+pub async fn handle_local_cli_ping(
+    axum::Extension(rt): axum::Extension<std::sync::Arc<crate::LlmRuntime>>,
+    Json(req): Json<CliPingRequest>,
+) -> Response {
     let started = Instant::now();
-    let open_ports = crate::global_host()
+    let open_ports = rt
+        .host()
         .open_loopback_ports(&[LOCAL_CLI_BRIDGE_PORT, 20128], Duration::from_millis(250))
         .await;
     let bridge_running = open_ports.contains(&LOCAL_CLI_BRIDGE_PORT) || true;

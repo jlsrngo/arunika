@@ -22,15 +22,47 @@ pub mod tasks;
 pub mod tool;
 pub mod worktree;
 
-pub fn ensure_runtime_registered() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let tools = std::sync::Arc::new(arunika_tool_runtime::ToolRuntime::new(
-            std::sync::Arc::new(host::EngineToolHost::default()),
+use std::sync::{Arc, OnceLock};
+
+pub struct EngineRuntime {
+    pub session_state: Arc<session::session::EngineSessionState>,
+    pub events: Arc<dyn arunika_contracts::EventSink>,
+    pub tools: Arc<arunika_tool_runtime::ToolRuntime>,
+    pub llm: Arc<arunika_llm_runtime::LlmRuntime>,
+}
+
+impl EngineRuntime {
+    pub fn with_state(session_state: Arc<session::session::EngineSessionState>) -> Arc<Self> {
+        let events: Arc<dyn arunika_contracts::EventSink> =
+            Arc::new(host::EngineEventSink::with_state(session_state.clone()));
+        let tool_host = Arc::new(host::EngineToolHost::new(events.clone()));
+        let tools = Arc::new(arunika_tool_runtime::ToolRuntime::new(tool_host));
+        let llm_host = Arc::new(host::EngineLlmHost::new(
+            events.clone(),
+            tools.clone(),
+            session_state.clone(),
         ));
-        let host = std::sync::Arc::new(host::EngineLlmHost::with_shared_state(tools.clone()));
-        arunika_llm_runtime::register_runtime(host, tools);
-    });
+        let llm = Arc::new(arunika_llm_runtime::LlmRuntime::new(llm_host, tools.clone()));
+        Arc::new(Self {
+            session_state,
+            events,
+            tools,
+            llm,
+        })
+    }
+
+    pub fn in_memory() -> Arc<Self> {
+        Self::with_state(Arc::new(session::session::EngineSessionState::in_memory()))
+    }
+
+    pub fn shared() -> &'static Arc<Self> {
+        static SHARED: OnceLock<Arc<EngineRuntime>> = OnceLock::new();
+        SHARED.get_or_init(|| Self::with_state(session::session::EngineSessionState::shared().clone()))
+    }
+}
+
+pub fn ensure_runtime_registered() {
+    let _ = EngineRuntime::shared();
 }
 
 use crate::bridge::{start_bridge_server, LOCAL_CLI_BRIDGE_PORT};
@@ -122,29 +154,30 @@ pub async fn init_engine_and_bind(
 }
 
 pub async fn run_axum_server(listener: tokio::net::TcpListener, _actual_port: u16) {
+    let rt = EngineRuntime::shared().clone();
     automation::spawn_scheduler();
-    let pending_recoveries =
-        arunika_llm_runtime::session::agent_turn::snapshot_inflight_recoveries();
+    let pending_recoveries = rt.llm.snapshot_inflight_recoveries();
     if !pending_recoveries.is_empty() {
+        let rt_rec = rt.clone();
         tokio::spawn(async move {
             for _ in 0..80 {
-                if get_event_sender().receiver_count() > 0 {
+                if rt_rec.session_state.event_sender().receiver_count() > 0 {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
-            arunika_llm_runtime::session::agent_turn::execute_inflight_recoveries(
-                pending_recoveries,
-            )
-            .await;
+            rt_rec.llm.execute_inflight_recoveries(pending_recoveries).await;
         });
     }
-    axum::serve(listener, build_router()).await.unwrap();
+    axum::serve(listener, build_router_with_runtime(rt)).await.unwrap();
 }
 
 pub fn build_router() -> Router {
-    ensure_runtime_registered();
+    build_router_with_runtime(EngineRuntime::shared().clone())
+}
+
+pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
     Router::new()
         .route("/api/health", get(handle_health))
         .route("/global/health", get(handle_health))
@@ -176,6 +209,8 @@ pub fn build_router() -> Router {
         .merge(pairing::router())
         .merge(remote_access::router())
         .fallback(handle_fallback)
+        .layer(axum::Extension(rt.llm.clone()))
+        .layer(axum::Extension(rt))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(cors_and_auth_middleware))
 }
@@ -259,8 +294,13 @@ pub async fn handle_mcp_status(
     }))
 }
 
-pub async fn handle_sse_events() -> Response {
-    let rx = get_event_sender().subscribe();
+pub async fn handle_sse_events(
+    rt_opt: Option<axum::Extension<Arc<EngineRuntime>>>,
+) -> Response {
+    let rx = match rt_opt {
+        Some(axum::Extension(rt)) => rt.session_state.event_sender().subscribe(),
+        None => get_event_sender().subscribe(),
+    };
     let initial = futures_util::stream::once(async move {
         let init_evt = json!({
             "directory": "global",

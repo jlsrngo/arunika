@@ -1,24 +1,22 @@
 use crate::paths::{gen_id, now_ms};
 use serde_json::{json, Value};
-use std::sync::OnceLock;
 use tokio::sync::broadcast;
 
 #[allow(unused_imports)]
 pub use crate::question::{resolve_question_reply, PendingQuestion, PENDING_QUESTIONS};
 
-static EVENT_BUS: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
-
 pub fn get_event_sender() -> broadcast::Sender<Value> {
-    EVENT_BUS
-        .get_or_init(|| {
-            let (tx, _) = broadcast::channel(512);
-            tx
-        })
+    crate::session::session::EngineSessionState::shared()
+        .event_sender()
         .clone()
 }
 
-pub fn emit_event(directory: &str, event_type: &str, properties: Value) {
-    let tx = get_event_sender();
+pub fn emit_event_on(
+    tx: &broadcast::Sender<Value>,
+    directory: &str,
+    event_type: &str,
+    properties: Value,
+) {
     let id = gen_id("evt");
     let now = now_ms();
     let mut payload = json!({
@@ -52,4 +50,13 @@ pub fn emit_event(directory: &str, event_type: &str, properties: Value) {
         }
     }
     let _ = tx.send(payload);
+}
+
+pub fn emit_event(directory: &str, event_type: &str, properties: Value) {
+    emit_event_on(
+        crate::session::session::EngineSessionState::shared().event_sender(),
+        directory,
+        event_type,
+        properties,
+    );
 }

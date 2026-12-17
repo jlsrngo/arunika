@@ -4,12 +4,26 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Default, Clone, Copy)]
-pub struct EngineEventSink;
+#[derive(Default, Clone)]
+pub struct EngineEventSink {
+    session_state: Option<Arc<EngineSessionState>>,
+}
+
+impl EngineEventSink {
+    pub fn with_state(session_state: Arc<EngineSessionState>) -> Self {
+        Self {
+            session_state: Some(session_state),
+        }
+    }
+}
 
 impl EventSink for EngineEventSink {
     fn emit(&self, directory: &str, event_type: &str, properties: Value) {
-        crate::session::message::emit_event(directory, event_type, properties);
+        if let Some(ref state) = self.session_state {
+            crate::session::message::emit_event_on(state.event_sender(), directory, event_type, properties);
+        } else {
+            crate::session::message::emit_event(directory, event_type, properties);
+        }
     }
 }
 
@@ -26,7 +40,7 @@ impl EngineToolHost {
 impl Default for EngineToolHost {
     fn default() -> Self {
         Self {
-            events: Arc::new(EngineEventSink),
+            events: Arc::new(EngineEventSink::default()),
         }
     }
 }
@@ -117,7 +131,7 @@ impl EngineLlmHost {
 
     pub fn with_shared_state(tools: Arc<dyn ToolExecutor>) -> Self {
         Self::new(
-            Arc::new(EngineEventSink),
+            Arc::new(EngineEventSink::default()),
             tools,
             EngineSessionState::shared().clone(),
         )
