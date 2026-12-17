@@ -188,14 +188,33 @@ pub fn evaluate_for_session_with_config(
     pattern: &str,
 ) -> String {
     let defaults = default_ruleset();
-    let approved = SESSION_APPROVED_RULES
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .ok()
-        .and_then(|g| g.get(session_id).cloned())
-        .unwrap_or_default();
+    let ancestors = arunika_llm_runtime::session::session_ancestor_ids(session_id);
 
-    evaluate_rulesets(&[&defaults, config_rules, agent_rules, &approved], permission, pattern)
+    let (inherited_deny, approved) = {
+        let m = SESSION_APPROVED_RULES.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(g) = m.lock() {
+            let mut inh = Vec::new();
+            for anc in ancestors.iter().rev() {
+                if let Some(rules) = g.get(anc) {
+                    for r in rules {
+                        if r.action == "deny" {
+                            inh.push(r.clone());
+                        }
+                    }
+                }
+            }
+            let app = g.get(session_id).cloned().unwrap_or_default();
+            (inh, app)
+        } else {
+            (Vec::new(), Vec::new())
+        }
+    };
+
+    evaluate_rulesets(
+        &[&defaults, config_rules, agent_rules, &inherited_deny, &approved],
+        permission,
+        pattern,
+    )
 }
 
 pub fn rules_from_config(permission_val: &Value) -> Vec<PermissionRule> {

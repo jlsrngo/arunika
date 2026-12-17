@@ -232,6 +232,7 @@ pub struct ResolvedAgent {
     pub name: String,
     pub description: String,
     pub mode: AgentMode,
+    pub model: Option<String>,
     pub prompt: Option<String>,
     pub permission_rules: Vec<OwnedAgentRule>,
     pub steps: usize,
@@ -243,6 +244,7 @@ impl ResolvedAgent {
             name: info.name.to_string(),
             description: info.description.to_string(),
             mode: info.mode,
+            model: None,
             prompt: info.prompt.map(|s| s.to_string()),
             permission_rules: info
                 .permission_rules
@@ -364,6 +366,7 @@ fn parse_agent_markdown(name: &str, raw: &str) -> Option<ResolvedAgent> {
         name: name.to_string(),
         description: String::new(),
         mode: AgentMode::Primary,
+        model: None,
         prompt: if body.is_empty() { None } else { Some(body) },
         permission_rules: Vec::new(),
         steps: 51,
@@ -386,6 +389,11 @@ fn parse_agent_markdown(name: &str, raw: &str) -> Option<ResolvedAgent> {
                 let val = v.trim().trim_matches('"').trim_matches('\'');
                 match key {
                     "description" => agent.description = val.to_string(),
+                    "model" => {
+                        if !val.is_empty() {
+                            agent.model = Some(val.to_string());
+                        }
+                    }
                     "mode" => {
                         agent.mode = if val.eq_ignore_ascii_case("subagent") {
                             AgentMode::Subagent
@@ -457,6 +465,12 @@ fn apply_agent_config_override(agent: &mut ResolvedAgent, cfg: &Value) {
     if let Some(prompt_str) = cfg.get("prompt").and_then(|v| v.as_str()) {
         agent.prompt = Some(prompt_str.to_string());
     }
+    if let Some(model_str) = cfg.get("model").and_then(|v| v.as_str()) {
+        let trimmed = model_str.trim();
+        if !trimmed.is_empty() {
+            agent.model = Some(trimmed.to_string());
+        }
+    }
     if let Some(steps) = cfg
         .get("steps")
         .or_else(|| cfg.get("maxSteps"))
@@ -515,6 +529,7 @@ pub fn list_agents_for_workspace(workspace_dir: &str) -> Vec<ResolvedAgent> {
                 name: name.clone(),
                 description: String::new(),
                 mode: AgentMode::Primary,
+                model: None,
                 prompt: None,
                 permission_rules: Vec::new(),
                 steps: 51,

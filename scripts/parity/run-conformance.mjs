@@ -390,6 +390,11 @@ async function runIsolatedRestartScenario(scenario, scenarioWs, base) {
         if (scenario.restartScenario.type === "compaction-crash") {
           return provider.requests().some((r) => r.summary?.isCompaction);
         }
+        if (scenario.restartScenario.type === "subagent-crash") {
+          return provider.requests().some((r) =>
+            (r.body?.messages ?? []).some((m) => m.role === "user" && JSON.stringify(m.content).includes("CHILD_CRASH")),
+          );
+        }
         return provider.requests().length >= 1;
       }, 8_000);
       if (scenario.restartScenario.type === "inbox-restart") {
@@ -401,17 +406,21 @@ async function runIsolatedRestartScenario(scenario, scenarioWs, base) {
         }
       }
       const restarts = scenario.restartScenario.restarts ?? 1;
+      const idleCount = () => events.filter((e) => e.type === "session.idle" || e.type === "session.execution.succeeded").length;
+      let baselineIdleCount = 0;
       for (let cycle = 1; cycle <= restarts; cycle++) {
         await sleep(150);
+        const baselineReqCount = provider.requests().length;
+        baselineIdleCount = idleCount();
         await halt(scenario.restartScenario.type !== "shutdown-during-tool");
         await boot();
         sse = openEventStream(isoUrl, isoAuth, scenarioWs, events, sessionID);
         if (cycle < restarts) {
-          await waitForCondition(() => provider.requests().length >= cycle + 1, 8_000);
+          await waitForCondition(() => provider.requests().length > baselineReqCount, 8_000);
         }
       }
       const settled = await waitForCondition(
-        () => events.some((e) => e.type === "session.idle" || e.type === "session.execution.succeeded"),
+        () => idleCount() > baselineIdleCount,
         10_000,
       );
       if (!settled) runnerError = "restart scenario did not settle cleanly within 10000ms";

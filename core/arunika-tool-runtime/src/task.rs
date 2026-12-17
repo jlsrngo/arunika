@@ -32,3 +32,39 @@ pub fn task_tool_definition() -> Value {
         }
     })
 }
+
+pub fn subagent_tool_definition() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "subagent",
+            "description": include_str!("prompt/task.txt"),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "agent": {
+                        "type": "string",
+                        "description": "Name of the subagent to launch (for example 'general', 'explore', or configured subagent)"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "A short (3-5 words) description of the subagent task"
+                    },
+                    "prompt": {
+                        "type": "string",
+                        "description": "The prompt for the subagent to execute"
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "Optional provider/model override"
+                    },
+                    "sessionID": {
+                        "type": "string",
+                        "description": "Optional existing subagent session ID for follow-up"
+                    }
+                },
+                "required": ["agent", "description", "prompt"]
+            }
+        }
+    })
+}

@@ -486,6 +486,8 @@ pub struct PendingRecovery {
     pub provider_id: String,
     pub model_id: String,
     pub agent_name: String,
+    pub depth: usize,
+    pub parent_session_id: Option<String>,
     pub inflight_tool: Option<Value>,
     pub inflight_comp: bool,
     pub first_q: Option<Value>,
@@ -527,6 +529,12 @@ pub fn snapshot_inflight_recoveries() -> Vec<PendingRecovery> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("build")
                     .to_string();
+                let depth = s.get("depth").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let parent_session_id = s
+                    .get("parentID")
+                    .and_then(|v| v.as_str())
+                    .map(|p| p.trim().to_string())
+                    .filter(|p| !p.is_empty());
                 let first_q = if has_queue {
                     let items = s.get_mut("inbox").and_then(|v| v.as_array_mut());
                     items.and_then(|arr| {
@@ -547,12 +555,15 @@ pub fn snapshot_inflight_recoveries() -> Vec<PendingRecovery> {
                 };
                 s["inflightTool"] = Value::Null;
                 s["inflightCompaction"] = json!(false);
+                s["spawningTools"] = json!(false);
                 list.push(PendingRecovery {
                     session_id: sid.clone(),
                     directory: dir,
                     provider_id: pid,
                     model_id: mid,
                     agent_name: agent,
+                    depth,
+                    parent_session_id,
                     inflight_tool,
                     inflight_comp,
                     first_q,
@@ -573,6 +584,8 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
         let pid = item.provider_id;
         let mid = item.model_id;
         let agent_name = item.agent_name;
+        let depth = item.depth;
+        let parent_sid = item.parent_session_id;
         if item.inflight_comp {
             emit_event(
                 &dir,
@@ -651,7 +664,7 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
 
         crate::global_host().set_active_run(&sid, true);
         tokio::spawn(async move {
-            run_agent_turn(
+            run_agent_turn_with_context(
                 &sid,
                 &dir,
                 &pid,
@@ -660,6 +673,8 @@ pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
                 &history,
                 &prompt_text,
                 None,
+                depth,
+                parent_sid,
             )
             .await;
         });
@@ -681,6 +696,7 @@ impl Drop for ActiveRunReset {
                 s["inflight"] = json!(false);
                 s["inflightTool"] = Value::Null;
                 s["inflightCompaction"] = json!(false);
+                s["spawningTools"] = json!(false);
             }
             save_store(store);
         });
@@ -697,6 +713,33 @@ pub async fn run_agent_turn(
     prompt_text: &str,
     files: Option<&Value>,
 ) {
+    run_agent_turn_with_context(
+        session_id,
+        workspace_dir,
+        provider_id,
+        model_id,
+        agent_name,
+        history,
+        prompt_text,
+        files,
+        0,
+        None,
+    )
+    .await;
+}
+
+async fn run_agent_turn_with_context(
+    session_id: &str,
+    workspace_dir: &str,
+    provider_id: &str,
+    model_id: &str,
+    agent_name: &str,
+    history: &[Value],
+    prompt_text: &str,
+    files: Option<&Value>,
+    depth: usize,
+    parent_session_id: Option<String>,
+) {
     let _reset = ActiveRunReset(session_id.to_string());
     with_store(|store| {
         if let Some(s) = store.sessions.get_mut(session_id) {
@@ -707,9 +750,10 @@ pub async fn run_agent_turn(
     let mut current_history = history.to_vec();
     let mut current_prompt = prompt_text.to_string();
     let mut current_files = files.cloned();
+    let mut last_output;
 
     loop {
-        let _ = run_agent_turn_inner(
+        last_output = run_agent_turn_inner(
             session_id.to_string(),
             workspace_dir.to_string(),
             provider_id.to_string(),
@@ -718,8 +762,8 @@ pub async fn run_agent_turn(
             current_history.clone(),
             current_prompt.clone(),
             current_files.take(),
-            0,
-            None,
+            depth,
+            parent_session_id.clone(),
         )
         .await;
 
@@ -758,16 +802,24 @@ pub async fn run_agent_turn(
         break;
     }
 
-    if crate::global_host().is_active_run(session_id) {
+    let still_active = crate::global_host().is_active_run(session_id);
+    if still_active {
         emit_event(
             workspace_dir,
             "session.idle",
             json!({ "sessionID": session_id }),
         );
     }
+    drop(_reset);
+
+    if still_active {
+        if let Some(ref p_sid) = parent_session_id {
+            record_and_maybe_wake_parent(workspace_dir, p_sid, session_id, &last_output).await;
+        }
+    }
 }
 
-const MAX_SUBAGENT_DEPTH: usize = 3;
+const MAX_SUBAGENT_DEPTH: usize = 1;
 
 fn run_agent_turn_inner(
     session_id: String,
@@ -779,7 +831,7 @@ fn run_agent_turn_inner(
     prompt_text: String,
     files: Option<Value>,
     depth: usize,
-    parent_session_id: Option<String>,
+    _parent_session_id: Option<String>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = String> + Send>> {
     Box::pin(async move {
     let session_id = session_id.as_str();
@@ -794,6 +846,25 @@ fn run_agent_turn_inner(
     let assistant_msg_id = gen_id("msg");
     let started_ms = now_ms();
     let mut agent = super::agent::resolve_agent(workspace_dir, agent_name);
+    with_store(|store| {
+        if let Some(inh) = store
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.get("inheritedDenyRules"))
+            .and_then(|v| v.as_array())
+        {
+            for r in inh {
+                if let Some(perm) = r.get("permission").and_then(|v| v.as_str()) {
+                    let pat = r.get("pattern").and_then(|v| v.as_str()).unwrap_or("*");
+                    agent.permission_rules.push(super::agent::OwnedAgentRule {
+                        permission: perm.to_string(),
+                        pattern: pat.to_string(),
+                        action: "deny".to_string(),
+                    });
+                }
+            }
+        }
+    });
 
     emit_event(
         workspace_dir,
@@ -1160,13 +1231,6 @@ fn run_agent_turn_inner(
 
     for _step in 0..agent.steps {
         let is_last_step = _step + 1 >= agent.steps;
-        if let Some(ref p_sid) = parent_session_id {
-            if !crate::global_host().is_active_run(p_sid) {
-                aborted = true;
-                exited_early = true;
-                break;
-            }
-        }
         if !crate::global_host().is_active_run(session_id) {
             aborted = true;
             exited_early = true;
@@ -1798,7 +1862,14 @@ fn run_agent_turn_inner(
         turn_messages.push(msg.clone());
 
         if is_last_step {
-            for tc in tool_calls {
+            with_store(|store| {
+            if let Some(s) = store.sessions.get_mut(session_id) {
+                s["spawningTools"] = json!(true);
+            }
+            save_store(store);
+        });
+
+        for tc in tool_calls {
                 let call_id = tc
                     .get("id")
                     .and_then(|v| v.as_str())
@@ -1856,6 +1927,13 @@ fn run_agent_turn_inner(
             exited_early = true;
             break;
         }
+
+        with_store(|store| {
+            if let Some(s) = store.sessions.get_mut(session_id) {
+                s["spawningTools"] = json!(true);
+            }
+            save_store(store);
+        });
 
         for tc in tool_calls {
             let call_id = tc
@@ -1935,7 +2013,7 @@ fn run_agent_turn_inner(
                     .await
                 {
                     Ok(()) => {
-                        let res = if fn_name == "task" {
+                        let res = if fn_name == "task" || fn_name == "subagent" {
                             run_tool_abortable(
                                 session_id,
                                 execute_task_subagent(
@@ -1943,6 +2021,7 @@ fn run_agent_turn_inner(
                                     workspace_dir,
                                     provider_id,
                                     model_id,
+                                    &agent.name,
                                     &args_val,
                                     depth,
                                 ),
@@ -1981,7 +2060,7 @@ fn run_agent_turn_inner(
                     ),
                 }
             } else {
-                let res = if fn_name == "task" {
+                let res = if fn_name == "task" || fn_name == "subagent" {
                     run_tool_abortable(
                         session_id,
                         execute_task_subagent(
@@ -1989,6 +2068,7 @@ fn run_agent_turn_inner(
                             workspace_dir,
                             provider_id,
                             model_id,
+                            &agent.name,
                             &args_val,
                             depth,
                         ),
@@ -2140,6 +2220,31 @@ fn run_agent_turn_inner(
                     save_store(store);
                 });
             }
+        }
+
+        let maybe_wake = with_store(|store| {
+            let mut wake_payload: Option<(String, String, String, String)> = None;
+            if let Some(s) = store.sessions.get_mut(session_id) {
+                s["spawningTools"] = json!(false);
+                let active_empty = s
+                    .get("activeSubagents")
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.is_empty())
+                    .unwrap_or(true);
+                let completed_non_empty = s
+                    .get("completedSubagents")
+                    .and_then(|v| v.as_array())
+                    .map(|a| !a.is_empty())
+                    .unwrap_or(false);
+                if active_empty && completed_non_empty {
+                    wake_payload = take_parent_wake_payload(s);
+                }
+            }
+            save_store(store);
+            wake_payload
+        });
+        if let Some((dir, pid, mid, ag)) = maybe_wake {
+            spawn_parent_wakeup_after_idle(session_id.to_string(), dir, pid, mid, ag);
         }
 
         if aborted {
@@ -2435,11 +2540,176 @@ fn run_agent_turn_inner(
     })
 }
 
+fn parse_provider_model(raw: &str, fallback_pid: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    if let Some((p, m)) = trimmed.split_once('/') {
+        let pid = p.trim();
+        let mid = m.trim();
+        if !pid.is_empty() && !mid.is_empty() {
+            return (pid.to_string(), mid.to_string());
+        }
+    }
+    (fallback_pid.to_string(), trimmed.to_string())
+}
+
+fn take_parent_wake_payload(s: &mut Value) -> Option<(String, String, String, String)> {
+    let completed = s
+        .get_mut("completedSubagents")
+        .and_then(|v| v.as_array_mut())
+        .map(std::mem::take)
+        .unwrap_or_default();
+    if completed.is_empty() {
+        return None;
+    }
+    let dir = s
+        .get("directory")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let pid = s
+        .pointer("/model/providerID")
+        .and_then(|v| v.as_str())
+        .unwrap_or("local-cli")
+        .to_string();
+    let mid = s
+        .pointer("/model/id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("kiro/auto")
+        .to_string();
+    let ag = s
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .unwrap_or("build")
+        .to_string();
+
+    let mut lines = Vec::with_capacity(completed.len() + 1);
+    lines.push("Subagent execution completed:".to_string());
+    for entry in completed {
+        let cid = entry
+            .get("sessionID")
+            .and_then(|v| v.as_str())
+            .unwrap_or("ses_child");
+        let out = entry
+            .get("output")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        lines.push(format!("- sessionID {}: {}", cid, out));
+    }
+    let wake_text = lines.join("\n");
+    s["pendingSubagentWake"] = json!(wake_text);
+    Some((dir, pid, mid, ag))
+}
+
+fn spawn_parent_wakeup_after_idle(
+    parent_sid: String,
+    dir: String,
+    pid: String,
+    mid: String,
+    ag: String,
+) {
+    tokio::spawn(async move {
+        for _ in 0..200 {
+            if !crate::global_host().is_active_run(&parent_sid) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let wake_opt = with_store(|store| {
+            let wake_text = store
+                .sessions
+                .get_mut(&parent_sid)
+                .and_then(|s| s.as_object_mut())
+                .and_then(|obj| obj.remove("pendingSubagentWake"))
+                .and_then(|v| v.as_str().map(|s| s.to_string()))?;
+            let msgs = store.messages.entry(parent_sid.clone()).or_default();
+            let hist = msgs.clone();
+            msgs.push(json!({
+                "id": gen_id("msg"),
+                "type": "user",
+                "role": "user",
+                "agent": ag,
+                "model": { "providerID": pid, "id": mid },
+                "text": wake_text,
+                "content": [{ "type": "text", "text": wake_text }],
+                "time": { "created": now_ms() }
+            }));
+            save_store(store);
+            Some((wake_text, hist))
+        });
+        if let Some((wake_text, hist)) = wake_opt {
+            crate::global_host().set_active_run(&parent_sid, true);
+            run_agent_turn_with_context(
+                &parent_sid,
+                &dir,
+                &pid,
+                &mid,
+                &ag,
+                &hist,
+                &wake_text,
+                None,
+                0,
+                None,
+            )
+            .await;
+        }
+    });
+}
+
+async fn record_and_maybe_wake_parent(
+    _workspace_dir: &str,
+    parent_sid: &str,
+    child_sid: &str,
+    child_output: &str,
+) {
+    let maybe_wake = with_store(|store| {
+        let Some(p) = store.sessions.get_mut(parent_sid) else {
+            return None;
+        };
+        if let Some(arr) = p.get_mut("activeSubagents").and_then(|v| v.as_array_mut()) {
+            arr.retain(|v| v.as_str() != Some(child_sid));
+        }
+        let completed = p
+            .as_object_mut()
+            .and_then(|obj| {
+                obj.entry("completedSubagents")
+                    .or_insert_with(|| Value::Array(Vec::new()))
+                    .as_array_mut()
+            });
+        if let Some(comp_arr) = completed {
+            comp_arr.push(json!({
+                "sessionID": child_sid,
+                "output": child_output
+            }));
+        }
+        let spawning = p
+            .get("spawningTools")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let active_empty = p
+            .get("activeSubagents")
+            .and_then(|v| v.as_array())
+            .map(|a| a.is_empty())
+            .unwrap_or(true);
+        let out = if !spawning && active_empty {
+            take_parent_wake_payload(p)
+        } else {
+            None
+        };
+        save_store(store);
+        out
+    });
+
+    if let Some((dir, pid, mid, ag)) = maybe_wake {
+        spawn_parent_wakeup_after_idle(parent_sid.to_string(), dir, pid, mid, ag);
+    }
+}
+
 async fn execute_task_subagent(
     parent_session_id: &str,
     workspace_dir: &str,
     provider_id: &str,
     model_id: &str,
+    parent_agent_name: &str,
     args: &Value,
     depth: usize,
 ) -> Value {
@@ -2450,7 +2720,8 @@ async fn execute_task_subagent(
     }
 
     let subagent_type = args
-        .get("subagent_type")
+        .get("agent")
+        .or_else(|| args.get("subagent_type"))
         .and_then(|v| v.as_str())
         .unwrap_or("general")
         .trim();
@@ -2476,65 +2747,174 @@ async fn execute_task_subagent(
         });
     }
 
-    let child_session_id = args
-        .get("task_id")
+    let override_model = args
+        .get("model")
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| gen_id("ses"));
+        .filter(|s| !s.is_empty());
 
+    let (target_pid, target_mid) = if let Some(ref ov) = override_model {
+        parse_provider_model(ov, provider_id)
+    } else if let Some(ref am) = sub_agent.model {
+        parse_provider_model(am, provider_id)
+    } else {
+        (provider_id.to_string(), model_id.to_string())
+    };
+
+    let parent_agent = super::agent::resolve_agent(workspace_dir, parent_agent_name);
+    let mut parent_deny_rules: Vec<Value> = parent_agent
+        .permission_rules
+        .iter()
+        .filter(|r| r.action == "deny")
+        .map(|r| {
+            json!({
+                "permission": r.permission,
+                "pattern": r.pattern
+            })
+        })
+        .collect();
+
+    let requested_sid = args
+        .get("sessionID")
+        .or_else(|| args.get("session_id"))
+        .or_else(|| args.get("task_id"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let child_session_id = requested_sid.unwrap_or_else(|| gen_id("ses"));
+    let child_depth = depth + 1;
     let created_ms = now_ms();
-    let child_history = with_store(|store| {
+
+    let (spawn_history, should_spawn) = with_store(|store| {
+        if let Some(p_inh) = store
+            .sessions
+            .get(parent_session_id)
+            .and_then(|p| p.get("inheritedDenyRules"))
+            .and_then(|v| v.as_array())
+        {
+            parent_deny_rules.extend(p_inh.iter().cloned());
+        }
+
+        if let Some(p_sess) = store.sessions.get_mut(parent_session_id) {
+            if let Some(arr) = p_sess
+                .as_object_mut()
+                .and_then(|obj| {
+                    obj.entry("activeSubagents")
+                        .or_insert_with(|| Value::Array(Vec::new()))
+                        .as_array_mut()
+                })
+            {
+                if !arr.iter().any(|v| v.as_str() == Some(child_session_id.as_str())) {
+                    arr.push(json!(child_session_id));
+                }
+            }
+        }
+
+        let already_inflight = store
+            .sessions
+            .get(&child_session_id)
+            .and_then(|s| s.get("inflight"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            && crate::global_host().is_active_run(&child_session_id);
+
         if !store.sessions.contains_key(&child_session_id) {
             store.sessions.insert(
                 child_session_id.clone(),
                 json!({
                     "id": child_session_id,
                     "parentID": parent_session_id,
+                    "depth": child_depth,
                     "title": format!("{} (@{})", description, sub_agent.name),
                     "agent": sub_agent.name,
                     "directory": workspace_dir,
-                    "model": { "providerID": provider_id, "id": model_id },
+                    "model": { "providerID": target_pid, "id": target_mid },
+                    "inheritedDenyRules": parent_deny_rules,
+                    "inflight": true,
                     "time": { "created": created_ms, "updated": created_ms }
                 }),
             );
+        } else if let Some(cs) = store.sessions.get_mut(&child_session_id) {
+            cs["model"] = json!({ "providerID": target_pid, "id": target_mid });
+            cs["agent"] = json!(sub_agent.name);
+            cs["depth"] = json!(child_depth);
+            cs["time"]["updated"] = json!(created_ms);
+            if !already_inflight {
+                cs["inflight"] = json!(true);
+            }
         }
-        let msgs = store.messages.entry(child_session_id.clone()).or_default();
-        let hist = msgs.clone();
-        msgs.push(json!({
-            "id": gen_id("msg"),
-            "type": "user",
-            "role": "user",
-            "agent": sub_agent.name,
-            "model": { "providerID": provider_id, "id": model_id },
-            "text": sub_prompt,
-            "content": [{ "type": "text", "text": sub_prompt }],
-            "time": { "created": created_ms }
-        }));
-        save_store(store);
-        hist
+
+        if already_inflight {
+            let seq = created_ms;
+            if let Some(cs) = store.sessions.get_mut(&child_session_id) {
+                let inbox = cs.as_object_mut().and_then(|obj| {
+                    obj.entry("inbox")
+                        .or_insert_with(|| Value::Array(Vec::new()))
+                        .as_array_mut()
+                });
+                if let Some(arr) = inbox {
+                    arr.push(json!({
+                        "id": gen_id("inb"),
+                        "text": sub_prompt,
+                        "delivery": "queue",
+                        "enqueuedSeq": seq,
+                        "timeCreated": created_ms
+                    }));
+                }
+            }
+            save_store(store);
+            (Vec::new(), false)
+        } else {
+            let msgs = store.messages.entry(child_session_id.clone()).or_default();
+            let hist = msgs.clone();
+            msgs.push(json!({
+                "id": gen_id("msg"),
+                "type": "user",
+                "role": "user",
+                "agent": sub_agent.name,
+                "model": { "providerID": target_pid, "id": target_mid },
+                "text": sub_prompt,
+                "content": [{ "type": "text", "text": sub_prompt }],
+                "time": { "created": created_ms }
+            }));
+            save_store(store);
+            (hist, true)
+        }
     });
 
-    crate::global_host().set_active_run(&child_session_id, true);
-    let output = run_agent_turn_inner(
-        child_session_id.clone(),
-        workspace_dir.to_string(),
-        provider_id.to_string(),
-        model_id.to_string(),
-        sub_agent.name.to_string(),
-        child_history,
-        sub_prompt.to_string(),
-        None,
-        depth + 1,
-        Some(parent_session_id.to_string()),
-    )
-    .await;
-    crate::global_host().set_active_run(&child_session_id, false);
+    if should_spawn {
+        crate::global_host().set_active_run(&child_session_id, true);
+        let c_sid = child_session_id.clone();
+        let ws = workspace_dir.to_string();
+        let pid = target_pid.clone();
+        let mid = target_mid.clone();
+        let ag = sub_agent.name.clone();
+        let pr = sub_prompt.to_string();
+        let p_sid = parent_session_id.to_string();
+        tokio::spawn(async move {
+            run_agent_turn_with_context(
+                &c_sid,
+                &ws,
+                &pid,
+                &mid,
+                &ag,
+                &spawn_history,
+                &pr,
+                None,
+                child_depth,
+                Some(p_sid),
+            )
+            .await;
+        });
+    }
 
     json!({
+        "sessionID": child_session_id,
         "task_id": child_session_id,
-        "subagent_type": sub_agent.name,
-        "output": output
+        "agent": sub_agent.name,
+        "status": "running",
+        "output": format!("The subagent is working in background (sessionID: {}).", child_session_id)
     })
 }
 

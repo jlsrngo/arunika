@@ -171,6 +171,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
         question::question_tool_definition(),
         bash::bash_tool_definition(),
         task::task_tool_definition(),
+        task::subagent_tool_definition(),
         skill::skill_tool_definition(),
         plan::plan_enter_tool_definition(),
         plan::plan_exit_tool_definition(),

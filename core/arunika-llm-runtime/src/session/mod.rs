@@ -41,6 +41,30 @@ pub(crate) fn save_store(store: &SessionStoreData) {
     crate::global_host().save_session_store(store);
 }
 
+pub fn session_ancestor_ids(session_id: &str) -> Vec<String> {
+    with_store(|store| {
+        let mut ancestors = Vec::new();
+        let mut cur = session_id.to_string();
+        for _ in 0..8 {
+            let Some(pid) = store
+                .sessions
+                .get(&cur)
+                .and_then(|s| s.get("parentID"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+            else {
+                break;
+            };
+            if pid.is_empty() || ancestors.contains(&pid) {
+                break;
+            }
+            ancestors.push(pid.clone());
+            cur = pid;
+        }
+        ancestors
+    })
+}
+
 pub(crate) fn set_active_run(session_id: &str, running: bool) {
     crate::global_host().set_active_run(session_id, running);
 }
