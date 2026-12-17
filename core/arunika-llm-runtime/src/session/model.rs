@@ -72,7 +72,7 @@ pub async fn handle_switch_model_with(
 }
 
 pub async fn handle_abort_with(rt: &LlmRuntime, AxumPath(id): AxumPath<String>) -> Response {
-    rt.set_active_run(&id, false);
+    rt.abort_session(&id);
     Json(json!({ "data": { "aborted": true } })).into_response()
 }
 

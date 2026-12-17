@@ -67,7 +67,64 @@ impl LlmRuntime {
     }
 
     pub fn abort_session(&self, session_id: &str) {
-        self.set_active_run(session_id, false);
+        let tree_ids = self.with_store(|store| {
+            let mut visited = std::collections::HashSet::new();
+            let mut queue = std::collections::VecDeque::new();
+            let mut order = Vec::new();
+            visited.insert(session_id.to_string());
+            queue.push_back(session_id.to_string());
+
+            while let Some(cur) = queue.pop_front() {
+                order.push(cur.clone());
+                if let Some(sess) = store.sessions.get(&cur) {
+                    if let Some(children) = sess.get("activeSubagents").and_then(|v| v.as_array()) {
+                        for child in children {
+                            if let Some(cid) = child.as_str() {
+                                if !cid.is_empty() && visited.insert(cid.to_string()) {
+                                    queue.push_back(cid.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                for (sid, sess) in store.sessions.iter() {
+                    if sess.get("parentID").and_then(|v| v.as_str()) == Some(cur.as_str())
+                        && visited.insert(sid.clone())
+                    {
+                        queue.push_back(sid.clone());
+                    }
+                }
+            }
+
+            let mut mutated = false;
+            for sid in &order {
+                if let Some(sess) = store.sessions.get_mut(sid) {
+                    if let Some(obj) = sess.as_object_mut() {
+                        if obj.remove("pendingSubagentWake").is_some() {
+                            mutated = true;
+                        }
+                        if obj
+                            .get("activeSubagents")
+                            .and_then(|v| v.as_array())
+                            .map(|a| !a.is_empty())
+                            .unwrap_or(false)
+                        {
+                            obj.insert("activeSubagents".to_string(), serde_json::json!([]));
+                            mutated = true;
+                        }
+                        obj.insert("spawningTools".to_string(), serde_json::json!(false));
+                    }
+                }
+            }
+            if mutated {
+                self.save_store(store);
+            }
+            order
+        });
+
+        for sid in tree_ids {
+            self.set_active_run(&sid, false);
+        }
     }
 
     pub fn get_living_memory_for_workspace(&self, workspace_dir: &str) -> String {
@@ -257,5 +314,58 @@ mod runtime_isolation_tests {
         rt_a.emit_event("ws_a", "session.updated", json!({ "id": "ses_1" }));
         assert_eq!(rt_a.tools().available_skills_block("").as_deref(), Some("skills_a"));
         assert_eq!(rt_b.tools().available_skills_block("").as_deref(), Some("skills_b"));
+    }
+
+    #[test]
+    fn abort_session_propagates_to_descendant_subagents() {
+        let rt = LlmRuntime::new(
+            Arc::new(MockLlmHost::new()),
+            Arc::new(MockToolExecutor { skills_text: None }),
+        );
+        rt.with_store(|s| {
+            s.sessions.insert(
+                "ses_parent".to_string(),
+                json!({
+                    "id": "ses_parent",
+                    "activeSubagents": ["ses_child_1"],
+                    "pendingSubagentWake": "stale wake"
+                }),
+            );
+            s.sessions.insert(
+                "ses_child_1".to_string(),
+                json!({
+                    "id": "ses_child_1",
+                    "parentID": "ses_parent",
+                    "activeSubagents": ["ses_grandchild_1"]
+                }),
+            );
+            s.sessions.insert(
+                "ses_grandchild_1".to_string(),
+                json!({
+                    "id": "ses_grandchild_1",
+                    "parentID": "ses_child_1"
+                }),
+            );
+            s.sessions.insert(
+                "ses_unrelated".to_string(),
+                json!({ "id": "ses_unrelated" }),
+            );
+        });
+
+        rt.set_active_run("ses_parent", true);
+        rt.set_active_run("ses_child_1", true);
+        rt.set_active_run("ses_grandchild_1", true);
+        rt.set_active_run("ses_unrelated", true);
+
+        rt.abort_session("ses_parent");
+
+        assert!(!rt.is_active_run("ses_parent"));
+        assert!(!rt.is_active_run("ses_child_1"));
+        assert!(!rt.is_active_run("ses_grandchild_1"));
+        assert!(rt.is_active_run("ses_unrelated"));
+        rt.with_store(|s| {
+            assert!(s.sessions["ses_parent"].get("pendingSubagentWake").is_none());
+            assert_eq!(s.sessions["ses_parent"]["activeSubagents"], json!([]));
+        });
     }
 }

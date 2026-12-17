@@ -18,7 +18,7 @@ use recovery::pop_inbox_items;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use stream::{consume_chat_completion_response, SseResponseResult};
-use subagent::record_and_maybe_wake_parent;
+use subagent::{record_and_maybe_wake_parent, unregister_aborted_child};
 use telemetry::{
     classify_provider_error, compute_step_cost, emit_terminal_error, provider_timeout_ms,
     send_abortable, sleep_abortable, StepUsage,
@@ -166,9 +166,11 @@ async fn run_agent_turn_with_context(
     }
     drop(_reset);
 
-    if still_active {
-        if let Some(ref p_sid) = parent_session_id {
+    if let Some(ref p_sid) = parent_session_id {
+        if still_active {
             record_and_maybe_wake_parent(&rt, workspace_dir, p_sid, session_id, &last_output).await;
+        } else {
+            unregister_aborted_child(&rt, p_sid, session_id);
         }
     }
 }

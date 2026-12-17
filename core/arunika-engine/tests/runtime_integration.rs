@@ -385,3 +385,47 @@ async fn test_isolated_permissions_questions_events_and_session_crud() {
     assert_eq!(q_out["rejected"], json!(true));
     assert!(rt_a.questions.list_all().is_empty());
 }
+
+#[tokio::test]
+async fn test_abort_cascades_parent_to_child_subagents_per_runtime() {
+    let rt_a = EngineRuntime::in_memory();
+    let rt_b = EngineRuntime::in_memory();
+
+    rt_a.session_state.with_store(|s| {
+        s.sessions.insert(
+            "ses_tree_parent".to_string(),
+            json!({ "id": "ses_tree_parent", "activeSubagents": ["ses_tree_child"] }),
+        );
+        s.sessions.insert(
+            "ses_tree_child".to_string(),
+            json!({ "id": "ses_tree_child", "parentID": "ses_tree_parent" }),
+        );
+    });
+    rt_b.session_state.with_store(|s| {
+        s.sessions.insert(
+            "ses_tree_child".to_string(),
+            json!({ "id": "ses_tree_child" }),
+        );
+    });
+
+    rt_a.session_state.set_active_run("ses_tree_parent", true);
+    rt_a.session_state.set_active_run("ses_tree_child", true);
+    rt_b.session_state.set_active_run("ses_tree_child", true);
+
+    let router_a = build_router_with_runtime(rt_a.clone());
+    let resp = router_a
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/session/ses_tree_parent/abort")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    assert!(!rt_a.session_state.is_active_run("ses_tree_parent"));
+    assert!(!rt_a.session_state.is_active_run("ses_tree_child"));
+    assert!(rt_b.session_state.is_active_run("ses_tree_child"));
+}

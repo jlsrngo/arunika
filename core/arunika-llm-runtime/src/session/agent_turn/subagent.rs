@@ -5,6 +5,26 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 const MAX_SUBAGENT_DEPTH: usize = 1;
+const MAX_CONCURRENT_SUBAGENTS: usize = 4;
+
+pub(super) fn unregister_aborted_child(rt: &LlmRuntime, parent_sid: &str, child_sid: &str) {
+    rt.with_store(|store| {
+        if let Some(p) = store.sessions.get_mut(parent_sid) {
+            if let Some(arr) = p.get_mut("activeSubagents").and_then(|v| v.as_array_mut()) {
+                arr.retain(|v| v.as_str() != Some(child_sid));
+            }
+            if p.as_object()
+                .map(|o| o.contains_key("pendingSubagentWake"))
+                .unwrap_or(false)
+            {
+                if let Some(obj) = p.as_object_mut() {
+                    obj.remove("pendingSubagentWake");
+                }
+            }
+            rt.save_store(store);
+        }
+    });
+}
 
 pub(super) fn parse_provider_model(raw: &str, fallback_pid: &str) -> (String, String) {
     let trimmed = raw.trim();
@@ -256,6 +276,34 @@ pub(super) async fn execute_task_subagent(
     let child_depth = depth + 1;
     let created_ms = now_ms();
 
+    let limit_exceeded = rt.with_store(|store| {
+        store
+            .sessions
+            .get(parent_session_id)
+            .and_then(|p| p.get("activeSubagents"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                let already_present = arr
+                    .iter()
+                    .any(|v| v.as_str() == Some(child_session_id.as_str()));
+                let active_other_count = arr
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .filter(|sid| *sid != child_session_id.as_str() && rt.is_active_run(sid))
+                    .count();
+                !already_present && active_other_count >= MAX_CONCURRENT_SUBAGENTS
+            })
+            .unwrap_or(false)
+    });
+    if limit_exceeded {
+        return json!({
+            "error": format!(
+                "Subagent concurrency limit ({}) reached for session '{}'",
+                MAX_CONCURRENT_SUBAGENTS, parent_session_id
+            )
+        });
+    }
+
     let (spawn_history, should_spawn) = rt.with_store(|store| {
         if let Some(p_inh) = store
             .sessions
@@ -404,5 +452,111 @@ mod tests {
             parse_provider_model("gpt-5", "openai"),
             ("openai".to_string(), "gpt-5".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn subagent_enforces_depth_and_concurrency_limits() {
+        struct LocalHost {
+            store: std::sync::Mutex<arunika_contracts::SessionStoreData>,
+            runs: std::sync::Mutex<std::collections::HashMap<String, bool>>,
+        }
+        impl arunika_contracts::LlmHostContext for LocalHost {
+            fn with_session_store(
+                &self,
+                f: &mut dyn FnMut(&mut arunika_contracts::SessionStoreData),
+            ) {
+                f(&mut self.store.lock().unwrap());
+            }
+            fn set_active_run(&self, session_id: &str, running: bool) {
+                let mut g = self.runs.lock().unwrap();
+                if running {
+                    g.insert(session_id.to_string(), true);
+                } else {
+                    g.remove(session_id);
+                }
+            }
+            fn is_active_run(&self, session_id: &str) -> bool {
+                self.runs.lock().unwrap().get(session_id).copied().unwrap_or(false)
+            }
+        }
+        struct LocalTools;
+        impl arunika_contracts::ToolExecutor for LocalTools {
+            fn tool_definitions(&self) -> Vec<Value> {
+                Vec::new()
+            }
+            fn repair_tool_args(&self, raw: &str) -> Result<Value, String> {
+                Ok(json!({ "raw": raw }))
+            }
+            fn bound_output(&self, _tool_name: &str, output: &str) -> (String, bool) {
+                (output.to_string(), false)
+            }
+            fn execute<'a>(
+                &'a self,
+                _ctx: arunika_contracts::ToolExecutionContext,
+                _name: &'a str,
+                _args: &'a Value,
+            ) -> arunika_contracts::BoxFuture<'a, Value> {
+                Box::pin(async { json!({}) })
+            }
+        }
+
+        let host = Arc::new(LocalHost {
+            store: std::sync::Mutex::new(arunika_contracts::SessionStoreData::default()),
+            runs: std::sync::Mutex::new(std::collections::HashMap::new()),
+        });
+        let rt = Arc::new(LlmRuntime::new(host, Arc::new(LocalTools)));
+
+        let depth_err = execute_task_subagent(
+            &rt,
+            "ses_parent",
+            ".",
+            "openai",
+            "gpt-5",
+            "build",
+            &json!({ "prompt": "do work", "subagent_type": "general" }),
+            MAX_SUBAGENT_DEPTH,
+        )
+        .await;
+        assert!(depth_err["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("depth limit"));
+
+        rt.with_store(|s| {
+            s.sessions.insert(
+                "ses_parent".to_string(),
+                json!({
+                    "id": "ses_parent",
+                    "activeSubagents": ["c1", "c2", "c3", "c4"]
+                }),
+            );
+        });
+        for cid in ["c1", "c2", "c3", "c4"] {
+            rt.set_active_run(cid, true);
+        }
+
+        let conc_err = execute_task_subagent(
+            &rt,
+            "ses_parent",
+            ".",
+            "openai",
+            "gpt-5",
+            "build",
+            &json!({ "prompt": "5th child", "subagent_type": "general" }),
+            0,
+        )
+        .await;
+        assert!(conc_err["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("concurrency limit"));
+
+        unregister_aborted_child(&rt, "ses_parent", "c4");
+        rt.with_store(|s| {
+            let active = s.sessions["ses_parent"]["activeSubagents"]
+                .as_array()
+                .unwrap();
+            assert_eq!(active.len(), 3);
+        });
     }
 }
