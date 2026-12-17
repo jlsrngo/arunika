@@ -806,12 +806,8 @@ pub fn remove_document_change(file: &str) {
     }
 }
 
-async fn handle_status(
-    Query(q): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
-    ensure_workspace_baseline(&base_dir);
+pub fn compute_workspace_diffs(base_dir: &Path) -> Vec<Value> {
+    ensure_workspace_baseline(base_dir);
 
     let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
     let mut items = Vec::new();
@@ -819,9 +815,9 @@ async fn handle_status(
     let _ = std::fs::remove_dir_all(baseline_dir.join(".arunika"));
 
     let mut current_files = Vec::new();
-    collect_files_recursive(&base_dir, &base_dir, &mut current_files, 1500);
+    collect_files_recursive(base_dir, base_dir, &mut current_files, 1500);
     for current_file in current_files {
-        let Ok(rel) = current_file.strip_prefix(&base_dir) else {
+        let Ok(rel) = current_file.strip_prefix(base_dir) else {
             continue;
         };
         let rel_str = rel.to_string_lossy().replace('\\', "/");
@@ -893,7 +889,7 @@ async fn handle_status(
             if before == after || is_ignored_change_path(file) {
                 continue;
             }
-            let rel_norm = normalize_rel_file(&base_dir, file);
+            let rel_norm = normalize_rel_file(base_dir, file);
             if items.iter().any(|it| {
                 let p = it.get("path").and_then(|v| v.as_str()).unwrap_or("");
                 p.eq_ignore_ascii_case(file) || p.eq_ignore_ascii_case(&rel_norm)
@@ -918,7 +914,7 @@ async fn handle_status(
         }
     }
 
-    if let Ok(entries) = std::fs::read_dir(&base_dir) {
+    if let Ok(entries) = std::fs::read_dir(base_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
             if let Some(ext) = p.extension() {
@@ -949,6 +945,15 @@ async fn handle_status(
         }
     }
 
+    items
+}
+
+async fn handle_status(
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let base_dir = resolve_base_dir(&q, &headers);
+    let items = compute_workspace_diffs(&base_dir);
     Json(json!({ "data": items })).into_response()
 }
 

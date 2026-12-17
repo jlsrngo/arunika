@@ -66,10 +66,18 @@ pub fn router() -> Router {
         .route("/session/:id/prompt_async", post(handle_prompt_route))
         .route("/api/session/:id/model", post(handle_switch_model))
         .route("/session/:id/model", post(handle_switch_model))
-        .route("/api/session/:id/todo", get(handle_empty_list))
-        .route("/session/:id/todo", get(handle_empty_list))
-        .route("/api/session/:id/diff", get(handle_empty_list))
-        .route("/session/:id/diff", get(handle_empty_list))
+        .route("/api/session/:id/todo", get(handle_todo))
+        .route("/session/:id/todo", get(handle_todo))
+        .route("/api/session/:id/diff", get(handle_diff))
+        .route("/session/:id/diff", get(handle_diff))
+        .route("/api/session/:id/children", get(handle_children))
+        .route("/session/:id/children", get(handle_children))
+        .route("/api/session/:id/fork", post(handle_fork))
+        .route("/session/:id/fork", post(handle_fork))
+        .route("/api/session/:id/revert", post(handle_revert))
+        .route("/session/:id/revert", post(handle_revert))
+        .route("/api/session/:id/unrevert", post(handle_unrevert))
+        .route("/session/:id/unrevert", post(handle_unrevert))
         .route("/api/session/:id/canvases", get(handle_session_canvases))
         .route("/session/:id/canvases", get(handle_session_canvases))
         .route(
@@ -120,8 +128,195 @@ fn resolve_dir(q: &HashMap<String, String>, headers: &HeaderMap) -> String {
         .to_string()
 }
 
-async fn handle_empty_list() -> Response {
-    Json(json!([])).into_response()
+async fn handle_todo(AxumPath(id): AxumPath<String>) -> Response {
+    let todos = with_store(|store| {
+        let mut latest = Vec::new();
+        if let Some(msgs) = store.messages.get(&id) {
+            for msg in msgs.iter().rev() {
+                let parts = msg
+                    .get("parts")
+                    .or_else(|| msg.get("content"))
+                    .and_then(|v| v.as_array());
+                if let Some(arr) = parts {
+                    for part in arr.iter().rev() {
+                        let name = part.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        if name == "todowrite" || name == "todo" {
+                            if let Some(items) = part
+                                .pointer("/state/structured/todos")
+                                .or_else(|| part.pointer("/state/input/todos"))
+                                .and_then(|v| v.as_array())
+                            {
+                                latest = items.clone();
+                                return latest;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        latest
+    });
+    Json(Value::Array(todos)).into_response()
+}
+
+async fn handle_diff(
+    AxumPath(id): AxumPath<String>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let dir = with_store(|store| {
+        store
+            .sessions
+            .get(&id)
+            .and_then(|s| s.get("directory"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    })
+    .unwrap_or_else(|| resolve_dir(&q, &headers));
+    if dir.trim().is_empty() {
+        return Json(json!([])).into_response();
+    }
+    let diffs = crate::files::compute_workspace_diffs(std::path::Path::new(&dir));
+    Json(Value::Array(diffs)).into_response()
+}
+
+async fn handle_children(AxumPath(id): AxumPath<String>) -> Response {
+    let children = with_store(|store| {
+        let mut items: Vec<Value> = store
+            .sessions
+            .values()
+            .filter(|s| s.get("parentID").and_then(|v| v.as_str()) == Some(id.as_str()))
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| {
+            let ta = a.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
+            let tb = b.pointer("/time/updated").and_then(|v| v.as_u64()).unwrap_or(0);
+            tb.cmp(&ta)
+        });
+        items
+    });
+    Json(Value::Array(children)).into_response()
+}
+
+async fn handle_fork(
+    AxumPath(id): AxumPath<String>,
+    body: Option<Json<Value>>,
+) -> Response {
+    let message_id = body
+        .as_ref()
+        .and_then(|b| b.get("messageID"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let forked = with_store(|store| {
+        let Some(orig) = store.sessions.get(&id).cloned() else {
+            return None;
+        };
+        let new_id = gen_id("ses");
+        let now = now_ms();
+        let orig_title = orig.get("title").and_then(|v| v.as_str()).unwrap_or("New Chat");
+        let mut new_sess = orig.clone();
+        new_sess["id"] = json!(new_id);
+        new_sess["parentID"] = json!(id);
+        new_sess["title"] = json!(format!("{} (fork)", orig_title));
+        new_sess["time"] = json!({ "created": now, "updated": now });
+
+        let orig_msgs = store.messages.get(&id).cloned().unwrap_or_default();
+        let mut forked_msgs = Vec::new();
+        for m in orig_msgs {
+            let m_id = m.pointer("/info/id").and_then(|v| v.as_str()).unwrap_or("");
+            if let Some(ref stop_id) = message_id {
+                if m_id == stop_id {
+                    break;
+                }
+            }
+            let mut cloned_m = m;
+            if let Some(info) = cloned_m.get_mut("info").and_then(|v| v.as_object_mut()) {
+                info.insert("sessionID".to_string(), json!(new_id));
+            }
+            forked_msgs.push(cloned_m);
+        }
+
+        store.sessions.insert(new_id.clone(), new_sess.clone());
+        store.messages.insert(new_id, forked_msgs);
+        save_store(store);
+        Some(new_sess)
+    });
+
+    match forked {
+        Some(sess) => Json(sess).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "Session not found" }))).into_response(),
+    }
+}
+
+async fn handle_revert(
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let message_id = body
+        .get("messageID")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if message_id.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "messageID is required" }))).into_response();
+    }
+
+    let updated = with_store(|store| {
+        let Some(sess) = store.sessions.get(&id).cloned() else {
+            return None;
+        };
+        let msgs = store.messages.get(&id).cloned().unwrap_or_default();
+        let split_idx = msgs
+            .iter()
+            .position(|m| m.pointer("/info/id").and_then(|v| v.as_str()) == Some(&message_id));
+
+        if let Some(idx) = split_idx {
+            let kept = msgs[..idx].to_vec();
+            let removed = msgs[idx..].to_vec();
+            let mut new_sess = sess;
+            new_sess["revert"] = json!({
+                "messageID": message_id,
+                "messages": removed
+            });
+            new_sess["time"]["updated"] = json!(now_ms());
+            store.messages.insert(id.clone(), kept);
+            store.sessions.insert(id.clone(), new_sess.clone());
+            save_store(store);
+            Some(new_sess)
+        } else {
+            Some(sess)
+        }
+    });
+
+    match updated {
+        Some(sess) => Json(sess).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "Session not found" }))).into_response(),
+    }
+}
+
+async fn handle_unrevert(AxumPath(id): AxumPath<String>) -> Response {
+    let updated = with_store(|store| {
+        let Some(mut sess) = store.sessions.get(&id).cloned() else {
+            return None;
+        };
+        if let Some(removed) = sess.pointer("/revert/messages").and_then(|v| v.as_array()).cloned() {
+            let msgs = store.messages.entry(id.clone()).or_default();
+            msgs.extend(removed);
+        }
+        if let Some(obj) = sess.as_object_mut() {
+            obj.remove("revert");
+        }
+        sess["time"]["updated"] = json!(now_ms());
+        store.sessions.insert(id.clone(), sess.clone());
+        save_store(store);
+        Some(sess)
+    });
+
+    match updated {
+        Some(sess) => Json(sess).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "Session not found" }))).into_response(),
+    }
 }
 
 async fn handle_list(
