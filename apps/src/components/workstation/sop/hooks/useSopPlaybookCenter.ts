@@ -43,7 +43,6 @@ export function useSopPlaybookCenter({
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
-  // Editable form state
   const [title, setTitle] = useState(parsedInitial?.title || "");
   const [category, setCategory] = useState(parsedInitial?.category || "Finance & Sales");
   const [description, setDescription] = useState(parsedInitial?.description || "");
@@ -57,12 +56,10 @@ export function useSopPlaybookCenter({
       : DEFAULT_PLAYBOOK_STEPS
   );
 
-  // 3-Way Reconciliation State
   const [auditMode, setAuditMode] = useState<ReconcileAuditMode>("cash_and_bank");
   const [auditing, setAuditing] = useState(false);
   const [auditResult, setAuditResult] = useState<ReconcileAuditResult | null>(null);
 
-  // Executive Synthesis State
   const [execPeriod, setExecPeriod] = useState("October 2026");
   const [synthesizing, setSynthesizing] = useState(false);
   const [execKpi, setExecKpi] = useState<ExecutiveKpiResult | null>(null);
@@ -73,7 +70,6 @@ export function useSopPlaybookCenter({
   const isEditingRef = useRef<boolean>(isEditing);
   isEditingRef.current = isEditing;
 
-  // Sync when initialContent or playbookId changes
   useEffect(() => {
     if (mode === "new-playbook") {
       setIsEditing(true);

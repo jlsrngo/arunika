@@ -88,7 +88,6 @@ function WorkstationLeftExplorerComponent({
     return () => window.removeEventListener("keydown", handleModalKeyDown);
   }, [deleteTarget, confirmDelete, setDeleteTarget]);
 
-  // Collapsed strip
   if (collapsed) {
     return (
       <aside className="w-10 bg-[var(--bg-panel)] border-r border-[var(--border-color)] flex flex-col items-center py-2 shrink-0 select-none transition-colors duration-150">

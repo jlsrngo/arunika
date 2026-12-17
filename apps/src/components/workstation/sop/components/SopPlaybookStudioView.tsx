@@ -391,7 +391,6 @@ export const SopPlaybookStudioView = memo(function SopPlaybookStudioView({
             </div>
           </Card>
         ) : (
-          /* VIEW MODE: DRAGGABLE STEP PIPELINE IN CENTER PANEL */
           playbook && (
             <Card className="p-5 bg-[var(--bg-panel)] space-y-4">
               <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-3">

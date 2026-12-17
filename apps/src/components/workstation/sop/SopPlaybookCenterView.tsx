@@ -14,12 +14,6 @@ interface SopPlaybookCenterViewProps {
   onCloseCurrentTab?: () => void;
 }
 
-/**
- * SopPlaybookCenterView
- *
- * Clean, modular orchestrator for SOP Playbooks, 3-Way Reconciliation Audit,
- * and Executive Multi-Format Synthesis in the Center Panel Workstation.
- */
 export const SopPlaybookCenterView = memo(function SopPlaybookCenterView({
   mode,
   playbookId,

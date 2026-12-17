@@ -30,12 +30,6 @@ interface SopPlaybookPanelProps {
   width?: string;
 }
 
-/**
- * SopPlaybookPanel
- *
- * Clean, modular orchestrator for the Left Panel SOP Playbooks explorer
- * and Audit & Executive quick-launch tools.
- */
 export const SopPlaybookPanel = memo(function SopPlaybookPanel({
   activeFolder,
   onClose,

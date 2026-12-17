@@ -125,7 +125,6 @@ export function QuickOpenFileModal({
       return norm.slice(0, norm.length - fileName.length - 1);
     };
 
-    // 1. Open / Recent tabs first
     for (let i = tabs.length - 1; i >= 0; i--) {
       const t = tabs[i];
       if (t.type === "diff") continue;
@@ -145,7 +144,6 @@ export function QuickOpenFileModal({
       });
     }
 
-    // 2. Active folder files from workspaceFiles
     for (const f of workspaceFiles) {
       const rel = normalizeRel(f.path || f.name);
       const normKey = rel.toLowerCase();
@@ -161,7 +159,6 @@ export function QuickOpenFileModal({
       });
     }
 
-    // 3. Recursive files from /api/find/file
     for (const relRaw of indexedFiles) {
       const rel = normalizeRel(relRaw);
       const normKey = rel.toLowerCase();
