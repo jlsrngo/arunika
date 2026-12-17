@@ -46,7 +46,48 @@ pub struct PermissionReply {
 }
 
 static PENDING_PERMISSIONS: OnceLock<Mutex<HashMap<String, PendingPermission>>> = OnceLock::new();
-static APPROVED_RULES: OnceLock<Mutex<Vec<PermissionRule>>> = OnceLock::new();
+static SESSION_APPROVED_RULES: OnceLock<Mutex<HashMap<String, Vec<PermissionRule>>>> =
+    OnceLock::new();
+
+pub fn default_ruleset() -> Vec<PermissionRule> {
+    vec![
+        PermissionRule {
+            permission: "*".to_string(),
+            pattern: "*".to_string(),
+            action: "allow".to_string(),
+        },
+        PermissionRule {
+            permission: "doom_loop".to_string(),
+            pattern: "*".to_string(),
+            action: "ask".to_string(),
+        },
+        PermissionRule {
+            permission: "external_directory".to_string(),
+            pattern: "*".to_string(),
+            action: "ask".to_string(),
+        },
+        PermissionRule {
+            permission: "read".to_string(),
+            pattern: "*.env".to_string(),
+            action: "ask".to_string(),
+        },
+        PermissionRule {
+            permission: "read".to_string(),
+            pattern: "*.env.*".to_string(),
+            action: "ask".to_string(),
+        },
+        PermissionRule {
+            permission: "read".to_string(),
+            pattern: "*.env.example".to_string(),
+            action: "allow".to_string(),
+        },
+        PermissionRule {
+            permission: "bash".to_string(),
+            pattern: "*".to_string(),
+            action: "ask".to_string(),
+        },
+    ]
+}
 
 pub fn router() -> Router {
     Router::new()
@@ -82,33 +123,44 @@ pub fn wildcard_match(pattern: &str, target: &str) -> bool {
     if pattern == "*" || pattern.is_empty() {
         return true;
     }
-    if !pattern.contains('*') {
-        return pattern == target;
-    }
-    
+
     let norm_pattern = pattern.replace('\\', "/");
     let norm_target = target.replace('\\', "/");
-    
-    let regex_pattern = norm_pattern
-        .replace('.', r"\.")
-        .replace('?', ".")
-        .replace('*', ".*");
-    
-    let regex_pattern = if regex_pattern.ends_with(" .*") {
-        format!("^{}?$", &regex_pattern[..regex_pattern.len() - 3])
+
+    let mut regex_body = String::with_capacity(norm_pattern.len() * 2);
+    for ch in norm_pattern.chars() {
+        match ch {
+            '*' => regex_body.push_str(".*"),
+            '?' => regex_body.push('.'),
+            '.' | '+' | '^' | '$' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\' => {
+                regex_body.push('\\');
+                regex_body.push(ch);
+            }
+            _ => regex_body.push(ch),
+        }
+    }
+
+    let full_regex = if let Some(prefix) = regex_body.strip_suffix(" .*") {
+        format!("^{}(?: .*)?$", prefix)
     } else {
-        format!("^{}$", regex_pattern)
+        format!("^{}$", regex_body)
     };
-    
-    regex::Regex::new(&regex_pattern)
+
+    regex::RegexBuilder::new(&full_regex)
+        .case_insensitive(cfg!(windows))
+        .dot_matches_new_line(true)
+        .build()
         .map(|re| re.is_match(&norm_target))
         .unwrap_or(false)
 }
 
-pub fn evaluate(permission: &str, pattern: &str) -> String {
-    let m = APPROVED_RULES.get_or_init(|| Mutex::new(Vec::new()));
-    if let Ok(guard) = m.lock() {
-        for rule in guard.iter().rev() {
+pub fn evaluate_rulesets(
+    rulesets: &[&[PermissionRule]],
+    permission: &str,
+    pattern: &str,
+) -> String {
+    for rules in rulesets.iter().rev() {
+        for rule in rules.iter().rev() {
             if wildcard_match(&rule.permission, permission)
                 && wildcard_match(&rule.pattern, pattern)
             {
@@ -119,6 +171,36 @@ pub fn evaluate(permission: &str, pattern: &str) -> String {
     "allow".to_string()
 }
 
+pub fn evaluate_for_session(
+    session_id: &str,
+    agent_rules: &[PermissionRule],
+    permission: &str,
+    pattern: &str,
+) -> String {
+    let defaults = default_ruleset();
+    let approved = SESSION_APPROVED_RULES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .ok()
+        .and_then(|g| g.get(session_id).cloned())
+        .unwrap_or_default();
+
+    evaluate_rulesets(&[&defaults, agent_rules, &approved], permission, pattern)
+}
+
+pub fn evaluate(permission: &str, pattern: &str) -> String {
+    let defaults = default_ruleset();
+    evaluate_rulesets(&[&defaults], permission, pattern)
+}
+
+pub fn clear_session_rules(session_id: &str) {
+    if let Some(m) = SESSION_APPROVED_RULES.get() {
+        if let Ok(mut g) = m.lock() {
+            g.remove(session_id);
+        }
+    }
+}
+
 pub async fn ask_permission(
     session_id: &str,
     permission: &str,
@@ -126,9 +208,20 @@ pub async fn ask_permission(
     metadata: Value,
     workspace_dir: &str,
 ) -> Result<(), String> {
+    ask_permission_with_rules(session_id, &[], permission, patterns, metadata, workspace_dir).await
+}
+
+pub async fn ask_permission_with_rules(
+    session_id: &str,
+    agent_rules: &[PermissionRule],
+    permission: &str,
+    patterns: Vec<String>,
+    metadata: Value,
+    workspace_dir: &str,
+) -> Result<(), String> {
     let mut needs_ask = false;
     for pat in &patterns {
-        let action = evaluate(permission, pat);
+        let action = evaluate_for_session(session_id, agent_rules, permission, pat);
         if action == "deny" {
             return Err(format!("Permission denied by rule for pattern '{}'", pat));
         }
@@ -182,10 +275,11 @@ pub async fn ask_permission(
                     .unwrap_or_else(|| "Permission rejected by user".to_string()))
             } else {
                 if rep.reply == "always" {
-                    let m = APPROVED_RULES.get_or_init(|| Mutex::new(Vec::new()));
+                    let m = SESSION_APPROVED_RULES.get_or_init(|| Mutex::new(HashMap::new()));
                     if let Ok(mut g) = m.lock() {
+                        let entry = g.entry(session_id.to_string()).or_default();
                         for pat in patterns {
-                            g.push(PermissionRule {
+                            entry.push(PermissionRule {
                                 permission: permission.to_string(),
                                 pattern: pat,
                                 action: "allow".to_string(),
