@@ -1,5 +1,5 @@
 pub use arunika_llm_runtime::session::{
-    agent_turn, compaction, doom_loop, memory, model, prompt, summary, title,
+    agent_turn, command, compaction, doom_loop, memory, model, prompt, summary, title,
 };
 pub mod canvas_extractor;
 pub mod event_normalizer;
@@ -96,6 +96,26 @@ pub fn router() -> Router {
             "/session/:id/summarize",
             post(summary::handle_summarize),
         )
+        .route("/api/command", get(handle_command_list))
+        .route("/command", get(handle_command_list))
+}
+
+async fn handle_command_list(
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let dir = headers
+        .get("x-arunika-directory")
+        .or_else(|| headers.get("x-opencode-directory"))
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| q.get("directory").map(|s| s.as_str()))
+        .unwrap_or("");
+    let ws = if dir.trim().is_empty() {
+        String::new()
+    } else {
+        normalize_workspace_path(dir)
+    };
+    Json(command::list_commands_for_workspace(&ws)).into_response()
 }
 
 async fn handle_prompt_route(

@@ -40,7 +40,7 @@ pub async fn handle_prompt(
         .unwrap_or_default();
     let mut workspace_dir = normalize_workspace_path(&urlencoding_decode(&raw_dir));
 
-    let prompt_text = body
+    let mut prompt_text = body
         .get("prompt")
         .and_then(|p| p.get("text").or(Some(p)))
         .and_then(|v| v.as_str())
@@ -86,10 +86,28 @@ pub async fn handle_prompt(
         }
     }
 
+    let mut cmd_agent: Option<String> = None;
+    if let Some((cmd_info, expanded_prompt)) =
+        super::command::resolve_slash_command(&workspace_dir, &prompt_text)
+    {
+        prompt_text = expanded_prompt;
+        cmd_agent = cmd_info.agent.clone();
+        emit_event(
+            &workspace_dir,
+            "command.executed",
+            json!({
+                "sessionID": session_id,
+                "name": cmd_info.name,
+                "source": cmd_info.source
+            }),
+        );
+    }
+
     let agent_name = super::agent::resolve_agent(
         &workspace_dir,
         requested_agent
             .as_deref()
+            .or(cmd_agent.as_deref())
             .or_else(|| session.get("agent").and_then(|v| v.as_str()))
             .unwrap_or("build"),
     )
