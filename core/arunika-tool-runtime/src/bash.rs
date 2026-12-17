@@ -1,10 +1,35 @@
-
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::Command;
 
 use super::resolve_isolated_path;
 use arunika_contracts::ToolHost;
+
+struct KillTreeGuard(Option<u32>);
+
+impl Drop for KillTreeGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.take() {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", &pid.to_string()])
+                    .creation_flags(0x08000000)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
+    }
+}
 
 pub fn bash_tool_definition() -> Value {
     json!({
@@ -73,46 +98,53 @@ pub async fn execute_bash(
         .unwrap_or(120_000)
         .clamp(100, 600_000);
 
-    let cmd_str = command.to_string();
-    let cwd = workdir.clone();
-    let session_id_owned = session_id.to_string();
-    let workspace_dir_owned = workspace_dir.to_string();
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = tokio::process::Command::new("cmd.exe");
+        c.arg("/C").raw_arg(command);
+        c.creation_flags(0x08000000);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = tokio::process::Command::new("/bin/sh");
+        c.args(["-c", command]);
+        c
+    };
 
-    let blocking = tokio::task::spawn_blocking(move || {
-        #[cfg(windows)]
-        use std::os::windows::process::CommandExt;
-        #[cfg(windows)]
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
+    cmd.current_dir(&workdir);
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.env("PYTHONUTF8", "1");
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    cmd.kill_on_drop(true);
 
-        let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd.exe");
-            c.args(["/C", &cmd_str]);
-            c
-        } else {
-            let mut c = Command::new("/bin/sh");
-            c.args(["-c", &cmd_str]);
-            c
-        };
+    let child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&scratch_dir);
+            return json!({ "error": format!("Failed to execute command: {}", e) });
+        }
+    };
 
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-
-        cmd.current_dir(&cwd);
-        cmd.env("PYTHONIOENCODING", "utf-8");
-        cmd.env("PYTHONUTF8", "1");
-
-        cmd.output()
-    });
-
-    let res = match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), blocking).await {
-        Ok(join_res) => join_res
-            .unwrap_or_else(|e| Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))),
+    let mut guard = KillTreeGuard(child.id());
+    let res = match tokio::time::timeout(
+        std::time::Duration::from_millis(timeout_ms),
+        child.wait_with_output(),
+    )
+    .await
+    {
+        Ok(out_res) => {
+            guard.0 = None;
+            out_res
+        }
         Err(_) => Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
             format!("Command timed out after {}ms", timeout_ms),
         )),
     };
 
+    drop(guard);
     let _ = std::fs::remove_dir_all(&scratch_dir);
 
     match res {
@@ -132,12 +164,12 @@ pub async fn execute_bash(
             };
 
             host.event_sink().emit(
-                &workspace_dir_owned,
+                workspace_dir,
                 "command.executed",
                 json!({
                     "command": command,
                     "exitCode": exit_code,
-                    "sessionID": session_id_owned
+                    "sessionID": session_id
                 }),
             );
 

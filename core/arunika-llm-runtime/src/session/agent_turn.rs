@@ -241,6 +241,12 @@ async fn run_compaction_llm_call(
     use futures_util::StreamExt;
 
     if emit_events {
+        with_store(|store| {
+            if let Some(s) = store.sessions.get_mut(session_id) {
+                s["inflightCompaction"] = json!(true);
+            }
+            save_store(store);
+        });
         emit_event(
             workspace_dir,
             "session.compaction.started",
@@ -370,6 +376,7 @@ async fn run_compaction_llm_call(
             with_store(|store| {
                 if let Some(s) = store.sessions.get_mut(session_id) {
                     s["lastInputTokens"] = json!(0);
+                    s["inflightCompaction"] = json!(false);
                 }
                 let msgs = store.messages.entry(session_id.to_string()).or_default();
                 for m in msgs.iter_mut() {
@@ -401,6 +408,12 @@ async fn run_compaction_llm_call(
     }
 
     if emit_events {
+        with_store(|store| {
+            if let Some(s) = store.sessions.get_mut(session_id) {
+                s["inflightCompaction"] = json!(false);
+            }
+            save_store(store);
+        });
         emit_event(
             workspace_dir,
             "session.compaction.failed",
@@ -413,11 +426,264 @@ async fn run_compaction_llm_call(
     Err(last_err)
 }
 
+async fn run_tool_abortable<F, T>(session_id: &str, fut: F) -> Result<T, ()>
+where
+    F: std::future::Future<Output = T>,
+{
+    let mut pinned = Box::pin(fut);
+    loop {
+        if !crate::global_host().is_active_run(session_id) {
+            return Err(());
+        }
+        tokio::select! {
+            out = &mut pinned => return Ok(out),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {}
+        }
+    }
+}
+
+fn pop_inbox_items(session_id: &str, delivery: &str, limit: Option<usize>) -> Vec<Value> {
+    with_store(|store| {
+        let Some(sess) = store.sessions.get_mut(session_id) else {
+            return Vec::new();
+        };
+        let Some(arr) = sess.get_mut("inbox").and_then(|v| v.as_array_mut()) else {
+            return Vec::new();
+        };
+        arr.sort_by_key(|it| {
+            it.get("enqueuedSeq")
+                .or_else(|| it.get("enqueued_seq"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0)
+        });
+        let mut taken = Vec::new();
+        let mut remaining = Vec::with_capacity(arr.len());
+        for item in arr.drain(..) {
+            let item_deliv = item
+                .get("delivery")
+                .and_then(|v| v.as_str())
+                .unwrap_or("queue");
+            let can_take = item_deliv == delivery
+                && limit.map(|max| taken.len() < max).unwrap_or(true);
+            if can_take {
+                taken.push(item);
+            } else {
+                remaining.push(item);
+            }
+        }
+        *arr = remaining;
+        if !taken.is_empty() {
+            save_store(store);
+        }
+        taken
+    })
+}
+
+#[derive(Clone)]
+pub struct PendingRecovery {
+    pub session_id: String,
+    pub directory: String,
+    pub provider_id: String,
+    pub model_id: String,
+    pub agent_name: String,
+    pub inflight_tool: Option<Value>,
+    pub inflight_comp: bool,
+    pub first_q: Option<Value>,
+}
+
+pub fn snapshot_inflight_recoveries() -> Vec<PendingRecovery> {
+    with_store(|store| {
+        let mut list = Vec::new();
+        for (sid, s) in store.sessions.iter_mut() {
+            let inflight = s.get("inflight").and_then(|v| v.as_bool()).unwrap_or(false);
+            let inflight_tool = s.get("inflightTool").filter(|v| v.is_object()).cloned();
+            let inflight_comp = s
+                .get("inflightCompaction")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let has_queue = s
+                .get("inbox")
+                .and_then(|v| v.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            if inflight || inflight_tool.is_some() || inflight_comp || has_queue {
+                let dir = s
+                    .get("directory")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let pid = s
+                    .pointer("/model/providerID")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("local-cli")
+                    .to_string();
+                let mid = s
+                    .pointer("/model/id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("kiro/auto")
+                    .to_string();
+                let agent = s
+                    .get("agent")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("build")
+                    .to_string();
+                let first_q = if has_queue {
+                    let items = s.get_mut("inbox").and_then(|v| v.as_array_mut());
+                    items.and_then(|arr| {
+                        if arr.is_empty() {
+                            None
+                        } else {
+                            arr.sort_by_key(|it| {
+                                it.get("enqueuedSeq")
+                                    .or_else(|| it.get("enqueued_seq"))
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0)
+                            });
+                            Some(arr.remove(0))
+                        }
+                    })
+                } else {
+                    None
+                };
+                s["inflightTool"] = Value::Null;
+                s["inflightCompaction"] = json!(false);
+                list.push(PendingRecovery {
+                    session_id: sid.clone(),
+                    directory: dir,
+                    provider_id: pid,
+                    model_id: mid,
+                    agent_name: agent,
+                    inflight_tool,
+                    inflight_comp,
+                    first_q,
+                });
+            }
+        }
+        if !list.is_empty() {
+            save_store(store);
+        }
+        list
+    })
+}
+
+pub async fn execute_inflight_recoveries(to_recover: Vec<PendingRecovery>) {
+    for item in to_recover {
+        let sid = item.session_id;
+        let dir = item.directory;
+        let pid = item.provider_id;
+        let mid = item.model_id;
+        let agent_name = item.agent_name;
+        if item.inflight_comp {
+            emit_event(
+                &dir,
+                "session.step.failed",
+                json!({
+                    "sessionID": sid,
+                    "category": "compaction.interrupted",
+                    "error": { "type": "compaction.interrupted", "message": "Compaction interrupted by restart" }
+                }),
+            );
+        }
+        if let Some(tool_info) = item.inflight_tool {
+            let call_id = tool_info
+                .get("callID")
+                .and_then(|v| v.as_str())
+                .unwrap_or("call_recovered");
+            let name = tool_info
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool");
+            emit_event(
+                &dir,
+                "session.next.tool.failed",
+                json!({
+                    "sessionID": sid,
+                    "id": call_id,
+                    "callID": call_id,
+                    "name": name,
+                    "content": [{ "type": "text", "text": "Interrupted by server restart" }],
+                    "error": { "message": "Interrupted by server restart" }
+                }),
+            );
+            with_store(|store| {
+                let msgs = store.messages.entry(sid.clone()).or_default();
+                msgs.push(json!({
+                    "id": gen_id("msg"),
+                    "type": "user",
+                    "role": "user",
+                    "text": format!("Previous '{}' tool execution was interrupted by server restart. Continue.", name),
+                    "content": [{ "type": "text", "text": format!("Previous '{}' tool execution was interrupted by server restart. Continue.", name) }],
+                    "time": { "created": now_ms() }
+                }));
+                save_store(store);
+            });
+        }
+
+        let (prompt_text, history) = if let Some(q_item) = item.first_q {
+            let q_txt = q_item
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let hist = with_store(|store| {
+                let msgs = store.messages.entry(sid.clone()).or_default();
+                let h = msgs.clone();
+                msgs.push(json!({
+                    "id": gen_id("msg"),
+                    "type": "user",
+                    "role": "user",
+                    "text": q_txt,
+                    "content": [{ "type": "text", "text": q_txt }],
+                    "time": { "created": now_ms() }
+                }));
+                save_store(store);
+                h
+            });
+            (q_txt, hist)
+        } else {
+            let mut msgs = with_store(|store| store.messages.get(&sid).cloned().unwrap_or_default());
+            let last_txt = msgs
+                .pop()
+                .and_then(|m| m.get("text").and_then(|v| v.as_str()).map(|s| s.to_string()))
+                .unwrap_or_else(|| "Continue.".to_string());
+            (last_txt, msgs)
+        };
+
+        crate::global_host().set_active_run(&sid, true);
+        tokio::spawn(async move {
+            run_agent_turn(
+                &sid,
+                &dir,
+                &pid,
+                &mid,
+                &agent_name,
+                &history,
+                &prompt_text,
+                None,
+            )
+            .await;
+        });
+    }
+}
+
+pub async fn recover_inflight_sessions() {
+    let to_recover = snapshot_inflight_recoveries();
+    execute_inflight_recoveries(to_recover).await;
+}
+
 struct ActiveRunReset(String);
 
 impl Drop for ActiveRunReset {
     fn drop(&mut self) {
         crate::global_host().set_active_run(&self.0, false);
+        with_store(|store| {
+            if let Some(s) = store.sessions.get_mut(&self.0) {
+                s["inflight"] = json!(false);
+                s["inflightTool"] = Value::Null;
+                s["inflightCompaction"] = json!(false);
+            }
+            save_store(store);
+        });
     }
 }
 
@@ -432,19 +698,73 @@ pub async fn run_agent_turn(
     files: Option<&Value>,
 ) {
     let _reset = ActiveRunReset(session_id.to_string());
-    let _ = run_agent_turn_inner(
-        session_id.to_string(),
-        workspace_dir.to_string(),
-        provider_id.to_string(),
-        model_id.to_string(),
-        agent_name.to_string(),
-        history.to_vec(),
-        prompt_text.to_string(),
-        files.cloned(),
-        0,
-        None,
-    )
-    .await;
+    with_store(|store| {
+        if let Some(s) = store.sessions.get_mut(session_id) {
+            s["inflight"] = json!(true);
+        }
+        save_store(store);
+    });
+    let mut current_history = history.to_vec();
+    let mut current_prompt = prompt_text.to_string();
+    let mut current_files = files.cloned();
+
+    loop {
+        let _ = run_agent_turn_inner(
+            session_id.to_string(),
+            workspace_dir.to_string(),
+            provider_id.to_string(),
+            model_id.to_string(),
+            agent_name.to_string(),
+            current_history.clone(),
+            current_prompt.clone(),
+            current_files.take(),
+            0,
+            None,
+        )
+        .await;
+
+        if !crate::global_host().is_active_run(session_id) {
+            break;
+        }
+        let next_queued = pop_inbox_items(session_id, "queue", Some(1));
+        if let Some(item) = next_queued.into_iter().next() {
+            let next_txt = item
+                .get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            if next_txt.trim().is_empty() {
+                break;
+            }
+            current_history = with_store(|store| {
+                let msgs = store.messages.entry(session_id.to_string()).or_default();
+                let hist = msgs.clone();
+                msgs.push(json!({
+                    "id": gen_id("msg"),
+                    "type": "user",
+                    "role": "user",
+                    "agent": agent_name,
+                    "model": { "providerID": provider_id, "id": model_id },
+                    "text": next_txt,
+                    "content": [{ "type": "text", "text": next_txt }],
+                    "time": { "created": now_ms() }
+                }));
+                save_store(store);
+                hist
+            });
+            current_prompt = next_txt;
+            continue;
+        }
+        break;
+    }
+
+    if crate::global_host().is_active_run(session_id) {
+        emit_event(
+            workspace_dir,
+            "session.idle",
+            json!({ "sessionID": session_id }),
+        );
+    }
 }
 
 const MAX_SUBAGENT_DEPTH: usize = 3;
@@ -794,8 +1114,12 @@ fn run_agent_turn_inner(
             .unwrap_or(0) as usize
     });
 
-    if prev_input_tokens >= compaction_threshold && chat_messages.len() > 2 {
-        let hist_slice = &chat_messages[..chat_messages.len() - 1];
+    if prev_input_tokens >= compaction_threshold && chat_messages.len() >= 2 {
+        let hist_slice = if chat_messages.len() > 2 {
+            &chat_messages[..chat_messages.len() - 1]
+        } else {
+            &chat_messages[..]
+        };
         if let Ok(summary) = run_compaction_llm_call(
             &client,
             &base_url,
@@ -867,6 +1191,31 @@ fn run_agent_turn_inner(
             }
         }
         compacted_mid_turn = false;
+        let steer_items = pop_inbox_items(session_id, "steer", None);
+        if !steer_items.is_empty() {
+            for item in steer_items {
+                if let Some(stxt) = item.get("text").and_then(|v| v.as_str()) {
+                    let steer_msg = json!({ "role": "user", "content": stxt });
+                    chat_messages.push(steer_msg.clone());
+                    turn_messages.push(steer_msg);
+                    with_store(|store| {
+                        store
+                            .messages
+                            .entry(session_id.to_string())
+                            .or_default()
+                            .push(json!({
+                                "id": gen_id("msg"),
+                                "type": "user",
+                                "role": "user",
+                                "text": stxt,
+                                "content": [{ "type": "text", "text": stxt }],
+                                "time": { "created": now_ms() }
+                            }));
+                        save_store(store);
+                    });
+                }
+            }
+        }
         let step_start = now_ms();
         arunika_contracts::paths::log_engine(
             "ai",
@@ -1548,8 +1897,20 @@ fn run_agent_turn_inner(
                 &format!("🔧 Executing tool '{}' with input: {}", fn_name, args_str),
             );
 
+            with_store(|store| {
+                if let Some(s) = store.sessions.get_mut(session_id) {
+                    s["inflightTool"] = json!({
+                        "callID": call_id,
+                        "name": fn_name,
+                        "input": args_val
+                    });
+                }
+                save_store(store);
+            });
+
             let loop_warning = doom_loop_detector.check_and_record(&fn_name, args_str);
             let perm_check = agent.check_tool_permission(&fn_name, &args_val);
+            let mut tool_aborted = false;
             let (tool_out, is_blocked) = if let Some(err_msg) = syntax_error {
                 arunika_contracts::paths::log_engine(
                     "tool",
@@ -1574,19 +1935,23 @@ fn run_agent_turn_inner(
                     .await
                 {
                     Ok(()) => {
-                        let out = if fn_name == "task" {
-                            execute_task_subagent(
+                        let res = if fn_name == "task" {
+                            run_tool_abortable(
                                 session_id,
-                                workspace_dir,
-                                provider_id,
-                                model_id,
-                                &args_val,
-                                depth,
+                                execute_task_subagent(
+                                    session_id,
+                                    workspace_dir,
+                                    provider_id,
+                                    model_id,
+                                    &args_val,
+                                    depth,
+                                ),
                             )
                             .await
                         } else {
-                            crate::global_tools()
-                                .execute(
+                            run_tool_abortable(
+                                session_id,
+                                crate::global_tools().execute(
                                     ToolExecutionContext {
                                         session_id: session_id.to_string(),
                                         assistant_msg_id: assistant_msg_id.clone(),
@@ -1595,10 +1960,17 @@ fn run_agent_turn_inner(
                                     },
                                     &fn_name,
                                     &args_val,
-                                )
-                                .await
+                                ),
+                            )
+                            .await
                         };
-                        (out, false)
+                        match res {
+                            Ok(out) => (out, false),
+                            Err(()) => {
+                                tool_aborted = true;
+                                (json!({ "error": "Aborted", "aborted": true }), true)
+                            }
+                        }
                     }
                     Err(err) => (
                         json!({
@@ -1609,19 +1981,23 @@ fn run_agent_turn_inner(
                     ),
                 }
             } else {
-                let out = if fn_name == "task" {
-                    execute_task_subagent(
+                let res = if fn_name == "task" {
+                    run_tool_abortable(
                         session_id,
-                        workspace_dir,
-                        provider_id,
-                        model_id,
-                        &args_val,
-                        depth,
+                        execute_task_subagent(
+                            session_id,
+                            workspace_dir,
+                            provider_id,
+                            model_id,
+                            &args_val,
+                            depth,
+                        ),
                     )
                     .await
                 } else {
-                    crate::global_tools()
-                        .execute(
+                    run_tool_abortable(
+                        session_id,
+                        crate::global_tools().execute(
                             ToolExecutionContext {
                                 session_id: session_id.to_string(),
                                 assistant_msg_id: assistant_msg_id.clone(),
@@ -1630,11 +2006,44 @@ fn run_agent_turn_inner(
                             },
                             &fn_name,
                             &args_val,
-                        )
-                        .await
+                        ),
+                    )
+                    .await
                 };
-                (out, false)
+                match res {
+                    Ok(out) => (out, false),
+                    Err(()) => {
+                        tool_aborted = true;
+                        (json!({ "error": "Aborted", "aborted": true }), true)
+                    }
+                }
             };
+
+            with_store(|store| {
+                if let Some(s) = store.sessions.get_mut(session_id) {
+                    s["inflightTool"] = Value::Null;
+                }
+                save_store(store);
+            });
+
+            if tool_aborted {
+                emit_event(
+                    workspace_dir,
+                    "session.next.tool.failed",
+                    json!({
+                        "sessionID": session_id,
+                        "messageID": assistant_msg_id,
+                        "id": call_id,
+                        "callID": call_id,
+                        "name": fn_name,
+                        "content": [{ "type": "text", "text": "Aborted" }],
+                        "error": { "message": "Aborted" }
+                    }),
+                );
+                aborted = true;
+                exited_early = true;
+                break;
+            }
 
             let tool_out_str =
                 serde_json::to_string_pretty(&tool_out).unwrap_or_else(|_| "{}".to_string());
@@ -1733,6 +2142,10 @@ fn run_agent_turn_inner(
             }
         }
 
+        if aborted {
+            break;
+        }
+
         emit_event(
             workspace_dir,
             "session.next.step.ended",
@@ -1747,6 +2160,12 @@ fn run_agent_turn_inner(
 
         let step_ctx = (step_usage.input + step_usage.cache_read + step_usage.cache_write) as usize;
         if step_ctx >= compaction_threshold {
+            with_store(|store| {
+                if let Some(s) = store.sessions.get_mut(session_id) {
+                    s["lastInputTokens"] = json!(step_ctx);
+                }
+                save_store(store);
+            });
             if let Ok(summary) = run_compaction_llm_call(
                 &client,
                 &base_url,
@@ -2011,11 +2430,6 @@ fn run_agent_turn_inner(
             "cost": last_cost,
             "tokens": last_usage.to_json()
         }),
-    );
-    emit_event(
-        workspace_dir,
-        "session.idle",
-        json!({ "sessionID": session_id }),
     );
     final_text
     })

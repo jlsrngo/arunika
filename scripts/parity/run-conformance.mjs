@@ -386,7 +386,12 @@ async function runIsolatedRestartScenario(scenario, scenarioWs, base) {
     if (pRes.status >= 400) {
       runnerError = `prompt HTTP ${pRes.status}: ${describe(pRes.body)}`;
     } else {
-      await waitForCondition(() => provider.requests().length >= 1, 8_000);
+      await waitForCondition(() => {
+        if (scenario.restartScenario.type === "compaction-crash") {
+          return provider.requests().some((r) => r.summary?.isCompaction);
+        }
+        return provider.requests().length >= 1;
+      }, 8_000);
       if (scenario.restartScenario.type === "inbox-restart") {
         for (const qText of scenario.restartScenario.queueTexts) {
           await api(isoUrl, isoAuth, `/api/session/${sessionID}/inbox`, {

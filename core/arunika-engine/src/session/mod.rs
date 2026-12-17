@@ -100,6 +100,103 @@ pub fn router() -> Router {
         .route("/command", get(handle_command_list))
         .route("/api/session/:id/context-usage", get(stats::handle_context_usage))
         .route("/session/:id/context-usage", get(stats::handle_context_usage))
+        .route(
+            "/api/session/:id/inbox",
+            get(handle_inbox_list).post(handle_inbox_enqueue),
+        )
+        .route(
+            "/session/:id/inbox",
+            get(handle_inbox_list).post(handle_inbox_enqueue),
+        )
+}
+
+async fn handle_inbox_list(AxumPath(id): AxumPath<String>) -> Response {
+    let items_opt = with_store(|store| {
+        store.sessions.get(&id).map(|s| {
+            let mut items = s
+                .get("inbox")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            items.sort_by_key(|it| {
+                it.get("enqueuedSeq")
+                    .or_else(|| it.get("enqueued_seq"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+            });
+            items
+        })
+    });
+    match items_opt {
+        Some(items) => Json(json!({ "data": items })).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("Session not found: {}", id) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_inbox_enqueue(
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let text = body
+        .get("text")
+        .or_else(|| body.pointer("/prompt/text"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if text.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Inbox text is required" })),
+        )
+            .into_response();
+    }
+    let delivery = body
+        .get("delivery")
+        .and_then(|v| v.as_str())
+        .unwrap_or("queue")
+        .to_ascii_lowercase();
+    let delivery = if delivery == "steer" { "steer" } else { "queue" };
+
+    let created = with_store(|store| {
+        let Some(sess) = store.sessions.get_mut(&id) else {
+            return None;
+        };
+        let next_seq = sess
+            .get("nextInboxSeq")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0)
+            + 1;
+        sess["nextInboxSeq"] = json!(next_seq);
+        let item = json!({
+            "id": gen_id("ibx"),
+            "enqueuedSeq": next_seq,
+            "enqueued_seq": next_seq,
+            "text": text,
+            "delivery": delivery,
+            "createdMs": now_ms()
+        });
+        let arr = sess
+            .as_object_mut()
+            .and_then(|o| o.entry("inbox").or_insert_with(|| json!([])).as_array_mut());
+        if let Some(list) = arr {
+            list.push(item.clone());
+        }
+        save_store(store);
+        Some(item)
+    });
+
+    match created {
+        Some(item) => Json(json!({ "data": item })).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("Session not found: {}", id) })),
+        )
+            .into_response(),
+    }
 }
 
 async fn handle_command_list(

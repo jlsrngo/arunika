@@ -123,6 +123,23 @@ pub async fn init_engine_and_bind(
 
 pub async fn run_axum_server(listener: tokio::net::TcpListener, _actual_port: u16) {
     automation::spawn_scheduler();
+    let pending_recoveries =
+        arunika_llm_runtime::session::agent_turn::snapshot_inflight_recoveries();
+    if !pending_recoveries.is_empty() {
+        tokio::spawn(async move {
+            for _ in 0..80 {
+                if get_event_sender().receiver_count() > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            arunika_llm_runtime::session::agent_turn::execute_inflight_recoveries(
+                pending_recoveries,
+            )
+            .await;
+        });
+    }
     axum::serve(listener, build_router()).await.unwrap();
 }
 
