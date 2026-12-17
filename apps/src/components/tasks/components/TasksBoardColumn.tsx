@@ -41,7 +41,6 @@ export const TasksBoardColumn = memo(function TasksBoardColumn({
   isIndonesian,
   t,
 }: TasksBoardColumnProps) {
-  // Dot styling per column for clean visual hierarchy
   const columnDot =
     column.id === "overdue"
       ? "bg-rose-500"

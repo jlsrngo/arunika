@@ -11,9 +11,9 @@ export interface TaskItem {
   title: string;
   description: string;
   columnId: "overdue" | "today" | "inprogress" | "upcoming" | "done" | "tomorrow";
-  targetDate: string; // YYYY-MM-DD
-  reminderTime: string; // HH:mm (e.g. "14:30")
-  reminderDateTime: string; // ISO format or YYYY-MM-DDTHH:mm
+  targetDate: string;
+  reminderTime: string;
+  reminderDateTime: string;
   telegramReminderEnabled: boolean;
   notifiedAt: string | null;
   priority: "low" | "medium" | "high";
@@ -83,20 +83,11 @@ export function getYesterdayString(): string {
   return `${year}-${month}-${day}`;
 }
 
-/**
- * Automatically rolls over tasks whose target date has arrived or passed.
- * Specifically:
- * - Migrates legacy 'tomorrow' to 'today' (if <= today) or 'upcoming' (if > today).
- * - Promotes 'upcoming' to 'today' when targetDate <= today.
- * - Detects overdue tasks in 'today' whose targetDate < today -> shifts to 'overdue'.
- * - Returns whether any task was modified along with the updated tasks array.
- */
 export function reconcileTasksRollover(tasks: TaskItem[]): { updated: TaskItem[]; hasChanges: boolean } {
   const today = getTodayString();
   let hasChanges = false;
 
   const updated = tasks.map((task) => {
-    // 1. Backward-compatibility: Migrate legacy 'tomorrow' column
     if ((task.columnId as any) === "tomorrow") {
       hasChanges = true;
       const targetCol: TaskItem["columnId"] = task.targetDate && task.targetDate <= today ? "today" : "upcoming";
@@ -107,7 +98,6 @@ export function reconcileTasksRollover(tasks: TaskItem[]): { updated: TaskItem[]
       };
     }
 
-    // 2. Promotion: If in 'upcoming' and targetDate has arrived (<= today) -> promote to 'today'
     if (task.columnId === "upcoming" && task.targetDate && task.targetDate <= today) {
       hasChanges = true;
       return {
@@ -117,9 +107,6 @@ export function reconcileTasksRollover(tasks: TaskItem[]): { updated: TaskItem[]
       };
     }
 
-    // 3. Overdue detection:
-    // a) If in 'today' and targetDate is strictly before today -> shift to 'overdue'
-    // b) If in 'today' and targetDate is today, but reminderTime is set and current time has passed it -> shift to 'overdue'
     if (task.columnId === "today" && task.targetDate) {
       if (task.targetDate < today) {
         hasChanges = true;
@@ -151,10 +138,6 @@ export function reconcileTasksRollover(tasks: TaskItem[]): { updated: TaskItem[]
   return { updated, hasChanges };
 }
 
-/**
- * Builds standard Google Calendar URL with WIB UTC+7 conversion,
- * instructions, checklist, and project attachment references.
- */
 export function buildGoogleCalendarUrl(task: {
   title: string;
   targetDate?: string;
@@ -169,7 +152,6 @@ export function buildGoogleCalendarUrl(task: {
   const [h, m] = timeStr.split(":").map(Number);
   const dateParts = targetDate.split("-").map(Number);
 
-  // UTC calculation: WIB is UTC+7
   const year = dateParts[0] || new Date().getFullYear();
   const month = (dateParts[1] || 1) - 1;
   const day = dateParts[2] || 1;
@@ -177,7 +159,7 @@ export function buildGoogleCalendarUrl(task: {
   const startMin = m || 0;
 
   const startDate = new Date(Date.UTC(year, month, day, startHour, startMin, 0));
-  const endDate = new Date(startDate.getTime() + 60 * 60 * 1000); // 1 hour duration
+  const endDate = new Date(startDate.getTime() + 60 * 60 * 1000);
 
   const fmtIso = (d: Date) => d.toISOString().replace(/-|:|\.\d\d\d/g, "");
   const startStr = fmtIso(startDate);
@@ -197,10 +179,6 @@ export function buildGoogleCalendarUrl(task: {
   return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(title)}&dates=${startStr}/${endStr}&details=${encodeURIComponent(details)}&ctz=Asia/Jakarta`;
 }
 
-/**
- * Opens external URL in user's default desktop browser via native engine endpoint
- * with fallback to window.open.
- */
 export async function openExternalUrl(url: string): Promise<void> {
   try {
     await apiFetch("/api/desktop/open-url", {

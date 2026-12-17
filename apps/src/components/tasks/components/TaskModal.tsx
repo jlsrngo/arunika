@@ -76,7 +76,6 @@ export function TaskModal({
   const [newSubtaskInput, setNewSubtaskInput] = useState("");
   const [modalAutoOpenGCal, setModalAutoOpenGCal] = useState(false);
 
-  // Custom popovers
   const [isTimeDropdownOpen, setIsTimeDropdownOpen] = useState(false);
   const [isColumnDropdownOpen, setIsColumnDropdownOpen] = useState(false);
   const [isPriorityDropdownOpen, setIsPriorityDropdownOpen] = useState(false);

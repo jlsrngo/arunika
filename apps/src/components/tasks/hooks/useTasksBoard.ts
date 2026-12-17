@@ -38,7 +38,6 @@ export function useTasksBoard() {
   const tasksRef = useRef<TaskItem[]>([]);
   tasksRef.current = tasks;
 
-  // Sync active folder
   useEffect(() => {
     const handleFolderChange = (e: any) => {
       const folder = e?.detail?.folder || localStorage.getItem("arunaki_active_folder") || "";
@@ -48,7 +47,6 @@ export function useTasksBoard() {
     return () => window.removeEventListener("arunaki-folder-change", handleFolderChange);
   }, []);
 
-  // Atomically save tasks to disk (.arunaki/tasks.json) via Rust engine::tasks
   const saveTasks = useCallback(async (newTasks: TaskItem[]) => {
     setTasks(newTasks);
 
@@ -79,7 +77,6 @@ export function useTasksBoard() {
     }
   }, [activeFolder]);
 
-  // Load project files for attachment suggestion
   const loadProjectFiles = useCallback(async () => {
     if (!activeFolder) {
       setProjectFiles([]);
@@ -112,7 +109,6 @@ export function useTasksBoard() {
     }
   }, [activeFolder]);
 
-  // Load tasks from .arunaki/tasks.json with automatic Rust-side day/time rollover
   const loadTasks = useCallback(async () => {
     if (!activeFolder) {
       const savedOffline = localStorage.getItem("arunaki_offline_tasks");
@@ -151,7 +147,6 @@ export function useTasksBoard() {
         }
       }
 
-      // Fallback: Read from localStorage if file doesn't exist yet
       const local = localStorage.getItem(`arunaki_tasks_${activeFolder}`);
       if (local) {
         try {
@@ -178,7 +173,6 @@ export function useTasksBoard() {
     }
   }, [activeFolder, saveTasks]);
 
-  // 1-Click Sync to Google Calendar
   const syncToGoogleCalendar = useCallback((task: TaskItem) => {
     try {
       const gcalUrl = task.gcalUrl || buildGoogleCalendarUrl(task);
@@ -189,7 +183,6 @@ export function useTasksBoard() {
     }
   }, [isIndonesian]);
 
-  // Dispatch professional reminder to Telegram
   const sendTelegramReminder = useCallback(async (task: TaskItem, isManual = false) => {
     setIsSendingTelegram(task.id);
     const toastId = isManual ? toast.loading(`${isIndonesian ? "Mengirim agenda" : "Dispatching agenda"} '${task.title}'...`) : null;
@@ -284,19 +277,16 @@ export function useTasksBoard() {
     }
   }, [activeFolder, isIndonesian, saveTasks, t]);
 
-  // Background Reminder Worker & Date Rollover (Runs every 20 seconds)
   useEffect(() => {
     const interval = setInterval(() => {
       const now = new Date();
       const currentTasks = tasksRef.current;
 
-      // 1. Check Date Rollover (e.g. crossing midnight while app is open)
       const { updated, hasChanges } = reconcileTasksRollover(currentTasks);
       if (hasChanges) {
         void saveTasks(updated);
       }
 
-      // 2. Check Telegram Reminders
       for (const task of updated) {
         if (!task.telegramReminderEnabled) continue;
         if (task.columnId === "done") continue;
@@ -326,13 +316,11 @@ export function useTasksBoard() {
     return () => clearInterval(interval);
   }, [saveTasks, sendTelegramReminder, t]);
 
-  // Initial load
   useEffect(() => {
     void loadTasks();
     void loadProjectFiles();
   }, [loadTasks, loadProjectFiles]);
 
-  // Live event listener
   useEffect(() => {
     const handleReload = () => {
       void loadTasks();
@@ -353,7 +341,6 @@ export function useTasksBoard() {
   const draggedTaskIdRef = useRef<string | null>(null);
   draggedTaskIdRef.current = draggedTaskId;
 
-  // Actions
   const openNewTaskModal = useCallback((col: TaskItem["columnId"] = "today") => {
     setEditingTask(null);
     setInitialColumn(col);
