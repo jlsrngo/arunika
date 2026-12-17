@@ -1,0 +1,440 @@
+use crate::LlmRuntime;
+use arunika_contracts::paths::now_ms;
+use serde_json::{json, Value};
+
+pub(super) struct TurnContext {
+    pub(super) sys_prompt: String,
+    pub(super) chat_messages: Vec<Value>,
+    pub(super) user_turn_msg: Value,
+}
+
+pub(super) fn prepare_turn_context(
+    rt: &LlmRuntime,
+    session_id: &str,
+    workspace_dir: &str,
+    provider_id: &str,
+    model_id: &str,
+    agent: &crate::session::agent::ResolvedAgent,
+    history: &[Value],
+    prompt_text: &str,
+    files: Option<&Value>,
+) -> TurnContext {
+    let base_prompt_template = agent
+        .prompt
+        .as_deref()
+        .unwrap_or_else(|| crate::session::agent::select_model_prompt(provider_id, model_id));
+    let now = chrono::Local::now();
+    let today_date_str = now.format("%Y-%m-%d").to_string();
+    let day_of_week = now.format("%A").to_string();
+    let current_time_str = now.format("%H:%M").to_string();
+
+    let mut sys_prompt = format!(
+        "{}\n\nHere is some useful information about the environment you are running in:\n\
+        <env>\n\
+          Working directory: {}\n\
+          Platform: {}\n\
+          Today's date: {} ({})\n\
+          Current local time: {}\n\
+        </env>",
+        base_prompt_template.trim(),
+        workspace_dir,
+        std::env::consts::OS,
+        today_date_str,
+        day_of_week,
+        current_time_str
+    );
+
+    if let Some(doc_block) = rt.host().workspace_documents_block(workspace_dir) {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(&doc_block);
+    }
+
+    if let Some(skills_block) = rt
+        .tools()
+        .available_skills_block(workspace_dir)
+        .or_else(|| rt.host().available_skills_block(workspace_dir))
+    {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(&skills_block);
+    }
+
+    if let Some(instr_block) = crate::session::instructions::render_instructions_block(workspace_dir) {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(&instr_block);
+    }
+
+    let living_mem = rt.get_living_memory_for_workspace(workspace_dir);
+    if !living_mem.trim().is_empty() {
+        sys_prompt.push_str("\n\n<living_memory source=\".arunika/ARUNIKA.md\">\n");
+        sys_prompt.push_str(living_mem.trim());
+        sys_prompt.push_str("\n</living_memory>");
+    }
+
+    let active_kn = rt.host().active_knowledge(workspace_dir);
+    if !active_kn.is_empty() {
+        sys_prompt.push_str("\n\n<knowledge_base>\n");
+        for n in active_kn.iter().take(10) {
+            let t = n.get("title").and_then(|v| v.as_str()).unwrap_or("Note");
+            let c = n.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let snippet: String = c.chars().take(4000).collect();
+            sys_prompt.push_str(&format!("--- {} ---\n{}\n", t, snippet));
+        }
+        sys_prompt.push_str("</knowledge_base>");
+    }
+
+    let prev_agent = history
+        .iter()
+        .rev()
+        .find_map(|m| m.get("agent").and_then(|v| v.as_str()));
+    if let Some(reminder) =
+        crate::session::agent::plan_reminder_for_turn(&agent.name, prev_agent, provider_id, model_id)
+    {
+        sys_prompt.push_str("\n\n<system-reminder>\n");
+        sys_prompt.push_str(reminder.trim());
+        sys_prompt.push_str("\n</system-reminder>");
+    }
+
+    let mut pruned_history = history.to_vec();
+    let pruned_count = crate::session::compaction::prune_tool_outputs(&mut pruned_history, now_ms());
+    if pruned_count > 0 {
+        arunika_contracts::paths::log_engine(
+            "session",
+            &format!("✂️ Pruned {} old tool outputs to preserve context", pruned_count),
+        );
+    }
+
+    let (effective_history, was_compacted) =
+        crate::session::compaction::compact_session_history_with_subagents(
+            rt,
+            &pruned_history,
+            crate::session::compaction::DEFAULT_CONTEXT_WINDOW,
+            session_id,
+        );
+    if was_compacted {
+        arunika_contracts::paths::log_engine(
+            "session",
+            &format!(
+                "📦 Session context compacted: {} turns summarized to preserve context window",
+                history.len()
+            ),
+        );
+        rt.emit_event(
+            workspace_dir,
+            "session.compacted",
+            json!({
+                "sessionID": session_id,
+                "originalTurns": history.len(),
+                "compactedTurns": effective_history.len()
+            }),
+        );
+    }
+
+    let mut chat_messages = build_chat_messages_from_history(&sys_prompt, &effective_history);
+    let mut ocr_transcriptions: Vec<String> = Vec::new();
+    let mut image_urls: Vec<String> = Vec::new();
+
+    if let Some(files_arr) = files.and_then(|f| f.as_array()) {
+        for file_item in files_arr {
+            let file_name = file_item
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("attached_image.png");
+            let uri = file_item
+                .get("uri")
+                .or_else(|| file_item.get("url"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+
+            if uri.starts_with("data:image/") {
+                image_urls.push(uri.to_string());
+                if let Some(comma_pos) = uri.find(',') {
+                    let b64_raw = &uri[comma_pos + 1..];
+                    let clean_b64: String = b64_raw.chars().filter(|c| !c.is_whitespace()).collect();
+                    use base64::prelude::*;
+                    if let Ok(bytes) = BASE64_STANDARD.decode(&clean_b64) {
+                        let scratch_dir = arunika_contracts::paths::arunika_dot_dir().join("scratch");
+                        let _ = std::fs::create_dir_all(&scratch_dir);
+                        let clean_name = file_name.replace(|c: char| !c.is_alphanumeric() && c != '.' && c != '_', "_");
+                        let direct_alias = scratch_dir.join(&clean_name);
+                        let _ = std::fs::write(&direct_alias, &bytes);
+                        let img_path = scratch_dir.join(format!("attached_{}_{}", now_ms(), clean_name));
+                        if std::fs::write(&img_path, &bytes).is_ok() {
+                            arunika_contracts::paths::log_engine(
+                                "ocr",
+                                &format!("📸 Processing attached image '{}' via Windows native OCR", img_path.display()),
+                            );
+                            match rt
+                                .tools()
+                                .run_native_ocr(&img_path)
+                                .or_else(|_| rt.host().run_native_ocr(&img_path))
+                            {
+                                Ok(text) if !text.trim().is_empty() => {
+                                    arunika_contracts::paths::log_engine(
+                                        "ocr",
+                                        &format!("🔍 OCR recognized {} chars from '{}'", text.len(), file_name),
+                                    );
+                                    ocr_transcriptions.push(format!(
+                                        "[Attached Image: {} (Native OCR Transcribed Content)]:\n\"\"\"\n{}\n\"\"\"",
+                                        file_name,
+                                        text.trim()
+                                    ));
+                                }
+                                Ok(_) => {
+                                    arunika_contracts::paths::log_engine(
+                                        "ocr",
+                                        &format!("ℹ️ OCR completed for '{}' (no text detected)", file_name),
+                                    );
+                                }
+                                Err(err) => {
+                                    arunika_contracts::paths::log_engine(
+                                        "ocr",
+                                        &format!("⚠️ OCR failed for '{}': {}", file_name, err),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if !uri.is_empty() {
+                let candidate = std::path::Path::new(workspace_dir).join(uri);
+                if candidate.exists() {
+                    let is_img = uri.ends_with(".png")
+                        || uri.ends_with(".jpg")
+                        || uri.ends_with(".jpeg")
+                        || uri.ends_with(".webp")
+                        || uri.ends_with(".bmp");
+                    if is_img {
+                        if let Ok(text) = rt
+                            .tools()
+                            .run_native_ocr(&candidate)
+                            .or_else(|_| rt.host().run_native_ocr(&candidate))
+                        {
+                            if !text.trim().is_empty() {
+                                ocr_transcriptions.push(format!(
+                                    "[Attached Image: {} (Native OCR Transcribed Content)]:\n\"\"\"\n{}\n\"\"\"",
+                                    file_name,
+                                    text.trim()
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut mentioned_files_context = Vec::new();
+    for word in prompt_text.split_whitespace() {
+        if let Some(m) = word.strip_prefix('@') {
+            let clean_m = m.trim_matches(|c: char| !c.is_alphanumeric() && c != '.' && c != '_' && c != '-');
+            if !clean_m.is_empty() {
+                let candidate = std::path::Path::new(workspace_dir).join(clean_m);
+                if candidate.is_file() {
+                    if let Ok(content) = std::fs::read_to_string(&candidate) {
+                        let snippet: String = content.chars().take(8000).collect();
+                        mentioned_files_context.push(format!(
+                            "[Explicitly Mentioned Workspace File: {}]:\n\"\"\"\n{}\n\"\"\"",
+                            clean_m, snippet.trim()
+                        ));
+                    } else {
+                        mentioned_files_context.push(format!(
+                            "[Explicitly Mentioned Workspace File: {} (binary document present in active folder)]",
+                            clean_m
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut context_additions = Vec::new();
+    if !ocr_transcriptions.is_empty() {
+        context_additions.extend(ocr_transcriptions);
+    }
+    if !mentioned_files_context.is_empty() {
+        context_additions.extend(mentioned_files_context);
+    }
+
+    let enriched_user_text = if !context_additions.is_empty() {
+        format!("{}\n\n{}", prompt_text, context_additions.join("\n\n"))
+    } else {
+        prompt_text.to_string()
+    };
+
+    let user_turn_msg = if !image_urls.is_empty() {
+        let mut user_parts = vec![json!({ "type": "text", "text": enriched_user_text })];
+        for img_url in &image_urls {
+            user_parts.push(json!({
+                "type": "image_url",
+                "image_url": { "url": img_url }
+            }));
+        }
+        json!({ "role": "user", "content": user_parts })
+    } else {
+        json!({ "role": "user", "content": enriched_user_text })
+    };
+    chat_messages.push(user_turn_msg.clone());
+    TurnContext {
+        sys_prompt,
+        chat_messages,
+        user_turn_msg,
+    }
+}
+
+pub(super) fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value]) -> Vec<Value> {
+    let mut chat_messages = vec![json!({ "role": "system", "content": sys_prompt })];
+    for m in effective_history {
+        let mtype = m.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if mtype == "synthetic" {
+            let txt = m.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            if !txt.is_empty() {
+                chat_messages.push(json!({ "role": "system", "content": txt }));
+            }
+        } else if mtype == "user" {
+            let txt = m.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let mut hist_parts = Vec::new();
+            if let Some(f_arr) = m.get("files").and_then(|v| v.as_array()) {
+                for f_item in f_arr {
+                    if let Some(u) = f_item
+                        .get("uri")
+                        .or_else(|| f_item.get("url"))
+                        .and_then(|v| v.as_str())
+                    {
+                        if u.starts_with("data:image/") {
+                            hist_parts.push(json!({
+                                "type": "image_url",
+                                "image_url": { "url": u }
+                            }));
+                        }
+                    }
+                }
+            }
+            if !hist_parts.is_empty() {
+                let mut combined = vec![json!({ "type": "text", "text": txt })];
+                combined.extend(hist_parts);
+                chat_messages.push(json!({ "role": "user", "content": combined }));
+            } else {
+                chat_messages.push(json!({ "role": "user", "content": txt }));
+            }
+        } else if mtype == "assistant" {
+            let parts = m.get("content").and_then(|v| v.as_array());
+            let mut tool_calls = Vec::new();
+            let mut tool_results = Vec::new();
+            let mut text_parts = Vec::new();
+
+            if let Some(arr) = parts {
+                for p in arr {
+                    let ptype = p.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                    if ptype == "text" {
+                        if let Some(t) = p.get("text").and_then(|s| s.as_str()) {
+                            text_parts.push(t);
+                        }
+                    } else if ptype == "tool" {
+                        let cid = p.get("id").and_then(|v| v.as_str()).unwrap_or("call_0");
+                        let fn_name = p.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
+                        let input_val = p.pointer("/state/input").cloned().unwrap_or_else(|| json!({}));
+                        let out_str = if p.pointer("/state/time/compacted").is_some() {
+                            "[Old tool result content cleared]".to_string()
+                        } else {
+                            p.pointer("/state/content/0/text")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                                .or_else(|| {
+                                    p.pointer("/state/structured")
+                                        .map(|v| serde_json::to_string(v).unwrap_or_default())
+                                })
+                                .unwrap_or_else(|| "{}".to_string())
+                        };
+
+                        tool_calls.push(json!({
+                            "id": cid,
+                            "type": "function",
+                            "function": {
+                                "name": fn_name,
+                                "arguments": serde_json::to_string(&input_val).unwrap_or_else(|_| "{}".to_string())
+                            }
+                        }));
+
+                        tool_results.push(json!({
+                            "role": "tool",
+                            "tool_call_id": cid,
+                            "name": fn_name,
+                            "content": out_str
+                        }));
+                    }
+                }
+            }
+
+            let mut clean_txt = text_parts.join("");
+            if clean_txt.starts_with("[Tools executed in this past turn:") {
+                if let Some(pos) = clean_txt.find("]\n") {
+                    clean_txt = clean_txt[pos + 2..].to_string();
+                } else if let Some(pos) = clean_txt.find(']') {
+                    clean_txt = clean_txt[pos + 1..].trim_start().to_string();
+                }
+            }
+
+            if !tool_calls.is_empty() {
+                chat_messages.push(json!({
+                    "role": "assistant",
+                    "content": Value::Null,
+                    "tool_calls": tool_calls
+                }));
+                for tr in tool_results {
+                    chat_messages.push(tr);
+                }
+                if !clean_txt.is_empty() {
+                    chat_messages.push(json!({
+                        "role": "assistant",
+                        "content": clean_txt
+                    }));
+                }
+            } else if !clean_txt.is_empty() {
+                chat_messages.push(json!({ "role": "assistant", "content": clean_txt }));
+            }
+        }
+    }
+    chat_messages
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_chat_messages_replaces_pruned_tool_output() {
+        let history = vec![
+            json!({ "type": "user", "text": "check file" }),
+            json!({
+                "type": "assistant",
+                "content": [
+                    {
+                        "type": "tool",
+                        "id": "call_1",
+                        "name": "read",
+                        "state": {
+                            "status": "completed",
+                            "input": { "path": "a.rs" },
+                            "content": [{ "type": "text", "text": "huge file contents" }],
+                            "time": { "compacted": 999 }
+                        }
+                    },
+                    {
+                        "type": "tool",
+                        "id": "call_2",
+                        "name": "read",
+                        "state": {
+                            "status": "completed",
+                            "input": { "path": "b.rs" },
+                            "content": [{ "type": "text", "text": "fresh contents" }]
+                        }
+                    }
+                ]
+            }),
+        ];
+
+        let msgs = build_chat_messages_from_history("sys", &history);
+        assert_eq!(msgs[3]["content"], "[Old tool result content cleared]");
+        assert_eq!(msgs[4]["content"], "fresh contents");
+    }
+}
