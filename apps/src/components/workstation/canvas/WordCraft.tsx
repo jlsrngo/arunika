@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef, memo } from "react";
+﻿import { useState, useCallback, useEffect, useRef, memo } from "react";
 import { ExternalLink, RefreshCw, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "../../../lib/utils";
@@ -219,7 +219,6 @@ export const WordCraft = memo(function WordCraft({
         setIsLoading(false);
       }
 
-      // 2. User clicked Save (Ctrl+S or File > Save or Auto-Save)
       else if (data.type === "wordcraft:save") {
         saveSeqRef.current++;
         if (fallbackSaveTimerRef.current) clearTimeout(fallbackSaveTimerRef.current);
@@ -274,7 +273,6 @@ export const WordCraft = memo(function WordCraft({
         }
       }
 
-      // 3. Document dirty status changes or user keystroke edit inside WordCraft
       else if (data.type === "wordcraft:dirty" || data.type === "wordcraft:user-edit") {
         const isDirty = data.type === "wordcraft:user-edit" ? true : Boolean(data.dirty);
         if (onDirtyChangeRef.current) {
@@ -288,7 +286,6 @@ export const WordCraft = memo(function WordCraft({
         }
       }
 
-      // 4. Failed to start (e.g. GPU WebGL context lost)
       else if (data.type === "wordcraft:failed") {
         setIsLoading(false);
         setLoadError(data.error || "Failed to initialize WordCraft WebGPU/WebGL runtime.");

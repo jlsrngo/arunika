@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+﻿import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "../../../../lib/api";
 import {
@@ -181,7 +181,6 @@ export function useSopPlaybookCenter({
           window.dispatchEvent(new CustomEvent("arunaki:playbooks-updated"));
         }
       } catch {
-        // ignore transient error
       }
     },
     [activeFolder]
@@ -300,7 +299,7 @@ export function useSopPlaybookCenter({
       const orderedSteps = playbook.steps
         .map(
           (s, idx) =>
-            `${idx + 1}. ${s.title} (Target file: \`${s.target_file}\`) — ${s.description}`
+            `${idx + 1}. ${s.title} (Target file: \`${s.target_file}\`) â€” ${s.description}`
         )
         .join("\n");
 

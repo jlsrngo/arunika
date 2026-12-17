@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+﻿import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { engineFetch } from "../../../lib/engine";
 import { computeLineDiff } from "../tabs/diffUtils";
@@ -72,7 +72,6 @@ export function useDocumentChanges({
         setChanges(mapped);
       }
     } catch {
-      // Ignore background status polling errors
     } finally {
       isRefreshingRef.current = false;
     }

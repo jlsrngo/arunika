@@ -52,7 +52,7 @@ async function refreshModelCatalog() {
           const updated = valid.length > 0 ? valid : fallbackDefaults;
           localStorage.setItem(poolKey, updated.join(", "));
         }
-      } catch { /* single provider fail — skip, don't break loop */ }
+      } catch {}
     }
 
     const activeProvider = localStorage.getItem("arunaki_active_provider") || "kenari";
@@ -64,7 +64,7 @@ async function refreshModelCatalog() {
         if (poolList[0]) localStorage.setItem("arunaki_active_model", poolList[0]);
       }
     }
-  } catch { /* offline or API unavailable — keep cached localStorage values */ }
+  } catch {}
 }
 
 if (typeof window !== "undefined") {

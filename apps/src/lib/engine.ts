@@ -1,4 +1,4 @@
-
+﻿
 import { authHeader, engineUrl, isDesktopBundle, apiFetch, normalizeDirectoryPath } from "./api";
 
 function base(): string {
@@ -446,7 +446,6 @@ export function subscribeEvents(
           }
         }
       } catch {
-        // SSE connection dropped, canceled, or fetch failed
       } finally {
         finalSignal.removeEventListener("abort", onSignalAbort);
         try {

@@ -1,4 +1,4 @@
-import { resolveActiveSingleModel, getProviderDefaultModels } from "./chatModelResolver";
+﻿import { resolveActiveSingleModel, getProviderDefaultModels } from "./chatModelResolver";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -1575,8 +1575,6 @@ export function useWorkstationChat({
         signal: abortCtrl.signal,
         directory: activeFolder || undefined,
       });
-      // Prompt was accepted by the engine. Streaming is now in progress over SSE.
-      // Finalization is handled by the SSE listener (done / error events) or watchdog.
     } catch (err: any) {
       if (rafUpdateId !== null) {
         cancelAnimationFrame(rafUpdateId);

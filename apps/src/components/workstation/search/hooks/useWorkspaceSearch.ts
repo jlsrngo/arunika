@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+﻿import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { engineFetch } from "../../../../lib/engine";
 
 export interface WorkspaceFileItem {
@@ -84,7 +84,6 @@ export function useWorkspaceSearch({
           setContentGroups(Array.from(map.values()));
         }
       } catch {
-        // Ignore transient search errors
       } finally {
         setIsSearching(false);
       }

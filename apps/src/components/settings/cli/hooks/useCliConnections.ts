@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { API_BASE, apiFetch, directoryQuery, tauriCliLogin } from "../../../../lib/api";
 import { useI18n } from "../../../../lib/i18n";
 import { toast } from "sonner";
@@ -149,7 +149,6 @@ export function useCliConnections({ providers, onRefresh }: SettingsCliConnectio
         }
       }
     } catch {
-      // Keep verified defaults on error
     } finally {
       setLoading(false);
     }

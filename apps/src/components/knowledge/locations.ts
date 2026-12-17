@@ -1,4 +1,4 @@
-
+﻿
 import { apiFetch } from "../../lib/api";
 
 export const LOCAL_LOCATIONS: readonly string[] = [
@@ -220,7 +220,6 @@ export async function searchRemoteLocations(
       }
     }
   } catch {
-    // Fallback to local filter when offline or aborted
   }
 
   return filterLocalLocations(clean, limit);
