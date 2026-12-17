@@ -26,7 +26,7 @@ pub struct AgentInfo {
 impl AgentInfo {
     pub fn permission_category(tool_name: &str) -> &str {
         match tool_name {
-            "write" | "write_file" | "create_file" | "edit" | "edit_file" => "edit",
+            "write" | "write_file" | "create_file" | "edit" | "edit_file" | "apply_patch" => "edit",
             "read" | "read_file" => "read",
             "glob" | "list_files" | "list_directory" => "glob",
             "grep" | "search" | "search_files" => "grep",

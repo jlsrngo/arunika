@@ -1,4 +1,5 @@
 
+pub mod apply_patch;
 pub mod bash;
 pub mod doc_com;
 pub mod doc_read;
@@ -13,6 +14,7 @@ pub mod open_app;
 pub mod question;
 pub mod read;
 pub mod reconcile;
+pub mod skill;
 pub mod sop;
 pub mod synthesize;
 pub mod task;
@@ -142,6 +144,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
         read::read_tool_definition(),
         write::write_tool_definition(),
         edit::edit_tool_definition(),
+        apply_patch::apply_patch_tool_definition(),
         glob::glob_tool_definition(),
         grep::grep_tool_definition(),
         todo::todo_tool_definition(),
@@ -150,6 +153,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
         question::question_tool_definition(),
         bash::bash_tool_definition(),
         task::task_tool_definition(),
+        skill::skill_tool_definition(),
     ];
     defs.extend(doc_read::doc_read_tool_definitions());
     defs.push(image_ocr::image_ocr_tool_definition());
@@ -404,11 +408,15 @@ pub async fn execute_tool_call(
         "edit" | "edit_file" => {
             edit::execute_edit(host, session_id, workspace_dir, arguments)
         }
+        "apply_patch" => {
+            apply_patch::execute_apply_patch(host, session_id, workspace_dir, arguments).await
+        }
         "glob" | "list_files" | "list_directory" => glob::execute_glob(host, workspace_dir, arguments),
         "grep" | "search" | "search_files" => grep::execute_grep(host, workspace_dir, arguments),
         "todowrite" | "todo" => todo::execute_todowrite(host, session_id, workspace_dir, arguments),
         "websearch" => websearch::execute_websearch(arguments).await,
         "webfetch" => webfetch::execute_webfetch(arguments).await,
+        "skill" => skill::execute_skill(host, session_id, workspace_dir, arguments).await,
         "question" => {
             question::execute_question(
                 host,
