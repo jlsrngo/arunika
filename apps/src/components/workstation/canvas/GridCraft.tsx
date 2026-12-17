@@ -18,13 +18,6 @@ export interface GridCraftProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-/**
- * GridCraft — Official ArtCraft Pure-Rust Spreadsheet Suite (WASM Embedded Engine)
- *
- * Runs the authentic open-source GridCraft application (storytold/gridcraft)
- * with complete Excel-style Ribbon, Formula Bar, Multi-sheet Tabs, and GPU-accelerated
- * Cell Grid Canvas directly inside the Workstation Center Panel — pure ArtCraft with 0 custom UI additions.
- */
 export const GridCraft = memo(function GridCraft({
   content,
   filePath,
@@ -98,7 +91,6 @@ export const GridCraft = memo(function GridCraft({
     return () => clearTimeout(timer);
   }, [isLoading]);
 
-  // Send spreadsheet payload to GridCraft Web via host postMessage bridge
   const sendDocumentToGridCraft = useCallback(
     async (textPayload: string, docName: string, forceReload = false) => {
       const iframe = iframeRef.current;
@@ -107,7 +99,6 @@ export const GridCraft = memo(function GridCraft({
       try {
         let buffer: ArrayBuffer | null = null;
 
-        // If file exists on disk and is a binary XLSX, read binary bytes
         if (resolvedFilePath && (resolvedFilePath.toLowerCase().endsWith(".xlsx") || resolvedFilePath.toLowerCase().endsWith(".xls"))) {
           try {
             const res = await apiFetch("/api/desktop/read-file", {
@@ -144,7 +135,6 @@ export const GridCraft = memo(function GridCraft({
               buffer = bytes.buffer;
             } catch {}
           } else if (trimmed.includes("|")) {
-            // Markdown / Canvas pipe table parser -> convert to native XLSX buffer
             try {
               const normalized = trimmed.replace(/\|\|/g, "|\n|");
               const lines = normalized.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -186,7 +176,6 @@ export const GridCraft = memo(function GridCraft({
     [resolvedFilePath, activeFolder]
   );
 
-  // Listen for official GridCraft host bridge events
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
       if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
@@ -321,7 +310,6 @@ export const GridCraft = memo(function GridCraft({
     }
   }, [content, isReady, title, sendDocumentToGridCraft]);
 
-  // Open native Microsoft Excel companion (Dual-Mode Architecture)
   const handleOpenNativeExcel = useCallback(async () => {
     if (!resolvedFilePath) return;
     const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;

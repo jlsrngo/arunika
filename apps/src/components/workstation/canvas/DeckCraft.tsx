@@ -16,13 +16,6 @@ export interface DeckCraftProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-/**
- * DeckCraft — Official ArtCraft Pure-Rust Presentation Suite (WASM Embedded Engine)
- *
- * Runs the authentic open-source DeckCraft application (storytold/deckcraft)
- * with complete GPU-accelerated 16:9 presentation canvas, slide sorter, themes,
- * and vector shapes directly inside the Workstation Center Panel — pure ArtCraft with 0 custom UI additions.
- */
 export const DeckCraft = memo(function DeckCraft({
   content,
   filePath,
@@ -96,7 +89,6 @@ export const DeckCraft = memo(function DeckCraft({
     return () => clearTimeout(timer);
   }, [isLoading]);
 
-  // Send slide deck payload to DeckCraft Web via host postMessage bridge
   const sendDocumentToDeckCraft = useCallback(
     async (textPayload: string, docName: string, forceReload = false) => {
       const iframe = iframeRef.current;
@@ -105,7 +97,6 @@ export const DeckCraft = memo(function DeckCraft({
       try {
         let buffer: ArrayBuffer | null = null;
 
-        // If file exists on disk and is a PPTX, read binary bytes
         if (resolvedFilePath && (/\.(pptx|ppt|odp)$/i).test(resolvedFilePath)) {
           try {
             const res = await apiFetch("/api/desktop/read-file", {
@@ -168,7 +159,6 @@ export const DeckCraft = memo(function DeckCraft({
     [resolvedFilePath, activeFolder]
   );
 
-  // Listen for official DeckCraft host bridge events
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
       if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
@@ -303,7 +293,6 @@ export const DeckCraft = memo(function DeckCraft({
     }
   }, [content, isReady, title, sendDocumentToDeckCraft]);
 
-  // Open native PowerPoint companion (Dual-Mode Architecture)
   const handleOpenNativePpt = useCallback(async () => {
     if (!resolvedFilePath) return;
     const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;

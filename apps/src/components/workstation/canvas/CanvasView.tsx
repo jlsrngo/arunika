@@ -37,13 +37,6 @@ interface ContentSection {
   table?: ParsedTable;
 }
 
-/**
- * Native Canvas Workspace UI — Arunaki Autonomous Document OS
- *
- * Dedicated, beautiful, high-speed Canvas view for AI-generated artifacts,
- * data tables, recaps, and notes. Zero iframe overhead, instant reactivity,
- * and high-end typography with search, filter, and export capabilities.
- */
 export function CanvasView({
   content,
   title,
@@ -57,10 +50,8 @@ export function CanvasView({
   const [isSaving, setIsSaving] = useState(false);
   const [localEditContent, setLocalEditContent] = useState(content);
 
-  // Sync content if changed externally when in visual mode
   const currentContent = viewMode === "edit" ? localEditContent : content;
 
-  // Parse markdown tables and text blocks
   const sections = useMemo<ContentSection[]>(() => {
     if (!currentContent) return [];
     const lines = currentContent.split(/\r?\n/);
@@ -130,7 +121,6 @@ export function CanvasView({
     return result.length > 0 ? result : [{ type: "text", text: currentContent }];
   }, [currentContent]);
 
-  // Statistics
   const stats = useMemo(() => {
     let totalRows = 0;
     let totalCols = 0;
@@ -146,7 +136,6 @@ export function CanvasView({
     return { hasTable, totalRows, totalCols, words };
   }, [sections, currentContent]);
 
-  // Copy full canvas content
   const handleCopy = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(currentContent);
@@ -158,7 +147,6 @@ export function CanvasView({
     }
   }, [currentContent]);
 
-  // Export as Markdown
   const handleExportMarkdown = useCallback(() => {
     const blob = new Blob([currentContent], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -172,7 +160,6 @@ export function CanvasView({
     toast.success("Exported Canvas as Markdown");
   }, [currentContent, title]);
 
-  // Export primary table as CSV
   const handleExportCsv = useCallback(() => {
     const tableSec = sections.find((s) => s.type === "table" && s.table);
     if (!tableSec || !tableSec.table) {
@@ -196,7 +183,6 @@ export function CanvasView({
     toast.success("Exported table as CSV");
   }, [sections, title]);
 
-  // Handle manual save
   const handleManualSave = useCallback(async () => {
     if (onContentChange) {
       onContentChange(localEditContent);
@@ -494,7 +480,6 @@ export function CanvasView({
           })}
         </div>
       ) : (
-        /* 3. EDIT MODE */
         <div className="flex-1 flex flex-col p-4 bg-[var(--bg-card)]">
           <textarea
             value={localEditContent}

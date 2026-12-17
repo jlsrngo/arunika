@@ -14,13 +14,6 @@ export interface PdfCraftProps {
   onSendToGridCraft?: (tableData: { headers: string[]; rows: string[][] }, suggestedName: string) => void;
 }
 
-/**
- * PdfCraft — Official ArtCraft Pure-Rust PDF Suite (WASM Embedded Engine)
- *
- * Runs the authentic open-source PdfCraft application (storytold/pdfcraft)
- * with complete GPU-accelerated PDF canvas, sidebar navigation, text selection,
- * and high-fidelity rendering directly inside the Workstation Center Panel — pure ArtCraft with 0 custom UI additions.
- */
 export const PdfCraft = memo(function PdfCraft({
   content,
   filePath,
@@ -56,7 +49,6 @@ export const PdfCraft = memo(function PdfCraft({
     return () => clearTimeout(timer);
   }, [isLoading]);
 
-  // Send PDF document payload to PdfCraft Web via host postMessage bridge
   const sendDocumentToPdfCraft = useCallback(
     async (textPayload: string, docName: string) => {
       const iframe = iframeRef.current;
@@ -65,7 +57,6 @@ export const PdfCraft = memo(function PdfCraft({
       try {
         let buffer: ArrayBuffer | null = null;
 
-        // If file exists on disk and is a PDF, read binary bytes
         if (filePath && filePath.toLowerCase().endsWith(".pdf")) {
           try {
             const res = await apiFetch("/api/desktop/read-file", {
@@ -124,7 +115,6 @@ export const PdfCraft = memo(function PdfCraft({
     [filePath]
   );
 
-  // Listen for official PdfCraft host bridge events
   useEffect(() => {
     function handleMessage(event: MessageEvent) {
       if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
@@ -183,7 +173,6 @@ export const PdfCraft = memo(function PdfCraft({
     }
   }, [content, isReady, title, sendDocumentToPdfCraft]);
 
-  // Open native PDF companion (Dual-Mode Architecture)
   const handleOpenNativePdf = useCallback(async () => {
     if (!filePath) return;
     const desktop = typeof window !== "undefined" && (window as any).arunakiDesktop;

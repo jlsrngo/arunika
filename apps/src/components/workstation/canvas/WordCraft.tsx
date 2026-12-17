@@ -16,13 +16,6 @@ export interface WordCraftProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-/**
- * WordCraft — Official ArtCraft Pure-Rust Document Suite (WASM Embedded Engine)
- * Dual-Mode Architecture: In-App WASM Suite + Native Desktop Microsoft Word Companion.
- *
- * Ensures all documents (.docx/.doc) are directly read from and written to
- * the local project folder on the user's computer hard disk.
- */
 export const WordCraft = memo(function WordCraft({
   content,
   filePath,
@@ -49,7 +42,6 @@ export const WordCraft = memo(function WordCraft({
     ? `${activeFolder.replace(/[\\/]+$/, "")}\\${title}`
     : undefined;
 
-  // Keep latest callbacks in ref to avoid re-subscribing message listener
   const onContentChangeRef = useRef(onContentChange);
   const onSaveRef = useRef(onSave);
   const onDirtyChangeRef = useRef(onDirtyChange);
@@ -89,7 +81,6 @@ export const WordCraft = memo(function WordCraft({
     };
   }, []);
 
-  // Never leave the user staring at a spinner: if the WASM app does not boot, show the error state.
   useEffect(() => {
     if (!isLoading) return;
     const timer = setTimeout(() => {
@@ -101,7 +92,6 @@ export const WordCraft = memo(function WordCraft({
     return () => clearTimeout(timer);
   }, [isLoading]);
 
-  // Send document payload to WordCraft Web via the official host postMessage bridge
   const sendDocumentToWordCraft = useCallback(
     async (textPayload: string, docName: string, forceReload = false) => {
       const iframe = iframeRef.current;
@@ -114,7 +104,6 @@ export const WordCraft = memo(function WordCraft({
       try {
         let buffer: ArrayBuffer | null = null;
 
-        // 1. If physical file exists on disk, read binary bytes via /api/desktop/read-file
         if (resolvedFilePath && /\.(docx|doc|odt|rtf)$/i.test(resolvedFilePath)) {
           try {
             const res = await apiFetch("/api/desktop/read-file", {
@@ -143,7 +132,6 @@ export const WordCraft = memo(function WordCraft({
           }
         }
 
-        // 2. If payload is base64 (e.g. starts with UEsDB for zip/docx or data URL), or plain text/Markdown that needs .docx conversion
         if (!buffer && textPayload) {
           const trimmed = textPayload.trim();
           if (trimmed.startsWith("UEsDB") || trimmed.includes(";base64,")) {
@@ -157,7 +145,6 @@ export const WordCraft = memo(function WordCraft({
               buffer = bytes.buffer;
             } catch {}
           } else {
-            // Convert plain text / Markdown into a real OOXML .docx binary via backend before sending to WordCraft WASM
             const targetDocPath =
               resolvedFilePath && /\.(docx)$/i.test(resolvedFilePath)
                 ? resolvedFilePath
@@ -212,7 +199,6 @@ export const WordCraft = memo(function WordCraft({
     [resolvedFilePath, activeFolder]
   );
 
-  // Listen for official WordCraft host bridge events (?host=parent)
   useEffect(() => {
     async function handleMessage(event: MessageEvent) {
       if (iframeRef.current?.contentWindow && event.source !== iframeRef.current.contentWindow) {
@@ -221,12 +207,10 @@ export const WordCraft = memo(function WordCraft({
       const data = event.data;
       if (!data || typeof data !== "object") return;
 
-      // 1. App is up and ready for files
       if (data.type === "wordcraft:ready") {
         setIsReady(true);
         setIsLoading(false);
         setLoadError(null);
-        // Synchronously record refs before re-render so secondary useEffect will not duplicate dispatch
         lastSentContentRef.current = content || "";
         lastSentPathRef.current = resolvedFilePath || null;
         sendDocumentToWordCraft(content || "", title);
@@ -247,7 +231,6 @@ export const WordCraft = memo(function WordCraft({
           if (data.bytes) {
             const rawBytes = new Uint8Array(data.bytes);
 
-            // SAVE DIRECTLY TO USER'S HARD DISK AS REAL .DOCX BINARY FILE!
             if (resolvedFilePath) {
               try {
                 let binaryStr = "";
@@ -318,7 +301,6 @@ export const WordCraft = memo(function WordCraft({
     };
   }, [content, title, resolvedFilePath, activeFolder, sendDocumentToWordCraft, requestIframeSave]);
 
-  // Listen for CenterTabHeader [Save] / Ctrl+S trigger & Source Control Revert
   useEffect(() => {
     const handleTriggerSave = (e: Event) => {
       const detail = (e as CustomEvent)?.detail;
@@ -349,7 +331,6 @@ export const WordCraft = memo(function WordCraft({
     };
   }, [tabId, filePath, title, requestIframeSave, sendDocumentToWordCraft]);
 
-  // Sync external content or path updates
   useEffect(() => {
     if (isReady && (content !== lastSentContentRef.current || resolvedFilePath !== lastSentPathRef.current)) {
       if (content && lastSavedB64Ref.current && content.trim() === lastSavedB64Ref.current) {
@@ -363,7 +344,6 @@ export const WordCraft = memo(function WordCraft({
     }
   }, [content, resolvedFilePath, isReady, title, sendDocumentToWordCraft]);
 
-  // Open native Microsoft Word companion (Dual-Mode Architecture)
   const handleOpenNativeWord = useCallback(async () => {
     if (!filePath) return;
     try {
@@ -374,7 +354,6 @@ export const WordCraft = memo(function WordCraft({
       });
       const data = await res.json();
       if (data?.error) {
-        // Fallback to general open-path
         await apiFetch("/api/desktop/open-path", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
