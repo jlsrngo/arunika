@@ -9,6 +9,111 @@ pub const MIN_RECENT_MESSAGES_TO_PRESERVE: usize = 6;
 
 pub const DEFAULT_CONTEXT_WINDOW: usize = 128_000;
 
+pub const PRUNE_MINIMUM: usize = 20_000;
+
+pub const PRUNE_PROTECT: usize = 40_000;
+
+pub const PRUNE_PROTECTED_TOOLS: &[&str] = &["skill"];
+
+fn tool_part_output_tokens(part: &Value) -> usize {
+    if let Some(txt) = part.pointer("/state/content/0/text").and_then(|v| v.as_str()) {
+        return estimate_tokens(txt);
+    }
+    if let Some(structured) = part.pointer("/state/structured") {
+        let s = serde_json::to_string(structured).unwrap_or_default();
+        return estimate_tokens(&s);
+    }
+    0
+}
+
+pub fn prune_tool_outputs(messages: &mut [Value], now: u64) -> usize {
+    let mut total = 0usize;
+    let mut pruned = 0usize;
+    let mut turns = 0usize;
+    let mut to_prune: Vec<(usize, usize, bool)> = Vec::new();
+
+    'outer: for (msg_idx, msg) in messages.iter().enumerate().rev() {
+        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        if mtype == "user" {
+            turns += 1;
+        }
+        if turns < 2 {
+            continue;
+        }
+        if mtype == "synthetic"
+            || msg
+                .get("compacted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        {
+            break 'outer;
+        }
+
+        let (uses_parts, arr_opt) = if let Some(arr) = msg.get("parts").and_then(|v| v.as_array()) {
+            (true, Some(arr))
+        } else {
+            (false, msg.get("content").and_then(|v| v.as_array()))
+        };
+
+        let Some(parts) = arr_opt else {
+            continue;
+        };
+
+        for (part_idx, part) in parts.iter().enumerate().rev() {
+            let ptype = part.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            if ptype != "tool" {
+                continue;
+            }
+            let status = part
+                .pointer("/state/status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if status != "completed" {
+                continue;
+            }
+            let name = part.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            if PRUNE_PROTECTED_TOOLS.contains(&name) {
+                continue;
+            }
+            if part.pointer("/state/time/compacted").is_some() {
+                break 'outer;
+            }
+            let est = tool_part_output_tokens(part);
+            total += est;
+            if total <= PRUNE_PROTECT {
+                continue;
+            }
+            pruned += est;
+            to_prune.push((msg_idx, part_idx, uses_parts));
+        }
+    }
+
+    if pruned <= PRUNE_MINIMUM {
+        return 0;
+    }
+
+    let count = to_prune.len();
+    for (msg_idx, part_idx, uses_parts) in to_prune {
+        let key = if uses_parts { "parts" } else { "content" };
+        if let Some(part) = messages
+            .get_mut(msg_idx)
+            .and_then(|m| m.get_mut(key))
+            .and_then(|v| v.as_array_mut())
+            .and_then(|arr| arr.get_mut(part_idx))
+        {
+            if let Some(state_obj) = part.get_mut("state").and_then(|v| v.as_object_mut()) {
+                let time_val = state_obj.entry("time").or_insert_with(|| json!({}));
+                if let Some(time_obj) = time_val.as_object_mut() {
+                    time_obj.insert("compacted".to_string(), json!(now));
+                } else {
+                    *time_val = json!({ "compacted": now });
+                }
+            }
+        }
+    }
+    count
+}
+
 pub fn estimate_tokens(text: &str) -> usize {
     text.len().div_ceil(4)
 }
@@ -368,5 +473,79 @@ mod tests {
         assert!(healed_summary.contains("sales.xlsx"));
         assert_eq!(healed[2]["role"], "user");
         assert_eq!(healed[2]["content"], "Now summarize the final total.");
+    }
+
+    #[test]
+    fn test_prune_tool_outputs_protects_recent_and_skill_and_requires_minimum() {
+        let protected_output = "p".repeat(160_000);
+        let old_prunable_output = "o".repeat(100_000);
+        let mut history = vec![
+            json!({ "type": "user", "text": "Turn 1" }),
+            json!({
+                "type": "assistant",
+                "content": [
+                    {
+                        "type": "tool",
+                        "name": "read",
+                        "state": {
+                            "status": "completed",
+                            "content": [{ "type": "text", "text": old_prunable_output }]
+                        }
+                    },
+                    {
+                        "type": "tool",
+                        "name": "skill",
+                        "state": {
+                            "status": "completed",
+                            "content": [{ "type": "text", "text": old_prunable_output }]
+                        }
+                    },
+                    {
+                        "type": "tool",
+                        "name": "grep",
+                        "state": {
+                            "status": "completed",
+                            "content": [{ "type": "text", "text": protected_output }]
+                        }
+                    }
+                ]
+            }),
+            json!({ "type": "user", "text": "Turn 2" }),
+            json!({
+                "type": "assistant",
+                "content": [
+                    {
+                        "type": "tool",
+                        "name": "bash",
+                        "state": {
+                            "status": "completed",
+                            "content": [{ "type": "text", "text": "recent turn 2" }]
+                        }
+                    }
+                ]
+            }),
+            json!({ "type": "user", "text": "Turn 3 (latest)" }),
+            json!({
+                "type": "assistant",
+                "content": [
+                    {
+                        "type": "tool",
+                        "name": "bash",
+                        "state": {
+                            "status": "completed",
+                            "content": [{ "type": "text", "text": "recent turn 3" }]
+                        }
+                    }
+                ]
+            }),
+        ];
+
+        let pruned_count = prune_tool_outputs(&mut history, 123456);
+        assert_eq!(pruned_count, 1);
+        assert_eq!(history[1]["content"][0]["state"]["time"]["compacted"].as_u64(), Some(123456));
+        assert!(history[1]["content"][1]["state"]["time"]["compacted"].is_null());
+        assert!(history[1]["content"][2]["state"]["time"]["compacted"].is_null());
+        assert!(history[3]["content"][0]["state"]["time"]["compacted"].is_null());
+        assert!(history[5]["content"][0]["state"]["time"]["compacted"].is_null());
     }
 }
