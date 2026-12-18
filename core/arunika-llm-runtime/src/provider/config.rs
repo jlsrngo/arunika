@@ -319,27 +319,121 @@ pub fn merge_json_value(base: &mut Value, overlay: &Value) {
     }
 }
 
+fn merge_config_file(cfg: &mut Value, path: &std::path::Path, base_dir: Option<&std::path::Path>) {
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        if let Some(overlay) = parse_config_text(&raw, base_dir.or_else(|| path.parent())) {
+            if overlay.is_object() {
+                merge_json_value(cfg, &overlay);
+            }
+        }
+    }
+}
+
+fn merge_config_dir(cfg: &mut Value, dir: &std::path::Path) {
+    for file in [
+        "opencode.json",
+        "opencode.jsonc",
+        "arunika.json",
+        "arunika.jsonc",
+    ] {
+        merge_config_file(cfg, &dir.join(file), Some(dir));
+    }
+}
+
+pub fn managed_config_dir() -> std::path::PathBuf {
+    if let Ok(dir) = std::env::var("ARUNIKA_MANAGED_CONFIG_DIR")
+        .or_else(|_| std::env::var("OPENCODE_TEST_MANAGED_CONFIG_DIR"))
+    {
+        if !dir.trim().is_empty() {
+            return std::path::PathBuf::from(dir.trim());
+        }
+    }
+    if cfg!(windows) {
+        let base = std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".to_string());
+        std::path::PathBuf::from(base).join("opencode")
+    } else if cfg!(target_os = "macos") {
+        std::path::PathBuf::from("/Library/Application Support/opencode")
+    } else {
+        std::path::PathBuf::from("/etc/opencode")
+    }
+}
+
+fn collect_workspace_ancestors(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut chain = Vec::new();
+    let mut cur = Some(root);
+    while let Some(dir) = cur {
+        chain.push(dir.to_path_buf());
+        if dir.join(".git").exists() {
+            break;
+        }
+        cur = dir.parent();
+    }
+    chain.reverse();
+    chain
+}
+
 pub fn read_project_config(workspace_dir: &str) -> Value {
     let mut cfg = read_arunika_config();
-    if workspace_dir.trim().is_empty() {
-        return cfg;
+    let opencode_global = home_dir().join(".config").join("opencode");
+    for file in ["config.json", "opencode.json", "opencode.jsonc"] {
+        merge_config_file(&mut cfg, &opencode_global.join(file), Some(&opencode_global));
     }
-    let root = std::path::Path::new(workspace_dir);
-    let candidates = [
-        root.join("opencode.json"),
-        root.join(".opencode").join("opencode.json"),
-        root.join("arunika.json"),
-        root.join(".arunika").join("arunika.json"),
-    ];
-    for p in candidates {
-        if let Ok(raw) = std::fs::read_to_string(&p) {
-            if let Some(overlay) = parse_config_text(&raw, Some(root)) {
+    let arunika_global = arunika_config_dir();
+    for file in ["opencode.json", "opencode.jsonc", "arunika.jsonc"] {
+        merge_config_file(&mut cfg, &arunika_global.join(file), Some(&arunika_global));
+    }
+
+    if let Ok(custom_path) =
+        std::env::var("ARUNIKA_CONFIG").or_else(|_| std::env::var("OPENCODE_CONFIG"))
+    {
+        let trimmed = custom_path.trim();
+        if !trimmed.is_empty() {
+            let p = std::path::Path::new(trimmed);
+            merge_config_file(&mut cfg, p, p.parent());
+        }
+    }
+
+    if !workspace_dir.trim().is_empty() {
+        let root = std::path::Path::new(workspace_dir);
+        for ancestor in collect_workspace_ancestors(root) {
+            merge_config_dir(&mut cfg, &ancestor);
+            merge_config_dir(&mut cfg, &ancestor.join(".opencode"));
+            merge_config_dir(&mut cfg, &ancestor.join(".arunika"));
+        }
+    }
+
+    if let Ok(custom_dir) =
+        std::env::var("ARUNIKA_CONFIG_DIR").or_else(|_| std::env::var("OPENCODE_CONFIG_DIR"))
+    {
+        let trimmed = custom_dir.trim();
+        if !trimmed.is_empty() {
+            merge_config_dir(&mut cfg, std::path::Path::new(trimmed));
+        }
+    }
+
+    if let Ok(raw_content) = std::env::var("ARUNIKA_CONFIG_CONTENT")
+        .or_else(|_| std::env::var("OPENCODE_CONFIG_CONTENT"))
+    {
+        let trimmed = raw_content.trim();
+        if !trimmed.is_empty() {
+            let base = if workspace_dir.trim().is_empty() {
+                None
+            } else {
+                Some(std::path::Path::new(workspace_dir))
+            };
+            if let Some(overlay) = parse_config_text(trimmed, base) {
                 if overlay.is_object() {
                     merge_json_value(&mut cfg, &overlay);
                 }
             }
         }
     }
+
+    let managed = managed_config_dir();
+    if managed.exists() {
+        merge_config_dir(&mut cfg, &managed);
+    }
+
     cfg
 }
 
@@ -408,6 +502,77 @@ mod tests {
         assert_eq!(cfg.pointer("/agent/build/steps").and_then(|v| v.as_u64()), Some(42));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_read_project_config_layers_env_dir_content_and_managed() {
+        let base = std::env::temp_dir().join(format!("arunika_cfg_layers_{}", now_ms()));
+        let ws = base.join("repo").join("sub");
+        let custom_dir = base.join("custom_dir");
+        let managed_dir = base.join("managed_dir");
+        let custom_file = base.join("custom.jsonc");
+        std::fs::create_dir_all(base.join("repo").join(".git")).unwrap();
+        std::fs::create_dir_all(ws.join(".opencode")).unwrap();
+        std::fs::create_dir_all(&custom_dir).unwrap();
+        std::fs::create_dir_all(&managed_dir).unwrap();
+
+        std::fs::write(
+            base.join("repo").join("opencode.jsonc"),
+            r#"{"fromParent":true,"overrideMe":"parent"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            ws.join(".opencode").join("opencode.jsonc"),
+            "{\"fromProject\":true,\"overrideMe\":\"project\",}",
+        )
+        .unwrap();
+        std::fs::write(
+            &custom_file,
+            r#"{"fromCustomFile":true,"overrideMe":"custom_file"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            custom_dir.join("opencode.jsonc"),
+            r#"{"fromCustomDir":true,"overrideMe":"custom_dir"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            managed_dir.join("opencode.jsonc"),
+            r#"{"fromManaged":true,"overrideMe":"managed"}"#,
+        )
+        .unwrap();
+
+        std::env::set_var("OPENCODE_CONFIG", &custom_file);
+        std::env::set_var("OPENCODE_CONFIG_DIR", &custom_dir);
+        std::env::set_var(
+            "OPENCODE_CONFIG_CONTENT",
+            r#"{"fromContent":true,"overrideMe":"content"}"#,
+        );
+        std::env::set_var("OPENCODE_TEST_MANAGED_CONFIG_DIR", &managed_dir);
+
+        let cfg = read_project_config(&ws.to_string_lossy());
+        assert_eq!(cfg.get("fromParent").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(cfg.get("fromProject").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            cfg.get("fromCustomFile").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        assert_eq!(
+            cfg.get("fromCustomDir").and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        assert_eq!(cfg.get("fromContent").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(cfg.get("fromManaged").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            cfg.get("overrideMe").and_then(|v| v.as_str()),
+            Some("managed")
+        );
+
+        std::env::remove_var("OPENCODE_CONFIG");
+        std::env::remove_var("OPENCODE_CONFIG_DIR");
+        std::env::remove_var("OPENCODE_CONFIG_CONTENT");
+        std::env::remove_var("OPENCODE_TEST_MANAGED_CONFIG_DIR");
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
