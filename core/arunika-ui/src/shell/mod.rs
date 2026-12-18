@@ -4,6 +4,7 @@ pub mod status_bar;
 pub mod title_bar;
 
 use crate::engine_bridge::EngineBridge;
+use crate::pages::knowledge::{KnowledgePage, KnowledgePageEvent};
 use crate::pages::settings::{SettingsPage, SettingsPageEvent};
 use crate::panels::center::{CenterPanel, CenterPanelEvent};
 use crate::panels::chat::{ChatPanel, ChatPanelEvent};
@@ -72,6 +73,7 @@ pub struct WorkstationShell {
     center_panel: Entity<CenterPanel>,
     chat_panel: Entity<ChatPanel>,
     settings_page: Entity<SettingsPage>,
+    knowledge_page: Entity<KnowledgePage>,
     ingestion_banner: Entity<FolderIngestionBanner>,
     quick_open: Entity<QuickOpenModal>,
     left_host: Entity<LeftSidebarHost>,
@@ -114,6 +116,7 @@ impl WorkstationShell {
         let chat_panel =
             cx.new(|cx| ChatPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let settings_page = cx.new(|cx| SettingsPage::new(engine.clone(), window, cx));
+        let knowledge_page = cx.new(|cx| KnowledgePage::new(engine.clone(), window, cx));
         let ingestion_banner =
             cx.new(|cx| FolderIngestionBanner::new(engine.clone(), initial_ws.clone(), cx));
         let quick_open =
@@ -165,6 +168,9 @@ impl WorkstationShell {
                 shell.center_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
                 shell.chat_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
                 shell.settings_page.update(cx, |sp, cx| sp.set_workspace_path(next_ws.clone().into(), cx));
+                shell.knowledge_page.update(cx, |kp, cx| {
+                    kp.set_workspace_path(next_ws.clone().into(), window, cx)
+                });
                 shell.ingestion_banner.update(cx, |b, cx| b.set_workspace(root_opt.clone(), cx));
                 shell.quick_open.update(cx, |qo, cx| qo.set_workspace(root_opt.clone(), cx));
                 shell.workspace_path = next_ws.into();
@@ -378,6 +384,12 @@ impl WorkstationShell {
             }
         });
 
+        let knowledge_sub = cx.subscribe(&knowledge_page, |shell, _, event, cx| match event {
+            KnowledgePageEvent::CloseRequested => {
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+        });
+
         let left_handle = Arc::new(PanelHandle::new(left_host.clone()));
         let center_handle = Arc::new(PanelHandle::new(center_host.clone()));
         let right_handle = Arc::new(PanelHandle::new(right_host.clone()));
@@ -437,6 +449,7 @@ impl WorkstationShell {
             center_panel,
             chat_panel,
             settings_page,
+            knowledge_page,
             ingestion_banner,
             quick_open,
             left_host,
@@ -459,6 +472,7 @@ impl WorkstationShell {
                 chat_sub,
                 center_sub,
                 settings_sub,
+                knowledge_sub,
             ],
         };
         shell.sync_hosts(cx);
@@ -799,9 +813,13 @@ impl Render for WorkstationShell {
                     .when(self.active_route == AppRoute::Settings, |this| {
                         this.child(self.settings_page.clone())
                     })
+                    .when(self.active_route == AppRoute::Knowledge, |this| {
+                        this.child(self.knowledge_page.clone())
+                    })
                     .when(
                         self.active_route != AppRoute::Workstation
-                            && self.active_route != AppRoute::Settings,
+                            && self.active_route != AppRoute::Settings
+                            && self.active_route != AppRoute::Knowledge,
                         |this| {
                             let route_label = self.active_route.label();
                             let back_view = view_entity.clone();
@@ -823,7 +841,7 @@ impl Render for WorkstationShell {
                                         div()
                                             .text_sm()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Page module is scheduled in Batches 12-13."),
+                                            .child("Page module is scheduled in Batch 13."),
                                     )
                                     .child(
                                         Button::new("back-to-workstation")
