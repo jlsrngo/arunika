@@ -519,7 +519,7 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
             )
             .header(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
-                "Content-Type, Authorization, x-arunika-directory, x-opencode-directory, x-arunika-workspace",
+                "Content-Type, Authorization, x-arunika-directory, x-opencode-directory, x-arunika-workspace, x-arunika-ticket, x-opencode-ticket",
             )
             .body(Body::empty())
             .unwrap();
@@ -595,6 +595,10 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
             }
         }
 
+        if !authorized && pty::is_connect_ticket_uri(req.uri()) {
+            authorized = true;
+        }
+
         if !authorized {
             return Response::builder()
                 .status(StatusCode::UNAUTHORIZED)
@@ -617,7 +621,7 @@ pub async fn cors_and_auth_middleware(req: Request, next: Next) -> Response {
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
         header::HeaderValue::from_static(
-            "Content-Type, Authorization, x-arunika-directory, x-opencode-directory, x-arunika-workspace",
+            "Content-Type, Authorization, x-arunika-directory, x-opencode-directory, x-arunika-workspace, x-arunika-ticket, x-opencode-ticket",
         ),
     );
     resp

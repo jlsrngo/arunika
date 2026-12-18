@@ -1,5 +1,8 @@
 use axum::{
-    extract::{Path as AxumPath, Query},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path as AxumPath, Query,
+    },
     http::{HeaderMap, StatusCode},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -8,7 +11,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -25,6 +28,9 @@ use crate::session::message::emit_event;
 
 const BUFFER_LIMIT: usize = 2 * 1024 * 1024;
 const EXITED_LIMIT: usize = 25;
+const REPLAY_CHUNK: usize = 64 * 1024;
+const TICKET_TTL_MS: u64 = 60_000;
+const TICKET_CAPACITY: usize = 10_000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,6 +128,121 @@ static PTY_SESSIONS: OnceLock<Mutex<HashMap<String, Arc<PtySession>>>> = OnceLoc
 
 fn registry() -> &'static Mutex<HashMap<String, Arc<PtySession>>> {
     PTY_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ConnectTicket {
+    pty_id: String,
+    expires_at_ms: u64,
+}
+
+static PTY_TICKETS: OnceLock<Mutex<HashMap<String, ConnectTicket>>> = OnceLock::new();
+
+fn tickets() -> &'static Mutex<HashMap<String, ConnectTicket>> {
+    PTY_TICKETS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(windows)]
+fn random_bytes(out: &mut [u8]) -> bool {
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut std::ffi::c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> i32;
+    }
+    unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            out.as_mut_ptr(),
+            out.len() as u32,
+            0x0000_0002,
+        ) == 0
+    }
+}
+
+#[cfg(not(windows))]
+fn random_bytes(out: &mut [u8]) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open("/dev/urandom") else {
+        return false;
+    };
+    file.read_exact(out).is_ok()
+}
+
+fn generate_ticket() -> String {
+    use sha2::{Digest, Sha256};
+    let mut raw = [0u8; 32];
+    if !random_bytes(&mut raw) {
+        let mut hasher = Sha256::new();
+        hasher.update(now_ms().to_le_bytes());
+        hasher.update(std::process::id().to_le_bytes());
+        let marker = 0u8;
+        hasher.update((&marker as *const u8 as usize).to_le_bytes());
+        hasher.update(gen_id("ticket").as_bytes());
+        raw.copy_from_slice(&hasher.finalize());
+    }
+    raw.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn issue_ticket(pty_id: &str) -> (String, u64) {
+    let now = now_ms();
+    let mut map = tickets().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, t| t.expires_at_ms > now);
+    if map.len() >= TICKET_CAPACITY {
+        if let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, t)| t.expires_at_ms)
+            .map(|(k, _)| k.clone())
+        {
+            map.remove(&oldest);
+        }
+    }
+    let ticket = generate_ticket();
+    map.insert(
+        ticket.clone(),
+        ConnectTicket {
+            pty_id: pty_id.to_string(),
+            expires_at_ms: now + TICKET_TTL_MS,
+        },
+    );
+    (ticket, TICKET_TTL_MS / 1000)
+}
+
+fn consume_ticket(pty_id: &str, ticket: &str) -> bool {
+    let now = now_ms();
+    let mut map = tickets().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, t| t.expires_at_ms > now);
+    let matches = map
+        .get(ticket)
+        .map(|t| t.pty_id == pty_id)
+        .unwrap_or(false);
+    if matches {
+        map.remove(ticket);
+    }
+    matches
+}
+
+pub fn is_connect_ticket_uri(uri: &axum::http::Uri) -> bool {
+    let parts: Vec<&str> = uri.path().trim_matches('/').split('/').collect();
+    let is_connect = (parts.len() == 3 && parts[0] == "pty" && parts[2] == "connect")
+        || (parts.len() == 4
+            && parts[0] == "api"
+            && parts[1] == "pty"
+            && parts[3] == "connect");
+    if !is_connect {
+        return false;
+    }
+    uri.query()
+        .map(|q| {
+            q.split('&').any(|pair| {
+                pair.split_once('=')
+                    .map(|(k, v)| k == "ticket" && !v.is_empty())
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
 }
 
 fn prune_exited(map: &mut HashMap<String, Arc<PtySession>>) {
@@ -475,6 +596,129 @@ async fn handle_stream(
         .into_response()
 }
 
+fn replay_chunks(text: &str) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let mut end = (start + REPLAY_CHUNK).min(text.len());
+        while end < text.len() && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        chunks.push(text[start..end].to_string());
+        start = end;
+    }
+    chunks
+}
+
+async fn run_pty_socket(
+    socket: WebSocket,
+    id: String,
+    sess: Arc<PtySession>,
+    req_cursor: Option<isize>,
+) {
+    let (mut sender, mut receiver) = socket.split();
+    let rx = sess.tx.subscribe();
+    let (replay, cursor) = sess.buffer.lock().unwrap().replay_from(req_cursor);
+    for chunk in replay_chunks(&replay) {
+        if sender.send(Message::Text(chunk)).await.is_err() {
+            return;
+        }
+    }
+    let meta = format!("\0{}", json!({ "cursor": cursor }));
+    if sender.send(Message::Binary(meta.into_bytes())).await.is_err() {
+        return;
+    }
+    let write_task = async {
+        let mut live = Box::pin(BroadcastStream::new(rx).filter_map(move |item| async move {
+            match item {
+                Ok((next_cursor, chunk)) if next_cursor > cursor => Some(Message::Text(chunk)),
+                _ => None,
+            }
+        }));
+        while let Some(msg) = live.next().await {
+            if sender.send(msg).await.is_err() {
+                break;
+            }
+        }
+    };
+    let read_task = async {
+        while let Some(Ok(msg)) = receiver.next().await {
+            let data = match msg {
+                Message::Text(text) => text,
+                Message::Binary(bytes) => match String::from_utf8(bytes) {
+                    Ok(text) => text,
+                    Err(_) => continue,
+                },
+                Message::Close(_) => break,
+                _ => continue,
+            };
+            if write_pty(&id, &data).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        _ = write_task => {}
+        _ = read_task => {}
+    }
+}
+
+async fn handle_connect_token(AxumPath(id): AxumPath<String>, headers: HeaderMap) -> Response {
+    let has_marker = headers
+        .get("x-arunika-ticket")
+        .or_else(|| headers.get("x-opencode-ticket"))
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false);
+    if !has_marker {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Invalid PTY connect token request" })),
+        )
+            .into_response();
+    }
+    let running = registry()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&id).cloned())
+        .map(|sess| sess.info().status == "running")
+        .unwrap_or(false);
+    if !running {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "PTY session not found" })),
+        )
+            .into_response();
+    }
+    let (ticket, expires_in) = issue_ticket(&id);
+    Json(json!({ "ticket": ticket, "expires_in": expires_in })).into_response()
+}
+
+async fn handle_connect(
+    ws: WebSocketUpgrade,
+    AxumPath(id): AxumPath<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    if let Some(ticket) = q.get("ticket").filter(|s| !s.is_empty()) {
+        if !consume_ticket(&id, ticket) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
+    let sess = registry()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&id).cloned())
+        .filter(|s| s.info().status == "running");
+    let Some(sess) = sess else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let req_cursor = q
+        .get("cursor")
+        .and_then(|s| s.parse::<isize>().ok())
+        .filter(|c| *c >= -1);
+    ws.on_upgrade(move |socket| run_pty_socket(socket, id, sess, req_cursor))
+}
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/pty", get(handle_list).post(handle_create))
@@ -491,6 +735,10 @@ pub fn router() -> Router {
         .route("/pty/:id/write", post(handle_write))
         .route("/api/pty/:id/stream", get(handle_stream))
         .route("/pty/:id/stream", get(handle_stream))
+        .route("/api/pty/:id/connect-token", post(handle_connect_token))
+        .route("/pty/:id/connect-token", post(handle_connect_token))
+        .route("/api/pty/:id/connect", get(handle_connect))
+        .route("/pty/:id/connect", get(handle_connect))
 }
 
 #[cfg(test)]
@@ -544,5 +792,218 @@ mod tests {
         assert!(output.contains("arunika_pty_ok"));
         assert!(cursor > 0);
         assert!(remove_pty(&info.id).unwrap());
+    }
+
+    #[test]
+    fn test_connect_ticket_single_use_and_scope() {
+        let (ticket, expires_in) = issue_ticket("pty_a");
+        assert_eq!(expires_in, 60);
+        assert_eq!(ticket.len(), 64);
+        assert!(!consume_ticket("pty_b", &ticket));
+        assert!(consume_ticket("pty_a", &ticket));
+        assert!(!consume_ticket("pty_a", &ticket));
+        assert_ne!(generate_ticket(), generate_ticket());
+    }
+
+    #[test]
+    fn test_connect_ticket_uri_detection() {
+        let parse = |s: &str| s.parse::<axum::http::Uri>().unwrap();
+        assert!(is_connect_ticket_uri(&parse("/pty/abc/connect?ticket=xyz")));
+        assert!(is_connect_ticket_uri(&parse(
+            "/api/pty/abc/connect?directory=x&ticket=xyz"
+        )));
+        assert!(!is_connect_ticket_uri(&parse("/pty/abc/connect")));
+        assert!(!is_connect_ticket_uri(&parse("/pty/abc/connect?ticket=")));
+        assert!(!is_connect_ticket_uri(&parse(
+            "/pty/abc/connect-token?ticket=xyz"
+        )));
+        assert!(!is_connect_ticket_uri(&parse("/pty/abc/stream?ticket=xyz")));
+    }
+
+    #[test]
+    fn test_replay_chunks_respects_char_boundaries() {
+        let text = "a".repeat(REPLAY_CHUNK - 1) + "é" + "b";
+        let chunks = replay_chunks(&text);
+        assert!(chunks.len() >= 2);
+        assert_eq!(chunks.concat(), text);
+        assert!(replay_chunks("").is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_connect_token_http_route() {
+        use tower::ServiceExt;
+
+        let info = create_pty_session(".", None, Vec::new(), Some("Ticket PTY")).unwrap();
+        let app = router();
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri(format!("/api/pty/{}/connect-token", info.id))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri(format!("/api/pty/{}/connect-token", info.id))
+            .header("x-arunika-ticket", "1")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1_000_000)
+            .await
+            .unwrap();
+        let val: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(val["expires_in"], 60);
+        let ticket = val["ticket"].as_str().unwrap().to_string();
+        assert!(consume_ticket(&info.id, &ticket));
+
+        let req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/pty/missing/connect-token")
+            .header("x-opencode-ticket", "1")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        remove_pty(&info.id).unwrap();
+    }
+
+    async fn read_frame(stream: &mut tokio::net::TcpStream) -> (u8, Vec<u8>) {
+        use tokio::io::AsyncReadExt;
+        let mut head = [0u8; 2];
+        stream.read_exact(&mut head).await.unwrap();
+        let opcode = head[0] & 0x0f;
+        let masked = head[1] & 0x80 != 0;
+        let mut len = (head[1] & 0x7f) as usize;
+        if len == 126 {
+            let mut b = [0u8; 2];
+            stream.read_exact(&mut b).await.unwrap();
+            len = u16::from_be_bytes(b) as usize;
+        } else if len == 127 {
+            let mut b = [0u8; 8];
+            stream.read_exact(&mut b).await.unwrap();
+            len = u64::from_be_bytes(b) as usize;
+        }
+        let mut data = vec![0u8; len];
+        if len > 0 {
+            stream.read_exact(&mut data).await.unwrap();
+        }
+        if masked {
+            let mut mask = [0u8; 4];
+            stream.read_exact(&mut mask).await.unwrap();
+            for (i, b) in data.iter_mut().enumerate() {
+                *b ^= mask[i % 4];
+            }
+        }
+        (opcode, data)
+    }
+
+    async fn write_masked_text(stream: &mut tokio::net::TcpStream, payload: &str) {
+        use tokio::io::AsyncWriteExt;
+        let mask = [0x12u8, 0x34, 0x56, 0x78];
+        let bytes = payload.as_bytes();
+        let mut frame = vec![0x81u8];
+        if bytes.len() < 126 {
+            frame.push(0x80 | bytes.len() as u8);
+        } else {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+        }
+        frame.extend_from_slice(&mask);
+        for (i, b) in bytes.iter().enumerate() {
+            frame.push(b ^ mask[i % 4]);
+        }
+        stream.write_all(&frame).await.unwrap();
+    }
+
+    async fn read_ws_headers(stream: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut header = Vec::new();
+        loop {
+            let mut b = [0u8; 1];
+            stream.read_exact(&mut b).await.unwrap();
+            header.push(b[0]);
+            if header.ends_with(b"\r\n\r\n") {
+                break;
+            }
+        }
+        String::from_utf8_lossy(&header).to_string()
+    }
+
+    #[tokio::test]
+    async fn test_pty_websocket_replay_meta_and_input() {
+        use tokio::io::AsyncWriteExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router()).await;
+        });
+
+        let (cmd, args) = if cfg!(windows) {
+            (
+                "cmd.exe",
+                vec!["/C".to_string(), "more".to_string()],
+            )
+        } else {
+            ("cat", Vec::new())
+        };
+        let info = create_pty_session(".", Some(cmd), args, Some("WS PTY")).unwrap();
+        let (ticket, _) = issue_ticket(&info.id);
+
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            {
+                let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let request = format!(
+                    "GET /pty/{}/connect?ticket={} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+                    info.id, ticket, addr.port()
+                );
+                stream.write_all(request.as_bytes()).await.unwrap();
+                let headers = read_ws_headers(&mut stream).await;
+                assert!(headers.starts_with("HTTP/1.1 101"), "{}", headers);
+
+                write_masked_text(&mut stream, "arunika_ws_input\r\n").await;
+                let mut saw_meta = false;
+                let mut saw_echo = false;
+                for _ in 0..40 {
+                    let (opcode, data) = read_frame(&mut stream).await;
+                    if opcode == 2 {
+                        if data.first() == Some(&0) {
+                            let meta: Value = serde_json::from_slice(&data[1..]).unwrap();
+                            assert!(meta["cursor"].as_u64().is_some());
+                            saw_meta = true;
+                        }
+                    } else if opcode == 1 {
+                        let text = String::from_utf8_lossy(&data);
+                        if text.contains("arunika_ws_input") {
+                            saw_echo = true;
+                        }
+                    }
+                    if saw_meta && saw_echo {
+                        break;
+                    }
+                }
+                assert!(saw_meta, "meta frame missing");
+                assert!(saw_echo, "echoed input missing");
+                let _ = stream.shutdown().await;
+            }
+            {
+                let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let request = format!(
+                    "GET /pty/{}/connect?ticket=invalid HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+                    info.id,
+                    addr.port()
+                );
+                stream.write_all(request.as_bytes()).await.unwrap();
+                let headers = read_ws_headers(&mut stream).await;
+                assert!(headers.starts_with("HTTP/1.1 403"), "{}", headers);
+            }
+        })
+        .await;
+        assert!(outcome.is_ok(), "pty websocket test timed out");
+        let _ = remove_pty(&info.id);
+        server.abort();
     }
 }

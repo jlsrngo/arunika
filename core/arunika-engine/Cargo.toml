@@ -18,7 +18,7 @@ arunika-contracts = { path = "../arunika-contracts" }
 arunika-docs = { path = "../arunika-docs" }
 arunika-llm-runtime = { path = "../arunika-llm-runtime" }
 arunika-tool-runtime = { path = "../arunika-tool-runtime" }
-axum = { version = "0.7", features = ["multipart"] }
+axum = { version = "0.7", features = ["multipart", "ws"] }
 tokio = { version = "1.40", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 futures-util = "0.3"
