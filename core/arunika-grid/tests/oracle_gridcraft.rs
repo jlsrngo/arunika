@@ -322,3 +322,72 @@ fn oracle_numfmt_display_and_text_function() {
     assert_eq!(eng.model.display_cell(CellRef::new(1, 1)), "18.5%");
     assert_eq!(eng.model.display_cell(CellRef::new(1, 2)), "01/01/2024");
 }
+
+#[test]
+fn oracle_lookup_conditional_and_text_functions() {
+    let mut eng = GridEngine::new("Lookup", 12, 6);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetRange {
+                start: "A1".to_string(),
+                values: vec![
+                    vec!["SKU".to_string(), "Name".to_string(), "Price".to_string()],
+                    vec!["K01".to_string(), "Kopi Arabika".to_string(), "25000".to_string()],
+                    vec!["T02".to_string(), "Teh Hijau".to_string(), "18000".to_string()],
+                    vec!["M03".to_string(), "Matcha".to_string(), "32000".to_string()],
+                ],
+            },
+            GridIrAction::SetCell {
+                cell: "E1".to_string(),
+                value: "=VLOOKUP(\"T02\", A2:C4, 3, FALSE)".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E2".to_string(),
+                value: "=XLOOKUP(\"M03\", A2:A4, B2:B4, \"N/A\")".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E3".to_string(),
+                value: "=INDEX(B2:C4, MATCH(\"K01\", A2:A4, 0), 2)".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E4".to_string(),
+                value: "=SUMIF(C2:C4, \">=25000\")".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E5".to_string(),
+                value: "=COUNTIF(C2:C4, \">20000\")".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E6".to_string(),
+                value: "=IFS(C2>30000, \"High\", C2>=20000, \"Mid\", TRUE, \"Low\")".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E7".to_string(),
+                value: "=IFERROR(VLOOKUP(\"ZZZ\", A2:C4, 2, FALSE), \"Missing\")".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E8".to_string(),
+                value: "=TRIM(CONCAT(LEFT(B2, 4), \" \", RIGHT(B3, 5), \" \", MID(B4, 2, 3)))".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "E9".to_string(),
+                value: "=AND(C2>20000, OR(C3<10000, NOT(FALSE)))".to_string(),
+            },
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(eng.get_cell(CellRef::new(0, 4)), GridValue::Number(18000.0));
+    assert_eq!(eng.get_cell(CellRef::new(1, 4)).as_display_string(), "Matcha");
+    assert_eq!(eng.get_cell(CellRef::new(2, 4)), GridValue::Number(25000.0));
+    assert_eq!(eng.get_cell(CellRef::new(3, 4)), GridValue::Number(57000.0));
+    assert_eq!(eng.get_cell(CellRef::new(4, 4)), GridValue::Number(2.0));
+    assert_eq!(eng.get_cell(CellRef::new(5, 4)).as_display_string(), "Mid");
+    assert_eq!(eng.get_cell(CellRef::new(6, 4)).as_display_string(), "Missing");
+    assert_eq!(
+        eng.get_cell(CellRef::new(7, 4)).as_display_string(),
+        "Kopi Hijau atc"
+    );
+    assert_eq!(eng.get_cell(CellRef::new(8, 4)), GridValue::Bool(true));
+}

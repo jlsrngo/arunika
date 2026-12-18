@@ -142,23 +142,72 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
 #[derive(Clone, Debug)]
 enum ArgVal {
     Scalar(GridValue),
-    Range(Vec<GridValue>),
+    Range {
+        vals: Vec<GridValue>,
+        rows: usize,
+        cols: usize,
+    },
 }
 
 impl ArgVal {
     fn into_scalar(self) -> GridValue {
         match self {
             ArgVal::Scalar(v) => v,
-            ArgVal::Range(mut v) => v.drain(..).next().unwrap_or(GridValue::Empty),
+            ArgVal::Range { mut vals, .. } => vals.drain(..).next().unwrap_or(GridValue::Empty),
         }
     }
 
     fn as_number(&self) -> f64 {
         match self {
             ArgVal::Scalar(v) => to_num(v),
-            ArgVal::Range(v) => v.first().map(to_num).unwrap_or(0.0),
+            ArgVal::Range { vals, .. } => vals.first().map(to_num).unwrap_or(0.0),
         }
     }
+
+    fn flat_vals(&self) -> Vec<GridValue> {
+        match self {
+            ArgVal::Scalar(v) => vec![v.clone()],
+            ArgVal::Range { vals, .. } => vals.clone(),
+        }
+    }
+}
+
+fn values_equal(a: &GridValue, b: &GridValue) -> bool {
+    match (a, b) {
+        (GridValue::Empty, GridValue::Empty) => true,
+        (GridValue::Number(na), GridValue::Number(nb)) => (na - nb).abs() < 1e-12,
+        (GridValue::Bool(ba), GridValue::Bool(bb)) => ba == bb,
+        _ => a
+            .as_display_string()
+            .eq_ignore_ascii_case(&b.as_display_string()),
+    }
+}
+
+fn matches_criteria(val: &GridValue, criteria: &GridValue) -> bool {
+    if let GridValue::Text(crit) = criteria {
+        let s = crit.trim();
+        if let Some(rest) = s.strip_prefix(">=") {
+            return rest.trim().parse::<f64>().map(|c| to_num(val) >= c).unwrap_or(false);
+        }
+        if let Some(rest) = s.strip_prefix("<=") {
+            return rest.trim().parse::<f64>().map(|c| to_num(val) <= c).unwrap_or(false);
+        }
+        if let Some(rest) = s.strip_prefix("<>") {
+            let rhs = GridValue::from_input(rest.trim());
+            return !values_equal(val, &rhs);
+        }
+        if let Some(rest) = s.strip_prefix('>') {
+            return rest.trim().parse::<f64>().map(|c| to_num(val) > c).unwrap_or(false);
+        }
+        if let Some(rest) = s.strip_prefix('<') {
+            return rest.trim().parse::<f64>().map(|c| to_num(val) < c).unwrap_or(false);
+        }
+        if let Some(rest) = s.strip_prefix('=') {
+            let rhs = GridValue::from_input(rest.trim());
+            return values_equal(val, &rhs);
+        }
+    }
+    values_equal(val, criteria)
 }
 
 fn to_num(v: &GridValue) -> f64 {
@@ -326,6 +375,41 @@ impl<'a> Parser<'a> {
             Some(Tok::Ident(name)) => {
                 if matches!(self.peek(), Some(Tok::LParen)) {
                     self.next();
+                    if name.eq_ignore_ascii_case("IFERROR") {
+                        let first_res = if !matches!(self.peek(), Some(Tok::RParen)) {
+                            Some(self.parse_cmp())
+                        } else {
+                            None
+                        };
+                        let mut fallback = ArgVal::Scalar(GridValue::Empty);
+                        if matches!(self.peek(), Some(Tok::Comma)) {
+                            self.next();
+                            if !matches!(self.peek(), Some(Tok::RParen)) {
+                                fallback = self.parse_cmp().unwrap_or(ArgVal::Scalar(GridValue::Empty));
+                            }
+                        }
+                        while matches!(self.peek(), Some(Tok::Comma)) {
+                            self.next();
+                            let _ = self.parse_cmp();
+                        }
+                        if matches!(self.peek(), Some(Tok::RParen)) {
+                            self.next();
+                        }
+                        return match first_res {
+                            Some(Ok(v)) => {
+                                let is_err_str = matches!(
+                                    &v,
+                                    ArgVal::Scalar(GridValue::Text(s)) if s.starts_with('#')
+                                );
+                                if is_err_str {
+                                    Ok(fallback)
+                                } else {
+                                    Ok(v)
+                                }
+                            }
+                            _ => Ok(fallback),
+                        };
+                    }
                     let mut args = Vec::new();
                     if !matches!(self.peek(), Some(Tok::RParen)) {
                         loop {
@@ -355,7 +439,11 @@ impl<'a> Parser<'a> {
                                 vals.push(self.eval_cell(CellRef::new(r, c))?);
                             }
                         }
-                        return Ok(ArgVal::Range(vals));
+                        return Ok(ArgVal::Range {
+                            vals,
+                            rows: range.height() as usize,
+                            cols: range.width() as usize,
+                        });
                     }
                     return Err("#REF!".to_string());
                 }
@@ -375,8 +463,8 @@ impl<'a> Parser<'a> {
                 match item {
                     ArgVal::Scalar(GridValue::Number(n)) => nums.push(*n),
                     ArgVal::Scalar(GridValue::Bool(b)) => nums.push(if *b { 1.0 } else { 0.0 }),
-                    ArgVal::Range(vs) => {
-                        for v in vs {
+                    ArgVal::Range { vals, .. } => {
+                        for v in vals {
                             if let GridValue::Number(n) = v {
                                 nums.push(*n);
                             }
@@ -420,8 +508,8 @@ impl<'a> Parser<'a> {
                 for item in &args {
                     match item {
                         ArgVal::Scalar(v) if !v.is_empty() => count += 1,
-                        ArgVal::Range(vs) => {
-                            count += vs.iter().filter(|v| !v.is_empty()).count();
+                        ArgVal::Range { vals, .. } => {
+                            count += vals.iter().filter(|v| !v.is_empty()).count();
                         }
                         _ => {}
                     }
@@ -460,8 +548,8 @@ impl<'a> Parser<'a> {
                 for item in args {
                     match item {
                         ArgVal::Scalar(v) => s.push_str(&v.as_display_string()),
-                        ArgVal::Range(vs) => {
-                            for v in vs {
+                        ArgVal::Range { vals, .. } => {
+                            for v in vals {
                                 s.push_str(&v.as_display_string());
                             }
                         }
@@ -501,6 +589,214 @@ impl<'a> Parser<'a> {
                     .unwrap_or_else(|| "General".to_string());
                 let formatted = crate::numfmt::format_value(&val, &fmt);
                 Ok(ArgVal::Scalar(GridValue::Text(Arc::from(formatted))))
+            }
+            "LEFT" => {
+                let s = args
+                    .first()
+                    .map(|a| a.clone().into_scalar().as_display_string())
+                    .unwrap_or_default();
+                let n = args.get(1).map(|a| a.as_number().max(0.0) as usize).unwrap_or(1);
+                let out: String = s.chars().take(n).collect();
+                Ok(ArgVal::Scalar(GridValue::Text(Arc::from(out))))
+            }
+            "RIGHT" => {
+                let s = args
+                    .first()
+                    .map(|a| a.clone().into_scalar().as_display_string())
+                    .unwrap_or_default();
+                let n = args.get(1).map(|a| a.as_number().max(0.0) as usize).unwrap_or(1);
+                let chars: Vec<char> = s.chars().collect();
+                let start = chars.len().saturating_sub(n);
+                let out: String = chars[start..].iter().collect();
+                Ok(ArgVal::Scalar(GridValue::Text(Arc::from(out))))
+            }
+            "MID" => {
+                let s = args
+                    .first()
+                    .map(|a| a.clone().into_scalar().as_display_string())
+                    .unwrap_or_default();
+                let start_1 = args.get(1).map(|a| a.as_number()).unwrap_or(1.0);
+                let len = args.get(2).map(|a| a.as_number().max(0.0) as usize).unwrap_or(0);
+                if start_1 < 1.0 {
+                    return Err("#VALUE!".to_string());
+                }
+                let out: String = s.chars().skip(start_1 as usize - 1).take(len).collect();
+                Ok(ArgVal::Scalar(GridValue::Text(Arc::from(out))))
+            }
+            "TRIM" => {
+                let s = args
+                    .first()
+                    .map(|a| a.clone().into_scalar().as_display_string())
+                    .unwrap_or_default();
+                let normalized = s.split_whitespace().collect::<Vec<_>>().join(" ");
+                Ok(ArgVal::Scalar(GridValue::Text(Arc::from(normalized))))
+            }
+            "AND" => {
+                let all_true = args
+                    .iter()
+                    .flat_map(|a| a.flat_vals())
+                    .filter(|v| !v.is_empty())
+                    .all(|v| to_bool(&v));
+                Ok(ArgVal::Scalar(GridValue::Bool(all_true)))
+            }
+            "OR" => {
+                let any_true = args
+                    .iter()
+                    .flat_map(|a| a.flat_vals())
+                    .filter(|v| !v.is_empty())
+                    .any(|v| to_bool(&v));
+                Ok(ArgVal::Scalar(GridValue::Bool(any_true)))
+            }
+            "NOT" => {
+                let b = args
+                    .first()
+                    .map(|a| to_bool(&a.clone().into_scalar()))
+                    .unwrap_or(false);
+                Ok(ArgVal::Scalar(GridValue::Bool(!b)))
+            }
+            "IFS" => {
+                let mut i = 0usize;
+                while i + 1 < args.len() {
+                    if to_bool(&args[i].clone().into_scalar()) {
+                        return Ok(args[i + 1].clone());
+                    }
+                    i += 2;
+                }
+                Err("#N/A".to_string())
+            }
+            "COUNTIF" => {
+                let range_vals = args.first().map(|a| a.flat_vals()).unwrap_or_default();
+                let crit = args
+                    .get(1)
+                    .map(|a| a.clone().into_scalar())
+                    .unwrap_or(GridValue::Empty);
+                let count = range_vals
+                    .iter()
+                    .filter(|v| matches_criteria(v, &crit))
+                    .count();
+                Ok(ArgVal::Scalar(GridValue::Number(count as f64)))
+            }
+            "SUMIF" => {
+                let range_vals = args.first().map(|a| a.flat_vals()).unwrap_or_default();
+                let crit = args
+                    .get(1)
+                    .map(|a| a.clone().into_scalar())
+                    .unwrap_or(GridValue::Empty);
+                let sum_vals = args
+                    .get(2)
+                    .map(|a| a.flat_vals())
+                    .unwrap_or_else(|| range_vals.clone());
+                let mut total = 0.0;
+                for (idx, v) in range_vals.iter().enumerate() {
+                    if matches_criteria(v, &crit) {
+                        if let Some(GridValue::Number(n)) = sum_vals.get(idx) {
+                            total += n;
+                        }
+                    }
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(total)))
+            }
+            "MATCH" => {
+                let needle = args
+                    .first()
+                    .map(|a| a.clone().into_scalar())
+                    .unwrap_or(GridValue::Empty);
+                let haystack = args.get(1).map(|a| a.flat_vals()).unwrap_or_default();
+                let match_type = args.get(2).map(|a| a.as_number() as i32).unwrap_or(1);
+                if match_type == 0 {
+                    for (idx, v) in haystack.iter().enumerate() {
+                        if values_equal(v, &needle) {
+                            return Ok(ArgVal::Scalar(GridValue::Number((idx + 1) as f64)));
+                        }
+                    }
+                    return Err("#N/A".to_string());
+                }
+                let target = to_num(&needle);
+                let mut best: Option<usize> = None;
+                for (idx, v) in haystack.iter().enumerate() {
+                    let cur = to_num(v);
+                    if match_type > 0 && cur <= target {
+                        best = Some(idx + 1);
+                    } else if match_type < 0 && cur >= target {
+                        best = Some(idx + 1);
+                    }
+                }
+                best.map(|p| ArgVal::Scalar(GridValue::Number(p as f64)))
+                    .ok_or_else(|| "#N/A".to_string())
+            }
+            "INDEX" => {
+                let Some(ArgVal::Range { vals, rows, cols }) = args.first() else {
+                    return Err("#REF!".to_string());
+                };
+                let row_1 = args.get(1).map(|a| a.as_number() as isize).unwrap_or(1);
+                let col_1 = args.get(2).map(|a| a.as_number() as isize).unwrap_or(1);
+                if row_1 < 1 || col_1 < 1 || row_1 as usize > *rows || col_1 as usize > *cols {
+                    return Err("#REF!".to_string());
+                }
+                let idx = (row_1 as usize - 1) * (*cols) + (col_1 as usize - 1);
+                Ok(ArgVal::Scalar(vals.get(idx).cloned().unwrap_or(GridValue::Empty)))
+            }
+            "VLOOKUP" => {
+                let needle = args
+                    .first()
+                    .map(|a| a.clone().into_scalar())
+                    .unwrap_or(GridValue::Empty);
+                let Some(ArgVal::Range { vals, rows, cols }) = args.get(1) else {
+                    return Err("#VALUE!".to_string());
+                };
+                let col_idx = args.get(2).map(|a| a.as_number() as isize).unwrap_or(1);
+                if col_idx < 1 || col_idx as usize > *cols {
+                    return Err("#REF!".to_string());
+                }
+                let exact = args
+                    .get(3)
+                    .map(|a| !to_bool(&a.clone().into_scalar()))
+                    .unwrap_or(false);
+                if exact {
+                    for r in 0..*rows {
+                        let key_cell = &vals[r * (*cols)];
+                        if values_equal(key_cell, &needle) {
+                            let res_idx = r * (*cols) + (col_idx as usize - 1);
+                            return Ok(ArgVal::Scalar(vals[res_idx].clone()));
+                        }
+                    }
+                    Err("#N/A".to_string())
+                } else {
+                    let target = to_num(&needle);
+                    let mut best_row: Option<usize> = None;
+                    for r in 0..*rows {
+                        if to_num(&vals[r * (*cols)]) <= target {
+                            best_row = Some(r);
+                        }
+                    }
+                    match best_row {
+                        Some(r) => {
+                            let res_idx = r * (*cols) + (col_idx as usize - 1);
+                            Ok(ArgVal::Scalar(vals[res_idx].clone()))
+                        }
+                        None => Err("#N/A".to_string()),
+                    }
+                }
+            }
+            "XLOOKUP" => {
+                let needle = args
+                    .first()
+                    .map(|a| a.clone().into_scalar())
+                    .unwrap_or(GridValue::Empty);
+                let lookup_vals = args.get(1).map(|a| a.flat_vals()).unwrap_or_default();
+                let return_vals = args.get(2).map(|a| a.flat_vals()).unwrap_or_default();
+                for (idx, v) in lookup_vals.iter().enumerate() {
+                    if values_equal(v, &needle) {
+                        return Ok(ArgVal::Scalar(
+                            return_vals.get(idx).cloned().unwrap_or(GridValue::Empty),
+                        ));
+                    }
+                }
+                if let Some(fallback) = args.get(3) {
+                    Ok(fallback.clone())
+                } else {
+                    Err("#N/A".to_string())
+                }
             }
             _ => Err(format!("#NAME? ({upper})")),
         }
