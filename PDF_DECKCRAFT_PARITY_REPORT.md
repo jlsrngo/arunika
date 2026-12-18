@@ -54,7 +54,8 @@ These features are a basic exporter, not DeckCraft parity. The user explicitly r
 
 ## Dependency/source findings
 
-- `krilla` is available from crates.io; copying its source is not required merely to use or extend the library. The current branch uses the crates.io dependency.
+- `krilla` is available from crates.io; copying its source is not required merely to use the library. The current `Cargo.toml` dependency downloads/builds `krilla` as an external crate. It does **not** embed Krilla source files in this repository. The compiled application links the crate, but Cargo keeps its source in the registry cache and records its version/checksum in `Cargo.lock`.
+- Code-size accounting in this report distinguishes Arunika-owned checked-in code from dependency code: the Krilla source is **not included** in the changed-line/file counts for this repository. It is an external dependency, not a source port or vendored copy. If Krilla source is copied into the repository later, count those checked-in source files/lines separately and retain required license/attribution notices.
 - DeckCraft's `crates/pdf/src/lib.rs` depends on `craft-pdf`, `deckcraft-render`, `deckcraft-fonts`, `deckcraft-text`, and DeckCraft's richer `Presentation` model. Copying the PDF wrapper alone cannot provide matching rendering.
 - `deckcraft-render` itself depends on additional DeckCraft crates and `craft-libs` components. These need a deliberate source-port/build plan rather than assuming they are already part of Arunika.
 - `craft-libs` and DeckCraft source are MIT/Apache licensed; Arunika is GPL-3.0-or-later. Confirm attribution and license compatibility for copied source and font assets.
