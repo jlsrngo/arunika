@@ -705,6 +705,27 @@ impl WordDocument {
         self.plain_text().split_whitespace().count()
     }
 
+    pub fn collect_headings(&self) -> Vec<(u8, String)> {
+        let mut out = Vec::new();
+        for b in &self.blocks {
+            if let Block::Para(p) = b {
+                let lvl = match p.props.style_id.as_deref() {
+                    Some("Title") | Some("Heading1") => Some(1),
+                    Some("Heading2") => Some(2),
+                    Some("Heading3") => Some(3),
+                    _ => None,
+                };
+                if let Some(l) = lvl {
+                    let txt = p.text();
+                    if !txt.trim().is_empty() {
+                        out.push((l, txt));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn char_count(&self) -> usize {
         self.plain_text().chars().filter(|c| !c.is_whitespace()).count()
     }
@@ -875,6 +896,10 @@ impl WordDocument {
                 Block::Toc { title } => {
                     num_counter = 0;
                     out.push(format!("## {title}"));
+                    for (lvl, txt) in self.collect_headings() {
+                        let indent = "  ".repeat((lvl.saturating_sub(1)) as usize);
+                        out.push(format!("{indent}- {txt}"));
+                    }
                 }
                 Block::Image { alt, media_id, .. } => {
                     num_counter = 0;

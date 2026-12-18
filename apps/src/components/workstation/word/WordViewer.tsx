@@ -204,13 +204,31 @@ export const WordViewer = memo(function WordViewer({
                   );
                 }
                 if (block.kind === "toc") {
+                  const headings = doc.blocks.filter(
+                    (b): b is Extract<WordDocumentView["blocks"][number], { kind: "heading" }> =>
+                      b.kind === "heading"
+                  );
                   return (
                     <div
                       key={idx}
-                      className="my-3 border border-zinc-200 bg-zinc-50 rounded px-3 py-2 text-xs text-zinc-600"
+                      className="my-3 border border-zinc-200 bg-zinc-50 rounded px-3 py-2 text-xs text-zinc-700"
                     >
-                      <div className="font-semibold text-zinc-800">{block.title}</div>
-                      <div className="text-zinc-400 mt-0.5">Table of Contents (auto-updated in Word)</div>
+                      <div className="font-semibold text-zinc-900 mb-1">{block.title}</div>
+                      {headings.length === 0 ? (
+                        <div className="text-zinc-400">No headings found</div>
+                      ) : (
+                        <ul className="space-y-0.5">
+                          {headings.map((h, hi) => (
+                            <li
+                              key={hi}
+                              style={{ paddingLeft: `${(h.level - 1) * 12}px` }}
+                              className="text-zinc-600"
+                            >
+                              {h.text}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   );
                 }

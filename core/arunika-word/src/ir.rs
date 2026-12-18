@@ -203,6 +203,8 @@ pub enum WordIrAction {
     AddToc {
         #[serde(default = "default_toc_title")]
         title: String,
+        #[serde(default)]
+        index: Option<usize>,
     },
     TrackChange {
         index: usize,
@@ -652,8 +654,8 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                 }
                 engine.find_replace(find, replace, *case_sensitive);
             }
-            WordIrAction::AddToc { title } => {
-                engine.add_toc(title);
+            WordIrAction::AddToc { title, index } => {
+                engine.add_toc_at(title, *index);
             }
             WordIrAction::TrackChange {
                 index,

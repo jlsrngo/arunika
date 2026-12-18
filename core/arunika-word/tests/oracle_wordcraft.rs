@@ -295,6 +295,7 @@ fn oracle_track_changes_toc_and_watermark_docx_e2e() {
         &[
             WordIrAction::AddToc {
                 title: "Contents".to_string(),
+                index: None,
             },
             WordIrAction::AddParagraph {
                 text: Some("Original clause.".to_string()),
@@ -1046,4 +1047,33 @@ fn oracle_odt_export_and_spellcheck_e2e() {
     assert!(content_xml.contains("Arunika executive report xyztypo"));
     let mimetype = read_zip_part(&odt_bytes, "mimetype");
     assert_eq!(mimetype, "application/vnd.oasis.opendocument.text");
+}
+
+#[test]
+fn oracle_toc_insert_at_index_zero_and_auto_populate_e2e() {
+    let mut eng = WordEngine::new("Existing Doc");
+    eng.add_heading(1, "Bab 1 Pendahuluan");
+    eng.add_heading(2, "1.1 Latar Belakang");
+    eng.add_paragraph(vec![arunika_word::Run::plain("Isi paragraf.")], Default::default(), None);
+    apply_word_ir(
+        &mut eng,
+        &[WordIrAction::AddToc {
+            title: "Daftar Isi".to_string(),
+            index: Some(0),
+        }],
+    )
+    .unwrap();
+
+    assert!(matches!(&eng.doc.blocks[0], Block::Toc { title } if title == "Daftar Isi"));
+    let md = eng.doc.to_markdown();
+    assert!(md.contains("- Bab 1 Pendahuluan"));
+    assert!(md.contains("  - 1.1 Latar Belakang"));
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let doc_xml = read_zip_part(&bytes, "word/document.xml");
+    assert!(doc_xml.contains("TOC1"));
+    assert!(doc_xml.contains("Bab 1 Pendahuluan"));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert!(matches!(&imported.blocks[0], Block::Toc { title } if title == "Daftar Isi"));
 }

@@ -98,10 +98,18 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
                 body_xml.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
             }
             Block::Toc { title } => {
+                let mut entries_xml = String::new();
+                for (lvl, txt) in doc.collect_headings() {
+                    let indent = ((lvl.saturating_sub(1)) as i32) * 240;
+                    entries_xml.push_str(&format!(
+                        "<w:p><w:pPr><w:pStyle w:val=\"TOC{lvl}\"/><w:ind w:left=\"{indent}\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                        xml_escape(&txt)
+                    ));
+                }
                 body_xml.push_str(&format!(
                     "<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/></w:docPartObj></w:sdtPr>\
 <w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>\
-<w:p><w:fldSimple w:instr=\"TOC \\o &quot;1-3&quot; \\h \\z \\u\"/></w:p></w:sdtContent></w:sdt>",
+<w:p><w:fldSimple w:instr=\"TOC \\o &quot;1-3&quot; \\h \\z \\u\"/></w:p>{entries_xml}</w:sdtContent></w:sdt>",
                     xml_escape(title)
                 ));
             }
@@ -1217,7 +1225,9 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
                     }
                     doc.blocks.push(Block::SmartArt { layout, items });
                 } else if sdt_xml.contains("TOC") {
-                    let title = extract_plain_text(sdt_xml);
+                    let title = extract_tag_inner(sdt_xml, "<w:t", "</w:t>")
+                        .map(xml_unescape)
+                        .unwrap_or_default();
                     doc.blocks.push(Block::Toc {
                         title: if title.is_empty() {
                             "Table of Contents".to_string()

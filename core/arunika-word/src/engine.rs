@@ -303,11 +303,24 @@ impl WordEngine {
     }
 
     pub fn add_toc(&mut self, title: impl Into<String>) -> usize {
+        self.add_toc_at(title, None)
+    }
+
+    pub fn add_toc_at(&mut self, title: impl Into<String>, index: Option<usize>) -> usize {
         self.snapshot();
-        self.doc.blocks.push(Block::Toc {
+        let toc = Block::Toc {
             title: title.into(),
-        });
-        self.doc.blocks.len() - 1
+        };
+        match index {
+            Some(i) if i <= self.doc.blocks.len() => {
+                self.doc.blocks.insert(i, toc);
+                i
+            }
+            _ => {
+                self.doc.blocks.push(toc);
+                self.doc.blocks.len() - 1
+            }
+        }
     }
 
     pub fn track_change(
