@@ -712,6 +712,20 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
     let rel_targets = parse_rels_map(&rels_xml);
     let mut doc = WordDocument::new("Imported Document");
 
+    for idx in 0..archive.len() {
+        if let Ok(mut f) = archive.by_index(idx) {
+            let name = f.name().to_string();
+            if let Some(media_name) = name.strip_prefix("word/media/") {
+                if !media_name.is_empty() {
+                    let mut buf = Vec::new();
+                    if f.read_to_end(&mut buf).is_ok() {
+                        doc.media.insert(media_name.to_string(), buf);
+                    }
+                }
+            }
+        }
+    }
+
     let body = extract_tag_inner(&doc_xml, "<w:body", "</w:body>").unwrap_or(&doc_xml);
     let mut pos = 0usize;
     while pos < body.len() {
@@ -754,7 +768,27 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
             }
         } else if Some(off) == next_p {
             if let Some((end, p_xml)) = find_balanced_tag(&body[abs..], "<w:p", "</w:p>") {
-                if p_xml.contains("<w:br w:type=\"page\"") && extract_plain_text(p_xml).is_empty() {
+                if p_xml.contains("<w:drawing>") {
+                    if let Some(rid) = extract_tag_attr(p_xml, "<a:blip", "r:embed") {
+                        let target = rel_targets.get(&rid).cloned().unwrap_or_default();
+                        let media_id = target.strip_prefix("media/").unwrap_or(&target).to_string();
+                        let cx = extract_tag_attr(p_xml, "<wp:extent", "cx")
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .map(|v| v / 12700.0)
+                            .unwrap_or(72.0);
+                        let cy = extract_tag_attr(p_xml, "<wp:extent", "cy")
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .map(|v| v / 12700.0)
+                            .unwrap_or(72.0);
+                        let alt = extract_tag_attr(p_xml, "<wp:docPr", "name").unwrap_or_default();
+                        doc.blocks.push(Block::Image {
+                            media_id,
+                            width_pt: cx,
+                            height_pt: cy,
+                            alt,
+                        });
+                    }
+                } else if p_xml.contains("<w:br w:type=\"page\"") && extract_plain_text(p_xml).is_empty() {
                     doc.blocks.push(Block::PageBreak);
                 } else {
                     doc.blocks.push(Block::Para(parse_paragraph(p_xml, &rel_targets)));
@@ -1086,6 +1120,13 @@ fn parse_table(xml: &str, rels: &HashMap<String, String>) -> Table {
                     let span = extract_tag_attr(tc_xml, "<w:gridSpan", "w:val")
                         .and_then(|s| s.parse().ok())
                         .unwrap_or(1);
+                    let v_merge = if tc_xml.contains("<w:vMerge w:val=\"restart\"") {
+                        Some(VMerge::Restart)
+                    } else if tc_xml.contains("<w:vMerge") {
+                        Some(VMerge::Continue)
+                    } else {
+                        None
+                    };
                     let shading = extract_tag_attr(tc_xml, "<w:shd", "w:fill")
                         .filter(|s| s != "auto")
                         .map(|s| format!("#{s}"));
@@ -1111,7 +1152,7 @@ fn parse_table(xml: &str, rels: &HashMap<String, String>) -> Table {
                     cells.push(TableCell {
                         blocks: cell_blocks,
                         span,
-                        v_merge: None,
+                        v_merge,
                         width_pt: None,
                         shading,
                     });

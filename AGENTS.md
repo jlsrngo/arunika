@@ -24,7 +24,7 @@ Rules for AI agents and humans working in this repository (**Windows-first: Taur
 - Architecture, Crate DAG & Contracts: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - LLM Runtime & Agent Loop: [`docs/HOW-LLM.md`](docs/HOW-LLM.md)
 - Audit & Diff-Aware CI: [`docs/AUDIT-GUIDE.md`](docs/AUDIT-GUIDE.md)
-- Desktop UI System (Strict Flat): [`docs/desain.md`](docs/desain.md)
+- Desktop UI System (Strict Flat): [`docs/DESIGN.md`](docs/DESIGN.md)
 
 ## 4. Closing Report
 ```text

@@ -549,6 +549,83 @@ impl WordDocument {
         html
     }
 
+    pub fn to_rtf(&self) -> String {
+        let mut rtf = String::from("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\\fs22\n");
+        for block in &self.blocks {
+            match block {
+                Block::Para(p) => {
+                    let prefix = match p.props.style_id.as_deref().unwrap_or("") {
+                        "Title" => "\\pard\\qc\\b\\fs44 ",
+                        "Heading1" => "\\pard\\b\\fs36 ",
+                        "Heading2" => "\\pard\\b\\fs28 ",
+                        "Heading3" | "Heading4" | "Heading5" | "Heading6" => "\\pard\\b\\fs24 ",
+                        _ => match p.props.align {
+                            Align::Center => "\\pard\\qc ",
+                            Align::Right => "\\pard\\qr ",
+                            Align::Justify => "\\pard\\qj ",
+                            Align::Left => "\\pard\\ql ",
+                        },
+                    };
+                    rtf.push_str(prefix);
+                    if p.props.list_kind.is_some() {
+                        rtf.push_str("\\bullet  ");
+                    }
+                    for r in &p.runs {
+                        if r.props.bold {
+                            rtf.push_str("{\\b ");
+                        }
+                        if r.props.italic {
+                            rtf.push_str("{\\i ");
+                        }
+                        if r.props.underline {
+                            rtf.push_str("{\\ul ");
+                        }
+                        rtf.push_str(&escape_rtf(&r.text));
+                        if r.props.underline {
+                            rtf.push('}');
+                        }
+                        if r.props.italic {
+                            rtf.push('}');
+                        }
+                        if r.props.bold {
+                            rtf.push('}');
+                        }
+                    }
+                    rtf.push_str("\\par\n");
+                }
+                Block::Table(t) => {
+                    for row in &t.rows {
+                        rtf.push_str("\\trowd\n");
+                        for (ci, _) in row.cells.iter().enumerate() {
+                            let x = (ci + 1) * 2400;
+                            rtf.push_str(&format!("\\cellx{x}"));
+                        }
+                        rtf.push('\n');
+                        for cell in &row.cells {
+                            rtf.push_str("\\intbl ");
+                            rtf.push_str(&escape_rtf(&cell.text()));
+                            rtf.push_str("\\cell\n");
+                        }
+                        rtf.push_str("\\row\n");
+                    }
+                }
+                Block::PageBreak => rtf.push_str("\\page\n"),
+                Block::Toc { title } => {
+                    rtf.push_str(&format!("\\pard\\b\\fs28 {}\\par\n", escape_rtf(title)));
+                }
+                Block::Image { alt, media_id, .. } => {
+                    rtf.push_str(&format!(
+                        "\\pard [Image: {} ({})]\\par\n",
+                        escape_rtf(alt),
+                        escape_rtf(media_id)
+                    ));
+                }
+            }
+        }
+        rtf.push('}');
+        rtf
+    }
+
     pub fn find_replace(&mut self, find: &str, replace: &str, case_sensitive: bool) -> usize {
         if find.is_empty() {
             return 0;
@@ -640,4 +717,19 @@ fn escape_html(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+fn escape_rtf(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '\n' => out.push_str("\\line "),
+            c if c.is_ascii() => out.push(c),
+            c => out.push_str(&format!("\\u{}?", c as i32)),
+        }
+    }
+    out
 }

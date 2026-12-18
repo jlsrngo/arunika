@@ -438,3 +438,68 @@ fn oracle_mail_merge_and_embedded_image_docx_e2e() {
     let zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
     assert!(zip.file_names().any(|n| n == "word/media/logo.png"));
 }
+
+#[test]
+fn oracle_rtf_export_and_image_vmerge_roundtrip_e2e() {
+    let mut eng = WordEngine::new("RTF & Image Roundtrip");
+    let png_1x1: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+        0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddHeading {
+                level: 1,
+                text: "Summary".to_string(),
+            },
+            WordIrAction::AddImage {
+                media_id: "badge.png".to_string(),
+                bytes: png_1x1.clone(),
+                width_pt: 48.0,
+                height_pt: 48.0,
+                alt: "Badge".to_string(),
+            },
+            WordIrAction::AddTable {
+                rows: vec![
+                    vec!["Region".to_string(), "Q1".to_string()],
+                    vec!["West".to_string(), "100".to_string()],
+                    vec!["".to_string(), "200".to_string()],
+                ],
+                has_header: true,
+            },
+            WordIrAction::MergeTableCells {
+                index: 2,
+                r1: 1,
+                c1: 0,
+                r2: 2,
+                c2: 0,
+            },
+        ],
+    )
+    .unwrap();
+
+    let rtf = eng.doc.to_rtf();
+    assert!(rtf.starts_with("{\\rtf1\\ansi"));
+    assert!(rtf.contains("Summary"));
+    assert!(rtf.contains("[Image: Badge (badge.png)]"));
+    assert!(rtf.contains("\\trowd"));
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.media.get("badge.png"), Some(&png_1x1));
+    assert!(matches!(
+        &imported.blocks[1],
+        Block::Image { media_id, alt, .. } if media_id == "badge.png" && alt == "Badge"
+    ));
+    if let Block::Table(t) = &imported.blocks[2] {
+        assert_eq!(t.rows[1].cells[0].v_merge, Some(arunika_word::VMerge::Restart));
+        assert_eq!(t.rows[2].cells[0].v_merge, Some(arunika_word::VMerge::Continue));
+    } else {
+        panic!("expected table");
+    }
+}

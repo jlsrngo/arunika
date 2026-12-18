@@ -240,6 +240,8 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
             std::fs::write(&target, eng.doc.to_markdown().as_bytes()).map_err(|e| e.to_string())?;
         } else if lower.ends_with(".html") || lower.ends_with(".htm") {
             std::fs::write(&target, eng.doc.to_html().as_bytes()).map_err(|e| e.to_string())?;
+        } else if lower.ends_with(".rtf") {
+            std::fs::write(&target, eng.doc.to_rtf().as_bytes()).map_err(|e| e.to_string())?;
         } else if lower.ends_with(".txt") {
             std::fs::write(&target, eng.doc.plain_text().as_bytes()).map_err(|e| e.to_string())?;
         } else {
