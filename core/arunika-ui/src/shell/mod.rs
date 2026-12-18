@@ -4,6 +4,7 @@ pub mod status_bar;
 pub mod title_bar;
 
 use crate::engine_bridge::EngineBridge;
+use crate::panels::center::{CenterPanel, CenterPanelEvent};
 use crate::panels::chat::{ChatPanel, ChatPanelEvent};
 use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
 use crate::panels::search::{QuickOpenEvent, QuickOpenModal, QuickOpenMode, SearchPanelEvent, WorkspaceSearchPanel};
@@ -36,6 +37,7 @@ actions!(
         OpenQuickOpenFiles,
         OpenQuickOpenSessions,
         OpenWorkspaceSearch,
+        SaveActiveTab,
         DismissOverlay,
         QuickOpenMoveUp,
         QuickOpenMoveDown
@@ -50,6 +52,7 @@ pub fn register_shell_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-p", OpenQuickOpenFiles, None),
         KeyBinding::new("ctrl-k", OpenQuickOpenSessions, None),
         KeyBinding::new("ctrl-shift-f", OpenWorkspaceSearch, None),
+        KeyBinding::new("ctrl-s", SaveActiveTab, None),
         KeyBinding::new("escape", DismissOverlay, None),
         KeyBinding::new("up", QuickOpenMoveUp, None),
         KeyBinding::new("down", QuickOpenMoveDown, None),
@@ -65,11 +68,12 @@ pub struct WorkstationShell {
     source_control: Entity<SourceControlPanel>,
     sop_panel: Entity<SopPlaybookPanel>,
     sop_center: Entity<SopCenterView>,
+    center_panel: Entity<CenterPanel>,
     chat_panel: Entity<ChatPanel>,
     ingestion_banner: Entity<FolderIngestionBanner>,
     quick_open: Entity<QuickOpenModal>,
     left_host: Entity<LeftSidebarHost>,
-    center_host: Entity<CenterWorkspaceHost>,
+    _center_host: Entity<CenterWorkspaceHost>,
     _right_host: Entity<RightChatHost>,
     active_route: AppRoute,
     active_sidebar: SidebarView,
@@ -102,6 +106,9 @@ impl WorkstationShell {
             cx.new(|cx| SopPlaybookPanel::new(engine.clone(), initial_ws.clone(), cx));
         let sop_center =
             cx.new(|cx| SopCenterView::new(engine.clone(), initial_ws.clone(), window, cx));
+        let center_panel = cx.new(|cx| {
+            CenterPanel::new(engine.clone(), initial_ws.clone(), sop_center.clone(), cx)
+        });
         let chat_panel =
             cx.new(|cx| ChatPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let ingestion_banner =
@@ -112,7 +119,7 @@ impl WorkstationShell {
         let search_for_host = search_panel.clone();
         let sc_for_host = source_control.clone();
         let sop_for_host = sop_panel.clone();
-        let sop_center_for_host = sop_center.clone();
+        let center_for_host = center_panel.clone();
         let chat_for_host = chat_panel.clone();
         let left_host = cx.new(|cx| {
             LeftSidebarHost::new(
@@ -123,16 +130,21 @@ impl WorkstationShell {
                 cx,
             )
         });
-        let center_host = cx.new(|cx| CenterWorkspaceHost::new(sop_center_for_host, cx));
+        let center_host = cx.new(|cx| CenterWorkspaceHost::new(center_for_host, cx));
         let right_host = cx.new(|cx| RightChatHost::new(chat_for_host, cx));
 
-        let explorer_sub = cx.subscribe(&explorer, |shell, _, event, cx| match event {
+        let explorer_sub = cx.subscribe_in(&explorer, window, |shell, _, event, window, cx| match event {
             ExplorerEvent::OpenFile { path, name } => {
+                let p = path.clone();
+                let n = name.clone();
+                shell.center_panel.update(cx, |cp, cx| cp.open_file(p, n, window, cx));
                 shell.quick_open.update(cx, |m, _| m.record_recent_file(path.clone()));
                 shell.status.lang_mode = detect_lang_label(name).into();
                 cx.notify();
             }
             ExplorerEvent::OpenCanvas(item) => {
+                let item_c = item.clone();
+                shell.center_panel.update(cx, |cp, cx| cp.open_canvas(item_c, window, cx));
                 shell.status.lang_mode = item.title.clone().into();
                 cx.notify();
             }
@@ -147,6 +159,7 @@ impl WorkstationShell {
                 shell.source_control.update(cx, |sc, cx| sc.set_workspace(root_opt.clone(), cx));
                 shell.sop_panel.update(cx, |sop, cx| sop.set_workspace(root_opt.clone(), cx));
                 shell.sop_center.update(cx, |sc, _| sc.set_workspace(root_opt.clone()));
+                shell.center_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
                 shell.chat_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
                 shell.ingestion_banner.update(cx, |b, cx| b.set_workspace(root_opt.clone(), cx));
                 shell.quick_open.update(cx, |qo, cx| qo.set_workspace(root_opt.clone(), cx));
@@ -158,8 +171,11 @@ impl WorkstationShell {
             }
         });
 
-        let search_sub = cx.subscribe(&search_panel, |shell, _, event, cx| match event {
+        let search_sub = cx.subscribe_in(&search_panel, window, |shell, _, event, window, cx| match event {
             SearchPanelEvent::OpenFileAtLine { path, name, line } => {
+                let p = path.clone();
+                let n = name.clone();
+                shell.center_panel.update(cx, |cp, cx| cp.open_file(p, n, window, cx));
                 shell.quick_open.update(cx, |m, _| m.record_recent_file(path.clone()));
                 shell.status.lang_mode = detect_lang_label(name).into();
                 if let Some(ln) = line {
@@ -169,8 +185,11 @@ impl WorkstationShell {
             }
         });
 
-        let quick_open_sub = cx.subscribe(&quick_open, |shell, _, event, cx| match event {
-            QuickOpenEvent::SelectFile { name, .. } => {
+        let quick_open_sub = cx.subscribe_in(&quick_open, window, |shell, _, event, window, cx| match event {
+            QuickOpenEvent::SelectFile { path, name } => {
+                let p = path.clone();
+                let n = name.clone();
+                shell.center_panel.update(cx, |cp, cx| cp.open_file(p, n, window, cx));
                 shell.status.lang_mode = detect_lang_label(name).into();
                 cx.notify();
             }
@@ -185,7 +204,8 @@ impl WorkstationShell {
 
         let sc_sub = cx.subscribe(&source_control, |shell, _, event, cx| match event {
             SourceControlEvent::OpenDiff(item) => {
-                shell.center_host.update(cx, |c, cx| c.set_show_sop_center(false, cx));
+                let it = item.clone();
+                shell.center_panel.update(cx, |cp, cx| cp.open_diff(it, cx));
                 shell.status.lang_mode = format!("Diff: {}", item.file_name).into();
                 cx.notify();
             }
@@ -204,37 +224,107 @@ impl WorkstationShell {
 
         let sop_panel_sub = cx.subscribe_in(&sop_panel, window, |shell, _, event, window, cx| match event {
             SopPanelEvent::OpenCenter { mode, playbook } => {
-                shell.sop_center.update(cx, |sc, cx| {
-                    sc.open(*mode, playbook.clone(), window, cx);
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.open_sop(*mode, playbook.clone(), window, cx);
                 });
-                shell.center_host.update(cx, |c, cx| c.set_show_sop_center(true, cx));
                 cx.notify();
             }
         });
 
-        let sop_center_sub = cx.subscribe(&sop_center, |shell, _, event, cx| match event {
+        let sop_center_sub = cx.subscribe_in(&sop_center, window, |shell, _, event, window, cx| match event {
             SopCenterEvent::PlaybooksChanged => {
                 shell.sop_panel.update(cx, |p, cx| p.refresh(cx));
             }
             SopCenterEvent::OpenFile(path) => {
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(path)
+                    .to_string();
+                shell.center_panel.update(cx, |cp, cx| cp.open_file(path.clone(), name, window, cx));
                 shell.status.lang_mode = detect_lang_label(path).into();
                 shell.explorer.update(cx, |e, cx| e.refresh(cx));
                 cx.notify();
             }
             SopCenterEvent::CloseCenter => {
-                shell.center_host.update(cx, |c, cx| c.set_show_sop_center(false, cx));
+                shell.center_panel.update(cx, |cp, cx| cp.close_sop_tab(cx));
                 cx.notify();
             }
         });
 
-        let ingest_sub = cx.subscribe(&ingestion_banner, |shell, _, event, cx| match event {
+        let ingest_sub = cx.subscribe_in(&ingestion_banner, window, |shell, _, event, window, cx| match event {
             FolderIngestionEvent::OpenFile(path) => {
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(path)
+                    .to_string();
+                shell.center_panel.update(cx, |cp, cx| cp.open_file(path.clone(), name, window, cx));
                 shell.status.lang_mode = detect_lang_label(path).into();
                 cx.notify();
             }
             FolderIngestionEvent::RefreshExplorer => {
                 shell.explorer.update(cx, |e, cx| e.refresh(cx));
                 shell.source_control.update(cx, |s, cx| s.refresh(cx));
+            }
+        });
+
+        let center_sub = cx.subscribe_in(&center_panel, window, |shell, _, event, window, cx| match event {
+            CenterPanelEvent::ActiveTabChanged { title, line, col } => {
+                shell.status.lang_mode = detect_lang_label(title.as_ref()).into();
+                shell.status.cursor_line = *line;
+                shell.status.cursor_col = *col;
+                cx.notify();
+            }
+            CenterPanelEvent::CursorMoved { line, col } => {
+                shell.status.cursor_line = *line;
+                shell.status.cursor_col = *col;
+                cx.notify();
+            }
+            CenterPanelEvent::RequestOpenFolder => {
+                shell.explorer.update(cx, |exp, cx| exp.pick_folder_native(cx));
+            }
+            CenterPanelEvent::RequestQuickOpen => {
+                shell.quick_open.update(cx, |qo, cx| {
+                    qo.open_mode(QuickOpenMode::Files, window, cx);
+                });
+            }
+            CenterPanelEvent::RequestToggleMaximize => {
+                let left_open = shell.dock_area.read(cx).is_dock_open(DockPlacement::Left);
+                let right_open = shell.dock_area.read(cx).is_dock_open(DockPlacement::Right);
+                if left_open || right_open {
+                    if left_open {
+                        shell.toggle_dock(DockPlacement::Left, window, cx);
+                    }
+                    if right_open {
+                        shell.toggle_dock(DockPlacement::Right, window, cx);
+                    }
+                } else {
+                    shell.toggle_dock(DockPlacement::Left, window, cx);
+                    shell.toggle_dock(DockPlacement::Right, window, cx);
+                }
+            }
+            CenterPanelEvent::RevertDiff(path) => {
+                let ws = shell.workspace_path.to_string();
+                let eng = shell.engine.clone();
+                let p = path.clone();
+                let _ = shell.engine.spawn_blocking(move || {
+                    eng.engine().revert_workspace_file(std::path::Path::new(&ws), &p, None)
+                });
+                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                shell.explorer.update(cx, |e, cx| e.refresh(cx));
+            }
+            CenterPanelEvent::AcceptDiff(path) => {
+                let ws = shell.workspace_path.to_string();
+                let eng = shell.engine.clone();
+                let p = path.clone();
+                let _ = shell.engine.spawn_blocking(move || {
+                    eng.engine().accept_workspace_file(std::path::Path::new(&ws), &p, None)
+                });
+                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+            }
+            CenterPanelEvent::FileSaved(_) => {
+                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
             }
         });
 
@@ -317,11 +407,12 @@ impl WorkstationShell {
             source_control,
             sop_panel,
             sop_center,
+            center_panel,
             chat_panel,
             ingestion_banner,
             quick_open,
             left_host,
-            center_host,
+            _center_host: center_host,
             _right_host: right_host,
             active_route: AppRoute::Workstation,
             active_sidebar: SidebarView::Explorer,
@@ -338,6 +429,7 @@ impl WorkstationShell {
                 sop_center_sub,
                 ingest_sub,
                 chat_sub,
+                center_sub,
             ],
         };
         shell.sync_hosts(cx);
@@ -348,16 +440,12 @@ impl WorkstationShell {
 
     fn sync_hosts(&self, cx: &mut Context<Self>) {
         let ws_label = self.status.workspace_label.clone();
-        let model_label = self.model_label.clone();
         let sidebar = self.active_sidebar;
         let session_count = self.session_count;
         let diff_count = self.status.diff_count;
 
         self.left_host.update(cx, |host, cx| {
             host.set_state(sidebar, ws_label.clone(), session_count, diff_count, cx);
-        });
-        self.center_host.update(cx, |host, cx| {
-            host.set_summary(ws_label, model_label, cx);
         });
     }
 
@@ -480,8 +568,10 @@ impl WorkstationShell {
         cx.notify();
     }
 
-    pub fn toggle_word_wrap(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_word_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.status.word_wrap = !self.status.word_wrap;
+        let wrap = self.status.word_wrap;
+        self.center_panel.update(cx, |cp, cx| cp.set_word_wrap(wrap, window, cx));
         cx.notify();
     }
 }
@@ -576,8 +666,8 @@ impl Render for WorkstationShell {
         };
         let on_word_wrap = {
             let view = view_entity.clone();
-            move |_: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| shell.toggle_word_wrap(cx));
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.toggle_word_wrap(window, cx));
             }
         };
 
@@ -612,6 +702,9 @@ impl Render for WorkstationShell {
                 shell.sync_hosts(cx);
                 shell.search_panel.update(cx, |sp, cx| sp.focus_input(window, cx));
                 cx.notify();
+            }))
+            .on_action(cx.listener(|shell, _: &SaveActiveTab, _, cx| {
+                shell.center_panel.update(cx, |cp, cx| cp.save_active_tab(cx));
             }))
             .on_action(cx.listener(|shell, _: &DismissOverlay, _, cx| {
                 shell.quick_open.update(cx, |m, cx| m.close(cx));

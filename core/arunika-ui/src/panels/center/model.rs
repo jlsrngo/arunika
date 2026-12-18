@@ -1,0 +1,107 @@
+use crate::panels::sop::model::{SopCenterMode, SopPlaybookDef};
+use arunika_engine::diff::line_diff::{SideBySideDiffRow, compute_line_diff, compute_side_by_side_diff};
+use gpui_kit::SharedString;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabKind {
+    File,
+    Canvas,
+    Diff,
+    Sop,
+    Grid,
+    Word,
+    Deck,
+    Pdf,
+}
+
+impl TabKind {
+    pub fn app_badge(&self) -> Option<&'static str> {
+        match self {
+            Self::Grid => Some("GridCraft Viewer"),
+            Self::Word => Some("WordCraft Viewer"),
+            Self::Deck => Some("DeckCraft Viewer"),
+            Self::Pdf => Some("PdfCraft Viewer"),
+            Self::Sop => Some("SOP Studio"),
+            Self::Diff => Some("Working Tree Diff"),
+            Self::Canvas => Some("Canvas"),
+            Self::File => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CenterTabItem {
+    pub id: String,
+    pub kind: TabKind,
+    pub title: SharedString,
+    pub path: Option<String>,
+    pub content: String,
+    pub original_content: String,
+    pub before_content: String,
+    pub after_content: String,
+    pub sop_mode: Option<SopCenterMode>,
+    pub sop_playbook: Option<SopPlaybookDef>,
+    pub diff_rows: Vec<SideBySideDiffRow>,
+    pub diff_added: usize,
+    pub diff_deleted: usize,
+    pub dirty: bool,
+    pub line_count: usize,
+}
+
+impl CenterTabItem {
+    pub fn is_text_editor(&self) -> bool {
+        matches!(self.kind, TabKind::File | TabKind::Canvas)
+    }
+}
+
+pub fn classify_tab_kind(path_or_name: &str) -> TabKind {
+    let ext = Path::new(path_or_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "xlsx" | "xls" | "xlsm" | "xlsb" | "csv" => TabKind::Grid,
+        "docx" | "doc" => TabKind::Word,
+        "pptx" | "ppt" => TabKind::Deck,
+        "pdf" => TabKind::Pdf,
+        _ => TabKind::File,
+    }
+}
+
+pub fn build_split_diff_rows(before: &str, after: &str) -> (Vec<SideBySideDiffRow>, usize, usize) {
+    let diff_lines = compute_line_diff(before, after);
+    let rows = compute_side_by_side_diff(&diff_lines);
+    let mut added = 0usize;
+    let mut deleted = 0usize;
+    for r in &rows {
+        if r.left.kind == "deleted" {
+            deleted += 1;
+        }
+        if r.right.kind == "added" {
+            added += 1;
+        }
+    }
+    (rows, added, deleted)
+}
+
+pub fn breadcrumb_segments(workspace_root: Option<&str>, path_or_title: &str) -> Vec<SharedString> {
+    let norm_target = path_or_title.replace('\\', "/");
+    let rel = if let Some(ws) = workspace_root {
+        let norm_ws = ws.replace('\\', "/").trim_end_matches('/').to_string();
+        let lower_ws = norm_ws.to_lowercase();
+        let lower_t = norm_target.to_lowercase();
+        if !norm_ws.is_empty() && lower_t.starts_with(&format!("{}/", lower_ws)) {
+            norm_target[norm_ws.len() + 1..].to_string()
+        } else {
+            norm_target
+        }
+    } else {
+        norm_target
+    };
+    rel.split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| SharedString::from(s.to_string()))
+        .collect()
+}

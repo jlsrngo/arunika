@@ -1,0 +1,1012 @@
+pub mod model;
+
+use crate::engine_bridge::EngineBridge;
+use crate::panels::explorer::model::RecentCanvasItem;
+use crate::panels::sop::SopCenterView;
+use crate::panels::sop::model::{SopCenterMode, SopPlaybookDef};
+use crate::panels::source_control::model::DocumentChangeItem;
+use crate::theme::tabular_nums;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::{
+    AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative, uniform_list,
+};
+use model::{
+    CenterTabItem, TabKind, breadcrumb_segments, build_split_diff_rows, classify_tab_kind,
+};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub enum CenterPanelEvent {
+    ActiveTabChanged {
+        title: SharedString,
+        line: usize,
+        col: usize,
+    },
+    CursorMoved {
+        line: usize,
+        col: usize,
+    },
+    RequestOpenFolder,
+    RequestQuickOpen,
+    RequestToggleMaximize,
+    RevertDiff(String),
+    AcceptDiff(String),
+    FileSaved(String),
+}
+
+pub struct CenterPanel {
+    engine: EngineBridge,
+    workspace_root: Option<String>,
+    tabs: Vec<CenterTabItem>,
+    active_tab_id: Option<String>,
+    editor_states: HashMap<String, Entity<EditorState>>,
+    editor_subs: HashMap<String, Subscription>,
+    sop_center: Entity<SopCenterView>,
+    word_wrap: bool,
+    copied_notice: bool,
+}
+
+impl EventEmitter<CenterPanelEvent> for CenterPanel {}
+
+impl CenterPanel {
+    pub fn new(
+        engine: EngineBridge,
+        workspace_root: Option<String>,
+        sop_center: Entity<SopCenterView>,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            engine,
+            workspace_root,
+            tabs: Vec::new(),
+            active_tab_id: None,
+            editor_states: HashMap::new(),
+            editor_subs: HashMap::new(),
+            sop_center,
+            word_wrap: true,
+            copied_notice: false,
+        }
+    }
+
+    pub fn set_workspace(&mut self, root: Option<String>, cx: &mut Context<Self>) {
+        self.workspace_root = root;
+        cx.notify();
+    }
+
+    pub fn set_word_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.word_wrap == wrap {
+            return;
+        }
+        self.word_wrap = wrap;
+        for ed in self.editor_states.values() {
+            ed.update(cx, |st, cx| {
+                st.set_soft_wrap(wrap, window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn active_tab(&self) -> Option<&CenterTabItem> {
+        let id = self.active_tab_id.as_deref()?;
+        self.tabs.iter().find(|t| t.id == id)
+    }
+
+    pub fn open_file(
+        &mut self,
+        path: String,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = format!("file:{}", path.replace('\\', "/").to_lowercase());
+        if self.tabs.iter().any(|t| t.id == tab_id) {
+            self.select_tab(tab_id, cx);
+            return;
+        }
+
+        let kind = classify_tab_kind(&path);
+        let title: SharedString = name.into();
+        self.tabs.push(CenterTabItem {
+            id: tab_id.clone(),
+            kind,
+            title,
+            path: Some(path.clone()),
+            content: String::new(),
+            original_content: String::new(),
+            before_content: String::new(),
+            after_content: String::new(),
+            sop_mode: None,
+            sop_playbook: None,
+            diff_rows: Vec::new(),
+            diff_added: 0,
+            diff_deleted: 0,
+            dirty: false,
+            line_count: 1,
+        });
+        if kind == TabKind::File {
+            self.ensure_editor(&tab_id, "Loading...", false, window, cx);
+            let eng = self.engine.clone();
+            let ws = self.workspace_root.clone();
+            let read_path = path.clone();
+            let rx = self.engine.spawn_blocking(move || {
+                let base = ws
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(&read_path).parent().unwrap_or(PathBuf::from(".").as_path()).to_path_buf());
+                eng.engine().read_file(&base, &read_path)
+            });
+            let win_handle = window.window_handle();
+            let tab_id_bg = tab_id.clone();
+            cx.spawn(async move |this, cx| {
+                if let Ok(Ok(payload)) = rx.await {
+                    let is_bin = payload.get("type").and_then(|v| v.as_str()) == Some("binary");
+                    let text = if is_bin {
+                        format!(
+                            "[Binary file: {}]",
+                            payload
+                                .get("mimeType")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("application/octet-stream")
+                        )
+                    } else {
+                        payload
+                            .get("content")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    _ = cx.update_window(win_handle, |_, window, app| {
+                        _ = this.update(app, |panel, cx| {
+                            if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == tab_id_bg) {
+                                tab.content = text.clone();
+                                tab.original_content = text.clone();
+                                tab.dirty = false;
+                                tab.line_count = text.lines().count().max(1);
+                            }
+                            if let Some(ed) = panel.editor_states.get(&tab_id_bg).cloned() {
+                                ed.update(cx, |st, cx| {
+                                    st.set_value(text, window, cx);
+                                });
+                            }
+                            panel.emit_active_changed(cx);
+                            cx.notify();
+                        });
+                    });
+                }
+            })
+            .detach();
+        }
+        self.active_tab_id = Some(tab_id);
+        self.emit_active_changed(cx);
+        cx.notify();
+    }
+
+    pub fn open_canvas(
+        &mut self,
+        item: RecentCanvasItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = format!("canvas:{}", item.id);
+        if self.tabs.iter().any(|t| t.id == tab_id) {
+            self.select_tab(tab_id, cx);
+            return;
+        }
+        let line_count = item.content.lines().count().max(1);
+        self.tabs.push(CenterTabItem {
+            id: tab_id.clone(),
+            kind: TabKind::Canvas,
+            title: item.title.into(),
+            path: None,
+            content: item.content.clone(),
+            original_content: item.content.clone(),
+            before_content: String::new(),
+            after_content: String::new(),
+            sop_mode: None,
+            sop_playbook: None,
+            diff_rows: Vec::new(),
+            diff_added: 0,
+            diff_deleted: 0,
+            dirty: false,
+            line_count,
+        });
+        self.ensure_editor(&tab_id, &item.content, true, window, cx);
+        self.active_tab_id = Some(tab_id);
+        self.emit_active_changed(cx);
+        cx.notify();
+    }
+
+    pub fn open_diff(&mut self, item: DocumentChangeItem, cx: &mut Context<Self>) {
+        let tab_id = format!("diff:{}", item.file_path.replace('\\', "/").to_lowercase());
+        let (rows, added, deleted) =
+            build_split_diff_rows(&item.before_content, &item.after_content);
+        if let Some(existing) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            existing.before_content = item.before_content;
+            existing.after_content = item.after_content;
+            existing.diff_rows = rows;
+            existing.diff_added = added;
+            existing.diff_deleted = deleted;
+        } else {
+            self.tabs.push(CenterTabItem {
+                id: tab_id.clone(),
+                kind: TabKind::Diff,
+                title: format!("Diff: {}", item.file_name).into(),
+                path: Some(item.file_path),
+                content: String::new(),
+                original_content: String::new(),
+                before_content: item.before_content,
+                after_content: item.after_content,
+                sop_mode: None,
+                sop_playbook: None,
+                diff_rows: rows,
+                diff_added: added,
+                diff_deleted: deleted,
+                dirty: false,
+                line_count: 1,
+            });
+        }
+        self.active_tab_id = Some(tab_id);
+        self.emit_active_changed(cx);
+        cx.notify();
+    }
+
+    pub fn open_sop(
+        &mut self,
+        mode: SopCenterMode,
+        playbook: Option<SopPlaybookDef>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title: SharedString = match mode {
+            SopCenterMode::Playbook => playbook
+                .as_ref()
+                .map(|p| p.title.clone())
+                .unwrap_or_else(|| "Playbook Studio".to_string())
+                .into(),
+            SopCenterMode::NewPlaybook => "New Playbook".into(),
+            SopCenterMode::Reconcile => "3-Way Reconciliation Audit".into(),
+            SopCenterMode::Executive => "Executive Brief Synthesis".into(),
+        };
+        let tab_id = format!("sop:{:?}", mode);
+        self.sop_center.update(cx, |sc, cx| {
+            sc.open(mode, playbook.clone(), window, cx);
+        });
+        if let Some(existing) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+            existing.title = title;
+            existing.sop_mode = Some(mode);
+            existing.sop_playbook = playbook;
+        } else {
+            self.tabs.push(CenterTabItem {
+                id: tab_id.clone(),
+                kind: TabKind::Sop,
+                title,
+                path: None,
+                content: String::new(),
+                original_content: String::new(),
+                before_content: String::new(),
+                after_content: String::new(),
+                sop_mode: Some(mode),
+                sop_playbook: playbook,
+                diff_rows: Vec::new(),
+                diff_added: 0,
+                diff_deleted: 0,
+                dirty: false,
+                line_count: 1,
+            });
+        }
+        self.active_tab_id = Some(tab_id);
+        self.emit_active_changed(cx);
+        cx.notify();
+    }
+
+    pub fn select_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
+        if self.active_tab_id.as_deref() == Some(tab_id.as_str()) {
+            return;
+        }
+        self.active_tab_id = Some(tab_id);
+        self.emit_active_changed(cx);
+        cx.notify();
+    }
+
+    pub fn close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) else {
+            return;
+        };
+        self.tabs.remove(pos);
+        self.editor_states.remove(tab_id);
+        self.editor_subs.remove(tab_id);
+        if self.active_tab_id.as_deref() == Some(tab_id) {
+            self.active_tab_id = self
+                .tabs
+                .get(pos.min(self.tabs.len().saturating_sub(1)))
+                .map(|t| t.id.clone());
+        }
+        self.emit_active_changed(cx);
+        cx.notify();
+    }
+
+    pub fn close_sop_tab(&mut self, cx: &mut Context<Self>) {
+        let sop_ids: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|t| t.kind == TabKind::Sop)
+            .map(|t| t.id.clone())
+            .collect();
+        for id in sop_ids {
+            self.close_tab(&id, cx);
+        }
+    }
+
+    pub fn save_active_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab_id.clone() else {
+            return;
+        };
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return;
+        };
+        if tab.kind != TabKind::File {
+            return;
+        }
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        let content = self
+            .editor_states
+            .get(&tab_id)
+            .map(|ed| ed.read(cx).value().to_string())
+            .unwrap_or_else(|| tab.content.clone());
+
+        let eng = self.engine.clone();
+        let ws = self.workspace_root.clone();
+        let save_path = path.clone();
+        let save_content = content.clone();
+        let write_bytes = content.into_bytes();
+        let rx = self.engine.spawn_blocking(move || {
+            let base = ws
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(&save_path).parent().unwrap_or(PathBuf::from(".").as_path()).to_path_buf());
+            eng.engine().write_file(&base, &save_path, &write_bytes)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(rel)) = rx.await {
+                _ = this.update(cx, |panel, cx| {
+                    if let Some(t) = panel.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        t.original_content = save_content.clone();
+                        t.content = save_content;
+                        t.dirty = false;
+                    }
+                    cx.emit(CenterPanelEvent::FileSaved(rel));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn copy_active_content(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let text = if let Some(ed) = self.editor_states.get(&tab.id) {
+            ed.read(cx).value().to_string()
+        } else if tab.kind == TabKind::Diff {
+            tab.after_content.clone()
+        } else {
+            tab.content.clone()
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied_notice = true;
+        cx.notify();
+    }
+
+    fn ensure_editor(
+        &mut self,
+        tab_id: &str,
+        initial_text: &str,
+        read_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editor_states.contains_key(tab_id) {
+            return;
+        }
+        let soft_wrap = self.word_wrap;
+        let text_owned = initial_text.to_string();
+        let ed = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(true)
+                .soft_wrap(soft_wrap)
+                .default_value(text_owned)
+        });
+        let tid = tab_id.to_string();
+        let sub = cx.subscribe(&ed, move |panel, state, event, cx| {
+            if let InputEvent::Change = event {
+                let st = state.read(cx);
+                let pos = st.cursor_position();
+                if !read_only {
+                    let val = st.value().to_string();
+                    if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == tid) {
+                        tab.dirty = val != tab.original_content;
+                        tab.content = val;
+                    }
+                }
+                cx.emit(CenterPanelEvent::CursorMoved {
+                    line: (pos.line as usize) + 1,
+                    col: (pos.character as usize) + 1,
+                });
+                cx.notify();
+            }
+        });
+        self.editor_states.insert(tab_id.to_string(), ed);
+        self.editor_subs.insert(tab_id.to_string(), sub);
+    }
+
+    fn emit_active_changed(&self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            let (line, col) = self
+                .editor_states
+                .get(&tab.id)
+                .map(|ed| {
+                    let pos = ed.read(cx).cursor_position();
+                    ((pos.line as usize) + 1, (pos.character as usize) + 1)
+                })
+                .unwrap_or((1, 1));
+            cx.emit(CenterPanelEvent::ActiveTabChanged {
+                title: tab.title.clone(),
+                line,
+                col,
+            });
+        } else {
+            cx.emit(CenterPanelEvent::ActiveTabChanged {
+                title: "Plain Text".into(),
+                line: 1,
+                col: 1,
+            });
+        }
+    }
+
+    fn tab_icon(&self, tab: &CenterTabItem) -> IconName {
+        match tab.kind {
+            TabKind::Diff => IconName::Network,
+            TabKind::Sop => IconName::CircleCheck,
+            TabKind::Canvas => IconName::BookOpen,
+            TabKind::Grid => IconName::ChartPie,
+            TabKind::Word | TabKind::Pdf => IconName::FileText,
+            TabKind::Deck => IconName::LayoutDashboard,
+            TabKind::File => IconName::File,
+        }
+    }
+}
+
+impl Render for CenterPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_tab = self.active_tab().cloned();
+        let active_id = self.active_tab_id.clone();
+
+        div()
+            .id("center-workspace-panel")
+            .v_flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(cx.theme().background)
+            .when(!self.tabs.is_empty(), |this| {
+                let is_dirty = active_tab.as_ref().map(|t| t.dirty).unwrap_or(false);
+                let is_text = active_tab
+                    .as_ref()
+                    .map(|t| t.kind == TabKind::File)
+                    .unwrap_or(false);
+
+                this.child(
+                    div()
+                        .h(px(34.))
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .bg(cx.theme().tab_bar)
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .id("center-tab-strip")
+                                .h_flex()
+                                .items_center()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .overflow_x_scroll()
+                                .children(self.tabs.iter().enumerate().map(|(ix, tab)| {
+                                    let is_active = active_id.as_deref() == Some(tab.id.as_str());
+                                    let tid_sel = tab.id.clone();
+                                    let tid_cls = tab.id.clone();
+                                    let icon = self.tab_icon(tab);
+
+                                    div()
+                                        .id(("ctab", ix))
+                                        .h_full()
+                                        .px_3()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .flex_shrink_0()
+                                        .cursor_pointer()
+                                        .border_r_1()
+                                        .border_color(cx.theme().border)
+                                        .when(is_active, |d| {
+                                            d.bg(cx.theme().background)
+                                                .border_b_1()
+                                                .border_color(cx.theme().primary)
+                                        })
+                                        .when(!is_active, |d| {
+                                            d.hover(|s| s.bg(cx.theme().list_hover))
+                                        })
+                                        .on_click(cx.listener(move |p, _, _, cx| {
+                                            p.select_tab(tid_sel.clone(), cx);
+                                        }))
+                                        .child(Icon::new(icon).size_3())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_medium()
+                                                .text_color(cx.theme().foreground)
+                                                .child(tab.title.clone()),
+                                        )
+                                        .when(tab.dirty, |d| {
+                                            d.child(
+                                                div()
+                                                    .w(px(6.))
+                                                    .h(px(6.))
+                                                    .rounded_full()
+                                                    .bg(cx.theme().primary),
+                                            )
+                                        })
+                                        .child(
+                                            Button::new(("ctab-x", ix))
+                                                .icon(IconName::Close)
+                                                .ghost()
+                                                .xsmall()
+                                                .on_click(cx.listener(move |p, _, _, cx| {
+                                                    p.close_tab(&tid_cls, cx);
+                                                })),
+                                        )
+                                })),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_1()
+                                .px_2()
+                                .when(is_text, |d| {
+                                    d.child(
+                                        Button::new("center-save-tab")
+                                            .label(if is_dirty { "Save*" } else { "Save" })
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(|p, _, _, cx| {
+                                                p.save_active_tab(cx);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new("center-copy-tab")
+                                        .icon(if self.copied_notice {
+                                            IconName::Check
+                                        } else {
+                                            IconName::Copy
+                                        })
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip("Copy Content")
+                                        .on_click(cx.listener(|p, _, _, cx| {
+                                            p.copy_active_content(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("center-maximize")
+                                        .icon(IconName::Maximize)
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip("Toggle Zen Maximize")
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(CenterPanelEvent::RequestToggleMaximize);
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .when_some(active_tab.clone(), |this, tab| {
+                let crumbs = breadcrumb_segments(
+                    self.workspace_root.as_deref(),
+                    tab.path.as_deref().unwrap_or(tab.title.as_ref()),
+                );
+                let badge = tab.kind.app_badge();
+                this.child(
+                    div()
+                        .h(px(24.))
+                        .px_3()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .text_size(px(11.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_1()
+                                .min_w_0()
+                                .children(crumbs.into_iter().enumerate().map(|(i, seg)| {
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .when(i > 0, |d| d.child(Icon::new(IconName::ChevronRight).size_3()))
+                                        .child(seg)
+                                })),
+                        )
+                        .when_some(badge, |d, b| {
+                            d.child(
+                                div()
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_md()
+                                    .bg(cx.theme().secondary)
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child(b),
+                            )
+                        }),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .map(|this| match active_tab {
+                        None => this.child(
+                            div()
+                                .v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .p_6()
+                                .gap_3()
+                                .child(
+                                    Icon::new(IconName::Bot)
+                                        .size_8()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Arunika Native Workstation"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Open a document from Explorer or press Ctrl+P for Quick Open."),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .gap_2()
+                                        .mt_1()
+                                        .child(
+                                            Button::new("center-empty-qo")
+                                                .icon(IconName::Search)
+                                                .label("Quick Open (Ctrl+P)")
+                                                .secondary()
+                                                .small()
+                                                .on_click(cx.listener(|_, _, _, cx| {
+                                                    cx.emit(CenterPanelEvent::RequestQuickOpen);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("center-empty-folder")
+                                                .icon(IconName::FolderOpen)
+                                                .label("Open Folder")
+                                                .ghost()
+                                                .small()
+                                                .on_click(cx.listener(|_, _, _, cx| {
+                                                    cx.emit(CenterPanelEvent::RequestOpenFolder);
+                                                })),
+                                        ),
+                                ),
+                        ),
+                        Some(tab) if tab.is_text_editor() => {
+                            if let Some(ed) = self.editor_states.get(&tab.id) {
+                                this.child(
+                                    Editor::new(ed)
+                                        .h(relative(1.0))
+                                        .appearance(false)
+                                        .bordered(false)
+                                        .readonly(tab.kind == TabKind::Canvas),
+                                )
+                            } else {
+                                this
+                            }
+                        }
+                        Some(tab) if tab.kind == TabKind::Sop => {
+                            this.child(self.sop_center.clone())
+                        }
+                        Some(tab) if tab.kind == TabKind::Diff => {
+                            let row_count = tab.diff_rows.len();
+                            let is_new = tab.before_content.trim().is_empty();
+                            let fpath_rev = tab.path.clone().unwrap_or_default();
+                            let fpath_acc = tab.path.clone().unwrap_or_default();
+                            let added_str: SharedString = format!("+{}", tab.diff_added).into();
+                            let del_str: SharedString = format!("-{}", tab.diff_deleted).into();
+
+                            this.child(
+                                div()
+                                    .v_flex()
+                                    .size_full()
+                                    .min_h_0()
+                                    .child(
+                                        div()
+                                            .h(px(36.))
+                                            .px_3()
+                                            .h_flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .bg(cx.theme().tab_bar)
+                                            .border_b_1()
+                                            .border_color(cx.theme().border)
+                                            .child(
+                                                div()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .font_semibold()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(tab.title.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .px_1()
+                                                            .rounded_sm()
+                                                            .bg(if is_new {
+                                                                cx.theme().secondary
+                                                            } else {
+                                                                cx.theme().primary
+                                                            })
+                                                            .text_size(px(11.))
+                                                            .text_color(if is_new {
+                                                                cx.theme().foreground
+                                                            } else {
+                                                                cx.theme().primary_foreground
+                                                            })
+                                                            .child(if is_new { "N" } else { "M" }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(11.))
+                                                            .font_features(tabular_nums())
+                                                            .text_color(cx.theme().secondary_foreground)
+                                                            .child(format!("{} {}", added_str, del_str)),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .h_flex()
+                                                    .gap_1()
+                                                    .child(
+                                                        Button::new("diff-revert")
+                                                            .icon(IconName::Undo2)
+                                                            .label("Discard Changes")
+                                                            .danger()
+                                                            .xsmall()
+                                                            .on_click(cx.listener(
+                                                                move |_, _, _, cx| {
+                                                                    cx.emit(
+                                                                        CenterPanelEvent::RevertDiff(
+                                                                            fpath_rev.clone(),
+                                                                        ),
+                                                                    );
+                                                                },
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        Button::new("diff-accept")
+                                                            .icon(IconName::Check)
+                                                            .label("Accept & Save")
+                                                            .primary()
+                                                            .xsmall()
+                                                            .on_click(cx.listener(
+                                                                move |_, _, _, cx| {
+                                                                    cx.emit(
+                                                                        CenterPanelEvent::AcceptDiff(
+                                                                            fpath_acc.clone(),
+                                                                        ),
+                                                                    );
+                                                                },
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div().flex_1().min_h_0().overflow_hidden().child(
+                                            uniform_list(
+                                                "split-diff-rows",
+                                                row_count,
+                                                cx.processor(
+                                                    |panel, range: std::ops::Range<usize>, _, cx| {
+                                                        let Some(tab) = panel.active_tab() else {
+                                                            return Vec::new();
+                                                        };
+                                                        range
+                                                            .filter_map(|ix| {
+                                                                let row = tab.diff_rows.get(ix)?;
+                                                                let l_del = row.left.kind == "deleted";
+                                                                let r_add = row.right.kind == "added";
+                                                                let l_num: SharedString = row
+                                                                    .left
+                                                                    .line_number
+                                                                    .map(|n| n.to_string())
+                                                                    .unwrap_or_default()
+                                                                    .into();
+                                                                let r_num: SharedString = row
+                                                                    .right
+                                                                    .line_number
+                                                                    .map(|n| n.to_string())
+                                                                    .unwrap_or_default()
+                                                                    .into();
+                                                                Some(
+                                                                    div()
+                                                                        .id(("sdiff-row", ix))
+                                                                        .h(px(22.))
+                                                                        .w_full()
+                                                                        .h_flex()
+                                                                        .border_b_1()
+                                                                        .border_color(cx.theme().border)
+                                                                        .child(
+                                                                            div()
+                                                                                .w_1_2()
+                                                                                .h_full()
+                                                                                .h_flex()
+                                                                                .items_center()
+                                                                                .px_2()
+                                                                                .gap_2()
+                                                                                .border_r_1()
+                                                                                .border_color(cx.theme().border)
+                                                                                .when(l_del, |d| {
+                                                                                    d.bg(cx.theme().secondary)
+                                                                                })
+                                                                                .child(
+                                                                                    div()
+                                                                                        .w(px(36.))
+                                                                                        .text_size(px(11.))
+                                                                                        .font_features(tabular_nums())
+                                                                                        .text_color(if l_del {
+                                                                                            cx.theme().danger
+                                                                                        } else {
+                                                                                            cx.theme().muted_foreground
+                                                                                        })
+                                                                                        .child(l_num),
+                                                                                )
+                                                                                .child(
+                                                                                    div()
+                                                                                        .flex_1()
+                                                                                        .min_w_0()
+                                                                                        .truncate()
+                                                                                        .text_xs()
+                                                                                        .text_color(cx.theme().foreground)
+                                                                                        .child(row.left.content.clone()),
+                                                                                ),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .w_1_2()
+                                                                                .h_full()
+                                                                                .h_flex()
+                                                                                .items_center()
+                                                                                .px_2()
+                                                                                .gap_2()
+                                                                                .when(r_add, |d| {
+                                                                                    d.bg(cx.theme().secondary)
+                                                                                })
+                                                                                .child(
+                                                                                    div()
+                                                                                        .w(px(36.))
+                                                                                        .text_size(px(11.))
+                                                                                        .font_features(tabular_nums())
+                                                                                        .text_color(if r_add {
+                                                                                            cx.theme().primary
+                                                                                        } else {
+                                                                                            cx.theme().muted_foreground
+                                                                                        })
+                                                                                        .child(r_num),
+                                                                                )
+                                                                                .child(
+                                                                                    div()
+                                                                                        .flex_1()
+                                                                                        .min_w_0()
+                                                                                        .truncate()
+                                                                                        .text_xs()
+                                                                                        .text_color(cx.theme().foreground)
+                                                                                        .child(row.right.content.clone()),
+                                                                                ),
+                                                                        ),
+                                                                )
+                                                            })
+                                                            .collect()
+                                                    },
+                                                ),
+                                            )
+                                            .size_full(),
+                                        ),
+                                    ),
+                            )
+                        }
+                        Some(tab) => this.child(
+                            div()
+                                .v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .p_6()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(tab.kind.app_badge().unwrap_or("Document Viewer")),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child(tab.path.unwrap_or_else(|| tab.title.to_string())),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Read-only native document viewer connects in Batches 14-17."),
+                                ),
+                        ),
+                    }),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::*;
+
+    #[test]
+    fn classify_tab_kind_detects_document_apps_and_plain_files() {
+        assert_eq!(classify_tab_kind("budget.xlsx"), TabKind::Grid);
+        assert_eq!(classify_tab_kind("memo.docx"), TabKind::Word);
+        assert_eq!(classify_tab_kind("slides.pptx"), TabKind::Deck);
+        assert_eq!(classify_tab_kind("invoice.pdf"), TabKind::Pdf);
+        assert_eq!(classify_tab_kind("src/main.rs"), TabKind::File);
+    }
+
+    #[test]
+    fn split_diff_and_breadcrumbs_compute_cleanly() {
+        let (rows, added, deleted) = build_split_diff_rows("a\nb\nc", "a\nx\nc\nd");
+        assert!(added >= 2);
+        assert!(deleted >= 1);
+        assert!(!rows.is_empty());
+
+        let crumbs = breadcrumb_segments(Some("E:\\Work\\Project"), "E:/Work/Project/docs/plan.md");
+        let joined: Vec<&str> = crumbs.iter().map(|s| s.as_ref()).collect();
+        assert_eq!(joined, vec!["docs", "plan.md"]);
+    }
+}

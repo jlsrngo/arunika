@@ -1,15 +1,14 @@
+use crate::panels::center::CenterPanel;
 use crate::panels::chat::ChatPanel;
 use crate::panels::explorer::ExplorerPanel;
 use crate::panels::search::WorkspaceSearchPanel;
-use crate::panels::sop::{SopCenterView, SopPlaybookPanel};
+use crate::panels::sop::SopPlaybookPanel;
 use crate::panels::source_control::SourceControlPanel;
 use crate::shell::activity_bar::SidebarView;
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, px,
+    Render, SharedString, Styled as _, Window, div,
 };
 
 pub struct LeftSidebarHost {
@@ -122,39 +121,15 @@ impl Render for LeftSidebarHost {
 
 pub struct CenterWorkspaceHost {
     focus_handle: FocusHandle,
-    sop_center: Entity<SopCenterView>,
-    show_sop_center: bool,
-    workspace_label: SharedString,
-    model_label: SharedString,
+    center: Entity<CenterPanel>,
 }
 
 impl CenterWorkspaceHost {
-    pub fn new(sop_center: Entity<SopCenterView>, cx: &mut Context<Self>) -> Self {
+    pub fn new(center: Entity<CenterPanel>, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
-            sop_center,
-            show_sop_center: false,
-            workspace_label: "No Workspace Selected".into(),
-            model_label: "default".into(),
+            center,
         }
-    }
-
-    pub fn set_show_sop_center(&mut self, show: bool, cx: &mut Context<Self>) {
-        if self.show_sop_center != show {
-            self.show_sop_center = show;
-            cx.notify();
-        }
-    }
-
-    pub fn set_summary(
-        &mut self,
-        workspace_label: SharedString,
-        model_label: SharedString,
-        cx: &mut Context<Self>,
-    ) {
-        self.workspace_label = workspace_label;
-        self.model_label = model_label;
-        cx.notify();
     }
 }
 
@@ -191,57 +166,12 @@ impl Panel for CenterWorkspaceHost {
 }
 
 impl Render for CenterWorkspaceHost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.show_sop_center {
-            return div()
-                .size_full()
-                .min_w_0()
-                .min_h_0()
-                .child(self.sop_center.clone())
-                .into_any_element();
-        }
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .v_flex()
             .size_full()
             .min_w_0()
-            .items_center()
-            .justify_center()
-            .bg(cx.theme().background)
-            .p_4()
-            .gap_2()
-            .child(
-                div()
-                    .text_base()
-                    .font_semibold()
-                    .text_color(cx.theme().foreground)
-                    .child("Arunika Native Workstation"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().secondary_foreground)
-                    .child(format!("Workspace: {}", self.workspace_label)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("Active Model: {} (In-Process Engine)", self.model_label)),
-            )
-            .child(
-                div()
-                    .mt_2()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .max_w(px(480.))
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Center tab bar, text editor, split diff, and document viewers connect here in Batches 10 & 14-17."),
-            )
-            .into_any_element()
+            .min_h_0()
+            .child(self.center.clone())
     }
 }
 
