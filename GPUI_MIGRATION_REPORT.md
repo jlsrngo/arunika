@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–14 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 15 (Read-Only Word Document Viewer).
+**Status Saat Ini:** Batch 1–15 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 16 (Read-Only Presentation Deck Viewer).
 
 ---
 
@@ -40,7 +40,7 @@
 | **Batch 12** | Halaman Knowledge | `KnowledgePage.tsx` | `core/arunika-ui/src/pages/knowledge/*` | **Selesai** |
 | **Batch 13** | Halaman History & Tasks Board | `HistoryPage.tsx`, `TasksBoardPage.tsx` | `core/arunika-ui/src/pages/{history,tasks}/*` | **Selesai** |
 | **Batch 14** | Viewer: Spreadsheet / Grid (read-only) | `SpreadsheetViewer.tsx`, `grid/GridRenderer.tsx` | `core/arunika-ui/src/viewers/grid.rs` | **Selesai** |
-| **Batch 15** | Viewer: Word Document | `WordViewer.tsx` | `core/arunika-ui/src/viewers/word.rs` | Belum |
+| **Batch 15** | Viewer: Word Document (read-only) | `WordViewer.tsx` | `core/arunika-ui/src/viewers/word.rs` | **Selesai** |
 | **Batch 16** | Viewer: Presentation Deck | `DeckViewer.tsx` | `core/arunika-ui/src/viewers/deck.rs` | Belum |
 | **Batch 17** | Viewer: PDF | `PdfViewer.tsx` | `core/arunika-ui/src/viewers/pdf.rs` | Belum |
 | **Batch 18** | Cutover: jadikan `arunika-ui` binary utama & hapus `apps/` + `src-tauri/` | `apps/**`, `src-tauri/**` | `Cargo.toml`, `scripts/gate-plan.mjs` | Belum |
@@ -137,6 +137,11 @@
 - Membangun [`core/arunika-ui/src/viewers/grid.rs`](core/arunika-ui/src/viewers/grid.rs) (penampil **strictly read-only** tanpa ribbon/editor): parser `.xlsx`/`.xls` (`import_xlsx_bytes`) & `.csv`/`.tsv`, sheet switcher tabs, grid `uniform_list` tervirtualisasi dengan header kolom `A/B/C`, perataan angka & OpenType `tnum`, serta bar inspeksi sel read-only (nilai + formula).
 - Menghubungkan `TabKind::Grid` ke `GridViewer` di [`core/arunika-ui/src/panels/center/mod.rs`](core/arunika-ui/src/panels/center/mod.rs).
 
+### Batch 15 — Read-Only Word Document Viewer (`WordViewer`)
+- Menambahkan dependensi crate internal [`core/arunika-word`](core/arunika-word/Cargo.toml) ke [`core/arunika-ui/Cargo.toml`](core/arunika-ui/Cargo.toml).
+- Membangun [`core/arunika-ui/src/viewers/word.rs`](core/arunika-ui/src/viewers/word.rs) (penampil **strictly read-only** tanpa ribbon/editor): parser `.docx` (`import_docx_bytes`), kertas dokumen flat yang merender Heading 1–3, paragraf, bullet & numbered list, tabel berheader, equation, shape/callout, chart ringkasan, SmartArt, footnote, & komentar dokumen.
+- Menghubungkan `TabKind::Word` ke `WordViewer` di [`core/arunika-ui/src/panels/center/mod.rs`](core/arunika-ui/src/panels/center/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -145,7 +150,7 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (22/22)** | Semua test panel, halaman Settings/Knowledge/History/Tasks, serta `GridViewer` read-only lulus dalam 0.02s. |
+| `cargo test -p arunika-ui` | **Lulus (23/23)** | Semua test panel, halaman Settings/Knowledge/History/Tasks, serta `GridViewer` & `WordViewer` read-only lulus dalam 0.02s. |
 | `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.77s`, 0 error. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
@@ -156,4 +161,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 15:** Implementasikan Read-Only Word Document Viewer (`core/arunika-ui/src/viewers/word.rs`) berbasis crate `arunika-word` (tanpa ribbon/editor).
+1. **Batch 16:** Implementasikan Read-Only Presentation Deck Viewer (`core/arunika-ui/src/viewers/deck.rs`) berbasis crate `arunika-deck` (tanpa ribbon/editor).

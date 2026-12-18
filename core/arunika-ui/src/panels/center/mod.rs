@@ -7,6 +7,7 @@ use crate::panels::sop::model::{SopCenterMode, SopPlaybookDef};
 use crate::panels::source_control::model::DocumentChangeItem;
 use crate::theme::tabular_nums;
 use crate::viewers::grid::GridViewer;
+use crate::viewers::word::WordViewer;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -48,6 +49,7 @@ pub struct CenterPanel {
     editor_states: HashMap<String, Entity<EditorState>>,
     editor_subs: HashMap<String, Subscription>,
     grid_viewers: HashMap<String, Entity<GridViewer>>,
+    word_viewers: HashMap<String, Entity<WordViewer>>,
     sop_center: Entity<SopCenterView>,
     word_wrap: bool,
     copied_notice: bool,
@@ -70,6 +72,7 @@ impl CenterPanel {
             editor_states: HashMap::new(),
             editor_subs: HashMap::new(),
             grid_viewers: HashMap::new(),
+            word_viewers: HashMap::new(),
             sop_center,
             word_wrap: true,
             copied_notice: false,
@@ -148,6 +151,12 @@ impl CenterPanel {
             let gv_title: SharedString = title.clone();
             let viewer = cx.new(|cx| GridViewer::new(eng, full_path, gv_title, cx));
             self.grid_viewers.insert(tab_id.clone(), viewer);
+        } else if kind == TabKind::Word {
+            let eng = self.engine.clone();
+            let full_path = self.resolve_abs_path(&path);
+            let wv_title: SharedString = title.clone();
+            let viewer = cx.new(|cx| WordViewer::new(eng, full_path, wv_title, cx));
+            self.word_viewers.insert(tab_id.clone(), viewer);
         } else if kind == TabKind::File {
             self.ensure_editor(&tab_id, "Loading...", false, window, cx);
             let eng = self.engine.clone();
@@ -340,6 +349,7 @@ impl CenterPanel {
         self.editor_states.remove(tab_id);
         self.editor_subs.remove(tab_id);
         self.grid_viewers.remove(tab_id);
+        self.word_viewers.remove(tab_id);
         if self.active_tab_id.as_deref() == Some(tab_id) {
             self.active_tab_id = self
                 .tabs
@@ -764,6 +774,13 @@ impl Render for CenterPanel {
                         Some(tab) if tab.kind == TabKind::Grid => {
                             if let Some(gv) = self.grid_viewers.get(&tab.id).cloned() {
                                 this.child(gv)
+                            } else {
+                                this
+                            }
+                        }
+                        Some(tab) if tab.kind == TabKind::Word => {
+                            if let Some(wv) = self.word_viewers.get(&tab.id).cloned() {
+                                this.child(wv)
                             } else {
                                 this
                             }
