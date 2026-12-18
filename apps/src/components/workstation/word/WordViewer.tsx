@@ -1,0 +1,305 @@
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { FileText, RefreshCw, ZoomIn, ZoomOut, MessageSquare } from "lucide-react";
+import { apiFetch } from "../../../lib/api";
+import { cn } from "../../../lib/utils";
+import {
+  WordDocumentView,
+  WordRunView,
+  parseWordFromText,
+  parseWordMapJson,
+} from "./wordModel";
+
+export interface WordViewerProps {
+  content: string;
+  filePath?: string;
+  activeFolder?: string;
+  title: string;
+}
+
+function renderRuns(runs: WordRunView[] | undefined, fallbackText: string) {
+  if (!runs || runs.length === 0) {
+    return fallbackText;
+  }
+  return runs.map((r, idx) => {
+    const style: React.CSSProperties = {};
+    if (r.color) style.color = r.color.startsWith("#") ? r.color : `#${r.color}`;
+    if (r.highlight) style.backgroundColor = r.highlight;
+    const cls = cn(
+      r.bold && "font-semibold",
+      r.italic && "italic",
+      r.underline && "underline",
+      r.strike && "line-through",
+      r.hyperlink && "text-blue-600 underline"
+    );
+    if (r.hyperlink) {
+      return (
+        <a
+          key={idx}
+          href={r.hyperlink}
+          target="_blank"
+          rel="noreferrer"
+          className={cls}
+          style={style}
+        >
+          {r.text}
+        </a>
+      );
+    }
+    return (
+      <span key={idx} className={cls} style={style}>
+        {r.text}
+      </span>
+    );
+  });
+}
+
+export const WordViewer = memo(function WordViewer({
+  content,
+  filePath,
+  activeFolder,
+  title,
+}: WordViewerProps) {
+  const [zoom, setZoom] = useState(100);
+  const [isLoading, setIsLoading] = useState(false);
+  const [showNotes, setShowNotes] = useState(false);
+  const [diskDoc, setDiskDoc] = useState<WordDocumentView | null>(null);
+
+  const resolvedFilePath = useMemo(() => {
+    if (filePath) {
+      if (filePath.includes(":") || filePath.startsWith("/") || filePath.startsWith("\\")) {
+        return filePath;
+      }
+      return activeFolder
+        ? `${activeFolder.replace(/[\\/]+$/, "")}\\${filePath.replace(/^[\\/]+/, "")}`
+        : filePath;
+    }
+    return activeFolder && title
+      ? `${activeFolder.replace(/[\\/]+$/, "")}\\${title}`
+      : undefined;
+  }, [filePath, activeFolder, title]);
+
+  const loadFromDisk = useCallback(async () => {
+    if (!resolvedFilePath || !/\.(docx|doc)$/i.test(resolvedFilePath)) {
+      setDiskDoc(null);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const res = await apiFetch("/api/desktop/parse-word", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filePath: resolvedFilePath }),
+      });
+      if (res.ok) {
+        const payload = await res.json();
+        if (payload?.success && payload?.data) {
+          setDiskDoc(parseWordMapJson(payload.data, title));
+        }
+      }
+    } catch {
+      void 0;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [resolvedFilePath, title]);
+
+  useEffect(() => {
+    loadFromDisk();
+  }, [loadFromDisk]);
+
+  const doc = useMemo(() => {
+    if (diskDoc) return diskDoc;
+    return parseWordFromText(content || "", title || "Document");
+  }, [diskDoc, content, title]);
+
+  const scale = zoom / 100;
+
+  return (
+    <div className="flex flex-col h-full w-full bg-zinc-100 dark:bg-zinc-900 select-text">
+      <div className="flex items-center justify-between px-3 py-1.5 bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 text-xs">
+        <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-200 font-medium truncate">
+          <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+          <span className="truncate">{doc.title || title}</span>
+          <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] text-zinc-500">
+            Viewer
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {(doc.comments.length > 0 || doc.footnotes.length > 0) && (
+            <button
+              type="button"
+              onClick={() => setShowNotes((v) => !v)}
+              className="flex items-center gap-1 px-2 py-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>{doc.comments.length + doc.footnotes.length}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(60, z - 10))}
+            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            title="Zoom out"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <span className="w-10 text-center tabular-nums text-zinc-600 dark:text-zinc-300">
+            {zoom}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(160, z + 10))}
+            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            title="Zoom in"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={loadFromDisk}
+            disabled={isLoading}
+            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            title="Reload document"
+          >
+            <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-auto p-6 flex justify-center">
+        <div
+          className="bg-white text-zinc-900 shadow-md border border-zinc-200 rounded-sm w-full max-w-[794px] min-h-[1040px] px-14 py-12 origin-top"
+          style={{ transform: `scale(${scale})` }}
+        >
+          {doc.headerText && (
+            <div className="text-right text-xs text-zinc-400 border-b border-zinc-100 pb-2 mb-6">
+              {doc.headerText}
+            </div>
+          )}
+
+          {doc.blocks.length === 0 ? (
+            <div className="text-sm text-zinc-400 italic py-12 text-center">
+              Empty document. Use word_ir to author or edit this .docx file.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {doc.blocks.map((block, idx) => {
+                if (block.kind === "page_break") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-6 border-t-2 border-dashed border-zinc-300 text-center text-[10px] text-zinc-400 pt-1"
+                    >
+                      Page Break
+                    </div>
+                  );
+                }
+                if (block.kind === "heading") {
+                  const sizeCls =
+                    block.level <= 1
+                      ? "text-2xl font-bold text-zinc-950 mt-4 mb-2"
+                      : block.level === 2
+                      ? "text-xl font-semibold text-zinc-900 mt-3 mb-1.5"
+                      : "text-base font-semibold text-zinc-800 mt-2 mb-1";
+                  return (
+                    <div key={idx} className={sizeCls}>
+                      {renderRuns(block.runs, block.text)}
+                    </div>
+                  );
+                }
+                if (block.kind === "table") {
+                  return (
+                    <div key={idx} className="overflow-x-auto my-3">
+                      <table className="w-full border-collapse border border-zinc-300 text-sm">
+                        <tbody>
+                          {block.rows.map((row, ri) => (
+                            <tr
+                              key={ri}
+                              className={cn(
+                                block.hasHeader && ri === 0
+                                  ? "bg-zinc-100 font-semibold"
+                                  : ri % 2 === 1
+                                  ? "bg-zinc-50/60"
+                                  : "bg-white"
+                              )}
+                            >
+                              {row.map((cell, ci) => (
+                                <td
+                                  key={ci}
+                                  className="border border-zinc-300 px-3 py-1.5 align-top"
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                }
+                const alignCls =
+                  block.align === "center"
+                    ? "text-center"
+                    : block.align === "right"
+                    ? "text-right"
+                    : block.align === "justify"
+                    ? "text-justify"
+                    : "text-left";
+                if (block.listKind) {
+                  return (
+                    <div
+                      key={idx}
+                      className={cn("text-sm leading-relaxed flex gap-2", alignCls)}
+                      style={{ paddingLeft: `${(block.listLevel || 0) * 16 + 12}px` }}
+                    >
+                      <span className="text-zinc-500 select-none">
+                        {block.listKind === "bullet" ? "•" : "▪"}
+                      </span>
+                      <span>{renderRuns(block.runs, block.text)}</span>
+                    </div>
+                  );
+                }
+                return (
+                  <p key={idx} className={cn("text-sm leading-relaxed text-zinc-800", alignCls)}>
+                    {renderRuns(block.runs, block.text)}
+                  </p>
+                );
+              })}
+            </div>
+          )}
+
+          {(doc.footerText || doc.pageNumbers) && (
+            <div className="text-center text-xs text-zinc-400 border-t border-zinc-100 pt-3 mt-10">
+              {doc.footerText}
+              {doc.footerText && doc.pageNumbers ? "  |  " : ""}
+              {doc.pageNumbers ? "Page 1" : ""}
+            </div>
+          )}
+
+          {showNotes && (doc.comments.length > 0 || doc.footnotes.length > 0) && (
+            <div className="mt-8 pt-4 border-t border-zinc-200 space-y-2 text-xs text-zinc-600">
+              {doc.comments.map((c) => (
+                <div key={`c-${c.id}`} className="bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                  <span className="font-semibold">{c.author}:</span> {c.text}
+                </div>
+              ))}
+              {doc.footnotes.map((f) => (
+                <div key={`f-${f.id}`} className="text-zinc-500">
+                  <span className="font-semibold">[{f.id}]</span> {f.text}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between px-3 py-1 bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
+        <span>
+          {doc.blocks.length} blocks · {doc.wordCount} words · {doc.charCount} chars
+        </span>
+        <span>A4 Viewer</span>
+      </div>
+    </div>
+  );
+});
