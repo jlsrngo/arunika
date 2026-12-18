@@ -1,0 +1,18 @@
+[package]
+name = "arunika-doc-routes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HTTP document parsing, grid registry, and deck PDF export routes for Arunika"
+
+[dependencies]
+arunika-contracts = { path = "../arunika-contracts" }
+arunika-docs = { path = "../arunika-docs" }
+arunika-grid = { path = "../arunika-grid" }
+arunika-word = { path = "../arunika-word" }
+arunika-deck = { path = "../arunika-deck" }
+arunika-pdf = { path = "../arunika-pdf" }
+axum = "0.7"
+base64 = "0.22"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

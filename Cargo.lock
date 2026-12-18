@@ -142,6 +142,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "arunika-doc-routes"
+version = "0.1.0"
+dependencies = [
+ "arunika-contracts",
+ "arunika-deck",
+ "arunika-docs",
+ "arunika-grid",
+ "arunika-pdf",
+ "arunika-word",
+ "axum",
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arunika-docs"
 version = "0.1.0"
 dependencies = [
@@ -154,13 +170,10 @@ name = "arunika-engine"
 version = "0.1.0"
 dependencies = [
  "arunika-contracts",
- "arunika-deck",
+ "arunika-doc-routes",
  "arunika-docs",
- "arunika-grid",
  "arunika-llm-runtime",
- "arunika-pdf",
  "arunika-tool-runtime",
- "arunika-word",
  "axum",
  "base64 0.22.1",
  "bytes",

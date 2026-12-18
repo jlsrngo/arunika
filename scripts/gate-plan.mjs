@@ -55,6 +55,12 @@ export function computeChangedPlan(files, { forceFull = false } = {}) {
       } else if (lower.startsWith("core/arunika-krilla/")) {
         crates.add("arunika-krilla");
         crates.add("arunika-deck");
+      } else if (lower.startsWith("core/arunika-pdf/")) {
+        crates.add("arunika-pdf");
+        crates.add("arunika-doc-routes");
+      } else if (lower.startsWith("core/arunika-doc-routes/")) {
+        crates.add("arunika-doc-routes");
+        crates.add("arunika-engine");
       } else if (lower.startsWith("core/arunika-engine/")) {
         crates.add("arunika-engine");
         runIntegration = true;

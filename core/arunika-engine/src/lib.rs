@@ -8,7 +8,6 @@ pub mod desktop;
 pub mod diff;
 pub mod files;
 pub mod format;
-pub mod grid;
 pub mod host;
 pub mod ide;
 pub mod installation;
@@ -264,7 +263,6 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(permission::router())
         .merge(worktree::router())
         .merge(format::router())
-        .merge(grid::router())
         .merge(ide::router())
         .merge(installation::router())
         .merge(openapi::router())
@@ -277,7 +275,14 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(sync::router())
         .merge(account::router())
         .merge(control_plane::router())
-        .fallback(handle_fallback)
+        .fallback(handle_fallback);
+
+    #[cfg(feature = "doc-routes")]
+    let app = app.merge(arunika_doc_routes::router(std::sync::Arc::new(
+        desktop::get_active_workspace_root,
+    )));
+
+    app
         .layer(axum::Extension(rt.llm.clone()))
         .layer(axum::Extension(rt))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
