@@ -1,10 +1,14 @@
 pub mod addr;
+pub mod engine;
 pub mod model;
+pub mod selection;
 pub mod store;
 pub mod value;
 
 pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRef, MAX_COLS, MAX_ROWS};
+pub use engine::{GridEngine, VisibleWindow};
 pub use model::{GridConfig, GridModel};
+pub use selection::Selection;
 pub use store::CellStore;
 pub use value::GridValue;
 
@@ -54,5 +58,26 @@ mod tests {
         grid.resize_column(1, 180.0);
         assert_eq!(grid.row_height(0), grid.config.min_row_height);
         assert_eq!(grid.col_width(1), 180.0);
+    }
+
+    #[test]
+    fn engine_selection_undo_redo_and_visible_window() {
+        let mut eng = GridEngine::new("POS", 1000, 50);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("SKU"));
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Item"));
+        assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::from_input("Item"));
+        assert!(eng.undo());
+        assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::from_input("SKU"));
+        assert!(eng.redo());
+        assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::from_input("Item"));
+
+        eng.select_cell(CellRef::new(2, 3));
+        eng.selection.move_by(2, 1, eng.model.row_count, eng.model.col_count, true);
+        assert_eq!(eng.selection.a1(), "D3:E5");
+
+        let vis = eng.visible_window(280.0, 224.0, 280.0, 336.0, 2);
+        assert_eq!(vis.start_row, 8);
+        assert_eq!(vis.start_col, 0);
+        assert!(vis.end_row >= 19);
     }
 }

@@ -1,0 +1,185 @@
+use crate::addr::{CellRef, RangeRef};
+use crate::model::{GridConfig, GridModel};
+use crate::selection::Selection;
+use crate::value::GridValue;
+use serde::{Deserialize, Serialize};
+
+const MAX_UNDO_DEPTH: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VisibleWindow {
+    pub start_row: u32,
+    pub end_row: u32,
+    pub start_col: u32,
+    pub end_col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct GridEngine {
+    pub model: GridModel,
+    pub selection: Selection,
+    undo_stack: Vec<GridModel>,
+    redo_stack: Vec<GridModel>,
+}
+
+impl GridEngine {
+    pub fn new(name: impl Into<String>, row_count: u32, col_count: u32) -> Self {
+        Self {
+            model: GridModel::new(name, row_count, col_count),
+            selection: Selection::default(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        }
+    }
+
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= MAX_UNDO_DEPTH {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(self.model.clone());
+        self.redo_stack.clear();
+    }
+
+    pub fn configure(&mut self, config: GridConfig) {
+        self.push_undo();
+        self.model.configure(config);
+    }
+
+    pub fn set_cell(&mut self, addr: CellRef, value: GridValue) {
+        self.push_undo();
+        self.model.set_cell(addr, value);
+    }
+
+    pub fn get_cell(&self, addr: CellRef) -> GridValue {
+        self.model.get_cell(addr)
+    }
+
+    pub fn set_range(&mut self, start: CellRef, values: &[Vec<GridValue>]) {
+        self.push_undo();
+        self.model.set_range(start, values);
+    }
+
+    pub fn get_range(&self, range: RangeRef) -> Vec<Vec<GridValue>> {
+        self.model.get_range(range)
+    }
+
+    pub fn add_row(&mut self, at: Option<u32>) {
+        self.push_undo();
+        self.model.add_row(at);
+    }
+
+    pub fn remove_row(&mut self, index: u32) -> bool {
+        if self.model.row_count <= 1 || index >= self.model.row_count {
+            return false;
+        }
+        self.push_undo();
+        self.model.remove_row(index)
+    }
+
+    pub fn add_column(&mut self, at: Option<u32>) {
+        self.push_undo();
+        self.model.add_column(at);
+    }
+
+    pub fn remove_column(&mut self, index: u32) -> bool {
+        if self.model.col_count <= 1 || index >= self.model.col_count {
+            return false;
+        }
+        self.push_undo();
+        self.model.remove_column(index)
+    }
+
+    pub fn resize_row(&mut self, index: u32, height: f32) {
+        self.push_undo();
+        self.model.resize_row(index, height);
+    }
+
+    pub fn resize_column(&mut self, index: u32, width: f32) {
+        self.push_undo();
+        self.model.resize_column(index, width);
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(prev) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.redo_stack.push(self.model.clone());
+        self.model = prev;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.undo_stack.push(self.model.clone());
+        self.model = next;
+        true
+    }
+
+    pub fn select_cell(&mut self, addr: CellRef) {
+        let r = addr.row.min(self.model.row_count.saturating_sub(1));
+        let c = addr.col.min(self.model.col_count.saturating_sub(1));
+        self.selection = Selection::at(CellRef::new(r, c));
+    }
+
+    pub fn select_range(&mut self, range: RangeRef) {
+        let max_r = self.model.row_count.saturating_sub(1);
+        let max_c = self.model.col_count.saturating_sub(1);
+        let clamped = RangeRef::new(
+            CellRef::new(range.start.row.min(max_r), range.start.col.min(max_c)),
+            CellRef::new(range.end.row.min(max_r), range.end.col.min(max_c)),
+        );
+        self.selection = Selection::range(clamped);
+    }
+
+    pub fn visible_window(
+        &self,
+        scroll_top: f32,
+        scroll_left: f32,
+        viewport_height: f32,
+        viewport_width: f32,
+        overscan: u32,
+    ) -> VisibleWindow {
+        let mut y = 0.0f32;
+        let mut start_row = 0u32;
+        while start_row < self.model.row_count {
+            let h = self.model.row_height(start_row);
+            if y + h > scroll_top {
+                break;
+            }
+            y += h;
+            start_row += 1;
+        }
+        let mut end_row = start_row;
+        let mut y_end = y;
+        while end_row < self.model.row_count && y_end < scroll_top + viewport_height {
+            y_end += self.model.row_height(end_row);
+            end_row += 1;
+        }
+
+        let mut x = 0.0f32;
+        let mut start_col = 0u32;
+        while start_col < self.model.col_count {
+            let w = self.model.col_width(start_col);
+            if x + w > scroll_left {
+                break;
+            }
+            x += w;
+            start_col += 1;
+        }
+        let mut end_col = start_col;
+        let mut x_end = x;
+        while end_col < self.model.col_count && x_end < scroll_left + viewport_width {
+            x_end += self.model.col_width(end_col);
+            end_col += 1;
+        }
+
+        VisibleWindow {
+            start_row: start_row.saturating_sub(overscan),
+            end_row: end_row.saturating_add(overscan).min(self.model.row_count.saturating_sub(1)),
+            start_col: start_col.saturating_sub(overscan),
+            end_col: end_col.saturating_add(overscan).min(self.model.col_count.saturating_sub(1)),
+        }
+    }
+}
