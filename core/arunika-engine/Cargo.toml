@@ -35,3 +35,4 @@ mime_guess = "2.0"
 tower = { version = "0.5", features = ["util"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 regex = "1"
+socket2 = "0.6"

@@ -8,6 +8,7 @@ pub mod format;
 pub mod host;
 pub mod ide;
 pub mod knowledge;
+pub mod mdns;
 pub mod messaging;
 pub mod network;
 pub mod paths;
@@ -158,6 +159,7 @@ pub async fn init_engine_and_bind(
 
     let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let url = format!("http://{}:{}", hostname, actual_port);
+    mdns::spawn_mdns_advertiser(actual_port, hostname);
 
     let info_path = arunika_dot_dir().join("engine-info.json");
     let _ = std::fs::write(
