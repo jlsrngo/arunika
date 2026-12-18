@@ -14,7 +14,7 @@ pub use ir::{apply_ir, GridIrAction, GridIrSummary};
 pub use model::{GridConfig, GridModel};
 pub use selection::Selection;
 pub use store::CellStore;
-pub use style::{normalize_hex_rgb, CellStyle, TextAlign};
+pub use style::{normalize_hex_rgb, BorderStyle, CellStyle, TextAlign};
 pub use value::GridValue;
 pub use xlsx::export_xlsx_bytes;
 
@@ -103,8 +103,13 @@ mod tests {
                 bold: true,
                 italic: false,
                 align: Some(TextAlign::Center),
+                border: Some(BorderStyle::Thin),
+                border_color_hex: Some("222222".to_string()),
+                num_fmt: Some("#,##0".to_string()),
             },
         );
+        eng.model.merge_cells(RangeRef::parse("A3:B3").unwrap());
+        eng.model.set_freeze_panes(Some(CellRef::new(1, 0)));
 
         let bytes = export_xlsx_bytes(&eng.model).unwrap();
         let reader = std::io::Cursor::new(bytes);
@@ -119,6 +124,8 @@ mod tests {
         .unwrap();
         assert!(styles_xml.contains("FFCF6613"));
         assert!(styles_xml.contains("FFFFFFFF"));
+        assert!(styles_xml.contains("FF222222"));
+        assert!(styles_xml.contains("#,##0"));
         let mut sheet_xml = String::new();
         std::io::Read::read_to_string(
             &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
@@ -127,6 +134,8 @@ mod tests {
         .unwrap();
         assert!(sheet_xml.contains("Kopi &amp; Teh"));
         assert!(sheet_xml.contains("s=\"1\""));
+        assert!(sheet_xml.contains("<mergeCell ref=\"A3:B3\"/>"));
+        assert!(sheet_xml.contains("state=\"frozen\""));
         assert!(sheet_xml.contains("<c r=\"B2\"><v>25000</v></c>"));
     }
 }

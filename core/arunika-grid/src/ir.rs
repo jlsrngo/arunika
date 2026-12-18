@@ -1,6 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::style::{normalize_hex_rgb, CellStyle, TextAlign};
+use crate::style::{normalize_hex_rgb, BorderStyle, CellStyle, TextAlign};
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +22,13 @@ pub enum GridIrAction {
         bold: Option<bool>,
         italic: Option<bool>,
         align: Option<TextAlign>,
+        border: Option<BorderStyle>,
+        border_color: Option<String>,
+        num_fmt: Option<String>,
     },
+    MergeCells { range: String },
+    UnmergeCells { range: String },
+    FreezePanes { cell: Option<String> },
     Select { range: String },
     Undo,
     Redo,
@@ -100,6 +106,9 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                 bold,
                 italic,
                 align,
+                border,
+                border_color,
+                num_fmt,
             } => {
                 let r = RangeRef::parse(range)
                     .ok_or_else(|| format!("[CHECK] action[{idx}] invalid range ref `{range}`"))?;
@@ -117,6 +126,14 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                     })?),
                     None => None,
                 };
+                let border_color_hex = match border_color {
+                    Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                        format!(
+                            "[CHECK] action[{idx}] invalid hex border_color `{raw}` (use #RRGGBB)"
+                        )
+                    })?),
+                    None => None,
+                };
                 engine.model.set_style(
                     r,
                     CellStyle {
@@ -125,8 +142,30 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                         bold: bold.unwrap_or(false),
                         italic: italic.unwrap_or(false),
                         align: *align,
+                        border: *border,
+                        border_color_hex,
+                        num_fmt: num_fmt.clone(),
                     },
                 );
+            }
+            GridIrAction::MergeCells { range } => {
+                let r = RangeRef::parse(range)
+                    .ok_or_else(|| format!("[CHECK] action[{idx}] invalid merge range `{range}`"))?;
+                engine.model.merge_cells(r);
+            }
+            GridIrAction::UnmergeCells { range } => {
+                let r = RangeRef::parse(range)
+                    .ok_or_else(|| format!("[CHECK] action[{idx}] invalid unmerge range `{range}`"))?;
+                engine.model.unmerge_cells(r);
+            }
+            GridIrAction::FreezePanes { cell } => {
+                let parsed = match cell {
+                    Some(c) => Some(CellRef::parse(c).ok_or_else(|| {
+                        format!("[CHECK] action[{idx}] invalid freeze_panes cell `{c}`")
+                    })?),
+                    None => None,
+                };
+                engine.model.set_freeze_panes(parsed);
             }
             GridIrAction::Select { range } => {
                 let r = RangeRef::parse(range)

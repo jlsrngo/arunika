@@ -32,6 +32,10 @@ pub struct GridModel {
     pub cells: CellStore,
     #[serde(default)]
     pub styles: BTreeMap<CellRef, CellStyle>,
+    #[serde(default)]
+    pub merges: Vec<RangeRef>,
+    #[serde(default)]
+    pub freeze_panes: Option<CellRef>,
     pub row_heights: BTreeMap<u32, f32>,
     pub col_widths: BTreeMap<u32, f32>,
     pub config: GridConfig,
@@ -45,6 +49,8 @@ impl GridModel {
             col_count: col_count.max(1),
             cells: CellStore::new(),
             styles: BTreeMap::new(),
+            merges: Vec::new(),
+            freeze_panes: None,
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
             config: GridConfig::default(),
@@ -207,5 +213,19 @@ impl GridModel {
 
     pub fn get_style(&self, addr: CellRef) -> Option<&CellStyle> {
         self.styles.get(&addr)
+    }
+
+    pub fn merge_cells(&mut self, range: RangeRef) {
+        if !range.is_single() && !self.merges.contains(&range) {
+            self.merges.push(range);
+        }
+    }
+
+    pub fn unmerge_cells(&mut self, range: RangeRef) {
+        self.merges.retain(|m| *m != range);
+    }
+
+    pub fn set_freeze_panes(&mut self, cell: Option<CellRef>) {
+        self.freeze_panes = cell;
     }
 }

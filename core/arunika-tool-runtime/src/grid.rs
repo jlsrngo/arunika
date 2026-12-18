@@ -41,6 +41,9 @@ pub fn grid_ir_tool_definition() -> Value {
                                         "resize_row",
                                         "resize_column",
                                         "set_style",
+                                        "merge_cells",
+                                        "unmerge_cells",
+                                        "freeze_panes",
                                         "select",
                                         "undo",
                                         "redo"
@@ -62,7 +65,10 @@ pub fn grid_ir_tool_definition() -> Value {
                                 "font_color": { "type": "string", "description": "Hex RGB text color e.g. #FFFFFF" },
                                 "bold": { "type": "boolean" },
                                 "italic": { "type": "boolean" },
-                                "align": { "type": "string", "enum": ["left", "center", "right"] }
+                                "align": { "type": "string", "enum": ["left", "center", "right"] },
+                                "border": { "type": "string", "enum": ["thin", "medium"] },
+                                "border_color": { "type": "string", "description": "Hex RGB border color e.g. #222222" },
+                                "num_fmt": { "type": "string", "description": "Excel number format code e.g. #,##0 or 0.00%" }
                             },
                             "required": ["op"]
                         }

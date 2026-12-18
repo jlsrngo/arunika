@@ -1,6 +1,6 @@
 use crate::addr::CellRef;
 use crate::model::GridModel;
-use crate::style::{CellStyle, TextAlign};
+use crate::style::{BorderStyle, CellStyle, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Write};
@@ -28,6 +28,9 @@ struct CompiledStyles {
 }
 
 fn compile_styles(model: &GridModel) -> CompiledStyles {
+    let mut num_fmts: Vec<(u32, String)> = Vec::new();
+    let mut num_fmt_map: BTreeMap<String, u32> = BTreeMap::new();
+
     let mut fonts: Vec<(bool, bool, Option<String>)> = vec![(false, false, None)];
     let mut font_map: BTreeMap<(bool, bool, Option<String>), usize> = BTreeMap::new();
     font_map.insert((false, false, None), 0);
@@ -35,7 +38,10 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
     let mut fills: Vec<Option<String>> = vec![None, Some("__gray125__".to_string())];
     let mut fill_map: BTreeMap<String, usize> = BTreeMap::new();
 
-    let mut xfs: Vec<(usize, usize, Option<TextAlign>)> = vec![(0, 0, None)];
+    let mut borders: Vec<Option<(BorderStyle, Option<String>)>> = vec![None];
+    let mut border_map: BTreeMap<(BorderStyle, Option<String>), usize> = BTreeMap::new();
+
+    let mut xfs: Vec<(u32, usize, usize, usize, Option<TextAlign>)> = vec![(0, 0, 0, 0, None)];
     let mut xf_map: BTreeMap<CellStyle, usize> = BTreeMap::new();
     let mut cell_xf: BTreeMap<CellRef, usize> = BTreeMap::new();
 
@@ -43,6 +49,19 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
         let xf_idx = if let Some(&idx) = xf_map.get(style) {
             idx
         } else {
+            let num_fmt_id = if let Some(ref code) = style.num_fmt {
+                if let Some(&id) = num_fmt_map.get(code) {
+                    id
+                } else {
+                    let id = 164 + num_fmts.len() as u32;
+                    num_fmts.push((id, code.clone()));
+                    num_fmt_map.insert(code.clone(), id);
+                    id
+                }
+            } else {
+                0
+            };
+
             let f_key = (style.bold, style.italic, style.font_color_hex.clone());
             let font_id = if let Some(&id) = font_map.get(&f_key) {
                 id
@@ -66,13 +85,41 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
                 0
             };
 
+            let border_id = if let Some(bs) = style.border {
+                let b_key = (bs, style.border_color_hex.clone());
+                if let Some(&id) = border_map.get(&b_key) {
+                    id
+                } else {
+                    let id = borders.len();
+                    borders.push(Some(b_key.clone()));
+                    border_map.insert(b_key, id);
+                    id
+                }
+            } else {
+                0
+            };
+
             let idx = xfs.len();
-            xfs.push((font_id, fill_id, style.align));
+            xfs.push((num_fmt_id, font_id, fill_id, border_id, style.align));
             xf_map.insert(style.clone(), idx);
             idx
         };
         cell_xf.insert(addr, xf_idx);
     }
+
+    let num_fmts_xml = if num_fmts.is_empty() {
+        String::new()
+    } else {
+        let mut s = format!("<numFmts count=\"{}\">", num_fmts.len());
+        for (id, code) in &num_fmts {
+            s.push_str(&format!(
+                "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>",
+                xml_escape(code)
+            ));
+        }
+        s.push_str("</numFmts>");
+        s
+    };
 
     let mut fonts_xml = format!("<fonts count=\"{}\">", fonts.len());
     for (bold, italic, color) in &fonts {
@@ -105,15 +152,34 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
     }
     fills_xml.push_str("</fills>");
 
+    let mut borders_xml = format!("<borders count=\"{}\">", borders.len());
+    for border in &borders {
+        match border {
+            None => borders_xml.push_str("<border><left/><right/><top/><bottom/><diagonal/></border>"),
+            Some((bs, color_hex)) => {
+                let st = match bs {
+                    BorderStyle::Thin => "thin",
+                    BorderStyle::Medium => "medium",
+                };
+                let color_el = match color_hex {
+                    Some(hex) => format!("<color rgb=\"FF{hex}\"/>"),
+                    None => "<color rgb=\"FF000000\"/>".to_string(),
+                };
+                borders_xml.push_str(&format!(
+                    "<border><left style=\"{st}\">{color_el}</left><right style=\"{st}\">{color_el}</right><top style=\"{st}\">{color_el}</top><bottom style=\"{st}\">{color_el}</bottom><diagonal/></border>"
+                ));
+            }
+        }
+    }
+    borders_xml.push_str("</borders>");
+
     let mut xfs_xml = format!("<cellXfs count=\"{}\">", xfs.len());
-    for (font_id, fill_id, align) in &xfs {
+    for (num_fmt_id, font_id, fill_id, border_id, align) in &xfs {
+        let apply_num = if *num_fmt_id > 0 { " applyNumberFormat=\"1\"" } else { "" };
         let apply_font = if *font_id > 0 { " applyFont=\"1\"" } else { "" };
         let apply_fill = if *fill_id > 0 { " applyFill=\"1\"" } else { "" };
-        let apply_align = if align.is_some() {
-            " applyAlignment=\"1\""
-        } else {
-            ""
-        };
+        let apply_border = if *border_id > 0 { " applyBorder=\"1\"" } else { "" };
+        let apply_align = if align.is_some() { " applyAlignment=\"1\"" } else { "" };
         if let Some(al) = align {
             let h = match al {
                 TextAlign::Left => "left",
@@ -121,11 +187,11 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
                 TextAlign::Right => "right",
             };
             xfs_xml.push_str(&format!(
-                "<xf numFmtId=\"0\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_font}{apply_fill}{apply_align}><alignment horizontal=\"{h}\"/></xf>"
+                "<xf numFmtId=\"{num_fmt_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\" xfId=\"0\"{apply_num}{apply_font}{apply_fill}{apply_border}{apply_align}><alignment horizontal=\"{h}\"/></xf>"
             ));
         } else {
             xfs_xml.push_str(&format!(
-                "<xf numFmtId=\"0\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_font}{apply_fill}/>"
+                "<xf numFmtId=\"{num_fmt_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\" xfId=\"0\"{apply_num}{apply_font}{apply_fill}{apply_border}/>"
             ));
         }
     }
@@ -134,7 +200,7 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
     let styles_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-{fonts_xml}{fills_xml}<borders count=\"1\"><border/></borders>\
+{num_fmts_xml}{fonts_xml}{fills_xml}{borders_xml}\
 <cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\
 {xfs_xml}</styleSheet>"
     );
@@ -165,6 +231,26 @@ fn build_sheet_xml(model: &GridModel, cell_xf: &BTreeMap<CellRef, usize>) -> Str
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
     );
+
+    if let Some(pane) = model.freeze_panes {
+        let mut attrs = String::new();
+        if pane.col > 0 {
+            attrs.push_str(&format!(" xSplit=\"{}\"", pane.col));
+        }
+        if pane.row > 0 {
+            attrs.push_str(&format!(" ySplit=\"{}\"", pane.row));
+        }
+        let top_left = pane.a1();
+        let active_pane = match (pane.col > 0, pane.row > 0) {
+            (true, true) => "bottomRight",
+            (false, true) => "bottomLeft",
+            (true, false) => "topRight",
+            (false, false) => "topLeft",
+        };
+        xml.push_str(&format!(
+            "<sheetViews><sheetView tabSelected=\"1\" workbookViewId=\"0\"><pane{attrs} topLeftCell=\"{top_left}\" activePane=\"{active_pane}\" state=\"frozen\"/></sheetView></sheetViews>"
+        ));
+    }
 
     if !model.col_widths.is_empty() {
         xml.push_str("<cols>");
@@ -216,7 +302,17 @@ fn build_sheet_xml(model: &GridModel, cell_xf: &BTreeMap<CellRef, usize>) -> Str
         }
         xml.push_str("</row>");
     }
-    xml.push_str("</sheetData></worksheet>");
+    xml.push_str("</sheetData>");
+
+    if !model.merges.is_empty() {
+        xml.push_str(&format!("<mergeCells count=\"{}\">", model.merges.len()));
+        for m in &model.merges {
+            xml.push_str(&format!("<mergeCell ref=\"{}\"/>", m.a1()));
+        }
+        xml.push_str("</mergeCells>");
+    }
+
+    xml.push_str("</worksheet>");
     xml
 }
 

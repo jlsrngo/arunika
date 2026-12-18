@@ -8,6 +8,13 @@ pub enum TextAlign {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BorderStyle {
+    Thin,
+    Medium,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CellStyle {
     pub fill_hex: Option<String>,
@@ -15,6 +22,9 @@ pub struct CellStyle {
     pub bold: bool,
     pub italic: bool,
     pub align: Option<TextAlign>,
+    pub border: Option<BorderStyle>,
+    pub border_color_hex: Option<String>,
+    pub num_fmt: Option<String>,
 }
 
 pub fn normalize_hex_rgb(raw: &str) -> Option<String> {
