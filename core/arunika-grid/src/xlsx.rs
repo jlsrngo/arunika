@@ -542,23 +542,23 @@ fn build_chart_xml(sheet_name: &str, chart: &GridChart) -> String {
                 "col"
             };
             format!(
-                "<c:barChart><c:barDir val=\"{dir}\"/><c:grouping val=\"clustered\"/>\
+                "<c:barChart><c:barDir val=\"{dir}\"/><c:grouping val=\"clustered\"/><c:varyColors val=\"0\"/>\
 <c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>\
 <c:cat><c:strRef><c:f>{cat_ref}</c:f></c:strRef></c:cat>\
 <c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser>\
 <c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
-<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
-<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:majorGridlines/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"1\"/></c:valAx>"
             )
         }
         ChartType::Line => format!(
-            "<c:lineChart><c:grouping val=\"standard\"/>\
+            "<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>\
 <c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>\
 <c:cat><c:strRef><c:f>{cat_ref}</c:f></c:strRef></c:cat>\
 <c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser>\
 <c:axId val=\"1\"/><c:axId val=\"2\"/></c:lineChart>\
-<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
-<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:majorGridlines/><c:tickLblPos val=\"nextTo\"/><c:crossAx val=\"1\"/></c:valAx>"
         ),
         ChartType::Pie => format!(
             "<c:pieChart><c:varyColors val=\"1\"/>\
