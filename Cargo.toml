@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "core/arunika-contracts",
   "core/arunika-docs",
+  "core/arunika-grid",
   "core/arunika-llm-runtime",
   "core/arunika-tool-runtime",
   "core/arunika-engine",
