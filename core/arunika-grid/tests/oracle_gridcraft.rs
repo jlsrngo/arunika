@@ -284,3 +284,41 @@ fn oracle_multisheet_workbook_add_switch_and_xlsx() {
     assert!(archive.by_name("xl/worksheets/sheet1.xml").is_ok());
     assert!(archive.by_name("xl/worksheets/sheet2.xml").is_ok());
 }
+
+#[test]
+fn oracle_numfmt_display_and_text_function() {
+    let mut eng = GridEngine::new("NumFmt", 10, 4);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetRange {
+                start: "A1".to_string(),
+                values: vec![
+                    vec!["1250000".to_string(), "0.185".to_string(), "45292".to_string()],
+                    vec![
+                        "=TEXT(A1, \"#,##0.00\")".to_string(),
+                        "=TEXT(B1, \"0.0%\")".to_string(),
+                        "=TEXT(C1, \"dd/mm/yyyy\")".to_string(),
+                    ],
+                ],
+            },
+            GridIrAction::SetStyle {
+                range: "A1:A1".to_string(),
+                fill: None,
+                font_color: None,
+                bold: None,
+                italic: None,
+                align: None,
+                border: None,
+                border_color: None,
+                num_fmt: Some("\"Rp \"#,##0".to_string()),
+            },
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(eng.model.display_cell(CellRef::new(0, 0)), "Rp 1,250,000");
+    assert_eq!(eng.model.display_cell(CellRef::new(1, 0)), "1,250,000.00");
+    assert_eq!(eng.model.display_cell(CellRef::new(1, 1)), "18.5%");
+    assert_eq!(eng.model.display_cell(CellRef::new(1, 2)), "01/01/2024");
+}

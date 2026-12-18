@@ -490,6 +490,18 @@ impl<'a> Parser<'a> {
                     .unwrap_or_default();
                 Ok(ArgVal::Scalar(GridValue::Text(Arc::from(s))))
             }
+            "TEXT" => {
+                let val = args
+                    .first()
+                    .map(|a| a.clone().into_scalar())
+                    .unwrap_or(GridValue::Empty);
+                let fmt = args
+                    .get(1)
+                    .map(|a| a.clone().into_scalar().as_display_string())
+                    .unwrap_or_else(|| "General".to_string());
+                let formatted = crate::numfmt::format_value(&val, &fmt);
+                Ok(ArgVal::Scalar(GridValue::Text(Arc::from(formatted))))
+            }
             _ => Err(format!("#NAME? ({upper})")),
         }
     }

@@ -69,6 +69,15 @@ impl GridModel {
         self.cells.get(addr).cloned().unwrap_or(GridValue::Empty)
     }
 
+    pub fn display_cell(&self, addr: CellRef) -> String {
+        let val = self.get_cell(addr);
+        if let Some(code) = self.styles.get(&addr).and_then(|s| s.num_fmt.as_deref()) {
+            crate::numfmt::format_value(&val, code)
+        } else {
+            val.as_display_string()
+        }
+    }
+
     pub fn set_cell(&mut self, addr: CellRef, value: GridValue) {
         if !addr.is_valid() {
             return;
