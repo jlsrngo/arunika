@@ -218,6 +218,7 @@ pub fn doc_com_tool_definitions() -> Vec<Value> {
 
 pub async fn execute_doc_com(
     host: &dyn ToolHost,
+    session_id: &str,
     name: &str,
     workspace_dir: &str,
     arguments: &Value,
@@ -228,10 +229,23 @@ pub async fn execute_doc_com(
         .and_then(|v| v.as_str())
         .unwrap_or("open")
         .to_string();
+    let is_read_action = matches!(action.as_str(), "open" | "summary" | "read");
 
     match resolve_isolated_path(workspace_dir, fp) {
         Ok(p) => {
-            if action != "open" {
+            if !is_read_action {
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        "edit",
+                        vec![fp.to_string()],
+                        json!({ "filePath": fp, "action": action, "tool": name }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
                 host.capture_baseline_before_write(workspace_dir, fp);
             }
             let abs = p.to_string_lossy().to_string();

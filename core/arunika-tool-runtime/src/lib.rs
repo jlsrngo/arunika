@@ -546,6 +546,61 @@ async fn execute_tool_call_inner(
                 }
             }
         }
+        "arunikazen_create_sale_order"
+        | "zen_create_order"
+        | "pos_create_order"
+        | "arunikazen_edit_sale_order"
+        | "zen_edit_order"
+        | "pos_edit_order"
+        | "edit_sale_order"
+        | "arunikazen_print_receipt"
+        | "zen_print_receipt"
+        | "pos_print_receipt"
+        | "arunikazen_open_drawer"
+        | "zen_open_drawer"
+        | "pos_open_drawer"
+        | "arunikazen_adjust_stock"
+        | "zen_adjust_stock"
+        | "pos_adjust_stock"
+        | "arunikazen_void_sale_order"
+        | "zen_void_order"
+        | "pos_void_order"
+        | "void_sale_order"
+        | "arunikazen_cancel_sale_order"
+        | "dispatch_telegram_report"
+        | "send_telegram_report"
+        | "send_telegram_alert"
+        | "telegram_alert"
+        | "execute_sop_playbook"
+        | "run_sop"
+        | "run_sop_playbook"
+        | "manage_document_governance"
+        | "document_governance"
+        | "stamp_document"
+        | "manage_operational_tasks"
+        | "manage_tasks"
+        | "update_task_status"
+        | "complete_subtask"
+        | "audit_reconciliation"
+        | "three_way_match"
+        | "reconcile_audit"
+        | "generate_executive_summary"
+        | "executive_summary"
+        | "synthesize_executive" => {
+            let target = extract_path_arg(arguments).unwrap_or_else(|| name.to_string());
+            if let Err(e) = host
+                .ask_permission(
+                    session_id,
+                    "edit",
+                    vec![target.clone()],
+                    json!({ "tool": name, "target": target }),
+                    workspace_dir,
+                )
+                .await
+            {
+                return json!({ "error": format!("Permission denied: {}", e) });
+            }
+        }
         _ => {}
     }
 
@@ -595,7 +650,7 @@ async fn execute_tool_call_inner(
             image_ocr::execute_image_ocr(workspace_dir, arguments)
         }
         "excel_com" | "word_com" | "ppt_com" => {
-            doc_com::execute_doc_com(host, name, workspace_dir, arguments).await
+            doc_com::execute_doc_com(host, session_id, name, workspace_dir, arguments).await
         }
         "arunikazen_search_product" | "zen_search_product" | "pos_search_product" => {
             zen::execute_search_product(arguments).await
