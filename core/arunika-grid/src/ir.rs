@@ -29,6 +29,12 @@ pub enum GridIrAction {
     MergeCells { range: String },
     UnmergeCells { range: String },
     FreezePanes { cell: Option<String> },
+    AddSheet {
+        name: String,
+        row_count: Option<u32>,
+        col_count: Option<u32>,
+    },
+    SwitchSheet { name: String },
     Select { range: String },
     Undo,
     Redo,
@@ -166,6 +172,24 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                     None => None,
                 };
                 engine.model.set_freeze_panes(parsed);
+            }
+            GridIrAction::AddSheet {
+                name,
+                row_count,
+                col_count,
+            } => {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] sheet name cannot be empty"));
+                }
+                engine.add_sheet(
+                    trimmed,
+                    row_count.unwrap_or(engine.model.row_count),
+                    col_count.unwrap_or(engine.model.col_count),
+                );
+            }
+            GridIrAction::SwitchSheet { name } => {
+                engine.switch_sheet(name.trim())?;
             }
             GridIrAction::Select { range } => {
                 let r = RangeRef::parse(range)

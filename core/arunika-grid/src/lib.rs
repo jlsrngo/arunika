@@ -16,7 +16,7 @@ pub use selection::Selection;
 pub use store::CellStore;
 pub use style::{normalize_hex_rgb, BorderStyle, CellStyle, TextAlign};
 pub use value::GridValue;
-pub use xlsx::export_xlsx_bytes;
+pub use xlsx::{export_workbook_xlsx_bytes, export_xlsx_bytes};
 
 #[cfg(test)]
 mod tests {
@@ -137,5 +137,21 @@ mod tests {
         assert!(sheet_xml.contains("<mergeCell ref=\"A3:B3\"/>"));
         assert!(sheet_xml.contains("state=\"frozen\""));
         assert!(sheet_xml.contains("<c r=\"B2\"><v>25000</v></c>"));
+    }
+
+    #[test]
+    fn multi_sheet_workbook_adds_switches_and_exports_xlsx() {
+        let mut eng = GridEngine::new("Summary", 5, 3);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Sheet1Val"));
+        eng.add_sheet("Detail", 10, 4);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Sheet2Val"));
+        assert_eq!(eng.sheet_count(), 2);
+        eng.switch_sheet("Summary").unwrap();
+        assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::from_input("Sheet1Val"));
+
+        let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert!(archive.by_name("xl/worksheets/sheet1.xml").is_ok());
+        assert!(archive.by_name("xl/worksheets/sheet2.xml").is_ok());
     }
 }

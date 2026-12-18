@@ -4,6 +4,8 @@ use crate::selection::Selection;
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
 const MAX_UNDO_DEPTH: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -18,6 +20,8 @@ pub struct VisibleWindow {
 pub struct GridEngine {
     pub model: GridModel,
     pub selection: Selection,
+    pub active_sheet: usize,
+    inactive_sheets: BTreeMap<usize, GridModel>,
     undo_stack: Vec<GridModel>,
     redo_stack: Vec<GridModel>,
 }
@@ -27,9 +31,62 @@ impl GridEngine {
         Self {
             model: GridModel::new(name, row_count, col_count),
             selection: Selection::default(),
+            active_sheet: 0,
+            inactive_sheets: BTreeMap::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
+    }
+
+    pub fn sheet_count(&self) -> usize {
+        self.inactive_sheets.len() + 1
+    }
+
+    pub fn all_sheets(&self) -> Vec<&GridModel> {
+        let count = self.sheet_count();
+        let mut out = Vec::with_capacity(count);
+        for idx in 0..count {
+            if idx == self.active_sheet {
+                out.push(&self.model);
+            } else if let Some(s) = self.inactive_sheets.get(&idx) {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    pub fn add_sheet(&mut self, name: &str, row_count: u32, col_count: u32) -> usize {
+        let new_idx = self.sheet_count();
+        let prev = std::mem::replace(&mut self.model, GridModel::new(name, row_count, col_count));
+        self.inactive_sheets.insert(self.active_sheet, prev);
+        self.active_sheet = new_idx;
+        self.selection = Selection::default();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        new_idx
+    }
+
+    pub fn switch_sheet(&mut self, name: &str) -> Result<usize, String> {
+        if self.model.name.eq_ignore_ascii_case(name) {
+            return Ok(self.active_sheet);
+        }
+        let target_idx = self
+            .inactive_sheets
+            .iter()
+            .find(|(_, s)| s.name.eq_ignore_ascii_case(name))
+            .map(|(&idx, _)| idx)
+            .ok_or_else(|| format!("[CHECK] sheet `{name}` not found"))?;
+        let next_model = self
+            .inactive_sheets
+            .remove(&target_idx)
+            .ok_or_else(|| format!("[CHECK] sheet `{name}` missing"))?;
+        let prev_model = std::mem::replace(&mut self.model, next_model);
+        self.inactive_sheets.insert(self.active_sheet, prev_model);
+        self.active_sheet = target_idx;
+        self.selection = Selection::default();
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        Ok(target_idx)
     }
 
     fn push_undo(&mut self) {

@@ -317,55 +317,89 @@ fn build_sheet_xml(model: &GridModel, cell_xf: &BTreeMap<CellRef, usize>) -> Str
 }
 
 pub fn export_xlsx_bytes(model: &GridModel) -> Result<Vec<u8>, String> {
+    export_workbook_xlsx_bytes(&[model])
+}
+
+pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, String> {
+    if sheets.is_empty() {
+        return Err("[CHECK] cannot export empty workbook".to_string());
+    }
     let mut buf = Cursor::new(Vec::new());
     {
         let mut zip = ZipWriter::new(&mut buf);
         let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
 
-        let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        let mut content_types = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
 <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
 <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.main+xml\"/>\
-<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\
-<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>\
-</Types>";
+<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>",
+        );
+        for i in 1..=sheets.len() {
+            content_types.push_str(&format!(
+                "<Override PartName=\"/xl/worksheets/sheet{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+            ));
+        }
+        content_types.push_str("</Types>");
 
         let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\
 </Relationships>";
 
-        let sheet_name = xml_escape(&model.name);
-        let workbook = format!(
+        let mut workbook = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
-<sheets><sheet name=\"{sheet_name}\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
-</workbook>"
+<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>",
+        );
+        let mut wb_rels = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
         );
 
-        let wb_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>\
-<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
-</Relationships>";
-
-        let compiled = compile_styles(model);
-        let sheet_xml = build_sheet_xml(model, &compiled.cell_xf);
-
-        let entries: [(&str, &str); 6] = [
-            ("[Content_Types].xml", content_types),
-            ("_rels/.rels", rels),
-            ("xl/workbook.xml", &workbook),
-            ("xl/_rels/workbook.xml.rels", wb_rels),
-            ("xl/styles.xml", &compiled.styles_xml),
-            ("xl/worksheets/sheet1.xml", &sheet_xml),
-        ];
-
-        for (name, body) in entries {
-            zip.start_file(name, opts).map_err(|e| e.to_string())?;
-            zip.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+        for (idx, sheet) in sheets.iter().enumerate() {
+            let id = idx + 1;
+            let sheet_name = xml_escape(&sheet.name);
+            workbook.push_str(&format!(
+                "<sheet name=\"{sheet_name}\" sheetId=\"{id}\" r:id=\"rId{id}\"/>"
+            ));
+            wb_rels.push_str(&format!(
+                "<Relationship Id=\"rId{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{id}.xml\"/>"
+            ));
         }
+        let styles_rid = sheets.len() + 1;
+        workbook.push_str("</sheets></workbook>");
+        wb_rels.push_str(&format!(
+            "<Relationship Id=\"rId{styles_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"
+        ));
+
+        let compiled = compile_styles(sheets[0]);
+
+        zip.start_file("[Content_Types].xml", opts).map_err(|e| e.to_string())?;
+        zip.write_all(content_types.as_bytes()).map_err(|e| e.to_string())?;
+        zip.start_file("_rels/.rels", opts).map_err(|e| e.to_string())?;
+        zip.write_all(rels.as_bytes()).map_err(|e| e.to_string())?;
+        zip.start_file("xl/workbook.xml", opts).map_err(|e| e.to_string())?;
+        zip.write_all(workbook.as_bytes()).map_err(|e| e.to_string())?;
+        zip.start_file("xl/_rels/workbook.xml.rels", opts).map_err(|e| e.to_string())?;
+        zip.write_all(wb_rels.as_bytes()).map_err(|e| e.to_string())?;
+        zip.start_file("xl/styles.xml", opts).map_err(|e| e.to_string())?;
+        zip.write_all(compiled.styles_xml.as_bytes()).map_err(|e| e.to_string())?;
+
+        for (idx, sheet) in sheets.iter().enumerate() {
+            let id = idx + 1;
+            let sheet_xml = if idx == 0 {
+                build_sheet_xml(sheet, &compiled.cell_xf)
+            } else {
+                let empty_xf = BTreeMap::new();
+                build_sheet_xml(sheet, &empty_xf)
+            };
+            zip.start_file(format!("xl/worksheets/sheet{id}.xml"), opts)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
+        }
+
         zip.finish().map_err(|e| e.to_string())?;
     }
     Ok(buf.into_inner())

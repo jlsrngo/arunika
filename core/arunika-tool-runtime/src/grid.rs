@@ -1,5 +1,7 @@
 use super::resolve_isolated_path;
-use arunika_grid::{apply_ir, export_xlsx_bytes, GridEngine, GridIrAction, RangeRef};
+use arunika_grid::{
+    apply_ir, export_workbook_xlsx_bytes, GridEngine, GridIrAction, RangeRef,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -44,6 +46,8 @@ pub fn grid_ir_tool_definition() -> Value {
                                         "merge_cells",
                                         "unmerge_cells",
                                         "freeze_panes",
+                                        "add_sheet",
+                                        "switch_sheet",
                                         "select",
                                         "undo",
                                         "redo"
@@ -138,7 +142,8 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let bytes = export_xlsx_bytes(&eng.model)?;
+        let sheets = eng.all_sheets();
+        let bytes = export_workbook_xlsx_bytes(&sheets)?;
         std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
         Some(target.to_string_lossy().to_string())
     } else {
