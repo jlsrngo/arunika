@@ -5,6 +5,7 @@ members = [
   "core/arunika-docs",
   "core/arunika-grid",
   "core/arunika-word",
+  "core/arunika-krilla",
   "core/arunika-deck",
   "core/arunika-pdf",
   "core/arunika-llm-runtime",
