@@ -29,7 +29,9 @@ function renderRuns(runs: WordRunView[] | undefined, fallbackText: string) {
       r.italic && "italic",
       r.underline && "underline",
       r.strike && "line-through",
-      r.hyperlink && "text-blue-600 underline"
+      r.hyperlink && "text-blue-600 underline",
+      r.revisionKind === "insert" && "bg-emerald-100 text-emerald-900 underline",
+      r.revisionKind === "delete" && "bg-rose-100 text-rose-800 line-through"
     );
     if (r.hyperlink) {
       return (
@@ -168,9 +170,16 @@ export const WordViewer = memo(function WordViewer({
 
       <div className="flex-1 overflow-auto p-6 flex justify-center">
         <div
-          className="bg-white text-zinc-900 shadow-md border border-zinc-200 rounded-sm w-full max-w-[794px] min-h-[1040px] px-14 py-12 origin-top"
+          className="relative bg-white text-zinc-900 border border-zinc-200 rounded-sm w-full max-w-[794px] min-h-[1040px] px-14 py-12 origin-top"
           style={{ transform: `scale(${scale})` }}
         >
+          {doc.watermark && (
+            <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-15">
+              <span className="text-6xl font-bold tracking-widest text-zinc-500 -rotate-45">
+                {doc.watermark}
+              </span>
+            </div>
+          )}
           {doc.headerText && (
             <div className="text-right text-xs text-zinc-400 border-b border-zinc-100 pb-2 mb-6">
               {doc.headerText}
@@ -191,6 +200,37 @@ export const WordViewer = memo(function WordViewer({
                       className="my-6 border-t-2 border-dashed border-zinc-300 text-center text-[10px] text-zinc-400 pt-1"
                     >
                       Page Break
+                    </div>
+                  );
+                }
+                if (block.kind === "toc") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-3 border border-zinc-200 bg-zinc-50 rounded px-3 py-2 text-xs text-zinc-600"
+                    >
+                      <div className="font-semibold text-zinc-800">{block.title}</div>
+                      <div className="text-zinc-400 mt-0.5">Table of Contents (auto-updated in Word)</div>
+                    </div>
+                  );
+                }
+                if (block.kind === "image") {
+                  const b64 = doc.mediaBase64?.[block.mediaId];
+                  const mime = block.mediaId.toLowerCase().endsWith(".jpg") ? "image/jpeg" : "image/png";
+                  return (
+                    <div key={idx} className="my-3">
+                      {b64 ? (
+                        <img
+                          src={`data:${mime};base64,${b64}`}
+                          alt={block.alt || block.mediaId}
+                          style={{ width: `${block.widthPt}pt`, height: `${block.heightPt}pt` }}
+                          className="object-contain border border-zinc-200 rounded-sm"
+                        />
+                      ) : (
+                        <div className="text-xs text-zinc-400 border border-zinc-200 rounded px-2 py-1 inline-block">
+                          [Image: {block.alt || block.mediaId}]
+                        </div>
+                      )}
                     </div>
                   );
                 }

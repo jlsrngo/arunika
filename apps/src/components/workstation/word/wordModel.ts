@@ -7,6 +7,7 @@ export interface WordRunView {
   color?: string;
   highlight?: string;
   hyperlink?: string;
+  revisionKind?: "insert" | "delete";
 }
 
 export type WordBlockView =
@@ -31,6 +32,17 @@ export type WordBlockView =
     }
   | {
       kind: "page_break";
+    }
+  | {
+      kind: "toc";
+      title: string;
+    }
+  | {
+      kind: "image";
+      mediaId: string;
+      widthPt: number;
+      heightPt: number;
+      alt: string;
     };
 
 export interface WordCommentView {
@@ -45,6 +57,8 @@ export interface WordDocumentView {
   headerText?: string;
   footerText?: string;
   pageNumbers?: boolean;
+  watermark?: string;
+  mediaBase64?: Record<string, string>;
   comments: WordCommentView[];
   footnotes: { id: number; text: string }[];
   wordCount: number;
@@ -95,6 +109,9 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
         const runsRaw = Array.isArray(b.runs) ? (b.runs as Record<string, unknown>[]) : [];
         const runs: WordRunView[] = runsRaw.map((r) => {
           const rp = (r.props as Record<string, unknown>) || {};
+          const rev = (r.revision as Record<string, unknown>) || undefined;
+          const revKind =
+            rev?.kind === "insert" || rev?.kind === "delete" ? rev.kind : undefined;
           return {
             text: String(r.text || ""),
             bold: Boolean(rp.bold),
@@ -104,6 +121,7 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
             color: typeof rp.color === "string" ? rp.color : undefined,
             highlight: typeof rp.highlight === "string" ? rp.highlight : undefined,
             hyperlink: typeof r.hyperlink === "string" ? r.hyperlink : undefined,
+            revisionKind: revKind,
           };
         });
         const text = runs.map((r) => r.text).join("");
@@ -155,16 +173,36 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
         blocks.push({ kind: "table", rows, hasHeader });
       } else if (b.kind === "page_break") {
         blocks.push({ kind: "page_break" });
+      } else if (b.kind === "toc") {
+        blocks.push({
+          kind: "toc",
+          title: typeof b.title === "string" ? b.title : "Table of Contents",
+        });
+      } else if (b.kind === "image") {
+        blocks.push({
+          kind: "image",
+          mediaId: typeof b.media_id === "string" ? b.media_id : "",
+          widthPt: typeof b.width_pt === "number" ? b.width_pt : 72,
+          heightPt: typeof b.height_pt === "number" ? b.height_pt : 72,
+          alt: typeof b.alt === "string" ? b.alt : "",
+        });
       }
     }
     const stats = computeWordStats(blocks);
     const section = (obj.section as Record<string, unknown>) || {};
+    const mediaRaw = (obj.media_base64 as Record<string, unknown>) || {};
+    const mediaBase64: Record<string, string> = {};
+    for (const [k, v] of Object.entries(mediaRaw)) {
+      if (typeof v === "string") mediaBase64[k] = v;
+    }
     return {
       title: typeof obj.title === "string" ? obj.title : fallbackTitle,
       blocks,
       headerText: typeof section.header_text === "string" ? section.header_text : undefined,
       footerText: typeof section.footer_text === "string" ? section.footer_text : undefined,
       pageNumbers: Boolean(section.page_numbers),
+      watermark: typeof section.watermark === "string" ? section.watermark : undefined,
+      mediaBase64: Object.keys(mediaBase64).length > 0 ? mediaBase64 : undefined,
       comments: Array.isArray(obj.comments)
         ? obj.comments.map((c, idx) => {
             const cm = c as Record<string, unknown>;

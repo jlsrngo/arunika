@@ -642,6 +642,35 @@ async fn handle_parse_word(Json(body): Json<Value>) -> Response {
         Ok(p) => p,
         Err(e) => return Json(json!({ "error": e })).into_response(),
     };
+    let is_docx = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("docx"))
+        .unwrap_or(false);
+    if is_docx {
+        if let Ok(bytes) = std::fs::read(&path) {
+            if let Ok(doc) = arunika_word::import_docx_bytes(&bytes) {
+                if let Ok(mut val) = serde_json::to_value(&doc) {
+                    if let Some(obj) = val.as_object_mut() {
+                        let media_b64: serde_json::Map<String, Value> = doc
+                            .media
+                            .iter()
+                            .map(|(k, v)| {
+                                use base64::Engine as _;
+                                (k.clone(), json!(base64::engine::general_purpose::STANDARD.encode(v)))
+                            })
+                            .collect();
+                        obj.insert("media_base64".to_string(), Value::Object(media_b64));
+                    }
+                    return Json(json!({
+                        "success": true,
+                        "data": val
+                    }))
+                    .into_response();
+                }
+            }
+        }
+    }
     match arunika_docs::build_word_map(&path.to_string_lossy()) {
         Ok(json_str) => {
             let parsed: Value = serde_json::from_str(&json_str).unwrap_or_else(|_| json!({}));

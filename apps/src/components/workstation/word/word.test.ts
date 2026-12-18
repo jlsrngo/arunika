@@ -36,4 +36,34 @@ describe("wordModel viewer parser", () => {
     expect(doc.blocks[1]).toMatchObject({ kind: "table" });
     expect(computeWordStats(doc.blocks).wordCount).toBe(7);
   });
+
+  test("parses full arunika-word JSON with TOC, image, watermark, and revisions", () => {
+    const doc = parseWordMapJson(
+      {
+        title: "Full Doc",
+        blocks: [
+          { kind: "toc", title: "Contents" },
+          {
+            kind: "para",
+            props: { style_id: "Normal", align: "left" },
+            runs: [
+              {
+                text: "Added",
+                props: {},
+                revision: { kind: "insert", author: "Reviewer", date: "2026-01-01" },
+              },
+            ],
+          },
+          { kind: "image", media_id: "logo.png", width_pt: 72, height_pt: 72, alt: "Logo" },
+        ],
+        section: { watermark: "DRAFT" },
+        media_base64: { "logo.png": "AAAA" },
+      },
+      "Fallback"
+    );
+    expect(doc.watermark).toBe("DRAFT");
+    expect(doc.mediaBase64?.["logo.png"]).toBe("AAAA");
+    expect(doc.blocks[0]).toMatchObject({ kind: "toc", title: "Contents" });
+    expect(doc.blocks[2]).toMatchObject({ kind: "image", mediaId: "logo.png" });
+  });
 });
