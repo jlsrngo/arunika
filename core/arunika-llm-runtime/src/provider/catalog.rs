@@ -164,18 +164,43 @@ pub async fn handle_agent_list() -> Response {
             "hidden": false,
             "permissions": []
         }),
+        json!({
+            "id": "compaction",
+            "description": "Internal context summarization agent.",
+            "request": { "headers": {}, "body": {} },
+            "mode": "primary",
+            "hidden": true,
+            "permissions": []
+        }),
+        json!({
+            "id": "title",
+            "description": "Internal conversation title generator agent.",
+            "request": { "headers": {}, "body": {} },
+            "mode": "primary",
+            "hidden": true,
+            "permissions": []
+        }),
+        json!({
+            "id": "summary",
+            "description": "Internal conversation summary agent.",
+            "request": { "headers": {}, "body": {} },
+            "mode": "primary",
+            "hidden": true,
+            "permissions": []
+        }),
     ];
     Json(json!({ "data": agents })).into_response()
 }
 
 pub async fn handle_agent_get(AxumPath(id): AxumPath<String>) -> Response {
+    let hidden = matches!(id.as_str(), "compaction" | "title" | "summary");
     Json(json!({
         "data": {
             "id": id,
             "description": "Arunika Desktop Document Agent",
             "request": { "headers": {}, "body": {} },
             "mode": "primary",
-            "hidden": false,
+            "hidden": hidden,
             "permissions": []
         }
     }))

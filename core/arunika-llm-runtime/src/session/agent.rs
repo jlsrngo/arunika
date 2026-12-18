@@ -99,6 +99,12 @@ impl AgentInfo {
 
 const BUILD_RULES: &[AgentRule] = &[];
 
+const DENY_ALL_RULES: &[AgentRule] = &[AgentRule {
+    permission: "*",
+    pattern: "*",
+    action: "deny",
+}];
+
 const PLAN_RULES: &[AgentRule] = &[
     AgentRule {
         permission: "edit",
@@ -208,6 +214,30 @@ pub fn get_agent(name: &str) -> AgentInfo {
             prompt: Some(include_str!("prompt/explore.txt")),
             permission_rules: EXPLORE_RULES,
             steps: 51,
+        },
+        "compaction" => AgentInfo {
+            name: "compaction",
+            description: "Internal context summarization agent.",
+            mode: AgentMode::Primary,
+            prompt: Some(include_str!("prompt/compaction.txt")),
+            permission_rules: DENY_ALL_RULES,
+            steps: 1,
+        },
+        "title" => AgentInfo {
+            name: "title",
+            description: "Internal conversation title generator agent.",
+            mode: AgentMode::Primary,
+            prompt: Some(include_str!("prompt/title.txt")),
+            permission_rules: DENY_ALL_RULES,
+            steps: 1,
+        },
+        "summary" => AgentInfo {
+            name: "summary",
+            description: "Internal conversation summary agent.",
+            mode: AgentMode::Primary,
+            prompt: Some(include_str!("prompt/summary.txt")),
+            permission_rules: DENY_ALL_RULES,
+            steps: 1,
         },
         _ => AgentInfo {
             name: "build",
@@ -501,7 +531,7 @@ fn apply_agent_config_override(agent: &mut ResolvedAgent, cfg: &Value) {
 
 pub fn list_agents_for_workspace(workspace_dir: &str) -> Vec<ResolvedAgent> {
     let mut map: std::collections::HashMap<String, ResolvedAgent> = std::collections::HashMap::new();
-    for builtin in list_agents() {
+    for builtin in list_agents().into_iter().chain(list_internal_agents()) {
         map.insert(builtin.name.to_string(), ResolvedAgent::from_static(&builtin));
     }
 
@@ -575,6 +605,14 @@ pub fn list_agents() -> Vec<AgentInfo> {
         get_agent("plan"),
         get_agent("general"),
         get_agent("explore"),
+    ]
+}
+
+pub fn list_internal_agents() -> Vec<AgentInfo> {
+    vec![
+        get_agent("compaction"),
+        get_agent("title"),
+        get_agent("summary"),
     ]
 }
 
@@ -674,6 +712,36 @@ mod tests {
         assert_eq!(build.steps, 50);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_hidden_internal_agents_registered_with_deny_all() {
+        assert_eq!(list_agents().len(), 4);
+        let internals = list_internal_agents();
+        assert_eq!(internals.len(), 3);
+        let compaction = resolve_agent("", "compaction");
+        assert_eq!(compaction.name, "compaction");
+        assert!(compaction
+            .prompt
+            .as_deref()
+            .unwrap_or("")
+            .contains("context summarization agent"));
+        assert!(!compaction.is_tool_allowed("read"));
+        assert!(!compaction.is_tool_allowed("bash"));
+        let title = resolve_agent("", "title");
+        assert!(title
+            .prompt
+            .as_deref()
+            .unwrap_or("")
+            .contains("title generator"));
+        assert!(!title.is_tool_allowed("edit"));
+        let summary = resolve_agent("", "summary");
+        assert!(summary
+            .prompt
+            .as_deref()
+            .unwrap_or("")
+            .contains("pull request description"));
+        assert!(!summary.is_tool_allowed("read"));
     }
 
     #[test]

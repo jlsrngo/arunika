@@ -50,12 +50,16 @@ pub(super) async fn run_compaction_llm_call(
     }
 
     let mut last_err = String::from("Compaction failed");
+    let compaction_prompt = crate::session::agent::resolve_agent(workspace_dir, "compaction").prompt;
     for shrink in 0..4usize {
-        let msgs = crate::session::compaction::build_compaction_llm_messages(
+        let mut msgs = crate::session::compaction::build_compaction_llm_messages(
             source_messages,
             shrink,
             crate::session::compaction::COMPACTION_CLIP_CHARS,
         );
+        if let Some(prompt) = compaction_prompt.as_deref() {
+            msgs.insert(0, json!({ "role": "system", "content": prompt }));
+        }
         let req_body = json!({
             "model": model_id,
             "messages": msgs,
