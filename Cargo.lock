@@ -126,6 +126,7 @@ dependencies = [
  "arunika-grid",
  "arunika-llm-runtime",
  "arunika-tool-runtime",
+ "arunika-word",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -180,6 +181,7 @@ dependencies = [
  "arunika-contracts",
  "arunika-docs",
  "arunika-grid",
+ "arunika-word",
  "base64 0.22.1",
  "chrono",
  "futures-util",
@@ -191,6 +193,15 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "arunika-word"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "zip 0.6.6",
 ]
 
 [[package]]
