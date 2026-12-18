@@ -13,7 +13,7 @@ pub mod xlsx;
 pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRef, MAX_COLS, MAX_ROWS};
 pub use engine::{GridEngine, VisibleWindow};
 pub use ir::{apply_ir, GridIrAction, GridIrSummary};
-pub use model::{GridConfig, GridModel};
+pub use model::{GridConfig, GridModel, GridTable};
 pub use numfmt::format_value;
 pub use selection::Selection;
 pub use store::CellStore;

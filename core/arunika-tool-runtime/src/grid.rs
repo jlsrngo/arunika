@@ -30,6 +30,8 @@ pub fn grid_ir_tool_definition() -> Value {
                 "set_cond_format",
                 "merge_cells",
                 "unmerge_cells",
+                "set_autofilter",
+                "add_table",
                 "freeze_panes",
                 "add_sheet",
                 "switch_sheet",
@@ -68,7 +70,10 @@ pub fn grid_ir_tool_definition() -> Value {
         "color": { "type": "string", "description": "Hex RGB color for data_bar e.g. #638EC6" },
         "min_color": { "type": "string" },
         "mid_color": { "type": "string" },
-        "max_color": { "type": "string" }
+        "max_color": { "type": "string" },
+        "style_name": { "type": "string", "description": "Excel table style e.g. TableStyleMedium2" },
+        "banded_rows": { "type": "boolean" },
+        "totals_row": { "type": "boolean" }
     });
     json!({
         "type": "function",

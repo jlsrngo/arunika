@@ -1,5 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
+use crate::model::GridTable;
 use crate::style::{
     normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
 };
@@ -43,6 +44,14 @@ pub enum GridIrAction {
     },
     MergeCells { range: String },
     UnmergeCells { range: String },
+    SetAutofilter { range: Option<String> },
+    AddTable {
+        name: String,
+        range: String,
+        style_name: Option<String>,
+        banded_rows: Option<bool>,
+        totals_row: Option<bool>,
+    },
     FreezePanes { cell: Option<String> },
     AddSheet {
         name: String,
@@ -271,6 +280,39 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                 let r = RangeRef::parse(range)
                     .ok_or_else(|| format!("[CHECK] action[{idx}] invalid unmerge range `{range}`"))?;
                 engine.model.unmerge_cells(r);
+            }
+            GridIrAction::SetAutofilter { range } => {
+                let parsed = match range {
+                    Some(r) => Some(RangeRef::parse(r).ok_or_else(|| {
+                        format!("[CHECK] action[{idx}] invalid autofilter range `{r}`")
+                    })?),
+                    None => None,
+                };
+                engine.model.set_auto_filter(parsed);
+            }
+            GridIrAction::AddTable {
+                name,
+                range,
+                style_name,
+                banded_rows,
+                totals_row,
+            } => {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] table name cannot be empty"));
+                }
+                let r = RangeRef::parse(range)
+                    .ok_or_else(|| format!("[CHECK] action[{idx}] invalid table range `{range}`"))?;
+                engine.model.add_table(GridTable {
+                    name: trimmed.to_string(),
+                    range: r,
+                    style_name: style_name
+                        .as_deref()
+                        .unwrap_or("TableStyleMedium2")
+                        .to_string(),
+                    banded_rows: banded_rows.unwrap_or(true),
+                    totals_row: totals_row.unwrap_or(false),
+                });
             }
             GridIrAction::FreezePanes { cell } => {
                 let parsed = match cell {

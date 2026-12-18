@@ -470,3 +470,54 @@ fn oracle_conditional_formatting_xlsx_e2e() {
     assert!(sheet1.contains("<dataBar>"));
     assert!(sheet1.contains("<colorScale>"));
 }
+
+#[test]
+fn oracle_autofilter_and_table_xlsx_e2e() {
+    let mut eng = GridEngine::new("TableSheet", 10, 4);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetRange {
+                start: "A1".to_string(),
+                values: vec![
+                    vec!["Produk".to_string(), "Qty".to_string(), "Total".to_string()],
+                    vec!["Kopi".to_string(), "2".to_string(), "50000".to_string()],
+                    vec!["Teh".to_string(), "3".to_string(), "45000".to_string()],
+                ],
+            },
+            GridIrAction::SetAutofilter {
+                range: Some("A1:C3".to_string()),
+            },
+            GridIrAction::AddTable {
+                name: "SalesTable".to_string(),
+                range: "A1:C3".to_string(),
+                style_name: Some("TableStyleMedium9".to_string()),
+                banded_rows: Some(true),
+                totals_row: Some(false),
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+
+    let mut sheet1 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+        &mut sheet1,
+    )
+    .unwrap();
+    assert!(sheet1.contains("<autoFilter ref=\"A1:C3\"/>"));
+    assert!(sheet1.contains("<tableParts count=\"1\">"));
+
+    let mut table1 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/tables/table1.xml").unwrap(),
+        &mut table1,
+    )
+    .unwrap();
+    assert!(table1.contains("name=\"SalesTable\""));
+    assert!(table1.contains("name=\"TableStyleMedium9\""));
+    assert!(table1.contains("name=\"Produk\""));
+}

@@ -277,7 +277,7 @@ fn build_sheet_xml(
 
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
+<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">",
     );
 
     if let Some(pane) = model.freeze_panes {
@@ -375,6 +375,10 @@ fn build_sheet_xml(
     }
     xml.push_str("</sheetData>");
 
+    if let Some(af) = model.auto_filter {
+        xml.push_str(&format!("<autoFilter ref=\"{}\"/>", af.a1()));
+    }
+
     if !model.merges.is_empty() {
         xml.push_str(&format!("<mergeCells count=\"{}\">", model.merges.len()));
         for m in &model.merges {
@@ -437,6 +441,15 @@ fn build_sheet_xml(
         xml.push_str("</conditionalFormatting>");
     }
 
+    if !model.tables.is_empty() {
+        xml.push_str(&format!("<tableParts count=\"{}\">", model.tables.len()));
+        for idx in 0..model.tables.len() {
+            let rid = idx + 1;
+            xml.push_str(&format!("<tablePart r:id=\"rId{rid}\"/>"));
+        }
+        xml.push_str("</tableParts>");
+    }
+
     xml.push_str("</worksheet>");
     xml
 }
@@ -465,6 +478,12 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         for i in 1..=sheets.len() {
             content_types.push_str(&format!(
                 "<Override PartName=\"/xl/worksheets/sheet{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+            ));
+        }
+        let total_tables: usize = sheets.iter().map(|s| s.tables.len()).sum();
+        for t_id in 1..=total_tables {
+            content_types.push_str(&format!(
+                "<Override PartName=\"/xl/tables/table{t_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/>"
             ));
         }
         content_types.push_str("</Types>");
@@ -512,6 +531,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         zip.start_file("xl/styles.xml", opts).map_err(|e| e.to_string())?;
         zip.write_all(compiled.styles_xml.as_bytes()).map_err(|e| e.to_string())?;
 
+        let mut next_table_id = 1usize;
         for (idx, sheet) in sheets.iter().enumerate() {
             let id = idx + 1;
             let sheet_xml = if idx == 0 {
@@ -524,6 +544,66 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
             zip.start_file(format!("xl/worksheets/sheet{id}.xml"), opts)
                 .map_err(|e| e.to_string())?;
             zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
+
+            if !sheet.tables.is_empty() {
+                let mut sheet_rels = String::from(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+                );
+                for (t_idx, table) in sheet.tables.iter().enumerate() {
+                    let tid = next_table_id;
+                    next_table_id += 1;
+                    let rid = t_idx + 1;
+                    sheet_rels.push_str(&format!(
+                        "<Relationship Id=\"rId{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/table\" Target=\"../tables/table{tid}.xml\"/>"
+                    ));
+
+                    let ref_a1 = table.range.a1();
+                    let t_name = xml_escape(&table.name);
+                    let style_name = xml_escape(&table.style_name);
+                    let totals_attr = if table.totals_row {
+                        " totalsRowCount=\"1\""
+                    } else {
+                        ""
+                    };
+                    let banded = if table.banded_rows { "1" } else { "0" };
+                    let col_count = table.range.width();
+                    let mut cols_xml = format!("<tableColumns count=\"{col_count}\">");
+                    for c_off in 0..col_count {
+                        let col_id = c_off + 1;
+                        let header_val = sheet
+                            .get_cell(CellRef::new(
+                                table.range.start.row,
+                                table.range.start.col + c_off,
+                            ))
+                            .as_display_string();
+                        let col_name = if header_val.trim().is_empty() {
+                            format!("Column{col_id}")
+                        } else {
+                            xml_escape(header_val.trim())
+                        };
+                        cols_xml.push_str(&format!(
+                            "<tableColumn id=\"{col_id}\" name=\"{col_name}\"/>"
+                        ));
+                    }
+                    cols_xml.push_str("</tableColumns>");
+
+                    let table_xml = format!(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<table xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" id=\"{tid}\" name=\"{t_name}\" displayName=\"{t_name}\" ref=\"{ref_a1}\"{totals_attr}>\
+<autoFilter ref=\"{ref_a1}\"/>{cols_xml}\
+<tableStyleInfo name=\"{style_name}\" showFirstColumn=\"0\" showLastColumn=\"0\" showRowStripes=\"{banded}\" showColumnStripes=\"0\"/>\
+</table>"
+                    );
+                    zip.start_file(format!("xl/tables/table{tid}.xml"), opts)
+                        .map_err(|e| e.to_string())?;
+                    zip.write_all(table_xml.as_bytes()).map_err(|e| e.to_string())?;
+                }
+                sheet_rels.push_str("</Relationships>");
+                zip.start_file(format!("xl/worksheets/_rels/sheet{id}.xml.rels"), opts)
+                    .map_err(|e| e.to_string())?;
+                zip.write_all(sheet_rels.as_bytes()).map_err(|e| e.to_string())?;
+            }
         }
 
         zip.finish().map_err(|e| e.to_string())?;

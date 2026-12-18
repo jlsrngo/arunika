@@ -25,6 +25,15 @@ impl Default for GridConfig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GridTable {
+    pub name: String,
+    pub range: RangeRef,
+    pub style_name: String,
+    pub banded_rows: bool,
+    pub totals_row: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridModel {
     pub name: String,
@@ -39,6 +48,10 @@ pub struct GridModel {
     pub cond_formats: Vec<CondFormat>,
     #[serde(default)]
     pub merges: Vec<RangeRef>,
+    #[serde(default)]
+    pub auto_filter: Option<RangeRef>,
+    #[serde(default)]
+    pub tables: Vec<GridTable>,
     #[serde(default)]
     pub freeze_panes: Option<CellRef>,
     pub row_heights: BTreeMap<u32, f32>,
@@ -57,6 +70,8 @@ impl GridModel {
             styles: BTreeMap::new(),
             cond_formats: Vec::new(),
             merges: Vec::new(),
+            auto_filter: None,
+            tables: Vec::new(),
             freeze_panes: None,
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
@@ -266,6 +281,15 @@ impl GridModel {
 
     pub fn add_cond_format(&mut self, cf: CondFormat) {
         self.cond_formats.push(cf);
+    }
+
+    pub fn set_auto_filter(&mut self, range: Option<RangeRef>) {
+        self.auto_filter = range;
+    }
+
+    pub fn add_table(&mut self, table: GridTable) {
+        self.tables.retain(|t| !t.name.eq_ignore_ascii_case(&table.name));
+        self.tables.push(table);
     }
 
     pub fn sort_range(&mut self, range: RangeRef, key_col: u32, ascending: bool) {
