@@ -47,6 +47,10 @@ pub fn word_ir_tool_definition() -> Value {
                 "sort_table",
                 "convert_text_to_table",
                 "convert_table_to_text",
+                "add_shape",
+                "add_citation",
+                "add_bibliography",
+                "define_style",
                 "undo",
                 "redo"
             ]
@@ -240,6 +244,22 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
                     "control_kind": control_kind,
                     "value": value,
                     "checked": checked,
+                }),
+                Block::Shape { shape_kind, text, width_pt, height_pt, fill_color, border_color } => json!({
+                    "index": i,
+                    "kind": "shape",
+                    "shape_kind": shape_kind,
+                    "text": text,
+                    "width_pt": width_pt,
+                    "height_pt": height_pt,
+                    "fill_color": fill_color,
+                    "border_color": border_color,
+                }),
+                Block::Bibliography { title, style } => json!({
+                    "index": i,
+                    "kind": "bibliography",
+                    "title": title,
+                    "style": style,
                 }),
             })
             .collect();

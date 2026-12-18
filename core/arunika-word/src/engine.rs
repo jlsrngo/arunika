@@ -1,7 +1,8 @@
 use crate::model::{
-    eval_table_formula, transform_case, Block, CharProps, Comment, ContentControlKind,
-    DocumentProtection, Endnote, Footnote, ListKind, ParaProps, Paragraph, RevisionInfo,
-    RevisionKind, Run, SectionProps, Table, TableCell, TableRow, TextCase, VMerge, WordDocument,
+    eval_table_formula, transform_case, Block, CharProps, CitationSource, Comment,
+    ContentControlKind, CustomStyle, DocumentProtection, Endnote, Footnote, ListKind, ParaProps,
+    Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, ShapeKind, Table, TableCell,
+    TableRow, TextCase, VMerge, WordDocument,
 };
 use std::collections::HashMap;
 
@@ -608,6 +609,50 @@ impl WordEngine {
         self.snapshot();
         self.doc.blocks[index] = Block::Para(Paragraph::with_text(text));
         Ok(())
+    }
+
+    pub fn add_shape(
+        &mut self,
+        shape_kind: ShapeKind,
+        text: impl Into<String>,
+        width_pt: f32,
+        height_pt: f32,
+        fill_color: Option<String>,
+        border_color: Option<String>,
+    ) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Shape {
+            shape_kind,
+            text: text.into(),
+            width_pt,
+            height_pt,
+            fill_color,
+            border_color,
+        });
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn add_citation(&mut self, source: CitationSource) {
+        self.snapshot();
+        self.doc.citations.push(source);
+    }
+
+    pub fn add_bibliography(&mut self, title: impl Into<String>, style: impl Into<String>) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Bibliography {
+            title: title.into(),
+            style: style.into(),
+        });
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn define_style(&mut self, style: CustomStyle) {
+        self.snapshot();
+        if let Some(existing) = self.doc.styles.iter_mut().find(|s| s.id == style.id) {
+            *existing = style;
+        } else {
+            self.doc.styles.push(style);
+        }
     }
 
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {

@@ -822,3 +822,63 @@ fn oracle_stats_case_table_formulas_sort_and_convert_e2e() {
     assert!(st.sentence_count >= 2);
     assert!(st.reading_time_minutes > 0.0);
 }
+
+#[test]
+fn oracle_shapes_citations_bibliography_and_custom_styles_e2e() {
+    let mut eng = WordEngine::new("Research Paper");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::DefineStyle {
+                id: "CalloutStyle".to_string(),
+                name: "Callout".to_string(),
+                based_on: Some("Normal".to_string()),
+                bold: true,
+                italic: false,
+                font_size_pt: Some(11.0),
+                color: Some("#0F172A".to_string()),
+                space_after_pt: Some(8.0),
+            },
+            WordIrAction::AddShape {
+                shape_kind: arunika_word::ShapeKind::TextBox,
+                text: "Executive Callout".to_string(),
+                width_pt: 220.0,
+                height_pt: 64.0,
+                fill_color: Some("#EFF6FF".to_string()),
+                border_color: Some("#3B82F6".to_string()),
+            },
+            WordIrAction::AddCitation {
+                id: "knuth1984".to_string(),
+                author: "Knuth, D. E.".to_string(),
+                title: "The TeXbook".to_string(),
+                year: "1984".to_string(),
+                publisher: "Addison-Wesley".to_string(),
+            },
+            WordIrAction::AddBibliography {
+                title: "References".to_string(),
+                style: "APA".to_string(),
+            },
+        ],
+    )
+    .unwrap();
+
+    assert!(eng.doc.to_markdown().contains("Executive Callout"));
+    assert!(eng.doc.to_markdown().contains("Knuth, D. E."));
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let styles_xml = read_zip_part(&bytes, "word/styles.xml");
+    assert!(styles_xml.contains("CalloutStyle"));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.styles.len(), 1);
+    assert_eq!(imported.styles[0].id, "CalloutStyle");
+    assert!(imported.styles[0].bold);
+    assert!(matches!(
+        &imported.blocks[0],
+        Block::Shape { shape_kind: arunika_word::ShapeKind::TextBox, text, .. } if text == "Executive Callout"
+    ));
+    assert!(matches!(
+        &imported.blocks[1],
+        Block::Bibliography { title, style } if title == "References" && style == "APA"
+    ));
+}

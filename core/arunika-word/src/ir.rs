@@ -1,7 +1,8 @@
 use crate::engine::WordEngine;
 use crate::model::{
-    Align, Block, CharProps, ContentControlKind, DocumentProtection, ListKind, PageOrientation,
-    ParaProps, RevisionKind, Run, SectionBreakType, SectionProps, TextCase,
+    Align, Block, CharProps, CitationSource, ContentControlKind, CustomStyle, DocumentProtection,
+    ListKind, PageOrientation, ParaProps, RevisionKind, Run, SectionBreakType, SectionProps,
+    ShapeKind, TextCase,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -280,6 +281,50 @@ pub enum WordIrAction {
         #[serde(default)]
         delimiter: String,
     },
+    AddShape {
+        #[serde(default)]
+        shape_kind: ShapeKind,
+        #[serde(default)]
+        text: String,
+        #[serde(default = "default_shape_w")]
+        width_pt: f32,
+        #[serde(default = "default_shape_h")]
+        height_pt: f32,
+        #[serde(default)]
+        fill_color: Option<String>,
+        #[serde(default)]
+        border_color: Option<String>,
+    },
+    AddCitation {
+        id: String,
+        author: String,
+        title: String,
+        year: String,
+        #[serde(default)]
+        publisher: String,
+    },
+    AddBibliography {
+        #[serde(default = "default_bib_title")]
+        title: String,
+        #[serde(default = "default_bib_style")]
+        style: String,
+    },
+    DefineStyle {
+        id: String,
+        name: String,
+        #[serde(default)]
+        based_on: Option<String>,
+        #[serde(default)]
+        bold: bool,
+        #[serde(default)]
+        italic: bool,
+        #[serde(default)]
+        font_size_pt: Option<f32>,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        space_after_pt: Option<f32>,
+    },
     Undo,
     Redo,
 }
@@ -290,6 +335,22 @@ fn default_toc_title() -> String {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_shape_w() -> f32 {
+    180.0
+}
+
+fn default_shape_h() -> f32 {
+    72.0
+}
+
+fn default_bib_title() -> String {
+    "References".to_string()
+}
+
+fn default_bib_style() -> String {
+    "APA".to_string()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -645,6 +706,68 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
             }
             WordIrAction::ConvertTableToText { index, delimiter } => {
                 engine.convert_table_to_text(*index, delimiter)?;
+            }
+            WordIrAction::AddShape {
+                shape_kind,
+                text,
+                width_pt,
+                height_pt,
+                fill_color,
+                border_color,
+            } => {
+                engine.add_shape(
+                    *shape_kind,
+                    text,
+                    *width_pt,
+                    *height_pt,
+                    fill_color.clone(),
+                    border_color.clone(),
+                );
+            }
+            WordIrAction::AddCitation {
+                id,
+                author,
+                title,
+                year,
+                publisher,
+            } => {
+                if id.trim().is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] add_citation requires non-empty `id`"));
+                }
+                engine.add_citation(CitationSource {
+                    id: id.clone(),
+                    author: author.clone(),
+                    title: title.clone(),
+                    year: year.clone(),
+                    publisher: publisher.clone(),
+                });
+            }
+            WordIrAction::AddBibliography { title, style } => {
+                engine.add_bibliography(title, style);
+            }
+            WordIrAction::DefineStyle {
+                id,
+                name,
+                based_on,
+                bold,
+                italic,
+                font_size_pt,
+                color,
+                space_after_pt,
+            } => {
+                if id.trim().is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] define_style requires non-empty `id`"));
+                }
+                engine.define_style(CustomStyle {
+                    id: id.clone(),
+                    name: name.clone(),
+                    based_on: based_on.clone(),
+                    bold: *bold,
+                    italic: *italic,
+                    font_size_pt: *font_size_pt,
+                    color: color.clone(),
+                    space_after_pt: *space_after_pt,
+                });
             }
             WordIrAction::Undo => {
                 engine.undo();

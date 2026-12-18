@@ -240,6 +240,46 @@ pub enum ContentControlKind {
     Date,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    #[default]
+    Rect,
+    RoundRect,
+    Ellipse,
+    Arrow,
+    TextBox,
+    WordArt,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CitationSource {
+    pub id: String,
+    pub author: String,
+    pub title: String,
+    pub year: String,
+    #[serde(default)]
+    pub publisher: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct CustomStyle {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub based_on: Option<String>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_after_pt: Option<f32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Block {
@@ -269,6 +309,23 @@ pub enum Block {
         checked: bool,
         #[serde(default)]
         options: Vec<String>,
+    },
+    Shape {
+        #[serde(default)]
+        shape_kind: ShapeKind,
+        #[serde(default)]
+        text: String,
+        width_pt: f32,
+        height_pt: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fill_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        border_color: Option<String>,
+    },
+    Bibliography {
+        title: String,
+        #[serde(default)]
+        style: String,
     },
 }
 
@@ -487,6 +544,10 @@ pub struct WordDocument {
     #[serde(default)]
     pub protection: DocumentProtection,
     #[serde(default)]
+    pub citations: Vec<CitationSource>,
+    #[serde(default)]
+    pub styles: Vec<CustomStyle>,
+    #[serde(default)]
     pub media: BTreeMap<String, Vec<u8>>,
 }
 
@@ -507,6 +568,8 @@ impl WordDocument {
             footnotes: Vec::new(),
             endnotes: Vec::new(),
             protection: DocumentProtection::None,
+            citations: Vec::new(),
+            styles: Vec::new(),
             media: BTreeMap::new(),
         }
     }
@@ -556,6 +619,17 @@ impl WordDocument {
                         lines.push(if *checked { "[x]".to_string() } else { "[ ]".to_string() });
                     } else if !value.is_empty() {
                         lines.push(value.clone());
+                    }
+                }
+                Block::Shape { text, .. } => {
+                    if !text.is_empty() {
+                        lines.push(text.clone());
+                    }
+                }
+                Block::Bibliography { title, .. } => {
+                    lines.push(title.clone());
+                    for c in &self.citations {
+                        lines.push(format!("{} ({}). {}. {}", c.author, c.year, c.title, c.publisher));
                     }
                 }
             }
@@ -682,6 +756,17 @@ impl WordDocument {
                         out.push(format!("**{label}:** {value}"));
                     }
                 }
+                Block::Shape { text, .. } => {
+                    num_counter = 0;
+                    out.push(format!("> {text}"));
+                }
+                Block::Bibliography { title, .. } => {
+                    num_counter = 0;
+                    out.push(format!("## {title}"));
+                    for c in &self.citations {
+                        out.push(format!("- {} ({}). *{}*. {}", c.author, c.year, c.title, c.publisher));
+                    }
+                }
             }
         }
         out.join("\n\n")
@@ -782,6 +867,26 @@ impl WordDocument {
                         ));
                     }
                 }
+                Block::Shape { text, fill_color, .. } => {
+                    let bg = fill_color.as_deref().unwrap_or("#F8FAFC");
+                    html.push_str(&format!(
+                        "<div style=\"border:1px solid #94A3B8;padding:8px;background:{bg}\">{}</div>",
+                        escape_html(text)
+                    ));
+                }
+                Block::Bibliography { title, .. } => {
+                    html.push_str(&format!("<h2>{}</h2><ul>", escape_html(title)));
+                    for c in &self.citations {
+                        html.push_str(&format!(
+                            "<li>{} ({}). <em>{}</em>. {}</li>",
+                            escape_html(&c.author),
+                            escape_html(&c.year),
+                            escape_html(&c.title),
+                            escape_html(&c.publisher)
+                        ));
+                    }
+                    html.push_str("</ul>");
+                }
             }
         }
         html.push_str("</body></html>");
@@ -870,6 +975,21 @@ impl WordDocument {
                     };
                     rtf.push_str(&format!("\\pard {}\\par\n", escape_rtf(txt)));
                 }
+                Block::Shape { text, .. } => {
+                    rtf.push_str(&format!("\\pard [Shape: {}]\\par\n", escape_rtf(text)));
+                }
+                Block::Bibliography { title, .. } => {
+                    rtf.push_str(&format!("\\pard\\b {}\\b0\\par\n", escape_rtf(title)));
+                    for c in &self.citations {
+                        rtf.push_str(&format!(
+                            "\\pard {} ({}). {}. {}\\par\n",
+                            escape_rtf(&c.author),
+                            escape_rtf(&c.year),
+                            escape_rtf(&c.title),
+                            escape_rtf(&c.publisher)
+                        ));
+                    }
+                }
             }
         }
         rtf.push('}');
@@ -938,6 +1058,22 @@ impl WordDocument {
                 }
                 Block::ContentControl { value, .. } => {
                     tex.push_str(&format!("{}\n\n", escape_latex(value)));
+                }
+                Block::Shape { text, .. } => {
+                    tex.push_str(&format!("\\fbox{{{}}}\n\n", escape_latex(text)));
+                }
+                Block::Bibliography { title, .. } => {
+                    tex.push_str(&format!("\\section*{{{}}}\n\\begin{{itemize}}\n", escape_latex(title)));
+                    for c in &self.citations {
+                        tex.push_str(&format!(
+                            "\\item {} ({}). \\textit{{{}}}. {}\n",
+                            escape_latex(&c.author),
+                            escape_latex(&c.year),
+                            escape_latex(&c.title),
+                            escape_latex(&c.publisher)
+                        ));
+                    }
+                    tex.push_str("\\end{itemize}\n\n");
                 }
             }
         }
@@ -1143,6 +1279,16 @@ fn replace_in_block(block: &mut Block, find: &str, replace: &str, case_sensitive
                 0
             }
         }
+        Block::Shape { text, .. } => {
+            if case_sensitive && text.contains(find) {
+                let c = text.matches(find).count();
+                *text = text.replace(find, replace);
+                c
+            } else {
+                0
+            }
+        }
+        Block::Bibliography { .. } => 0,
     }
 }
 

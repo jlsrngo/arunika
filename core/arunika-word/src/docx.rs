@@ -1,7 +1,7 @@
 use crate::model::{
-    Align, Block, CharProps, ContentControlKind, DocumentProtection, ListKind, PageOrientation,
-    ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionBreakType, SectionProps, Table,
-    TableCell, TableRow, VMerge, WordDocument,
+    Align, Block, CharProps, ContentControlKind, CustomStyle, DocumentProtection, ListKind,
+    PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionBreakType,
+    SectionProps, ShapeKind, Table, TableCell, TableRow, VMerge, WordDocument,
 };
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
@@ -173,6 +173,52 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
                     xml_escape(display)
                 ));
             }
+            Block::Shape {
+                shape_kind,
+                text,
+                width_pt,
+                height_pt,
+                fill_color,
+                border_color,
+            } => {
+                let kind_str = match shape_kind {
+                    ShapeKind::Rect => "rect",
+                    ShapeKind::RoundRect => "round_rect",
+                    ShapeKind::Ellipse => "ellipse",
+                    ShapeKind::Arrow => "arrow",
+                    ShapeKind::TextBox => "textbox",
+                    ShapeKind::WordArt => "wordart",
+                };
+                let fill_attr = fill_color
+                    .as_deref()
+                    .map(|c| format!(" fillcolor=\"#{}\"", clean_hex(c)))
+                    .unwrap_or_else(|| " filled=\"f\"".to_string());
+                let stroke_attr = border_color
+                    .as_deref()
+                    .map(|c| format!(" strokecolor=\"#{}\"", clean_hex(c)))
+                    .unwrap_or_default();
+                body_xml.push_str(&format!(
+                    "<w:p><w:r><w:pict><v:shape id=\"shape_{bi}\" type=\"{kind_str}\" style=\"width:{width_pt}pt;height:{height_pt}pt\"{fill_attr}{stroke_attr}><v:textbox><w:txbxContent><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>",
+                    xml_escape(text)
+                ));
+            }
+            Block::Bibliography { title, style } => {
+                let mut bib_items = String::new();
+                for c in &doc.citations {
+                    bib_items.push_str(&format!(
+                        "<w:p><w:r><w:t xml:space=\"preserve\">{} ({}). {}. {}</w:t></w:r></w:p>",
+                        xml_escape(&c.author),
+                        xml_escape(&c.year),
+                        xml_escape(&c.title),
+                        xml_escape(&c.publisher)
+                    ));
+                }
+                body_xml.push_str(&format!(
+                    "<w:sdt><w:sdtPr><w:tag w:val=\"BIBLIOGRAPHY\"/><w:alias w:val=\"{}\"/></w:sdtPr><w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>{bib_items}</w:sdtContent></w:sdt>",
+                    xml_escape(style),
+                    xml_escape(title)
+                ));
+            }
         }
     }
 
@@ -308,7 +354,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 
     let document_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">\
+<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" xmlns:v=\"urn:schemas-microsoft-com:vml\">\
 <w:body>{body_xml}{sect_pr}</w:body></w:document>"
     );
 
@@ -405,7 +451,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     zip_write_str(&mut zip, opts, "docProps/core.xml", &core_xml)?;
     zip_write_str(&mut zip, opts, "word/_rels/document.xml.rels", &doc_rels)?;
     zip_write_str(&mut zip, opts, "word/document.xml", &document_xml)?;
-    zip_write_str(&mut zip, opts, "word/styles.xml", &build_styles_xml())?;
+    zip_write_str(&mut zip, opts, "word/styles.xml", &build_styles_xml(&doc.styles))?;
     zip_write_str(&mut zip, opts, "word/settings.xml", &settings_xml)?;
 
     if has_lists {
@@ -832,7 +878,9 @@ fn write_table_xml(
                         | Block::Toc { .. }
                         | Block::Image { .. }
                         | Block::Equation { .. }
-                        | Block::ContentControl { .. } => {}
+                        | Block::ContentControl { .. }
+                        | Block::Shape { .. }
+                        | Block::Bibliography { .. } => {}
                     }
                 }
             }
@@ -843,8 +891,9 @@ fn write_table_xml(
     out.push_str("</w:tbl>");
 }
 
-fn build_styles_xml() -> String {
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+fn build_styles_xml(custom_styles: &[CustomStyle]) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
 <w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr></w:rPrDefault>\
 <w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\
@@ -854,8 +903,44 @@ fn build_styles_xml() -> String {
 <w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:color w:val=\"334155\"/></w:rPr></w:style>\
 <w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"160\" w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:color w:val=\"475569\"/></w:rPr></w:style>\
 <w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"475569\"/></w:rPr></w:style>\
-<w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/></w:style>\
-</w:styles>".to_string()
+<w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/></w:style>",
+    );
+    for st in custom_styles {
+        let based = st
+            .based_on
+            .as_deref()
+            .map(|b| format!("<w:basedOn w:val=\"{}\"/>", xml_escape(b)))
+            .unwrap_or_default();
+        let ppr = st
+            .space_after_pt
+            .map(|sp| format!("<w:pPr><w:spacing w:after=\"{}\"/></w:pPr>", pt_to_twips(sp)))
+            .unwrap_or_default();
+        let mut rpr = String::new();
+        if st.bold {
+            rpr.push_str("<w:b/>");
+        }
+        if st.italic {
+            rpr.push_str("<w:i/>");
+        }
+        if let Some(sz) = st.font_size_pt {
+            rpr.push_str(&format!("<w:sz w:val=\"{}\"/>", (sz * 2.0).round() as i32));
+        }
+        if let Some(col) = &st.color {
+            rpr.push_str(&format!("<w:color w:val=\"{}\"/>", clean_hex(col)));
+        }
+        let rpr_wrap = if rpr.is_empty() {
+            String::new()
+        } else {
+            format!("<w:rPr>{rpr}</w:rPr>")
+        };
+        xml.push_str(&format!(
+            "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"{}\"><w:name w:val=\"{}\"/>{based}{ppr}{rpr_wrap}</w:style>",
+            xml_escape(&st.id),
+            xml_escape(&st.name)
+        ));
+    }
+    xml.push_str("</w:styles>");
+    xml
 }
 
 fn build_numbering_xml() -> String {
@@ -906,6 +991,42 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
             };
         }
     }
+    if let Some(styles_xml) = read_zip_entry(&mut archive, "word/styles.xml") {
+        let mut spos = 0usize;
+        while let Some(off) = styles_xml[spos..].find("<w:style ") {
+            let abs = spos + off;
+            if let Some(end) = styles_xml[abs..].find("</w:style>") {
+                let block = &styles_xml[abs..abs + end + 10];
+                if block.contains("w:customStyle=\"1\"") {
+                    let id = extract_attr(block, "w:styleId").unwrap_or_default();
+                    let name = extract_tag_attr(block, "<w:name", "w:val").unwrap_or_else(|| id.clone());
+                    let based_on = extract_tag_attr(block, "<w:basedOn", "w:val");
+                    let bold = block.contains("<w:b/>");
+                    let italic = block.contains("<w:i/>");
+                    let font_size_pt = extract_tag_attr(block, "<w:sz", "w:val")
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .map(|v| v / 2.0);
+                    let color = extract_tag_attr(block, "<w:color", "w:val").map(|c| format!("#{c}"));
+                    let space_after_pt = extract_tag_attr(block, "<w:spacing", "w:after")
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .map(twips_to_pt);
+                    doc.styles.push(CustomStyle {
+                        id,
+                        name,
+                        based_on,
+                        bold,
+                        italic,
+                        font_size_pt,
+                        color,
+                        space_after_pt,
+                    });
+                }
+                spos = abs + end + 10;
+            } else {
+                break;
+            }
+        }
+    }
 
     for idx in 0..archive.len() {
         if let Ok(mut f) = archive.by_index(idx) {
@@ -949,7 +1070,13 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
             }
         } else if Some(off) == next_sdt {
             if let Some((end, sdt_xml)) = find_balanced_tag(&body[abs..], "<w:sdt", "</w:sdt>") {
-                if sdt_xml.contains("TOC") {
+                if sdt_xml.contains("w:val=\"BIBLIOGRAPHY\"") {
+                    let style = extract_tag_attr(sdt_xml, "<w:alias", "w:val").unwrap_or_else(|| "APA".to_string());
+                    let title = extract_tag_inner(sdt_xml, "<w:t>", "</w:t>")
+                        .map(xml_unescape)
+                        .unwrap_or_else(|| "References".to_string());
+                    doc.blocks.push(Block::Bibliography { title, style });
+                } else if sdt_xml.contains("TOC") {
                     let title = extract_plain_text(sdt_xml);
                     doc.blocks.push(Block::Toc {
                         title: if title.is_empty() {
@@ -1007,6 +1134,27 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
                         break;
                     }
                     doc.blocks.push(Block::Equation { latex: math_txt });
+                } else if p_xml.contains("<v:shape") {
+                    let kind_str = extract_tag_attr(p_xml, "<v:shape", "type").unwrap_or_default();
+                    let shape_kind = match kind_str.as_str() {
+                        "round_rect" => ShapeKind::RoundRect,
+                        "ellipse" => ShapeKind::Ellipse,
+                        "arrow" => ShapeKind::Arrow,
+                        "textbox" => ShapeKind::TextBox,
+                        "wordart" => ShapeKind::WordArt,
+                        _ => ShapeKind::Rect,
+                    };
+                    let fill_color = extract_tag_attr(p_xml, "<v:shape", "fillcolor");
+                    let border_color = extract_tag_attr(p_xml, "<v:shape", "strokecolor");
+                    let text = extract_plain_text(p_xml);
+                    doc.blocks.push(Block::Shape {
+                        shape_kind,
+                        text,
+                        width_pt: 180.0,
+                        height_pt: 72.0,
+                        fill_color,
+                        border_color,
+                    });
                 } else if p_xml.contains("<w:drawing>") {
                     if let Some(rid) = extract_tag_attr(p_xml, "<a:blip", "r:embed") {
                         let target = rel_targets.get(&rid).cloned().unwrap_or_default();

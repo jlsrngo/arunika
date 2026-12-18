@@ -7,10 +7,11 @@ pub use docx::{export_docx_bytes, import_docx_bytes};
 pub use engine::WordEngine;
 pub use ir::{apply_word_ir, RunSpec, WordIrAction, WordIrRequest, WordIrSummary};
 pub use model::{
-    eval_table_formula, transform_case, Align, Block, CharProps, Comment, ContentControlKind,
-    DocumentProtection, DocumentStats, Endnote, Footnote, ListKind, PageOrientation, ParaProps,
-    Paragraph, RevisionInfo, RevisionKind, Run, SectionBreakType, SectionProps, Table, TableCell,
-    TableRow, TextCase, VMerge, WordDocument,
+    eval_table_formula, transform_case, Align, Block, CharProps, CitationSource, Comment,
+    ContentControlKind, CustomStyle, DocumentProtection, DocumentStats, Endnote, Footnote,
+    ListKind, PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run,
+    SectionBreakType, SectionProps, ShapeKind, Table, TableCell, TableRow, TextCase, VMerge,
+    WordDocument,
 };
 
 #[cfg(test)]
