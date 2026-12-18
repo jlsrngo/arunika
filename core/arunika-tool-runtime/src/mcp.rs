@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const DEFAULT_MCP_TIMEOUT_MS: u64 = 15_000;
+const MAX_LIST_PAGES: usize = 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -66,6 +67,24 @@ pub fn make_mcp_tool_name(server: &str, tool: &str) -> String {
         sanitize_mcp_ident(server),
         sanitize_mcp_ident(tool)
     )
+}
+
+pub fn make_mcp_resource_key(server: &str, uri: &str) -> String {
+    let escaped = server.replace('%', "%25").replace(':', "%3A");
+    format!("{}:{}", escaped, uri)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpResourceSpec {
+    pub key: String,
+    pub server: String,
+    pub name: String,
+    pub uri: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
 }
 
 fn home_dir() -> PathBuf {
@@ -537,6 +556,41 @@ pub async fn rpc_call(
     }
 }
 
+async fn paginate_rpc(
+    workspace_dir: &str,
+    server: &McpServerConfig,
+    method: &str,
+    items_key: &str,
+) -> Result<Vec<Value>, String> {
+    let mut items = Vec::new();
+    let mut seen_cursors = std::collections::HashSet::new();
+    let mut cursor: Option<String> = None;
+
+    for _ in 0..MAX_LIST_PAGES {
+        let params = match &cursor {
+            Some(c) => json!({ "cursor": c }),
+            None => json!({}),
+        };
+        let res = rpc_call(workspace_dir, server, method, params).await?;
+        if let Some(arr) = res.get(items_key).and_then(|v| v.as_array()) {
+            items.extend(arr.iter().cloned());
+        }
+        let Some(next) = res
+            .get("nextCursor")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(items);
+        };
+        if !seen_cursors.insert(next.to_string()) {
+            return Err(format!("MCP {} returned duplicate cursor: {}", method, next));
+        }
+        cursor = Some(next.to_string());
+    }
+
+    Err(format!("MCP {} exceeded {} pages", method, MAX_LIST_PAGES))
+}
+
 pub async fn discover_mcp_tools(workspace_dir: &str) -> (Vec<McpServerStatus>, Vec<McpToolSpec>) {
     let servers = load_mcp_servers(workspace_dir);
     let mut statuses = Vec::new();
@@ -552,33 +606,31 @@ pub async fn discover_mcp_tools(workspace_dir: &str) -> (Vec<McpServerStatus>, V
             });
             continue;
         }
-        match rpc_call(workspace_dir, &server, "tools/list", json!({})).await {
-            Ok(res) => {
+        match paginate_rpc(workspace_dir, &server, "tools/list", "tools").await {
+            Ok(arr) => {
                 let mut tool_names = Vec::new();
-                if let Some(arr) = res.get("tools").and_then(|v| v.as_array()) {
-                    for t in arr {
-                        let Some(remote_name) = t.get("name").and_then(|v| v.as_str()) else {
-                            continue;
-                        };
-                        let full_name = make_mcp_tool_name(&server.name, remote_name);
-                        let description = t
-                            .get("description")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let input_schema = t
-                            .get("inputSchema")
-                            .cloned()
-                            .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
-                        tool_names.push(full_name.clone());
-                        tools.push(McpToolSpec {
-                            full_name,
-                            server: server.name.clone(),
-                            remote_name: remote_name.to_string(),
-                            description,
-                            input_schema,
-                        });
-                    }
+                for t in arr {
+                    let Some(remote_name) = t.get("name").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let full_name = make_mcp_tool_name(&server.name, remote_name);
+                    let description = t
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let input_schema = t
+                        .get("inputSchema")
+                        .cloned()
+                        .unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
+                    tool_names.push(full_name.clone());
+                    tools.push(McpToolSpec {
+                        full_name,
+                        server: server.name.clone(),
+                        remote_name: remote_name.to_string(),
+                        description,
+                        input_schema,
+                    });
                 }
                 statuses.push(McpServerStatus {
                     name: server.name,
@@ -605,10 +657,7 @@ pub async fn fetch_prompts_for_server(
     workspace_dir: &str,
     server: &McpServerConfig,
 ) -> Vec<Value> {
-    let Ok(res) = rpc_call(workspace_dir, server, "prompts/list", json!({})).await else {
-        return Vec::new();
-    };
-    let Some(arr) = res.get("prompts").and_then(|v| v.as_array()) else {
+    let Ok(arr) = paginate_rpc(workspace_dir, server, "prompts/list", "prompts").await else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -714,6 +763,69 @@ pub async fn get_mcp_prompt(
         ));
     };
     fetch_prompt_for_server(workspace_dir, server, prompt_name, arguments).await
+}
+
+pub async fn fetch_resources_for_server(
+    workspace_dir: &str,
+    server: &McpServerConfig,
+) -> Vec<McpResourceSpec> {
+    let Ok(arr) = paginate_rpc(workspace_dir, server, "resources/list", "resources").await else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for r in arr {
+        let Some(uri) = r.get("uri").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let name = r
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(uri)
+            .to_string();
+        out.push(McpResourceSpec {
+            key: make_mcp_resource_key(&server.name, uri),
+            server: server.name.clone(),
+            name,
+            uri: uri.to_string(),
+            description: r
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+            mime_type: r
+                .get("mimeType")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        });
+    }
+    out
+}
+
+pub async fn list_mcp_resources(workspace_dir: &str) -> Vec<McpResourceSpec> {
+    let servers = load_mcp_servers(workspace_dir);
+    let mut out = Vec::new();
+    for server in servers.iter().filter(|s| s.enabled) {
+        out.extend(fetch_resources_for_server(workspace_dir, server).await);
+    }
+    out
+}
+
+pub async fn read_mcp_resource(
+    workspace_dir: &str,
+    server_name: &str,
+    uri: &str,
+) -> Result<Value, String> {
+    let servers = load_mcp_servers(workspace_dir);
+    let Some(server) = servers
+        .iter()
+        .find(|s| s.name == server_name && s.enabled)
+    else {
+        return Err(format!(
+            "MCP server '{}' is not configured or disabled.",
+            server_name
+        ));
+    };
+    rpc_call(workspace_dir, server, "resources/read", json!({ "uri": uri })).await
 }
 
 pub fn mcp_tool_to_openai_definition(spec: &McpToolSpec) -> Value {
@@ -958,5 +1070,81 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(text, "Explain rust done\nUse concise style");
+    }
+
+    #[tokio::test]
+    async fn test_mcp_pagination_and_resources_list_and_read() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        assert_eq!(
+            make_mcp_resource_key("a:b%c", "file:///readme.md"),
+            "a%3Ab%25c:file:///readme.md"
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..12 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if req_str.contains("\"initialize\"") {
+                    (
+                        "200 OK",
+                        r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}"#,
+                    )
+                } else if req_str.contains("notifications/initialized") {
+                    ("202 Accepted", "")
+                } else if req_str.contains("\"resources/list\"") && req_str.contains("\"page2\"") {
+                    (
+                        "200 OK",
+                        r#"{"jsonrpc":"2.0","id":2,"result":{"resources":[{"uri":"mem://b","name":"B","mimeType":"text/plain"}]}}"#,
+                    )
+                } else if req_str.contains("\"resources/list\"") {
+                    (
+                        "200 OK",
+                        r#"{"jsonrpc":"2.0","id":2,"result":{"resources":[{"uri":"mem://a","name":"A"}],"nextCursor":"page2"}}"#,
+                    )
+                } else if req_str.contains("\"resources/read\"") && req_str.contains("mem://a") {
+                    (
+                        "200 OK",
+                        r#"{"jsonrpc":"2.0","id":2,"result":{"contents":[{"uri":"mem://a","text":"hello resource"}]}}"#,
+                    )
+                } else {
+                    ("400 Bad Request", r#"{"error":"unexpected request"}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status,
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let server = McpServerConfig {
+            name: "res:srv".to_string(),
+            enabled: true,
+            timeout_ms: 3000,
+            transport: McpTransport::Remote {
+                url: format!("http://{}/mcp", addr),
+                headers: HashMap::new(),
+            },
+        };
+        let resources = fetch_resources_for_server(".", &server).await;
+        assert_eq!(resources.len(), 2);
+        assert_eq!(resources[0].key, "res%3Asrv:mem://a");
+        assert_eq!(resources[1].uri, "mem://b");
+        assert_eq!(resources[1].mime_type.as_deref(), Some("text/plain"));
+
+        let read_res = rpc_call(".", &server, "resources/read", json!({ "uri": "mem://a" }))
+            .await
+            .unwrap();
+        assert_eq!(read_res["contents"][0]["text"], "hello resource");
     }
 }

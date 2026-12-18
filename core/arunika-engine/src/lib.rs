@@ -226,6 +226,10 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .route("/tool/format-step-label", post(tool::step_formatter::handle_format_step_label))
         .route("/api/mcp", get(handle_mcp_status))
         .route("/mcp", get(handle_mcp_status))
+        .route("/api/mcp/resources", get(handle_mcp_resources))
+        .route("/mcp/resources", get(handle_mcp_resources))
+        .route("/api/mcp/resources/read", post(handle_mcp_resource_read))
+        .route("/mcp/resources/read", post(handle_mcp_resource_read))
         .merge(desktop::router())
         .merge(diff::router())
         .merge(knowledge::router())
@@ -331,6 +335,69 @@ pub async fn handle_mcp_status(
         "servers": servers,
         "tools": tools
     }))
+}
+
+pub async fn handle_mcp_resources(
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+) -> impl IntoResponse {
+    let dir = headers
+        .get("x-arunika-directory")
+        .or_else(|| headers.get("x-opencode-directory"))
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| q.get("directory").map(|s| s.as_str()))
+        .unwrap_or("");
+    let ws = if dir.trim().is_empty() {
+        String::new()
+    } else {
+        paths::normalize_workspace_path(dir)
+    };
+    let resources = arunika_tool_runtime::mcp::list_mcp_resources(&ws).await;
+    Json(json!({ "resources": resources }))
+}
+
+pub async fn handle_mcp_resource_read(
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let dir = headers
+        .get("x-arunika-directory")
+        .or_else(|| headers.get("x-opencode-directory"))
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| q.get("directory").map(|s| s.as_str()))
+        .unwrap_or("");
+    let ws = if dir.trim().is_empty() {
+        String::new()
+    } else {
+        paths::normalize_workspace_path(dir)
+    };
+    let Some(server) = body
+        .get("server")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing 'server'" })),
+        )
+            .into_response();
+    };
+    let Some(uri) = body
+        .get("uri")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing 'uri'" })),
+        )
+            .into_response();
+    };
+    match arunika_tool_runtime::mcp::read_mcp_resource(&ws, server, uri).await {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
 }
 
 pub async fn handle_sse_events(
