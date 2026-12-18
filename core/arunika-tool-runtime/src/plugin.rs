@@ -10,6 +10,56 @@ enum PluginKind {
     Direct,
     Cmd,
     PowerShell,
+    NodeJs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltinAuthPlugin {
+    pub id: &'static str,
+    pub provider: &'static str,
+    pub method: &'static str,
+}
+
+pub fn builtin_auth_plugins() -> Vec<BuiltinAuthPlugin> {
+    vec![
+        BuiltinAuthPlugin { id: "anthropic-oauth", provider: "anthropic", method: "oauth" },
+        BuiltinAuthPlugin { id: "openai-codex-oauth", provider: "openai", method: "oauth" },
+        BuiltinAuthPlugin { id: "github-copilot-device", provider: "github-copilot", method: "device" },
+        BuiltinAuthPlugin { id: "google-gemini-oauth", provider: "google", method: "oauth" },
+        BuiltinAuthPlugin { id: "gitlab-oauth", provider: "gitlab", method: "oauth" },
+        BuiltinAuthPlugin { id: "opencode-auth", provider: "opencode", method: "api" },
+        BuiltinAuthPlugin { id: "openrouter-auth", provider: "openrouter", method: "api" },
+        BuiltinAuthPlugin { id: "groq-auth", provider: "groq", method: "api" },
+        BuiltinAuthPlugin { id: "xai-auth", provider: "xai", method: "api" },
+        BuiltinAuthPlugin { id: "mistral-auth", provider: "mistral", method: "api" },
+        BuiltinAuthPlugin { id: "deepseek-auth", provider: "deepseek", method: "api" },
+        BuiltinAuthPlugin { id: "azure-openai-auth", provider: "azure", method: "api" },
+    ]
+}
+
+pub fn parse_plugin_spec(spec: &str) -> (String, String) {
+    let trimmed = spec.trim();
+    if trimmed.starts_with("file://") {
+        return (trimmed.to_string(), "file".to_string());
+    }
+    let last_at = trimmed.rfind('@');
+    let Some(idx) = last_at else {
+        return (trimmed.to_string(), "latest".to_string());
+    };
+    if idx == 0 {
+        return (trimmed.to_string(), "latest".to_string());
+    }
+    let pkg = &trimmed[..idx];
+    let ver = &trimmed[idx + 1..];
+    if ver.is_empty() {
+        (pkg.to_string(), "latest".to_string())
+    } else {
+        (pkg.to_string(), ver.to_string())
+    }
+}
+
+pub fn npm_plugin_cache_dir() -> PathBuf {
+    arunika_contracts::paths::arunika_data_dir().join("plugins")
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +93,7 @@ fn classify_plugin(path: &Path) -> Option<PluginKind> {
         "exe" | "com" => Some(PluginKind::Direct),
         "cmd" | "bat" => Some(PluginKind::Cmd),
         "ps1" => Some(PluginKind::PowerShell),
+        "js" | "mjs" | "cjs" | "ts" | "mts" => Some(PluginKind::NodeJs),
         _ => None,
     }
 }
@@ -103,6 +154,31 @@ fn build_plugin_command(entry: &PluginEntry, workspace_dir: &str, hook: &str) ->
             c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
                 .arg(&entry.path)
                 .arg(hook);
+            c
+        }
+        PluginKind::NodeJs => {
+            let runner = r#"
+import { pathToFileURL } from "node:url";
+const filePath = process.env.ARUNIKA_PLUGIN_FILE;
+const hook = process.env.ARUNIKA_HOOK;
+let raw = "";
+for await (const chunk of process.stdin) raw += chunk;
+const payload = raw.trim() ? JSON.parse(raw) : { input: {}, output: {} };
+const mod = await import(pathToFileURL(filePath).href);
+const exported = mod.default ?? mod;
+const hooks = typeof exported === "function" ? await exported({ directory: process.cwd() }) : exported;
+const fn = hooks && typeof hooks[hook] === "function" ? hooks[hook] : null;
+if (fn) {
+  const res = await fn(payload.input ?? {}, payload.output ?? {});
+  if (res && typeof res === "object") Object.assign(payload.output ?? {}, res);
+}
+process.stdout.write(JSON.stringify(payload.output ?? {}));
+"#;
+            let mut c = tokio::process::Command::new("node");
+            c.arg("--input-type=module")
+                .arg("-e")
+                .arg(runner)
+                .env("ARUNIKA_PLUGIN_FILE", &entry.path);
             c
         }
     };
@@ -370,6 +446,25 @@ pub async fn shell_env_vars(
         .unwrap_or_default()
 }
 
+pub async fn before_command_execute(
+    workspace_dir: &str,
+    command: &str,
+    session_id: &str,
+    arguments: &str,
+) -> Result<Value, String> {
+    let mut output = json!({ "parts": [] });
+    if !has_plugins(workspace_dir) {
+        return Ok(output);
+    }
+    let input = json!({
+        "command": command,
+        "sessionID": session_id,
+        "arguments": arguments
+    });
+    dispatch_hook(workspace_dir, "command.execute.before", &input, &mut output).await?;
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,6 +573,52 @@ if ($Hook -eq "tool.execute.before") {
         .await
         .unwrap_err();
         assert!(err.contains("blocked by policy"));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[tokio::test]
+    async fn test_js_plugin_hook_and_builtin_auth_specs() {
+        assert_eq!(builtin_auth_plugins().len(), 12);
+        assert_eq!(
+            parse_plugin_spec("@opencode/my-plugin@1.2.3"),
+            ("@opencode/my-plugin".to_string(), "1.2.3".to_string())
+        );
+        assert_eq!(
+            parse_plugin_spec("file:///tmp/plugin.mjs"),
+            ("file:///tmp/plugin.mjs".to_string(), "file".to_string())
+        );
+
+        let ws = std::env::temp_dir().join(format!(
+            "arunika_js_plugin_test_{}",
+            arunika_contracts::paths::now_ms()
+        ));
+        let dir = ws.join(".arunika").join("plugin");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("test-hook.mjs"),
+            r#"export default async () => ({
+  "tool.execute.before": async (_input, output) => {
+    output.args = { ...(output.args || {}), injectedByJs: true };
+  },
+  "command.execute.before": async (input, output) => {
+    output.parts = [{ type: "text", text: "cmd:" + input.command }];
+  }
+});
+"#,
+        )
+        .unwrap();
+
+        let mut args = json!({ "filePath": "a.txt" });
+        before_tool_execute(&ws.to_string_lossy(), "s1", "c1", "read", &mut args)
+            .await
+            .unwrap();
+        assert_eq!(args["injectedByJs"], true);
+
+        let cmd_out = before_command_execute(&ws.to_string_lossy(), "review", "s1", "")
+            .await
+            .unwrap();
+        assert_eq!(cmd_out["parts"][0]["text"], "cmd:review");
+
         let _ = std::fs::remove_dir_all(&ws);
     }
 }
