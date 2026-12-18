@@ -1,0 +1,12 @@
+{
+  "rust-analyzer.check.allTargets": false,
+  "rust-analyzer.cargo.targetDir": true,
+  "files.watcherExclude": {
+    "**/target/**": true,
+    "**/node_modules/**": true
+  },
+  "search.exclude": {
+    "**/target": true,
+    "**/node_modules": true
+  }
+}

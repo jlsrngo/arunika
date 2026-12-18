@@ -20,8 +20,9 @@ ehthumbs.db
 *.db
 *.db-wal
 *.db-shm
-.vscode/
+.vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea/
 
 # Archived reference files (not active code)
