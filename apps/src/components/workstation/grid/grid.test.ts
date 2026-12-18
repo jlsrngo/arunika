@@ -24,6 +24,15 @@ import {
   setRange,
   updateGridCell,
 } from "./gridBuilder";
+import {
+  createInitialSelection,
+  getVisibleRange,
+  hitTestCell,
+  moveSelection,
+  selectColumn,
+  selectRange,
+  selectRow,
+} from "./gridInteraction";
 
 describe("gridModel & gridBuilder", () => {
   test("creates empty grid with dimensions and default sizes", () => {
@@ -96,5 +105,40 @@ describe("gridModel & gridBuilder", () => {
       ["Tea", "15000"],
     ]);
     expect(serializeGridToText(model)).toContain("Name,Total");
+  });
+
+  test("selection, keyboard movement, row/col selection, and hit testing", () => {
+    let sel = createInitialSelection();
+    sel = moveSelection(sel, 2, 1, 10, 5, false);
+    expect(sel.activeCell).toEqual({ row: 2, col: 1 });
+    sel = moveSelection(sel, 2, 2, 10, 5, true);
+    expect(sel.mode).toBe("range");
+    expect(sel.range).toEqual({ start: { row: 2, col: 1 }, end: { row: 4, col: 3 } });
+
+    const rowSel = selectRow(3, 10, 5);
+    expect(rowSel.mode).toBe("row");
+    expect(rowSel.range).toEqual({ start: { row: 3, col: 0 }, end: { row: 3, col: 4 } });
+
+    const colSel = selectColumn(2, 10, 5);
+    expect(colSel.mode).toBe("col");
+    expect(colSel.range).toEqual({ start: { row: 0, col: 2 }, end: { row: 9, col: 2 } });
+
+    const rangeSel = selectRange({ row: 1, col: 1 }, { row: 0, col: 0 }, 10, 5);
+    expect(rangeSel.range).toEqual({ start: { row: 0, col: 0 }, end: { row: 1, col: 1 } });
+
+    expect(hitTestCell(150, 40, [100, 100, 100], [28, 28, 28])).toEqual({ row: 1, col: 1 });
+    expect(hitTestCell(500, 40, [100, 100], [28, 28])).toBeNull();
+  });
+
+  test("virtualized visible range calculation on large grid", () => {
+    const rowHeights = Array.from({ length: 1000 }, () => 30);
+    const colWidths = Array.from({ length: 100 }, () => 100);
+    const vis = getVisibleRange(3000, 500, 300, 400, rowHeights, colWidths, 2);
+    expect(vis.startRow).toBe(98);
+    expect(vis.endRow).toBe(112);
+    expect(vis.startCol).toBe(3);
+    expect(vis.endCol).toBe(11);
+    expect(vis.topSpacerPx).toBe(98 * 30);
+    expect(vis.totalHeightPx).toBe(30000);
   });
 });
