@@ -1,7 +1,12 @@
 use arunika_contracts::paths::{arunika_config_dir, arunika_data_dir, home_dir, now_ms};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock};
 
 pub fn normalize_provider_entry(pid: &str, raw_val: &Value) -> Value {
     let name = raw_val
@@ -428,6 +433,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::env::remove_var("ARUNIKA_CFG_TEST_TOKEN");
     }
+
+    #[tokio::test]
+    async fn test_project_instance_cache_and_vcs_apply() {
+        let dir = std::env::temp_dir().join(format!("arunika_vcs_test_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().to_string();
+        let inst1 = project_instance_for(&d);
+        let inst2 = project_instance_for(&d);
+        assert_eq!(inst1["id"], inst2["id"]);
+        assert!(inst1["id"].as_str().unwrap_or("").starts_with("proj_"));
+        assert_eq!(inst1["worktree"], inst2["worktree"]);
+
+        let git_ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["init", "-q"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if git_ok {
+            std::fs::write(dir.join("a.txt"), "hello\n").unwrap();
+            let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1,2 @@\n hello\n+world\n";
+            let res = handle_vcs_apply(Json(json!({ "patch": patch, "worktree": d }))).await;
+            assert_eq!(res.status(), StatusCode::OK);
+            let content = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+            assert!(content.contains("world"));
+            let bad = handle_vcs_apply(Json(json!({ "patch": "not a patch", "worktree": d }))).await;
+            assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 pub fn write_arunika_config(cfg: &Value) {
@@ -441,37 +477,111 @@ pub async fn handle_config_get() -> Response {
     Json(read_arunika_config()).into_response()
 }
 
-pub async fn handle_project_list() -> Response {
-    let cwd = std::env::current_dir()
+fn current_dir_normalized() -> String {
+    std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .to_string_lossy()
-        .replace('\\', "/");
-    Json(json!([{
-        "id": "proj_default",
-        "worktree": cwd,
-        "time": { "created": now_ms(), "updated": now_ms() }
-    }]))
-    .into_response()
+        .replace('\\', "/")
+}
+
+fn git_output(dir: &str, args: &[&str]) -> Option<String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(dir).args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+pub fn detect_worktree(dir: &str) -> String {
+    if let Some(top) = git_output(dir, &["rev-parse", "--show-toplevel"]) {
+        return top.replace('\\', "/");
+    }
+    dir.replace('\\', "/").trim_end_matches('/').to_string()
+}
+
+pub fn project_id_for(worktree: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    worktree.to_lowercase().hash(&mut hasher);
+    format!("proj_{:016x}", hasher.finish())
+}
+
+pub fn vcs_info(dir: &str) -> Value {
+    let branch = git_output(dir, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let head = git_output(dir, &["rev-parse", "HEAD"]);
+    let git = branch.is_some() || head.is_some();
+    let dirty = if git {
+        git_output(dir, &["status", "--porcelain"]).is_some()
+    } else {
+        false
+    };
+    json!({
+        "branch": branch.unwrap_or_else(|| "main".to_string()),
+        "head": head,
+        "dirty": dirty,
+        "git": git,
+        "worktree": detect_worktree(dir)
+    })
+}
+
+fn project_instances() -> &'static Mutex<HashMap<String, Value>> {
+    static INSTANCES: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+    INSTANCES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn project_instance_for(dir: &str) -> Value {
+    let worktree = detect_worktree(dir);
+    let mut guard = project_instances().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard.get(&worktree) {
+        return existing.clone();
+    }
+    let now = now_ms();
+    let info = vcs_info(&worktree);
+    let inst = json!({
+        "id": project_id_for(&worktree),
+        "worktree": worktree,
+        "vcs": {
+            "branch": info["branch"],
+            "head": info["head"],
+            "dirty": info["dirty"]
+        },
+        "time": { "created": now, "updated": now }
+    });
+    guard.insert(worktree, inst.clone());
+    inst
+}
+
+pub async fn handle_project_list() -> Response {
+    let cwd = current_dir_normalized();
+    let current = project_instance_for(&cwd);
+    let mut list = vec![current.clone()];
+    if let Ok(guard) = project_instances().lock() {
+        for (wt, inst) in guard.iter() {
+            if wt != current["worktree"].as_str().unwrap_or("") {
+                list.push(inst.clone());
+            }
+        }
+    }
+    Json(json!(list)).into_response()
 }
 
 pub async fn handle_project_current() -> Response {
-    let cwd = std::env::current_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-        .to_string_lossy()
-        .replace('\\', "/");
-    Json(json!({
-        "id": "proj_default",
-        "worktree": cwd,
-        "time": { "created": now_ms(), "updated": now_ms() }
-    }))
-    .into_response()
+    Json(project_instance_for(&current_dir_normalized())).into_response()
 }
 
 pub async fn handle_path_get() -> Response {
-    let cwd = std::env::current_dir()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-        .to_string_lossy()
-        .replace('\\', "/");
+    let cwd = current_dir_normalized();
     Json(json!({
         "home": home_dir().to_string_lossy().replace('\\', "/"),
         "state": arunika_data_dir().to_string_lossy().replace('\\', "/"),
@@ -483,5 +593,67 @@ pub async fn handle_path_get() -> Response {
 }
 
 pub async fn handle_vcs_get() -> Response {
-    Json(json!({ "branch": "main" })).into_response()
+    Json(vcs_info(&current_dir_normalized())).into_response()
+}
+
+pub async fn handle_vcs_apply(Json(body): Json<Value>) -> Response {
+    let Some(patch) = body
+        .get("patch")
+        .or_else(|| body.get("diff"))
+        .and_then(|v| v.as_str())
+    else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "patch is required" })),
+        )
+            .into_response();
+    };
+    let dir = body
+        .get("worktree")
+        .or_else(|| body.get("directory"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(current_dir_normalized);
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(&dir)
+        .args(["apply", "--whitespace=nowarn", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let spawned = cmd.spawn();
+    let Ok(mut child) = spawned else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "failed to spawn git apply" })),
+        )
+            .into_response();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        let _ = stdin.write_all(patch.as_bytes());
+    }
+    match child.wait_with_output() {
+        Ok(out) if out.status.success() => {
+            Json(json!({ "applied": true, "worktree": detect_worktree(&dir) })).into_response()
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "applied": false, "error": stderr })),
+            )
+                .into_response()
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "applied": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
 }

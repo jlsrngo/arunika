@@ -198,4 +198,6 @@ pub fn router() -> Router {
         .route("/project/current", get(config::handle_project_current))
         .route("/path", get(config::handle_path_get))
         .route("/vcs", get(config::handle_vcs_get))
+        .route("/vcs/apply", post(config::handle_vcs_apply))
+        .route("/api/vcs/apply", post(config::handle_vcs_apply))
 }
