@@ -6,6 +6,7 @@ members = [
   "core/arunika-grid",
   "core/arunika-word",
   "core/arunika-deck",
+  "core/arunika-pdf",
   "core/arunika-llm-runtime",
   "core/arunika-tool-runtime",
   "core/arunika-engine",
