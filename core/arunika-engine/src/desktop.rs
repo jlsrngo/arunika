@@ -1548,9 +1548,9 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
 }
 
 async fn handle_check_updates() -> impl IntoResponse {
-    let current_version = env!("CARGO_PKG_VERSION");
+    let current_version = crate::installation::version();
     let client = reqwest::Client::builder()
-        .user_agent("Arunika-Desktop-Updater")
+        .user_agent(crate::installation::user_agent("updater"))
         .timeout(std::time::Duration::from_secs(6))
         .build();
 

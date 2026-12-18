@@ -1,0 +1,99 @@
+use axum::{
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use serde_json::{json, Value};
+
+pub fn openapi_document() -> Value {
+    json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": "Arunika Engine API",
+            "version": crate::ENGINE_VERSION,
+            "description": "Local HTTP and WebSocket API for Arunika Engine."
+        },
+        "paths": {
+            "/api/health": { "get": { "summary": "Health check" } },
+            "/api/event": { "get": { "summary": "Server-Sent Events stream" } },
+            "/api/installation": { "get": { "summary": "Installation version, channel, and user-agent" } },
+            "/api/session": {
+                "get": { "summary": "List sessions" },
+                "post": { "summary": "Create session" }
+            },
+            "/api/session/{id}": {
+                "get": { "summary": "Get session" },
+                "patch": { "summary": "Update session" },
+                "delete": { "summary": "Delete session" }
+            },
+            "/api/session/{id}/prompt": { "post": { "summary": "Send prompt to session" } },
+            "/api/session/{id}/abort": { "post": { "summary": "Abort running session" } },
+            "/api/command": { "get": { "summary": "List slash commands including MCP prompts" } },
+            "/api/mcp": { "get": { "summary": "List MCP server status and tools" } },
+            "/api/formatter": { "get": { "summary": "List formatter status" } },
+            "/api/formatter/file": { "post": { "summary": "Format a file" } },
+            "/api/ide": { "get": { "summary": "List detected and installed IDEs" } },
+            "/api/ide/install": { "post": { "summary": "Install IDE extension" } },
+            "/api/pty": {
+                "get": { "summary": "List PTY sessions" },
+                "post": { "summary": "Create PTY session" }
+            },
+            "/api/pty/{id}": {
+                "get": { "summary": "Get PTY session" },
+                "put": { "summary": "Update PTY session" },
+                "delete": { "summary": "Remove PTY session" }
+            },
+            "/api/pty/{id}/connect-token": { "post": { "summary": "Issue single-use PTY WebSocket ticket" } },
+            "/api/pty/{id}/connect": { "get": { "summary": "Connect to PTY over WebSocket" } },
+            "/api/worktree": {
+                "get": { "summary": "List git worktrees" },
+                "post": { "summary": "Create git worktree" },
+                "delete": { "summary": "Remove git worktree" }
+            },
+            "/api/permission": { "get": { "summary": "List pending permissions" } },
+            "/api/question": { "get": { "summary": "List pending questions" } },
+            "/api/automation": {
+                "get": { "summary": "List automation jobs" },
+                "post": { "summary": "Create automation job" }
+            },
+            "/api/acp": { "post": { "summary": "Execute ACP JSON-RPC request" } },
+            "/doc": { "get": { "summary": "OpenAPI 3.1 specification" } }
+        }
+    })
+}
+
+async fn handle_openapi_doc() -> Response {
+    Json(openapi_document()).into_response()
+}
+
+pub fn router() -> Router {
+    Router::new()
+        .route("/doc", get(handle_openapi_doc))
+        .route("/api/doc", get(handle_openapi_doc))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn test_openapi_doc_route() {
+        let app = router();
+        let req = axum::http::Request::builder()
+            .method("GET")
+            .uri("/doc")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 1_000_000)
+            .await
+            .unwrap();
+        let val: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(val["openapi"], "3.1.0");
+        assert!(val["paths"]["/api/health"].is_object());
+        assert!(val["paths"]["/api/pty/{id}/connect"].is_object());
+        assert!(val["paths"]["/doc"].is_object());
+    }
+}

@@ -8,10 +8,12 @@ pub mod files;
 pub mod format;
 pub mod host;
 pub mod ide;
+pub mod installation;
 pub mod knowledge;
 pub mod mdns;
 pub mod messaging;
 pub mod network;
+pub mod openapi;
 pub mod paths;
 pub mod pairing;
 pub mod permission;
@@ -238,6 +240,8 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(worktree::router())
         .merge(format::router())
         .merge(ide::router())
+        .merge(installation::router())
+        .merge(openapi::router())
         .merge(automation::router())
         .merge(acp::router())
         .merge(pty::router())
