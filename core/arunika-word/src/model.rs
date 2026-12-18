@@ -166,6 +166,10 @@ pub struct TableCell {
     pub width_pt: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub padding_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<String>,
 }
 
 fn default_span() -> u16 {
@@ -180,6 +184,8 @@ impl Default for TableCell {
             v_merge: None,
             width_pt: None,
             shading: None,
+            padding_pt: None,
+            border_color: None,
         }
     }
 }
@@ -192,6 +198,8 @@ impl TableCell {
             v_merge: None,
             width_pt: None,
             shading: None,
+            padding_pt: None,
+            border_color: None,
         }
     }
 
@@ -327,6 +335,7 @@ pub enum Block {
         #[serde(default)]
         style: String,
     },
+    SectionBreak(SectionProps),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -374,6 +383,14 @@ pub struct SectionProps {
     pub page_border_color: Option<String>,
     #[serde(default)]
     pub break_type: SectionBreakType,
+    #[serde(default)]
+    pub different_first_page: bool,
+    #[serde(default)]
+    pub different_odd_even: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_header_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_footer_text: Option<String>,
 }
 
 impl Default for SectionProps {
@@ -394,6 +411,10 @@ impl Default for SectionProps {
             line_numbering: false,
             page_border_color: None,
             break_type: SectionBreakType::NextPage,
+            different_first_page: false,
+            different_odd_even: false,
+            first_header_text: None,
+            first_footer_text: None,
         }
     }
 }
@@ -607,7 +628,7 @@ impl WordDocument {
                         lines.push(cells.join("\t"));
                     }
                 }
-                Block::PageBreak | Block::Toc { .. } | Block::Image { .. } => {}
+                Block::PageBreak | Block::Toc { .. } | Block::Image { .. } | Block::SectionBreak(_) => {}
                 Block::Equation { latex } => lines.push(latex.clone()),
                 Block::ContentControl {
                     control_kind,
@@ -767,6 +788,10 @@ impl WordDocument {
                         out.push(format!("- {} ({}). *{}*. {}", c.author, c.year, c.title, c.publisher));
                     }
                 }
+                Block::SectionBreak(_) => {
+                    num_counter = 0;
+                    out.push("---".to_string());
+                }
             }
         }
         out.join("\n\n")
@@ -887,6 +912,9 @@ impl WordDocument {
                     }
                     html.push_str("</ul>");
                 }
+                Block::SectionBreak(_) => {
+                    html.push_str("<hr class=\"section-break\"/>");
+                }
             }
         }
         html.push_str("</body></html>");
@@ -990,6 +1018,9 @@ impl WordDocument {
                         ));
                     }
                 }
+                Block::SectionBreak(_) => {
+                    rtf.push_str("\\sect\n");
+                }
             }
         }
         rtf.push('}');
@@ -1074,6 +1105,9 @@ impl WordDocument {
                         ));
                     }
                     tex.push_str("\\end{itemize}\n\n");
+                }
+                Block::SectionBreak(_) => {
+                    tex.push_str("\\clearpage\n");
                 }
             }
         }
@@ -1288,7 +1322,7 @@ fn replace_in_block(block: &mut Block, find: &str, replace: &str, case_sensitive
                 0
             }
         }
-        Block::Bibliography { .. } => 0,
+        Block::Bibliography { .. } | Block::SectionBreak(_) => 0,
     }
 }
 

@@ -325,6 +325,27 @@ pub enum WordIrAction {
         #[serde(default)]
         space_after_pt: Option<f32>,
     },
+    AddSectionBreak {
+        #[serde(default)]
+        orientation: Option<PageOrientation>,
+        #[serde(default)]
+        columns: Option<u16>,
+        #[serde(default)]
+        break_type: Option<SectionBreakType>,
+        #[serde(default)]
+        different_first_page: Option<bool>,
+        #[serde(default)]
+        different_odd_even: Option<bool>,
+    },
+    SetTableCellStyle {
+        index: usize,
+        row: usize,
+        col: usize,
+        #[serde(default)]
+        padding_pt: Option<f32>,
+        #[serde(default)]
+        border_color: Option<String>,
+    },
     Undo,
     Redo,
 }
@@ -768,6 +789,40 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                     color: color.clone(),
                     space_after_pt: *space_after_pt,
                 });
+            }
+            WordIrAction::AddSectionBreak {
+                orientation,
+                columns,
+                break_type,
+                different_first_page,
+                different_odd_even,
+            } => {
+                let mut sec = engine.doc.section.clone();
+                if let Some(o) = orientation {
+                    sec.orientation = *o;
+                }
+                if let Some(c) = columns {
+                    sec.columns = (*c).max(1);
+                }
+                if let Some(bt) = break_type {
+                    sec.break_type = *bt;
+                }
+                if let Some(dfp) = different_first_page {
+                    sec.different_first_page = *dfp;
+                }
+                if let Some(doe) = different_odd_even {
+                    sec.different_odd_even = *doe;
+                }
+                engine.add_section_break(sec);
+            }
+            WordIrAction::SetTableCellStyle {
+                index,
+                row,
+                col,
+                padding_pt,
+                border_color,
+            } => {
+                engine.set_table_cell_style(*index, *row, *col, *padding_pt, border_color.clone())?;
             }
             WordIrAction::Undo => {
                 engine.undo();

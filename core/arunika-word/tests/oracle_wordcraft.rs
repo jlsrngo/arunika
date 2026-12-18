@@ -882,3 +882,67 @@ fn oracle_shapes_citations_bibliography_and_custom_styles_e2e() {
         Block::Bibliography { title, style } if title == "References" && style == "APA"
     ));
 }
+
+#[test]
+fn oracle_multisection_and_table_cell_borders_padding_e2e() {
+    let mut eng = WordEngine::new("Multi-Section Report");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddParagraph {
+                text: Some("Portrait Section 1".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::AddSectionBreak {
+                orientation: Some(PageOrientation::Landscape),
+                columns: Some(2),
+                break_type: Some(arunika_word::SectionBreakType::NextPage),
+                different_first_page: Some(true),
+                different_odd_even: Some(true),
+            },
+            WordIrAction::AddTable {
+                rows: vec![vec!["Cell A".to_string(), "Cell B".to_string()]],
+                has_header: false,
+            },
+            WordIrAction::SetTableCellStyle {
+                index: 2,
+                row: 0,
+                col: 0,
+                padding_pt: Some(6.0),
+                border_color: Some("#2563EB".to_string()),
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert!(matches!(
+        &imported.blocks[1],
+        Block::SectionBreak(sec)
+            if sec.orientation == PageOrientation::Landscape
+            && sec.columns == 2
+            && sec.different_first_page
+    ));
+    if let Block::Table(t) = &imported.blocks[2] {
+        assert_eq!(t.rows[0].cells[0].padding_pt, Some(6.0));
+        assert_eq!(
+            t.rows[0].cells[0].border_color.as_deref(),
+            Some("#2563EB")
+        );
+    } else {
+        panic!("expected table");
+    }
+}

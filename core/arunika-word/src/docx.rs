@@ -219,6 +219,10 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
                     xml_escape(title)
                 ));
             }
+            Block::SectionBreak(sec) => {
+                let spr = build_sect_pr_xml(sec, None, None);
+                body_xml.push_str(&format!("<w:p><w:pPr>{spr}</w:pPr></w:p>"));
+            }
         }
     }
 
@@ -297,60 +301,11 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     }
     doc_rels.push_str("</Relationships>");
 
-    let (pg_w, pg_h, orient_attr) = match doc.section.orientation {
-        PageOrientation::Portrait => (
-            pt_to_twips(doc.section.page_width_pt),
-            pt_to_twips(doc.section.page_height_pt),
-            "",
-        ),
-        PageOrientation::Landscape => (
-            pt_to_twips(doc.section.page_height_pt.max(doc.section.page_width_pt)),
-            pt_to_twips(doc.section.page_width_pt.min(doc.section.page_height_pt)),
-            " w:orient=\"landscape\"",
-        ),
-    };
-    let mut sect_pr = String::from("<w:sectPr>");
-    if let Some(hrid) = &header_rid {
-        sect_pr.push_str(&format!("<w:headerReference w:type=\"default\" r:id=\"{hrid}\"/>"));
-    }
-    if let Some(frid) = &footer_rid {
-        sect_pr.push_str(&format!("<w:footerReference w:type=\"default\" r:id=\"{frid}\"/>"));
-    }
-    sect_pr.push_str(&format!(
-        "<w:pgSz w:w=\"{pg_w}\" w:h=\"{pg_h}\"{orient_attr}/>\
-<w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>",
-        pt_to_twips(doc.section.margin_top_pt),
-        pt_to_twips(doc.section.margin_right_pt),
-        pt_to_twips(doc.section.margin_bottom_pt),
-        pt_to_twips(doc.section.margin_left_pt),
-    ));
-    if doc.section.columns > 1 {
-        sect_pr.push_str(&format!("<w:cols w:num=\"{}\" w:space=\"720\"/>", doc.section.columns));
-    }
-    if doc.section.line_numbering {
-        sect_pr.push_str("<w:lnNumType w:countBy=\"1\" w:start=\"1\" w:restart=\"newPage\"/>");
-    }
-    if let Some(bc) = &doc.section.page_border_color {
-        let hex = clean_hex(bc);
-        sect_pr.push_str(&format!(
-            "<w:pgBorders w:offsetFrom=\"page\">\
-<w:top w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
-<w:left w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
-<w:bottom w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
-<w:right w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
-</w:pgBorders>"
-        ));
-    }
-    let break_val = match doc.section.break_type {
-        SectionBreakType::NextPage => None,
-        SectionBreakType::Continuous => Some("continuous"),
-        SectionBreakType::EvenPage => Some("evenPage"),
-        SectionBreakType::OddPage => Some("oddPage"),
-    };
-    if let Some(bv) = break_val {
-        sect_pr.push_str(&format!("<w:type w:val=\"{bv}\"/>"));
-    }
-    sect_pr.push_str("</w:sectPr>");
+    let sect_pr = build_sect_pr_xml(
+        &doc.section,
+        header_rid.as_deref(),
+        footer_rid.as_deref(),
+    );
 
     let document_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -434,8 +389,9 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     let settings_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-{}{}<w:defaultTabStop w:val=\"720\"/></w:settings>",
+{}{}{}<w:defaultTabStop w:val=\"720\"/></w:settings>",
         if has_revisions { "<w:trackRevisions/>" } else { "" },
+        if doc.section.different_odd_even { "<w:evenAndOddHeaders/>" } else { "" },
         prot_xml
     );
     let core_xml = format!(
@@ -554,6 +510,71 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 
     let finished = zip.finish().map_err(|e| e.to_string())?;
     Ok(finished.into_inner())
+}
+
+fn build_sect_pr_xml(
+    sec: &SectionProps,
+    header_rid: Option<&str>,
+    footer_rid: Option<&str>,
+) -> String {
+    let (pg_w, pg_h, orient_attr) = match sec.orientation {
+        PageOrientation::Portrait => (
+            pt_to_twips(sec.page_width_pt.min(sec.page_height_pt)),
+            pt_to_twips(sec.page_height_pt.max(sec.page_width_pt)),
+            "",
+        ),
+        PageOrientation::Landscape => (
+            pt_to_twips(sec.page_height_pt.max(sec.page_width_pt)),
+            pt_to_twips(sec.page_width_pt.min(sec.page_height_pt)),
+            " w:orient=\"landscape\"",
+        ),
+    };
+    let mut sect_pr = String::from("<w:sectPr>");
+    if let Some(hrid) = header_rid {
+        sect_pr.push_str(&format!("<w:headerReference w:type=\"default\" r:id=\"{hrid}\"/>"));
+    }
+    if let Some(frid) = footer_rid {
+        sect_pr.push_str(&format!("<w:footerReference w:type=\"default\" r:id=\"{frid}\"/>"));
+    }
+    sect_pr.push_str(&format!(
+        "<w:pgSz w:w=\"{pg_w}\" w:h=\"{pg_h}\"{orient_attr}/>\
+<w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>",
+        pt_to_twips(sec.margin_top_pt),
+        pt_to_twips(sec.margin_right_pt),
+        pt_to_twips(sec.margin_bottom_pt),
+        pt_to_twips(sec.margin_left_pt),
+    ));
+    if sec.columns > 1 {
+        sect_pr.push_str(&format!("<w:cols w:num=\"{}\" w:space=\"720\"/>", sec.columns));
+    }
+    if sec.line_numbering {
+        sect_pr.push_str("<w:lnNumType w:countBy=\"1\" w:start=\"1\" w:restart=\"newPage\"/>");
+    }
+    if let Some(bc) = &sec.page_border_color {
+        let hex = clean_hex(bc);
+        sect_pr.push_str(&format!(
+            "<w:pgBorders w:offsetFrom=\"page\">\
+<w:top w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+<w:left w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+<w:bottom w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+<w:right w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+</w:pgBorders>"
+        ));
+    }
+    let break_val = match sec.break_type {
+        SectionBreakType::NextPage => None,
+        SectionBreakType::Continuous => Some("continuous"),
+        SectionBreakType::EvenPage => Some("evenPage"),
+        SectionBreakType::OddPage => Some("oddPage"),
+    };
+    if let Some(bv) = break_val {
+        sect_pr.push_str(&format!("<w:type w:val=\"{bv}\"/>"));
+    }
+    if sec.different_first_page {
+        sect_pr.push_str("<w:titlePg/>");
+    }
+    sect_pr.push_str("</w:sectPr>");
+    sect_pr
 }
 
 fn zip_write_str(
@@ -856,6 +877,23 @@ fn write_table_xml(
             } else if t.banded_rows && ri % 2 == 1 && !row.is_header {
                 out.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F8FAFC\"/>");
             }
+            if let Some(bc) = &cell.border_color {
+                let hex = clean_hex(bc);
+                out.push_str(&format!(
+                    "<w:tcBorders>\
+<w:top w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"{hex}\"/>\
+<w:left w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"{hex}\"/>\
+<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"{hex}\"/>\
+<w:right w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"{hex}\"/>\
+</w:tcBorders>"
+                ));
+            }
+            if let Some(pad) = cell.padding_pt {
+                let tw = pt_to_twips(pad);
+                out.push_str(&format!(
+                    "<w:tcMar><w:top w:w=\"{tw}\" w:type=\"dxa\"/><w:left w:w=\"{tw}\" w:type=\"dxa\"/><w:bottom w:w=\"{tw}\" w:type=\"dxa\"/><w:right w:w=\"{tw}\" w:type=\"dxa\"/></w:tcMar>"
+                ));
+            }
             out.push_str("</w:tcPr>");
             if cell.blocks.is_empty() {
                 out.push_str("<w:p/>");
@@ -880,7 +918,8 @@ fn write_table_xml(
                         | Block::Equation { .. }
                         | Block::ContentControl { .. }
                         | Block::Shape { .. }
-                        | Block::Bibliography { .. } => {}
+                        | Block::Bibliography { .. }
+                        | Block::SectionBreak(_) => {}
                     }
                 }
             }
@@ -981,6 +1020,9 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
         }
     }
     if let Some(settings_xml) = read_zip_entry(&mut archive, "word/settings.xml") {
+        if settings_xml.contains("<w:evenAndOddHeaders") {
+            doc.section.different_odd_even = true;
+        }
         if let Some(edit) = extract_tag_attr(&settings_xml, "<w:documentProtection", "w:edit") {
             doc.protection = match edit.as_str() {
                 "readOnly" => DocumentProtection::ReadOnly,
@@ -1175,6 +1217,10 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
                             alt,
                         });
                     }
+                } else if p_xml.contains("<w:sectPr") && extract_plain_text(p_xml).is_empty() {
+                    if let Some(sect_xml) = extract_tag_inner(p_xml, "<w:sectPr", "</w:sectPr>") {
+                        doc.blocks.push(Block::SectionBreak(parse_sect_pr(sect_xml)));
+                    }
                 } else if p_xml.contains("<w:br w:type=\"page\"") && extract_plain_text(p_xml).is_empty() {
                     doc.blocks.push(Block::PageBreak);
                 } else {
@@ -1350,6 +1396,9 @@ fn parse_sect_pr(xml: &str) -> SectionProps {
             "oddPage" => SectionBreakType::OddPage,
             _ => SectionBreakType::NextPage,
         };
+    }
+    if xml.contains("<w:titlePg") {
+        sec.different_first_page = true;
     }
     sec
 }
@@ -1579,6 +1628,13 @@ fn parse_table(xml: &str, rels: &HashMap<String, String>) -> Table {
                     let shading = extract_tag_attr(tc_xml, "<w:shd", "w:fill")
                         .filter(|s| s != "auto")
                         .map(|s| format!("#{s}"));
+                    let border_color = extract_tag_inner(tc_xml, "<w:tcBorders", "</w:tcBorders>")
+                        .and_then(|b| extract_tag_attr(b, "<w:top", "w:color"))
+                        .map(|c| format!("#{c}"));
+                    let padding_pt = extract_tag_inner(tc_xml, "<w:tcMar", "</w:tcMar>")
+                        .and_then(|m| extract_tag_attr(m, "<w:top", "w:w"))
+                        .and_then(|w| w.parse::<f32>().ok())
+                        .map(twips_to_pt);
                     let mut cell_blocks = Vec::new();
                     let mut ppos = 0usize;
                     while let Some(poff) = tc_xml[ppos..].find("<w:p") {
@@ -1604,6 +1660,8 @@ fn parse_table(xml: &str, rels: &HashMap<String, String>) -> Table {
                         v_merge,
                         width_pt: None,
                         shading,
+                        padding_pt,
+                        border_color,
                     });
                     cpos = cabs + cend;
                 } else {

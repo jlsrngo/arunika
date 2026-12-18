@@ -655,6 +655,46 @@ impl WordEngine {
         }
     }
 
+    pub fn add_section_break(&mut self, section: SectionProps) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::SectionBreak(section));
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn set_table_cell_style(
+        &mut self,
+        index: usize,
+        row: usize,
+        col: usize,
+        padding_pt: Option<f32>,
+        border_color: Option<String>,
+    ) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        self.snapshot();
+        match &mut self.doc.blocks[index] {
+            Block::Table(t) => {
+                let tr = t
+                    .rows
+                    .get_mut(row)
+                    .ok_or_else(|| format!("[CHECK] row {row} out of bounds"))?;
+                let cell = tr
+                    .cells
+                    .get_mut(col)
+                    .ok_or_else(|| format!("[CHECK] col {col} out of bounds"))?;
+                if let Some(p) = padding_pt {
+                    cell.padding_pt = Some(p);
+                }
+                if border_color.is_some() {
+                    cell.border_color = border_color;
+                }
+                Ok(())
+            }
+            _ => Err(format!("[CHECK] block {index} is not a table")),
+        }
+    }
+
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {
         let mut table_rows = Vec::with_capacity(rows.len());
         let max_cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);

@@ -51,6 +51,8 @@ pub fn word_ir_tool_definition() -> Value {
                 "add_citation",
                 "add_bibliography",
                 "define_style",
+                "add_section_break",
+                "set_table_cell_style",
                 "undo",
                 "redo"
             ]
@@ -260,6 +262,13 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
                     "kind": "bibliography",
                     "title": title,
                     "style": style,
+                }),
+                Block::SectionBreak(sec) => json!({
+                    "index": i,
+                    "kind": "section_break",
+                    "orientation": sec.orientation,
+                    "columns": sec.columns,
+                    "break_type": sec.break_type,
                 }),
             })
             .collect();
