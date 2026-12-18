@@ -1,8 +1,8 @@
 # Laporan Progres & Rencana Migrasi UI ke Pure-Rust GPUI
 
-**Tanggal:** 2026-12-18  
-**Branch:** `feature/gpui-ui` (worktree `E:\ARUNAKI-gpui`, bercabang dari `98245823`)  
-**Status Saat Ini:** Batch 1 selesai; Batch 2 (Scaffold `core/arunika-ui`) selesai ditulis, namun build/test Rust dihentikan sebelum selesai atas permintaan user.
+**Tanggal:** 2026-12-19  
+**Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
+**Status Saat Ini:** Batch 1, Batch 2, dan Batch 3 selesai & terverifikasi hijau. Siap masuk ke Batch 4 (Shell layout utama + integrasi in-process engine).
 
 ---
 
@@ -27,8 +27,8 @@
 | Batch | Topik / Panel | Sumber Legacy (`apps/` / `src-tauri/`) | Target Rust | Status |
 | --- | --- | --- | --- | --- |
 | **Batch 1** | Dokumentasi arsitektur, desain GPUI, audit & aturan agen | `docs/*`, `AGENTS.md` | `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/AUDIT-GUIDE.md`, `AGENTS.md` | **Selesai** (`98245823`) |
-| **Batch 2** | Scaffold crate UI, tema flat, & aturan diff-aware gate | `apps/src/index.css` | `core/arunika-ui/{Cargo.toml,src/main.rs,themes/arunika.json}`, `Cargo.toml`, `scripts/gate-plan.mjs` | **Ditulis (test dihentikan)** (`49a90805`) |
-| **Batch 3** | API in-process `arunika-engine` (session, chat, files, settings, event bus) | HTTP client ke `:4096` | `core/arunika-engine/src/*` | Belum |
+| **Batch 2** | Scaffold crate UI, tema flat, & aturan diff-aware gate | `apps/src/index.css` | `core/arunika-ui/{Cargo.toml,src/main.rs,themes/arunika.json}`, `Cargo.toml`, `scripts/gate-plan.mjs` | **Selesai** (`255942bf`) |
+| **Batch 3** | API in-process `arunika-engine` (session, chat, files, settings, event bus) | HTTP client ke `:4096` | `core/arunika-engine/src/*` | **Selesai** |
 | **Batch 4** | Shell layout utama (`TitleBar`, `DockArea`, `ActivityBar`, `StatusBar`) | `UnifiedWorkstationPage.tsx`, `WorkstationActivityBar.tsx`, `CenterStatusBar.tsx` | `core/arunika-ui/src/shell/*` | Belum |
 | **Batch 5** | Panel kiri: File Explorer & Recent Canvases + Connect Folder | `WorkstationLeftExplorer.tsx`, `ExplorerRecentCanvases.tsx`, `ConnectFolderModal.tsx` | `core/arunika-ui/src/panels/explorer/*` | Belum |
 | **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | Belum |
@@ -61,6 +61,14 @@
 - **`scripts/gate-plan.mjs` & `docs/AUDIT-GUIDE.md`:** Menambahkan aturan `core/arunika-ui/` → `cargo test -p arunika-ui`.
 - **Toolchain Lokal:** Update Rust stable `1.99.1` → `1.100.1` karena `gpui-kit 1.0.0` membutuhkan API Rust 1.100 (`DropGuard` dan `trim_prefix`).
 
+### Batch 3 — API In-Process `arunika-engine`
+- Menambahkan modul [`core/arunika-engine/src/api.rs`](core/arunika-engine/src/api.rs) dengan DTO bertipe dan method langsung pada `EngineRuntime`:
+  - **Event Bus:** `subscribe_events()` (`broadcast::Receiver<Value>`), `emit_engine_event()`.
+  - **Session & Chat:** `list_sessions`, `create_session`, `get_session`, `rename_session`, `delete_session`, `fork_session`, `revert_session`, `unrevert_session`, `list_session_children`, `list_session_messages`, `get_session_canvases`, `get_session_todos`, `get_session_diffs`, `active_run_ids`, `switch_session_model`, `abort_session`, `enqueue_session_inbox`, `send_prompt`, `summarize_session`, `list_commands`, `list_pending_questions`, `reply_question`, `reject_question`, `list_pending_permissions`, `reply_permission`.
+  - **Files & Search (workspace-sandboxed):** `active_workspace_root`, `set_active_workspace_root`, `list_directory`, `folder_tree`, `read_file`, `write_file`, `find_files`, `find_text`, `compute_workspace_diffs`, `revert_workspace_file`, `accept_workspace_file`.
+  - **Settings & Dispatch:** `read_settings`, `write_settings`, `patch_settings` (`merge_json_patch`), `default_model_ref`, serta `dispatch_local` untuk fallback route lokal berbasis instance tanpa TCP `:4096`.
+- Memfaktorkan helper bersama di `files.rs`, `desktop.rs`, dan `lib.rs` (sekaligus memperbaiki `let app = Router::new()` di `build_router_with_runtime`).
+
 ---
 
 ## 4. Status Verifikasi
@@ -68,13 +76,14 @@
 | Pemeriksaan | Hasil | Catatan |
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
-| `node scripts/fast-gate.mjs --changed --dry-run` | Lulus | Mapping `core/arunika-ui/` → `arunika-ui` terbaca benar. |
-| Cek komentar kode di `core/arunika-ui/src/**` | Lulus | Nol komentar (`//`, `/* */`). |
-| `cargo test -p arunika-ui -j 2` | **Belum selesai (dihentikan)** | Dihentikan atas permintaan user setelah ~60 menit. Penyebab lambat: kompilasi pertama seluruh dependency (`windows`, `gpui`, `gpui-component`) dengan `opt-level = 2` di `Cargo.toml` serta build workspace lain yang sempat berjalan bersamaan di mesin yang sama. |
+| `cargo test -p arunika-ui` | **Lulus (1/1)** | `arunika_theme_parses_flat_with_all_declared_colors_mapped` lulus. |
+| `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
+| `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
+| `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk 3 unit test baru `api::tests::*`. |
+| `cargo test -p arunika-engine --test runtime_integration` | **Lulus (6/6)** | Integrasi kontrak antar-runtime lulus dalam 1.27s. |
 
 ---
 
 ## 5. Langkah Lanjut Terdekat
 
-1. Merge/rebase profil build terbaru dari `origin/main` (`19495cca`) ke `feature/gpui-ui` agar kompilasi dependency lebih ringan, lalu selesaikan `cargo test -p arunika-ui` hingga hijau.
-2. Lanjut ke **Batch 3 (Engine In-Process API)** sebelum mulai porting panel satu per satu sesuai tabel batch di atas.
+1. **Batch 4:** Bangun shell layout utama di `core/arunika-ui/src/shell/*` (`TitleBar` flat, `DockArea`, `ActivityBar`, `StatusBar`), hubungkan `arunika-engine` (`default-features = false`, in-process API + event stream), serta terapkan optimasi runtime GPUI & build profile.

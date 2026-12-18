@@ -91,14 +91,13 @@ pub fn urlencoding_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-async fn handle_list(
-    Query(q): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
-    let req_path = q.get("path").map(|s| s.as_str()).unwrap_or("");
+pub(crate) fn list_dir_entries(
+    base_dir: &Path,
+    sub_path: Option<&str>,
+) -> Result<Vec<Value>, (StatusCode, String)> {
+    let req_path = sub_path.unwrap_or("");
     let target = if req_path.is_empty() || req_path == "." || req_path == "/" {
-        base_dir.clone()
+        base_dir.to_path_buf()
     } else {
         let p = Path::new(req_path);
         if p.is_absolute() {
@@ -108,28 +107,24 @@ async fn handle_list(
         }
     };
 
-    if !contains_path(&base_dir, &target) {
-        return (
+    if !contains_path(base_dir, &target) {
+        return Err((
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Access denied: path outside project folder" })),
-        )
-            .into_response();
+            "Access denied: path outside project folder".to_string(),
+        ));
     }
 
     let mut nodes = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&target) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.')
-                || name.starts_with("~$")
-                || name == "node_modules"
-            {
+            if name.starts_with('.') || name.starts_with("~$") || name == "node_modules" {
                 continue;
             }
             let full = entry.path();
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
             let rel = full
-                .strip_prefix(&base_dir)
+                .strip_prefix(base_dir)
                 .unwrap_or(&full)
                 .to_string_lossy()
                 .replace('\\', "/");
@@ -167,21 +162,24 @@ async fn handle_list(
         }
     });
 
-    Json(Value::Array(nodes)).into_response()
+    Ok(nodes)
 }
 
-async fn handle_content(
+async fn handle_list(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     let base_dir = resolve_base_dir(&q, &headers);
-    let Some(req_path) = q.get("path") else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "path is required" })),
-        )
-            .into_response();
-    };
+    match list_dir_entries(&base_dir, q.get("path").map(|s| s.as_str())) {
+        Ok(nodes) => Json(Value::Array(nodes)).into_response(),
+        Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+pub(crate) fn read_file_payload(
+    base_dir: &Path,
+    req_path: &str,
+) -> Result<Value, (StatusCode, String)> {
     let p = Path::new(req_path);
     let target = if p.is_absolute() {
         p.to_path_buf()
@@ -189,20 +187,15 @@ async fn handle_content(
         base_dir.join(req_path)
     };
 
-    if !contains_path(&base_dir, &target) {
-        return (
+    if !contains_path(base_dir, &target) {
+        return Err((
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Access denied: path outside project folder" })),
-        )
-            .into_response();
+            "Access denied: path outside project folder".to_string(),
+        ));
     }
 
     let Ok(mut bytes) = std::fs::read(&target) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "File not found" })),
-        )
-            .into_response();
+        return Err((StatusCode::NOT_FOUND, "File not found".to_string()));
     };
 
     let ext = target
@@ -241,27 +234,81 @@ async fn handle_content(
             "encoding": "base64",
             "mimeType": mime
         });
-        return Json(json!({
+        Ok(json!({
             "data": payload,
             "type": "binary",
             "content": payload["content"],
             "encoding": "base64",
             "mimeType": mime
         }))
-        .into_response();
+    } else {
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let payload = json!({
+            "type": "text",
+            "content": text
+        });
+        Ok(json!({
+            "data": payload,
+            "type": "text",
+            "content": text
+        }))
+    }
+}
+
+async fn handle_content(
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let base_dir = resolve_base_dir(&q, &headers);
+    let Some(req_path) = q.get("path") else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "path is required" })),
+        )
+            .into_response();
+    };
+    match read_file_payload(&base_dir, req_path) {
+        Ok(val) => Json(val).into_response(),
+        Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+pub(crate) fn write_file_payload(
+    base_dir: &Path,
+    req_path: &str,
+    content: &[u8],
+) -> Result<String, (StatusCode, String)> {
+    let p = Path::new(req_path);
+    let target = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base_dir.join(req_path)
+    };
+
+    if !contains_path(base_dir, &target) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Access denied: path outside project folder".to_string(),
+        ));
     }
 
-    let text = String::from_utf8_lossy(&bytes).to_string();
-    let payload = json!({
-        "type": "text",
-        "content": text
-    });
-    Json(json!({
-        "data": payload,
-        "type": "text",
-        "content": text
-    }))
-    .into_response()
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    capture_baseline_before_write(&base_dir.to_string_lossy(), req_path);
+
+    if let Err(e) = std::fs::write(&target, content) {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
+    }
+
+    let rel_file = normalize_rel_file(base_dir, req_path);
+    crate::session::message::emit_event(
+        &base_dir.to_string_lossy(),
+        "file.edited",
+        json!({ "file": rel_file }),
+    );
+    Ok(rel_file)
 }
 
 async fn handle_write_content(
@@ -281,53 +328,18 @@ async fn handle_write_content(
         )
             .into_response();
     };
-
-    let p = Path::new(req_path);
-    let target = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        base_dir.join(req_path)
-    };
-
-    if !contains_path(&base_dir, &target) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Access denied: path outside project folder" })),
-        )
-            .into_response();
-    }
-
     let content = body
         .get("content")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-
-    if let Some(parent) = target.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    match write_file_payload(&base_dir, req_path, content.as_bytes()) {
+        Ok(_) => Json(json!({
+            "success": true,
+            "data": { "success": true }
+        }))
+        .into_response(),
+        Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
     }
-
-    capture_baseline_before_write(&base_dir.to_string_lossy(), req_path);
-
-    if let Err(e) = std::fs::write(&target, content) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": e.to_string() })),
-        )
-            .into_response();
-    }
-
-    let rel_file = normalize_rel_file(&base_dir, req_path);
-    crate::session::message::emit_event(
-        &base_dir.to_string_lossy(),
-        "file.edited",
-        json!({ "file": rel_file }),
-    );
-
-    Json(json!({
-        "success": true,
-        "data": { "success": true }
-    }))
-    .into_response()
 }
 
 use std::sync::{Mutex, OnceLock};
@@ -957,6 +969,87 @@ async fn handle_status(
     Json(json!({ "data": items })).into_response()
 }
 
+pub(crate) fn revert_file_at(
+    base_dir: &Path,
+    raw_rel: &str,
+    fallback_before: Option<&str>,
+) -> (String, bool) {
+    let file_rel = normalize_rel_file(base_dir, raw_rel);
+    let target_file = base_dir.join(&file_rel);
+    let baseline_root = base_dir.join(".arunika").join("baseline");
+    let baseline_file = baseline_root.join(&file_rel);
+    let new_marker = baseline_root.join(format!("{}.__new__", file_rel));
+    let is_valid_baseline = contains_path(&baseline_root, &baseline_file);
+    let bak_file = base_dir.join(format!("{}.bak", file_rel));
+
+    let is_empty_baseline = is_valid_baseline
+        && baseline_file.exists()
+        && baseline_file.metadata().map(|m| m.len() == 0).unwrap_or(false);
+    if is_valid_baseline && (new_marker.exists() || is_empty_baseline) {
+        if contains_path(base_dir, &target_file) && target_file.exists() {
+            let _ = std::fs::remove_file(&target_file);
+        }
+        let _ = std::fs::remove_file(&new_marker);
+        let _ = std::fs::remove_file(&baseline_file);
+        if bak_file.exists() {
+            let _ = std::fs::remove_file(&bak_file);
+        }
+        remove_document_change(&file_rel);
+        crate::session::message::emit_event(
+            &base_dir.to_string_lossy(),
+            "file.edited",
+            json!({ "file": file_rel, "reverted": true, "deleted": true }),
+        );
+        return (file_rel, true);
+    }
+
+    let restored_bytes = if is_valid_baseline && baseline_file.exists() {
+        std::fs::read(&baseline_file).ok()
+    } else if bak_file.exists() {
+        std::fs::read(&bak_file).ok()
+    } else {
+        let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
+        let before_from_store = if let Ok(lock) = store.lock() {
+            lock.get(&file_rel)
+                .or_else(|| lock.get(raw_rel))
+                .map(|(b, _, _)| b.as_bytes().to_vec())
+        } else {
+            None
+        };
+        before_from_store.or_else(|| {
+            if !is_binary_doc_ext(&target_file) {
+                fallback_before.map(|s| s.as_bytes().to_vec())
+            } else {
+                None
+            }
+        })
+    };
+
+    if let Some(bytes) = restored_bytes {
+        if contains_path(base_dir, &target_file) {
+            let _ = std::fs::write(&target_file, &bytes);
+            if is_valid_baseline && !baseline_file.exists() {
+                if let Some(parent) = baseline_file.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&baseline_file, &bytes);
+            }
+        }
+        if bak_file.exists() {
+            let _ = std::fs::remove_file(&bak_file);
+        }
+        remove_document_change(&file_rel);
+        crate::session::message::emit_event(
+            &base_dir.to_string_lossy(),
+            "file.edited",
+            json!({ "file": file_rel, "reverted": true }),
+        );
+    } else {
+        remove_document_change(&file_rel);
+    }
+    (file_rel, false)
+}
+
 async fn handle_revert(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
@@ -978,112 +1071,29 @@ async fn handle_revert(
             .into_response();
     };
 
-    let file_rel = normalize_rel_file(&base_dir, raw_rel);
-    let target_file = base_dir.join(&file_rel);
-    let baseline_root = base_dir.join(".arunika").join("baseline");
-    let baseline_file = baseline_root.join(&file_rel);
-    let new_marker = baseline_root.join(format!("{}.__new__", file_rel));
-    let is_valid_baseline = contains_path(&baseline_root, &baseline_file);
-    let bak_file = base_dir.join(format!("{}.bak", file_rel));
-
-    let is_empty_baseline = is_valid_baseline
-        && baseline_file.exists()
-        && baseline_file.metadata().map(|m| m.len() == 0).unwrap_or(false);
-    if is_valid_baseline && (new_marker.exists() || is_empty_baseline) {
-        if contains_path(&base_dir, &target_file) && target_file.exists() {
-            let _ = std::fs::remove_file(&target_file);
-        }
-        let _ = std::fs::remove_file(&new_marker);
-        let _ = std::fs::remove_file(&baseline_file);
-        if bak_file.exists() {
-            let _ = std::fs::remove_file(&bak_file);
-        }
-        remove_document_change(&file_rel);
-        crate::session::message::emit_event(
-            &base_dir.to_string_lossy(),
-            "file.edited",
-            json!({ "file": file_rel, "reverted": true, "deleted": true }),
-        );
-        return Json(json!({ "success": true, "path": file_rel, "deleted": true })).into_response();
-    }
-
-    let restored_bytes = if is_valid_baseline && baseline_file.exists() {
-        std::fs::read(&baseline_file).ok()
-    } else if bak_file.exists() {
-        std::fs::read(&bak_file).ok()
+    let (file_rel, deleted) = revert_file_at(
+        &base_dir,
+        raw_rel,
+        body.get("beforeContent").and_then(|v| v.as_str()),
+    );
+    if deleted {
+        Json(json!({ "success": true, "path": file_rel, "deleted": true })).into_response()
     } else {
-        let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
-        let before_from_store = if let Ok(lock) = store.lock() {
-            lock.get(&file_rel)
-                .or_else(|| lock.get(raw_rel))
-                .map(|(b, _, _)| b.as_bytes().to_vec())
-        } else {
-            None
-        };
-        before_from_store.or_else(|| {
-            if !is_binary_doc_ext(&target_file) {
-                body.get("beforeContent")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.as_bytes().to_vec())
-            } else {
-                None
-            }
-        })
-    };
-
-    if let Some(bytes) = restored_bytes {
-        if contains_path(&base_dir, &target_file) {
-            let _ = std::fs::write(&target_file, &bytes);
-            if is_valid_baseline && !baseline_file.exists() {
-                if let Some(parent) = baseline_file.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&baseline_file, &bytes);
-            }
-        }
-        if bak_file.exists() {
-            let _ = std::fs::remove_file(&bak_file);
-        }
-        remove_document_change(&file_rel);
-        crate::session::message::emit_event(
-            &base_dir.to_string_lossy(),
-            "file.edited",
-            json!({ "file": file_rel, "reverted": true }),
-        );
-        Json(json!({ "success": true, "path": file_rel })).into_response()
-    } else {
-        remove_document_change(&file_rel);
         Json(json!({ "success": true, "path": file_rel })).into_response()
     }
 }
 
-async fn handle_accept(
-    Query(q): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
-    let req_path = body
-        .get("path")
-        .or_else(|| body.get("filePath"))
-        .or_else(|| body.get("file"))
-        .and_then(|v| v.as_str())
-        .or_else(|| q.get("path").map(|s| s.as_str()));
-
-    let Some(raw_rel) = req_path else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "path is required" })),
-        )
-            .into_response();
-    };
-
-    let file_rel = normalize_rel_file(&base_dir, raw_rel);
+pub(crate) fn accept_file_at(
+    base_dir: &Path,
+    raw_rel: &str,
+    optional_content: Option<&str>,
+) -> String {
+    let file_rel = normalize_rel_file(base_dir, raw_rel);
     let target_file = base_dir.join(&file_rel);
 
     if !is_binary_doc_ext(&target_file) {
-        if let Some(content) = body.get("content").and_then(|v| v.as_str()) {
-            if !content.is_empty() && contains_path(&base_dir, &target_file) {
+        if let Some(content) = optional_content {
+            if !content.is_empty() && contains_path(base_dir, &target_file) {
                 let _ = std::fs::write(&target_file, content);
             }
         }
@@ -1108,7 +1118,35 @@ async fn handle_accept(
         let _ = std::fs::remove_file(&bak_file);
     }
     remove_document_change(&file_rel);
+    file_rel
+}
 
+async fn handle_accept(
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let base_dir = resolve_base_dir(&q, &headers);
+    let req_path = body
+        .get("path")
+        .or_else(|| body.get("filePath"))
+        .or_else(|| body.get("file"))
+        .and_then(|v| v.as_str())
+        .or_else(|| q.get("path").map(|s| s.as_str()));
+
+    let Some(raw_rel) = req_path else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "path is required" })),
+        )
+            .into_response();
+    };
+
+    let file_rel = accept_file_at(
+        &base_dir,
+        raw_rel,
+        body.get("content").and_then(|v| v.as_str()),
+    );
     Json(json!({ "success": true, "path": file_rel })).into_response()
 }
 
@@ -1139,66 +1177,67 @@ pub fn collect_files_recursive(dir: &Path, base: &Path, out: &mut Vec<PathBuf>, 
     }
 }
 
-async fn handle_find_file(
-    Query(q): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
-    let query_str = q
-        .get("query")
-        .map(|s| s.to_lowercase())
-        .unwrap_or_default();
-    let limit = q
-        .get("limit")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(50);
-
+pub(crate) fn find_files_in_dir(base_dir: &Path, query: &str, limit: usize) -> Vec<String> {
+    let query_str = query.to_lowercase();
     let mut all_files = Vec::new();
-    collect_files_recursive(&base_dir, &base_dir, &mut all_files, 1500);
+    collect_files_recursive(base_dir, base_dir, &mut all_files, 1500);
 
     let mut matches = Vec::new();
     for f in all_files {
         let rel = f
-            .strip_prefix(&base_dir)
+            .strip_prefix(base_dir)
             .unwrap_or(&f)
             .to_string_lossy()
             .replace('\\', "/");
         if query_str.is_empty() || rel.to_lowercase().contains(&query_str) {
-            matches.push(Value::String(rel));
+            matches.push(rel);
             if matches.len() >= limit {
                 break;
             }
         }
     }
-
-    Json(Value::Array(matches)).into_response()
+    matches
 }
 
-async fn handle_find_text(
+async fn handle_find_file(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     let base_dir = resolve_base_dir(&q, &headers);
-    let raw_pattern = q.get("pattern").cloned().unwrap_or_default();
-    if raw_pattern.trim().is_empty() {
-        return Json(json!([])).into_response();
+    let query_str = q.get("query").map(|s| s.as_str()).unwrap_or("");
+    let limit = q
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(50);
+
+    let matches: Vec<Value> = find_files_in_dir(&base_dir, query_str, limit)
+        .into_iter()
+        .map(Value::String)
+        .collect();
+    Json(Value::Array(matches)).into_response()
+}
+
+pub(crate) fn find_text_in_dir(
+    base_dir: &Path,
+    raw_pattern: &str,
+    case_sensitive: bool,
+    limit: usize,
+) -> Vec<Value> {
+    if raw_pattern.trim().is_empty() || limit == 0 {
+        return Vec::new();
     }
-    let case_sensitive = q
-        .get("caseSensitive")
-        .map(|v| v == "true" || v == "1")
-        .unwrap_or(false);
     let pattern_cmp = if case_sensitive {
-        raw_pattern.clone()
+        raw_pattern.to_string()
     } else {
         raw_pattern.to_lowercase()
     };
 
     let mut all_files = Vec::new();
-    collect_files_recursive(&base_dir, &base_dir, &mut all_files, 500);
+    collect_files_recursive(base_dir, base_dir, &mut all_files, 500);
 
     let mut results = Vec::new();
     for f in all_files {
-        if results.len() >= 150 {
+        if results.len() >= limit {
             break;
         }
         let ext = f
@@ -1217,7 +1256,7 @@ async fn handle_find_text(
             continue;
         }
         let rel = f
-            .strip_prefix(&base_dir)
+            .strip_prefix(base_dir)
             .unwrap_or(&f)
             .to_string_lossy()
             .replace('\\', "/");
@@ -1238,13 +1277,27 @@ async fn handle_find_text(
                     "absolute_offset": 0,
                     "submatches": []
                 }));
-                if results.len() >= 150 {
+                if results.len() >= limit {
                     break;
                 }
             }
         }
     }
 
+    results
+}
+
+async fn handle_find_text(
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let base_dir = resolve_base_dir(&q, &headers);
+    let raw_pattern = q.get("pattern").cloned().unwrap_or_default();
+    let case_sensitive = q
+        .get("caseSensitive")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+    let results = find_text_in_dir(&base_dir, &raw_pattern, case_sensitive, 150);
     Json(Value::Array(results)).into_response()
 }
 

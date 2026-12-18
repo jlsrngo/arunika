@@ -1,6 +1,7 @@
 pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
 pub mod account;
 pub mod acp;
+pub mod api;
 pub mod automation;
 pub mod background;
 pub mod control_plane;
@@ -220,7 +221,7 @@ pub fn build_router() -> Router {
 }
 
 pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
-    Router::new()
+    let app = Router::new()
         .route("/api/health", get(handle_health))
         .route("/global/health", get(handle_health))
         .route("/health", get(handle_health))
@@ -300,6 +301,16 @@ pub async fn handle_local_request(
     headers: Vec<(String, String)>,
     body: Option<Vec<u8>>,
 ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    dispatch_router(shared_router().clone(), method, path, headers, body).await
+}
+
+pub(crate) async fn dispatch_router(
+    router: Router,
+    method: &str,
+    path: &str,
+    headers: Vec<(String, String)>,
+    body: Option<Vec<u8>>,
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
     use tower::ServiceExt;
 
     let m = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
@@ -320,7 +331,7 @@ pub async fn handle_local_request(
         Err(e) => return (400, vec![], format!("Bad request: {e}").into_bytes()),
     };
 
-    match shared_router().clone().oneshot(req).await {
+    match router.oneshot(req).await {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let headers: Vec<(String, String)> = resp

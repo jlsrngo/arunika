@@ -129,7 +129,7 @@ if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     Json(json!({ "path": picked })).into_response()
 }
 
-fn build_tree_recursive(dir: &Path, depth: usize) -> Vec<Value> {
+pub(crate) fn build_tree_recursive(dir: &Path, depth: usize) -> Vec<Value> {
     if depth > 6 {
         return Vec::new();
     }
