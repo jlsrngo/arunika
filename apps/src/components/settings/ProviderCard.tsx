@@ -104,7 +104,7 @@ export const ProviderCard = memo(function ProviderCard({
             >
               <span
                 className={cn(
-                  "pointer-events-none inline-block h-5 w-5 transform rounded-full transition duration-200 ease-in-out bg-white shadow-sm ring-0",
+                  "pointer-events-none inline-block h-5 w-5 transform rounded-full transition duration-200 ease-in-out bg-white ring-0",
                   p.active ? "translate-x-5" : "translate-x-0"
                 )}
               />
