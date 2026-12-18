@@ -198,6 +198,56 @@ pub async fn handle_prompt(
         );
     }
 
+    if let Some(fallback_title) = updated_title.clone() {
+        let rt_title = rt.clone();
+        let sid_title = session_id.clone();
+        let ws_title = workspace_dir.clone();
+        let pid_title = provider_id.clone();
+        let mid_title = model_id.clone();
+        let prompt_title = prompt_text.clone();
+        tokio::spawn(async move {
+            if let Some(title) = crate::session::title::generate_title_with_agent(
+                &pid_title,
+                &mid_title,
+                &ws_title,
+                &prompt_title,
+            )
+            .await
+            {
+                if title != fallback_title {
+                    let changed = rt_title.with_store(|store| {
+                        let matched = if let Some(s) = store.sessions.get_mut(&sid_title) {
+                            let current = s.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                            if current == fallback_title {
+                                s["title"] = json!(&title);
+                                s["time"]["updated"] = json!(now_ms());
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        };
+                        if matched {
+                            rt_title.save_store(store);
+                        }
+                        matched
+                    });
+                    if changed {
+                        rt_title.emit_event(
+                            &ws_title,
+                            "session.updated",
+                            json!({
+                                "sessionID": sid_title,
+                                "title": title
+                            }),
+                        );
+                    }
+                }
+            }
+        });
+    }
+
     rt.emit_event(
         &workspace_dir,
         "session.prompt.started",

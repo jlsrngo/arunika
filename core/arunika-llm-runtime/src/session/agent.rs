@@ -263,6 +263,8 @@ pub struct ResolvedAgent {
     pub description: String,
     pub mode: AgentMode,
     pub model: Option<String>,
+    pub temperature: Option<f64>,
+    pub top_p: Option<f64>,
     pub prompt: Option<String>,
     pub permission_rules: Vec<OwnedAgentRule>,
     pub steps: usize,
@@ -275,6 +277,8 @@ impl ResolvedAgent {
             description: info.description.to_string(),
             mode: info.mode,
             model: None,
+            temperature: None,
+            top_p: None,
             prompt: info.prompt.map(|s| s.to_string()),
             permission_rules: info
                 .permission_rules
@@ -411,6 +415,8 @@ fn parse_agent_markdown(name: &str, raw: &str) -> Option<ResolvedAgent> {
         description: String::new(),
         mode: AgentMode::Primary,
         model: None,
+        temperature: None,
+        top_p: None,
         prompt: if body.is_empty() { None } else { Some(body) },
         permission_rules: Vec::new(),
         steps: 51,
@@ -436,6 +442,16 @@ fn parse_agent_markdown(name: &str, raw: &str) -> Option<ResolvedAgent> {
                     "model" => {
                         if !val.is_empty() {
                             agent.model = Some(val.to_string());
+                        }
+                    }
+                    "temperature" => {
+                        if let Ok(n) = val.parse::<f64>() {
+                            agent.temperature = Some(n);
+                        }
+                    }
+                    "topP" | "top_p" | "top-p" => {
+                        if let Ok(n) = val.parse::<f64>() {
+                            agent.top_p = Some(n);
                         }
                     }
                     "mode" => {
@@ -524,6 +540,16 @@ fn apply_agent_config_override(agent: &mut ResolvedAgent, cfg: &Value) {
             agent.steps = steps as usize;
         }
     }
+    if let Some(temp) = cfg.get("temperature").and_then(|v| v.as_f64()) {
+        agent.temperature = Some(temp);
+    }
+    if let Some(top_p) = cfg
+        .get("topP")
+        .or_else(|| cfg.get("top_p"))
+        .and_then(|v| v.as_f64())
+    {
+        agent.top_p = Some(top_p);
+    }
     if let Some(perm_val) = cfg.get("permission") {
         agent.permission_rules.extend(parse_permission_value(perm_val));
     }
@@ -574,6 +600,8 @@ pub fn list_agents_for_workspace(workspace_dir: &str) -> Vec<ResolvedAgent> {
                 description: String::new(),
                 mode: AgentMode::Primary,
                 model: None,
+                temperature: None,
+                top_p: None,
                 prompt: None,
                 permission_rules: Vec::new(),
                 steps: 51,
@@ -689,12 +717,12 @@ mod tests {
         let _ = std::fs::create_dir_all(&agent_dir);
         std::fs::write(
             agent_dir.join("reviewer.md"),
-            "---\ndescription: Code reviewer\nmode: subagent\nsteps: 12\npermission:\n  edit: deny\n  bash: deny\n---\nReview code carefully.",
+            "---\ndescription: Code reviewer\nmode: subagent\nsteps: 12\ntemperature: 0.3\ntopP: 0.85\npermission:\n  edit: deny\n  bash: deny\n---\nReview code carefully.",
         )
         .unwrap();
         std::fs::write(
             dir.join("arunika.json"),
-            r#"{"agent":{"build":{"steps":50},"reviewer":{"steps":15}}}"#,
+            r#"{"agent":{"build":{"steps":50},"reviewer":{"steps":15,"temperature":0.7}}}"#,
         )
         .unwrap();
 
@@ -703,6 +731,8 @@ mod tests {
         assert_eq!(reviewer.name, "reviewer");
         assert_eq!(reviewer.mode, AgentMode::Subagent);
         assert_eq!(reviewer.steps, 15);
+        assert_eq!(reviewer.temperature, Some(0.7));
+        assert_eq!(reviewer.top_p, Some(0.85));
         assert_eq!(reviewer.prompt.as_deref(), Some("Review code carefully."));
         assert!(!reviewer.is_tool_allowed("edit"));
         assert!(!reviewer.is_tool_allowed("bash"));

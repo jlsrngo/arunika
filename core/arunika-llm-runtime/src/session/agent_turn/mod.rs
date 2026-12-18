@@ -471,8 +471,8 @@ fn run_agent_turn_inner(
                 "chat.params",
                 hook_input.clone(),
                 json!({
-                    "temperature": Value::Null,
-                    "topP": Value::Null,
+                    "temperature": agent.temperature,
+                    "topP": agent.top_p,
                     "topK": Value::Null,
                     "maxOutputTokens": Value::Null,
                     "options": {}

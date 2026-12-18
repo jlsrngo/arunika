@@ -66,6 +66,15 @@ pub async fn handle_summarize(
         .and_then(|v| v.as_str())
         .unwrap_or("gemini-2.5-flash");
 
+    let directory = rt.with_store(|s| {
+        s.sessions
+            .get(&sid)
+            .and_then(|sess| sess.get("directory").or_else(|| sess.get("workspacePath")))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
+
     let cfg = read_arunika_config();
     let base_url = cfg
         .pointer(&format!("/provider/{}/options/baseURL", provider_id))
@@ -79,9 +88,12 @@ pub async fn handle_summarize(
         .and_then(|v| v.as_str())
         .unwrap_or("local-cli-bridge");
 
-    let system_prompt = concat!(
-        include_str!("prompt/summary.txt"),
-        "\n\nFormat your summary clearly in 2-4 bullet points highlighting the documents affected, calculations made, and current status. Use the same language as the conversation."
+    let agent_prompt = crate::session::agent::resolve_agent(&directory, "summary")
+        .prompt
+        .unwrap_or_else(|| include_str!("prompt/summary.txt").to_string());
+    let system_prompt = format!(
+        "{}\n\nFormat your summary clearly in 2-4 bullet points highlighting the documents affected, calculations made, and current status. Use the same language as the conversation.",
+        agent_prompt
     );
 
     let client = reqwest::Client::builder()
@@ -143,13 +155,7 @@ pub async fn handle_summarize(
         }
     });
 
-    let (compacted_count, directory) = rt.with_store(|s| {
-        let dir = s.sessions.get(&sid)
-            .and_then(|sess| sess.get("directory").or_else(|| sess.get("workspacePath")))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-
+    let compacted_count = rt.with_store(|s| {
         let mut count = 0;
         if let Some(list) = s.messages.get_mut(&sid) {
             let total_orig = list.len();
@@ -173,7 +179,7 @@ pub async fn handle_summarize(
         if count > 0 {
             rt.save_store(s);
         }
-        (count, dir)
+        count
     });
 
     rt.emit_event(&directory, "session.compacted", json!({
