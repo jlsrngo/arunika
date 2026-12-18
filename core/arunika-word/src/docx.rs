@@ -166,9 +166,16 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     }
     if has_footnotes {
         let rid = format!("rId{next_rid}");
-        let _ = next_rid;
+        next_rid += 1;
         doc_rels.push_str(&format!(
             "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>"
+        ));
+    }
+    {
+        let rid = format!("rId{next_rid}");
+        let _ = next_rid;
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>"
         ));
     }
     for (rid, url) in &hyperlink_rels {
@@ -258,18 +265,45 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
             "<Override PartName=\"/word/footnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>",
         );
     }
+    content_types.push_str(
+        "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>",
+    );
+    content_types.push_str(
+        "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>",
+    );
     content_types.push_str("</Types>");
 
     let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
+<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"docProps/core.xml\"/>\
 </Relationships>";
+
+    let has_revisions = doc.blocks.iter().any(|b| match b {
+        Block::Para(p) => p.runs.iter().any(|r| r.revision.is_some()),
+        _ => false,
+    });
+    let settings_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+{}<w:defaultTabStop w:val=\"720\"/></w:settings>",
+        if has_revisions { "<w:trackRevisions/>" } else { "" }
+    );
+    let core_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\
+<dc:title>{}</dc:title><dc:creator>{}</dc:creator></cp:coreProperties>",
+        xml_escape(&doc.title),
+        xml_escape(&doc.author)
+    );
 
     zip_write_str(&mut zip, opts, "[Content_Types].xml", &content_types)?;
     zip_write_str(&mut zip, opts, "_rels/.rels", root_rels)?;
+    zip_write_str(&mut zip, opts, "docProps/core.xml", &core_xml)?;
     zip_write_str(&mut zip, opts, "word/_rels/document.xml.rels", &doc_rels)?;
     zip_write_str(&mut zip, opts, "word/document.xml", &document_xml)?;
     zip_write_str(&mut zip, opts, "word/styles.xml", &build_styles_xml())?;
+    zip_write_str(&mut zip, opts, "word/settings.xml", &settings_xml)?;
 
     if has_lists {
         zip_write_str(&mut zip, opts, "word/numbering.xml", &build_numbering_xml())?;
@@ -711,6 +745,18 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
 
     let rel_targets = parse_rels_map(&rels_xml);
     let mut doc = WordDocument::new("Imported Document");
+    if let Some(core_xml) = read_zip_entry(&mut archive, "docProps/core.xml") {
+        if let Some(t) = extract_tag_inner(&core_xml, "<dc:title", "</dc:title>") {
+            if !t.trim().is_empty() {
+                doc.title = xml_unescape(t);
+            }
+        }
+        if let Some(a) = extract_tag_inner(&core_xml, "<dc:creator", "</dc:creator>") {
+            if !a.trim().is_empty() {
+                doc.author = xml_unescape(a);
+            }
+        }
+    }
 
     for idx in 0..archive.len() {
         if let Ok(mut f) = archive.by_index(idx) {
@@ -961,6 +1007,27 @@ fn parse_paragraph(xml: &str, rels: &HashMap<String, String>) -> Paragraph {
         }
         if let Some(lvl) = extract_tag_attr(ppr, "<w:ilvl", "w:val").and_then(|s| s.parse().ok()) {
             props.list_level = lvl;
+        }
+        if ppr.contains("<w:pBdr>") && ppr.contains("<w:bottom") {
+            props.border_bottom = true;
+        }
+        if let Some(sh) = extract_tag_attr(ppr, "<w:shd", "w:fill").filter(|s| s != "auto") {
+            props.shading = Some(format!("#{sh}"));
+        }
+        if let Some(before) = extract_tag_attr(ppr, "<w:spacing", "w:before").and_then(|s| s.parse::<f32>().ok()) {
+            props.space_before_pt = Some(twips_to_pt(before));
+        }
+        if let Some(after) = extract_tag_attr(ppr, "<w:spacing", "w:after").and_then(|s| s.parse::<f32>().ok()) {
+            props.space_after_pt = Some(twips_to_pt(after));
+        }
+        if let Some(line) = extract_tag_attr(ppr, "<w:spacing", "w:line").and_then(|s| s.parse::<f32>().ok()) {
+            props.line_spacing = Some(line / 240.0);
+        }
+        if let Some(left) = extract_tag_attr(ppr, "<w:ind", "w:left").and_then(|s| s.parse::<f32>().ok()) {
+            props.indent_left_pt = Some(twips_to_pt(left));
+        }
+        if let Some(first) = extract_tag_attr(ppr, "<w:ind", "w:firstLine").and_then(|s| s.parse::<f32>().ok()) {
+            props.indent_first_pt = Some(twips_to_pt(first));
         }
     }
 

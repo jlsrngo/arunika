@@ -626,6 +626,69 @@ impl WordDocument {
         rtf
     }
 
+    pub fn to_latex(&self) -> String {
+        let mut tex = String::from("\\documentclass{article}\n\\usepackage[utf8]{inputenc}\n\\usepackage{hyperref}\n\\begin{document}\n");
+        if !self.title.is_empty() {
+            tex.push_str(&format!("\\title{{{}}}\n\\author{{{}}}\n\\maketitle\n", escape_latex(&self.title), escape_latex(&self.author)));
+        }
+        for block in &self.blocks {
+            match block {
+                Block::Para(p) => {
+                    let mut body = String::new();
+                    for r in &p.runs {
+                        let mut seg = escape_latex(&r.text);
+                        if r.props.bold {
+                            seg = format!("\\textbf{{{seg}}}");
+                        }
+                        if r.props.italic {
+                            seg = format!("\\textit{{{seg}}}");
+                        }
+                        if r.props.underline {
+                            seg = format!("\\underline{{{seg}}}");
+                        }
+                        if let Some(url) = &r.hyperlink {
+                            seg = format!("\\href{{{}}}{{{seg}}}", escape_latex(url));
+                        }
+                        body.push_str(&seg);
+                    }
+                    match p.props.style_id.as_deref() {
+                        Some("Title") => tex.push_str(&format!("\\section*{{{body}}}\n\n")),
+                        Some("Heading1") => tex.push_str(&format!("\\section{{{body}}}\n\n")),
+                        Some("Heading2") => tex.push_str(&format!("\\subsection{{{body}}}\n\n")),
+                        Some("Heading3") | Some("Heading4") | Some("Heading5") | Some("Heading6") => {
+                            tex.push_str(&format!("\\subsubsection{{{body}}}\n\n"))
+                        }
+                        _ => {
+                            if p.props.list_kind.is_some() {
+                                tex.push_str(&format!("\\begin{{itemize}}\\item {body}\\end{{itemize}}\n"));
+                            } else {
+                                tex.push_str(&format!("{body}\n\n"));
+                            }
+                        }
+                    }
+                }
+                Block::Table(t) => {
+                    if let Some(first) = t.rows.first() {
+                        let cols = "l|".repeat(first.cells.len().max(1));
+                        tex.push_str(&format!("\\begin{{tabular}}{{|{cols}}}\n\\hline\n"));
+                        for row in &t.rows {
+                            let cells: Vec<String> = row.cells.iter().map(|c| escape_latex(&c.text())).collect();
+                            tex.push_str(&format!("{} \\\\\n\\hline\n", cells.join(" & ")));
+                        }
+                        tex.push_str("\\end{tabular}\n\n");
+                    }
+                }
+                Block::PageBreak => tex.push_str("\\newpage\n"),
+                Block::Toc { .. } => tex.push_str("\\tableofcontents\n\n"),
+                Block::Image { alt, media_id, .. } => {
+                    tex.push_str(&format!("% Image: {} ({})\n", escape_latex(alt), escape_latex(media_id)));
+                }
+            }
+        }
+        tex.push_str("\\end{document}\n");
+        tex
+    }
+
     pub fn find_replace(&mut self, find: &str, replace: &str, case_sensitive: bool) -> usize {
         if find.is_empty() {
             return 0;
@@ -732,4 +795,15 @@ fn escape_rtf(s: &str) -> String {
         }
     }
     out
+}
+
+fn escape_latex(s: &str) -> String {
+    s.replace('\\', "\\textbackslash{}")
+        .replace('&', "\\&")
+        .replace('%', "\\%")
+        .replace('$', "\\$")
+        .replace('#', "\\#")
+        .replace('_', "\\_")
+        .replace('{', "\\{")
+        .replace('}', "\\}")
 }

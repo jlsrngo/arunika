@@ -503,3 +503,66 @@ fn oracle_rtf_export_and_image_vmerge_roundtrip_e2e() {
         panic!("expected table");
     }
 }
+
+#[test]
+fn oracle_latex_core_props_settings_and_para_props_roundtrip_e2e() {
+    let mut eng = WordEngine::new("Q4 Board Pack");
+    eng.doc.author = "Finance Team".to_string();
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddHeading {
+                level: 1,
+                text: "Highlights".to_string(),
+            },
+            WordIrAction::AddParagraph {
+                text: Some("Margin expanded 400bps.".to_string()),
+                runs: None,
+                style_id: None,
+                align: Some(Align::Center),
+                space_before_pt: Some(6.0),
+                space_after_pt: Some(12.0),
+                line_spacing: Some(1.5),
+                indent_left_pt: Some(18.0),
+                indent_first_pt: Some(9.0),
+                page_break_before: false,
+                keep_with_next: true,
+                shading: Some("#F1F5F9".to_string()),
+                border_bottom: true,
+                bookmark: None,
+            },
+            WordIrAction::TrackChange {
+                index: 1,
+                kind: arunika_word::RevisionKind::Insert,
+                author: "CFO".to_string(),
+                text: " Audited.".to_string(),
+            },
+        ],
+    )
+    .unwrap();
+
+    let tex = eng.doc.to_latex();
+    assert!(tex.contains("\\documentclass{article}"));
+    assert!(tex.contains("\\section{Highlights}"));
+    assert!(tex.contains("Margin expanded 400bps."));
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let core_xml = read_zip_part(&bytes, "docProps/core.xml");
+    assert!(core_xml.contains("<dc:title>Q4 Board Pack</dc:title>"));
+    assert!(core_xml.contains("<dc:creator>Finance Team</dc:creator>"));
+    let settings_xml = read_zip_part(&bytes, "word/settings.xml");
+    assert!(settings_xml.contains("<w:trackRevisions/>"));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.title, "Q4 Board Pack");
+    assert_eq!(imported.author, "Finance Team");
+    if let Block::Para(p) = &imported.blocks[1] {
+        assert!(p.props.border_bottom);
+        assert_eq!(p.props.shading.as_deref(), Some("#F1F5F9"));
+        assert!(p.props.keep_with_next);
+        assert_eq!(p.props.indent_left_pt, Some(18.0));
+        assert_eq!(p.props.indent_first_pt, Some(9.0));
+    } else {
+        panic!("expected paragraph");
+    }
+}
