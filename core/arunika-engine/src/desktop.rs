@@ -1137,7 +1137,7 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
     tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
         {
-            const ARUNIKA_ICON_BYTES: &[u8] = include_bytes!("../../../src-tauri/icons/128x128.png");
+            const ARUNIKA_ICON_BYTES: &[u8] = include_bytes!("../assets/128x128.png");
             let icon_path = std::env::var("LOCALAPPDATA")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|_| std::env::temp_dir())

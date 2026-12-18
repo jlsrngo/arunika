@@ -23,7 +23,6 @@ jobs:
     name: Detect changed areas
     runs-on: ubuntu-latest
     outputs:
-      frontend: ${{ steps.filter.outputs.frontend }}
       rust: ${{ steps.filter.outputs.rust }}
       cargo_workspace: ${{ steps.filter.outputs.cargo_workspace }}
       integration: ${{ steps.filter.outputs.integration }}
@@ -53,11 +52,13 @@ jobs:
           $diffOk = $false
           if ($base -match '^[0-9a-f]{40}$' -and $base -notmatch '^0+$' -and $head -match '^[0-9a-f]{40}$') {
             $files = @(git diff --name-only "$base...$head" 2>$null)
-            if ($LASTEXITCODE -ne 0) {
-              $files = @(git diff --name-only "$base" "$head" 2>$null)
-            }
             if ($LASTEXITCODE -eq 0) {
               $diffOk = $true
+            } else {
+              $files = @(git diff --name-only "$base" "$head" 2>$null)
+              if ($LASTEXITCODE -eq 0) {
+                $diffOk = $true
+              }
             }
           }
 
@@ -80,25 +81,6 @@ jobs:
             $_ | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           }
 
-  frontend:
-    name: Build Web Frontend
-    runs-on: ubuntu-latest
-    needs: [changes]
-    if: needs.changes.outputs.frontend == 'true'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Install dependencies
-        run: bun install
-      - name: Build Web Frontend
-        working-directory: apps
-        run: bun run build
-
   rust:
     name: Rust Isolated & Workspace Tests
     runs-on: ubuntu-latest
@@ -107,11 +89,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install Linux GUI Dependencies
-        if: needs.changes.outputs.cargo_workspace == 'true'
+      - name: Install Linux GPUI Dependencies
+        if: needs.changes.outputs.cargo_workspace == 'true' || contains(needs.changes.outputs.test_crates_args, 'arunika-ui')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev libzstd-dev libssl-dev pkg-config
       - name: Cargo Check & Test Targeted Crates
         run: |
           cargo test ${{ needs.changes.outputs.test_crates_args }}

@@ -27,15 +27,12 @@ export function computeChangedPlan(files, { forceFull = false } = {}) {
   let runIntegration = forceFull;
 
   if (forceFull || files.length === 0) {
-    runFrontend = true;
+    runFrontend = false;
     runCargoWorkspace = true;
     runIntegration = true;
   } else {
     for (const f of files) {
       const lower = normalizeRepoPath(f).toLowerCase();
-      if (lower.startsWith("apps/") || lower === "package.json" || lower === "package-lock.json") {
-        runFrontend = true;
-      }
       if (lower.startsWith("core/arunika-llm-runtime/")) {
         crates.add("arunika-llm-runtime");
       } else if (lower.startsWith("core/arunika-tool-runtime/")) {
@@ -70,7 +67,6 @@ export function computeChangedPlan(files, { forceFull = false } = {}) {
         crates.add("arunika-ui");
       } else if (
         lower.startsWith("core/arunika-contracts/") ||
-        lower.startsWith("src-tauri/") ||
         lower === "cargo.toml" ||
         lower === "cargo.lock"
       ) {

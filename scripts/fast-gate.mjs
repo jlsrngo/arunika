@@ -52,13 +52,9 @@ function execStep(cmd, cmdArgs, cwd = REPO_ROOT) {
   if (res.status !== 0) process.exit(res.status ?? 1);
 }
 
-if (!plan.runFrontend && !plan.runRust) {
-  console.log("[fast-gate] No code or frontend changes detected; skipping tests.");
+if (!plan.runRust) {
+  console.log("[fast-gate] No Rust crate changes detected; skipping tests.");
   process.exit(0);
-}
-
-if (plan.runFrontend) {
-  execStep("npm", ["run", "build", "-w", "apps"]);
 }
 
 if (plan.runRust) {

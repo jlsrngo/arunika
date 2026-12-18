@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–17 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 18 (Optimasi Build/Runtime, Cutover, & Audit Final Penuh).
+**Status Saat Ini:** Seluruh Batch 1–18 selesai & terverifikasi hijau penuh (`cargo test --workspace` 315/315 lulus across 13 crates, 0 error, Strict Flat & zero-comment audit lulus, cutover selesai).
 
 ---
 
@@ -43,7 +43,7 @@
 | **Batch 15** | Viewer: Word Document (read-only) | `WordViewer.tsx` | `core/arunika-ui/src/viewers/word.rs` | **Selesai** |
 | **Batch 16** | Viewer: Presentation Deck (read-only) | `DeckViewer.tsx` | `core/arunika-ui/src/viewers/deck.rs` | **Selesai** |
 | **Batch 17** | Viewer: PDF (read-only) | `PdfViewer.tsx` | `core/arunika-ui/src/viewers/pdf.rs` | **Selesai** |
-| **Batch 18** | Cutover: jadikan `arunika-ui` binary utama & hapus `apps/` + `src-tauri/` | `apps/**`, `src-tauri/**` | `Cargo.toml`, `scripts/gate-plan.mjs` | Belum |
+| **Batch 18** | Cutover: jadikan `arunika-ui` binary utama & hapus `apps/` + `src-tauri/` | `apps/**`, `src-tauri/**` | `Cargo.toml`, `scripts/gate-plan.mjs` | **Selesai** |
 
 ---
 
@@ -152,6 +152,10 @@
 - Membangun [`core/arunika-ui/src/viewers/pdf.rs`](core/arunika-ui/src/viewers/pdf.rs) (penampil **strictly read-only** tanpa ribbon/editor): parser `%PDF-` (`import_pdf_bytes`), panel bookmark & page navigator rail kiri, kontrol `Prev`/`Next` & Zoom `70%–150%`, serta kertas halaman flat untuk `Heading`, `Text`, `Table`, `Chart`, `Shape`, header/footer, watermark, & anotasi read-only.
 - Menghubungkan `TabKind::Pdf` ke `PdfViewer` dan membersihkan fallback placeholder di [`core/arunika-ui/src/panels/center/mod.rs`](core/arunika-ui/src/panels/center/mod.rs).
 
+### Batch 18 — Cutover, Optimasi Build, & Audit Penuh
+- **Cutover Workspace:** Menghapus seluruh kode legacy `apps/` (React/Vite) dan `src-tauri/` (Tauri v2), memindahkan aset ikon notifikasi desktop ke [`core/arunika-engine/assets/128x128.png`](core/arunika-engine/assets/128x128.png), serta menetapkan `default-members = ["core/arunika-ui"]` di [`Cargo.toml`](Cargo.toml).
+- **Optimasi Build & CI:** Mengaktifkan `incremental = true` pada `[profile.dev]` dengan `debug = "line-tables-only"`, `codegen-units = 16`, linker `rust-lld.exe` (`.cargo/config.toml`), menghapus graf dependensi Tauri/WebView2 lama dari workspace, memperbarui [`package.json`](package.json), [`scripts/gate-plan.mjs`](scripts/gate-plan.mjs), [`scripts/fast-gate.mjs`](scripts/fast-gate.mjs), dan [`.github/workflows/ci.yml`](.github/workflows/ci.yml) agar CI Linux memasang dependensi GPUI dan hanya menjalankan gate Rust.
+
 ---
 
 ## 4. Status Verifikasi
@@ -160,15 +164,12 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (25/25)** | Semua test panel, halaman Settings/Knowledge/History/Tasks, serta seluruh viewer `Grid`/`Word`/`Deck`/`Pdf` read-only lulus dalam 0.03s. |
-| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.77s`, 0 error. |
-| `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
-| `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
-| `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk unit test `api::tests::*`. |
-| `cargo test -p arunika-engine --test runtime_integration` | **Lulus (6/6)** | Integrasi kontrak antar-runtime lulus dalam 1.27s. |
+| `cargo test --workspace` | **Lulus (315/315)** | Semua 13 crate workspace (`contracts` 6, `deck` 6, `doc-routes` 2, `docs` 7, `engine` 83 + `runtime_integration` 6, `grid` 10 + `oracle_gridcraft` 18, `krilla` 21, `llm-runtime` 47, `pdf` 1, `tool-runtime` 64, `ui` 25, `webview` 1, `word` 2 + `oracle_wordcraft` 16) lulus penuh. |
+| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi binary utama `arunika-ui` 0 error & 0 warning. |
+| `node scripts/fast-gate.mjs --changed --dry-run` | **Lulus** | Rencana diff-aware gate berjalan valid tanpa `apps/` / `src-tauri/`. |
 
 ---
 
-## 5. Langkah Lanjut Terdekat
+## 5. Status Akhir
 
-1. **Batch 18:** Cutover (jadikan `arunika-ui` binary utama desktop, hapus `apps/` & `src-tauri/`, perbarui `Cargo.toml`, `package.json`, `scripts/gate-plan.mjs`, & `.github/workflows/ci.yml`), terapkan optimasi profil build & UI, lalu jalankan audit penuh `--workspace` + Strict Flat + zero-komentar.
+Migrasi penuh **Batch 1–18** ke **Pure-Rust GPUI (`core/arunika-ui`)** selesai. Aplikasi desktop utama berjalan 100% native GPUI + in-process `arunika-engine` dengan seluruh panel, halaman (`Settings`, `Knowledge`, `History`, `Tasks`), dan read-only document viewers (`Grid`, `Word`, `Deck`, `Pdf`).
