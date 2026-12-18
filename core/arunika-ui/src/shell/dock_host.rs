@@ -1,3 +1,4 @@
+use crate::panels::chat::ChatPanel;
 use crate::panels::explorer::ExplorerPanel;
 use crate::panels::search::WorkspaceSearchPanel;
 use crate::panels::sop::{SopCenterView, SopPlaybookPanel};
@@ -246,23 +247,15 @@ impl Render for CenterWorkspaceHost {
 
 pub struct RightChatHost {
     focus_handle: FocusHandle,
-    session_count: usize,
-    active_runs: usize,
+    chat: Entity<ChatPanel>,
 }
 
 impl RightChatHost {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(chat: Entity<ChatPanel>, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
-            session_count: 0,
-            active_runs: 0,
+            chat,
         }
-    }
-
-    pub fn set_metrics(&mut self, session_count: usize, active_runs: usize, cx: &mut Context<Self>) {
-        self.session_count = session_count;
-        self.active_runs = active_runs;
-        cx.notify();
     }
 }
 
@@ -299,31 +292,11 @@ impl Panel for RightChatHost {
 }
 
 impl Render for RightChatHost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .v_flex()
             .size_full()
-            .bg(cx.theme().sidebar)
-            .p_3()
-            .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().secondary_foreground)
-                    .child("AI Chat"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().foreground)
-                    .child(format!("Sessions loaded: {}", self.session_count)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("Active turns: {}", self.active_runs)),
-            )
+            .min_h_0()
+            .min_w_0()
+            .child(self.chat.clone())
     }
 }

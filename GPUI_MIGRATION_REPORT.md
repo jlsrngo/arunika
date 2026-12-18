@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–8 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 9 (Chat Panel kanan).
+**Status Saat Ini:** Batch 1–9 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 10 (Center Tabs, Breadcrumbs, Editor, & Split Diff).
 
 ---
 
@@ -34,7 +34,7 @@
 | **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | **Selesai** |
 | **Batch 7** | Panel kiri: Source Control | `SourceControlPanel.tsx`, `ExplorerSourceControl.tsx` | `core/arunika-ui/src/panels/source_control/*` | **Selesai** |
 | **Batch 8** | Panel kiri & view: SOP Playbook + Folder Ingestion | `SopPlaybookPanel.tsx`, `SopPlaybookCenterView.tsx`, `FolderIngestionBanner.tsx` | `core/arunika-ui/src/panels/sop/*` | **Selesai** |
-| **Batch 9** | Panel kanan: Chat Panel, input, mentions/slash commands, question card | `WorkstationRightChat.tsx`, `chat/*`, `QuestionPromptCard.tsx` | `core/arunika-ui/src/panels/chat/*` | Belum |
+| **Batch 9** | Panel kanan: Chat Panel, input, mentions/slash commands, question card | `WorkstationRightChat.tsx`, `chat/*`, `QuestionPromptCard.tsx` | `core/arunika-ui/src/panels/chat/*` | **Selesai** |
 | **Batch 10** | Panel tengah: Tab bar, breadcrumbs, editor teks, & split diff viewer | `WorkstationCenterPanel.tsx`, `tabs/*` | `core/arunika-ui/src/panels/center/*` | Belum |
 | **Batch 11** | Halaman Settings | `SettingsPage.tsx` | `core/arunika-ui/src/pages/settings.rs` | Belum |
 | **Batch 12** | Halaman Knowledge | `KnowledgePage.tsx` | `core/arunika-ui/src/pages/knowledge.rs` | Belum |
@@ -97,6 +97,11 @@
   - `SopCenterView`: studio Playbook (edit/simpan/tambah step/eksekusi), 3-Way Reconciliation (`Cash & Bank` / `Procurement 3-Way`), dan Executive Brief KPI (`format_idr`, `tnum`).
 - Menghubungkan ke `LeftSidebarHost`, `CenterWorkspaceHost`, dan `WorkstationShell` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
 
+### Batch 9 — Panel Kanan Chat Panel, Composer, & Question/Permission Cards
+- Membangun [`core/arunika-ui/src/panels/chat/model.rs`](core/arunika-ui/src/panels/chat/model.rs) (`parse_ui_messages`, `parse_pending_questions`, `parse_pending_permissions`, `detect_at_mention_query`, `detect_slash_query`, `load_model_choices_from_settings`) dan [`core/arunika-ui/src/panels/chat/mod.rs`](core/arunika-ui/src/panels/chat/mod.rs):
+  - `ChatPanel`: list pesan user/assistant + thinking toggle + tool execution steps, Question card interaktif (`reply_question` / `reject_question`), Permission card (`Allow Once` / `Always` / `Deny`), queued inbox counter, composer multi-line `TextareaState` dengan popup `@mention` file workspace & `/slash` commands dari `list_commands`, native file attachment picker, switcher model & reasoning effort, serta Abort turn (`abort_session`) dan Compact (`summarize_session`) seluruhnya in-process.
+- Menghubungkan `ChatPanel` ke `RightChatHost` dan broadcast event `message.*` / `session.*` / `question.*` / `permission.*` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -105,8 +110,8 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (12/12)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, tema, `EngineBridge`, dan shell lulus dalam 0.01s. |
-| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `7.67s`, 0 error/warning. |
+| `cargo test -p arunika-ui` | **Lulus (14/14)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, Chat, tema, `EngineBridge`, dan shell lulus dalam 0.12s. |
+| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.77s`, 0 error. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
 | `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk unit test `api::tests::*`. |
@@ -116,4 +121,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 9:** Implementasikan panel kanan Chat (`WorkstationRightChat`, bubble pesan user/assistant + thinking toggle, composer multi-line + mentions `@file` + slash commands `/`, queued inbox prompts, selector model, abort turn, & interactive Question/Permission prompt card) di `core/arunika-ui/src/panels/chat/*`.
+1. **Batch 10:** Implementasikan panel tengah (`CenterPanel`: Tab bar, breadcrumbs, code/text editor berbasis `EditorState`, copy/save in-process, dan `SplitDiffViewer` berbasis `compute_side_by_side_diff` + revert/accept) di `core/arunika-ui/src/panels/center/*`.

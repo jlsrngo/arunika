@@ -4,6 +4,7 @@ pub mod status_bar;
 pub mod title_bar;
 
 use crate::engine_bridge::EngineBridge;
+use crate::panels::chat::{ChatPanel, ChatPanelEvent};
 use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
 use crate::panels::search::{QuickOpenEvent, QuickOpenModal, QuickOpenMode, SearchPanelEvent, WorkspaceSearchPanel};
 use crate::panels::sop::{
@@ -64,11 +65,12 @@ pub struct WorkstationShell {
     source_control: Entity<SourceControlPanel>,
     sop_panel: Entity<SopPlaybookPanel>,
     sop_center: Entity<SopCenterView>,
+    chat_panel: Entity<ChatPanel>,
     ingestion_banner: Entity<FolderIngestionBanner>,
     quick_open: Entity<QuickOpenModal>,
     left_host: Entity<LeftSidebarHost>,
     center_host: Entity<CenterWorkspaceHost>,
-    right_host: Entity<RightChatHost>,
+    _right_host: Entity<RightChatHost>,
     active_route: AppRoute,
     active_sidebar: SidebarView,
     workspace_path: SharedString,
@@ -100,6 +102,8 @@ impl WorkstationShell {
             cx.new(|cx| SopPlaybookPanel::new(engine.clone(), initial_ws.clone(), cx));
         let sop_center =
             cx.new(|cx| SopCenterView::new(engine.clone(), initial_ws.clone(), window, cx));
+        let chat_panel =
+            cx.new(|cx| ChatPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let ingestion_banner =
             cx.new(|cx| FolderIngestionBanner::new(engine.clone(), initial_ws.clone(), cx));
         let quick_open =
@@ -109,6 +113,7 @@ impl WorkstationShell {
         let sc_for_host = source_control.clone();
         let sop_for_host = sop_panel.clone();
         let sop_center_for_host = sop_center.clone();
+        let chat_for_host = chat_panel.clone();
         let left_host = cx.new(|cx| {
             LeftSidebarHost::new(
                 explorer_for_host,
@@ -119,7 +124,7 @@ impl WorkstationShell {
             )
         });
         let center_host = cx.new(|cx| CenterWorkspaceHost::new(sop_center_for_host, cx));
-        let right_host = cx.new(RightChatHost::new);
+        let right_host = cx.new(|cx| RightChatHost::new(chat_for_host, cx));
 
         let explorer_sub = cx.subscribe(&explorer, |shell, _, event, cx| match event {
             ExplorerEvent::OpenFile { path, name } => {
@@ -142,6 +147,7 @@ impl WorkstationShell {
                 shell.source_control.update(cx, |sc, cx| sc.set_workspace(root_opt.clone(), cx));
                 shell.sop_panel.update(cx, |sop, cx| sop.set_workspace(root_opt.clone(), cx));
                 shell.sop_center.update(cx, |sc, _| sc.set_workspace(root_opt.clone()));
+                shell.chat_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
                 shell.ingestion_banner.update(cx, |b, cx| b.set_workspace(root_opt.clone(), cx));
                 shell.quick_open.update(cx, |qo, cx| qo.set_workspace(root_opt.clone(), cx));
                 shell.workspace_path = next_ws.into();
@@ -168,7 +174,11 @@ impl WorkstationShell {
                 shell.status.lang_mode = detect_lang_label(name).into();
                 cx.notify();
             }
-            QuickOpenEvent::SelectSession { .. } | QuickOpenEvent::Closed => {
+            QuickOpenEvent::SelectSession { session_id } => {
+                shell.chat_panel.update(cx, |cp, cx| cp.select_session(session_id.clone(), cx));
+                cx.notify();
+            }
+            QuickOpenEvent::Closed => {
                 cx.notify();
             }
         });
@@ -228,6 +238,29 @@ impl WorkstationShell {
             }
         });
 
+        let chat_sub = cx.subscribe_in(&chat_panel, window, |shell, _, event, window, cx| match event {
+            ChatPanelEvent::ActiveSessionChanged(Some(sid)) => {
+                shell.explorer.update(cx, |exp, cx| exp.load_canvases_for_session(sid, cx));
+                shell.refresh_metrics_async(cx);
+            }
+            ChatPanelEvent::ActiveSessionChanged(None) => {
+                shell.explorer.update(cx, |exp, cx| exp.set_recent_canvases(Vec::new(), cx));
+            }
+            ChatPanelEvent::OpenSearchSessions => {
+                shell.quick_open.update(cx, |m, cx| {
+                    m.open_mode(QuickOpenMode::Sessions, window, cx);
+                });
+            }
+            ChatPanelEvent::ModelChanged(label) => {
+                shell.model_label = label.clone();
+                shell.sync_hosts(cx);
+                cx.notify();
+            }
+            ChatPanelEvent::MessagesUpdated => {
+                shell.refresh_metrics_async(cx);
+            }
+        });
+
         let left_handle = Arc::new(PanelHandle::new(left_host.clone()));
         let center_handle = Arc::new(PanelHandle::new(center_host.clone()));
         let right_handle = Arc::new(PanelHandle::new(right_host.clone()));
@@ -284,11 +317,12 @@ impl WorkstationShell {
             source_control,
             sop_panel,
             sop_center,
+            chat_panel,
             ingestion_banner,
             quick_open,
             left_host,
             center_host,
-            right_host,
+            _right_host: right_host,
             active_route: AppRoute::Workstation,
             active_sidebar: SidebarView::Explorer,
             workspace_path: workspace_path.into(),
@@ -303,6 +337,7 @@ impl WorkstationShell {
                 sop_panel_sub,
                 sop_center_sub,
                 ingest_sub,
+                chat_sub,
             ],
         };
         shell.sync_hosts(cx);
@@ -317,16 +352,12 @@ impl WorkstationShell {
         let sidebar = self.active_sidebar;
         let session_count = self.session_count;
         let diff_count = self.status.diff_count;
-        let active_runs = self.status.active_runs;
 
         self.left_host.update(cx, |host, cx| {
             host.set_state(sidebar, ws_label.clone(), session_count, diff_count, cx);
         });
         self.center_host.update(cx, |host, cx| {
             host.set_summary(ws_label, model_label, cx);
-        });
-        self.right_host.update(cx, |host, cx| {
-            host.set_metrics(session_count, active_runs, cx);
         });
     }
 
@@ -374,11 +405,17 @@ impl WorkstationShell {
                         if evt_type.starts_with("session.")
                             || evt_type.starts_with("file.")
                             || evt_type.starts_with("message.")
+                            || evt_type.starts_with("question.")
+                            || evt_type.starts_with("permission.")
                         {
+                            let evt_owned = evt_type.to_string();
                             let ok = this
                                 .update(cx, |shell, cx| {
                                     shell.refresh_metrics_async(cx);
-                                    if evt_type == "file.edited" {
+                                    shell.chat_panel.update(cx, |cp, cx| {
+                                        cp.handle_engine_event(&evt_owned, cx);
+                                    });
+                                    if evt_owned == "file.edited" {
                                         shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
                                         shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
                                         shell.ingestion_banner.update(cx, |b, cx| b.scan_now(cx));

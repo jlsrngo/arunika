@@ -1,0 +1,988 @@
+pub mod model;
+
+use crate::engine_bridge::EngineBridge;
+use crate::theme::tabular_nums;
+use arunika_engine::api::{CreateSessionOptions, SendPromptOptions};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::{
+    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use model::{
+    ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem, PendingQuestionItem,
+    SlashSuggestion, detect_at_mention_query, detect_slash_query,
+    load_model_choices_from_settings, parse_pending_permissions, parse_pending_questions,
+    parse_ui_messages,
+};
+use serde_json::json;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub enum ChatPanelEvent {
+    ActiveSessionChanged(Option<String>),
+    OpenSearchSessions,
+    ModelChanged(SharedString),
+    MessagesUpdated,
+}
+
+const REASONING_EFFORTS: [&str; 4] = ["low", "medium", "high", "tiered"];
+
+pub struct ChatPanel {
+    engine: EngineBridge,
+    workspace_root: Option<String>,
+    active_session_id: Option<String>,
+    active_title: SharedString,
+    messages: Vec<ChatMessageView>,
+    questions: Vec<PendingQuestionItem>,
+    permissions: Vec<PendingPermissionItem>,
+    queued_prompts: Vec<String>,
+    model_choices: Vec<ModelChoice>,
+    model_index: usize,
+    effort_index: usize,
+    show_thinking: bool,
+    is_streaming: bool,
+    is_compacting: bool,
+    workspace_files: Vec<String>,
+    slash_commands: Vec<SlashSuggestion>,
+    attached_files: Vec<(String, String)>,
+    composer: Entity<TextareaState>,
+    mention_query: Option<String>,
+    slash_query: Option<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<ChatPanelEvent> for ChatPanel {}
+
+impl ChatPanel {
+    pub fn new(
+        engine: EngineBridge,
+        workspace_root: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let composer = cx.new(|cx| {
+            let mut st = TextareaState::new(window, cx)
+                .placeholder("Ask Arunika... (@ for files, / for commands, Enter to send)");
+            st.set_auto_grow(2, 6, cx);
+            st
+        });
+        let sub = cx.subscribe_in(&composer, window, |this, state, event, window, cx| match event {
+            InputEvent::Change => {
+                let txt = state.read(cx).value().to_string();
+                this.mention_query = detect_at_mention_query(&txt);
+                this.slash_query = detect_slash_query(&txt);
+                cx.notify();
+            }
+            InputEvent::PressEnter { shift: false, .. } => {
+                this.send_current_prompt(window, cx);
+            }
+            _ => {}
+        });
+
+        let settings = engine.engine().read_settings();
+        let default_model = engine.engine().default_model_ref();
+        let model_choices = load_model_choices_from_settings(&settings, &default_model);
+
+        let mut panel = Self {
+            engine,
+            workspace_root: workspace_root.clone(),
+            active_session_id: None,
+            active_title: "New Chat".into(),
+            messages: Vec::new(),
+            questions: Vec::new(),
+            permissions: Vec::new(),
+            queued_prompts: Vec::new(),
+            model_choices,
+            model_index: 0,
+            effort_index: 1,
+            show_thinking: true,
+            is_streaming: false,
+            is_compacting: false,
+            workspace_files: Vec::new(),
+            slash_commands: Vec::new(),
+            attached_files: Vec::new(),
+            composer,
+            mention_query: None,
+            slash_query: None,
+            _subscriptions: vec![sub],
+        };
+        panel.bootstrap_workspace_data(cx);
+        panel
+    }
+
+    pub fn active_session_id(&self) -> Option<&str> {
+        self.active_session_id.as_deref()
+    }
+
+    pub fn set_workspace(&mut self, root: Option<String>, cx: &mut Context<Self>) {
+        if self.workspace_root == root {
+            return;
+        }
+        self.workspace_root = root;
+        self.active_session_id = None;
+        self.messages.clear();
+        self.bootstrap_workspace_data(cx);
+    }
+
+    pub fn select_session(&mut self, session_id: String, cx: &mut Context<Self>) {
+        self.active_session_id = Some(session_id.clone());
+        self.refresh_session_view(cx);
+        cx.emit(ChatPanelEvent::ActiveSessionChanged(Some(session_id)));
+    }
+
+    pub fn create_new_chat(&mut self, cx: &mut Context<Self>) {
+        let model = self.selected_model_json();
+        let ws = self.workspace_root.clone();
+        let eng = self.engine.clone();
+        let rx = self.engine.spawn_blocking(move || {
+            eng.engine().create_session(CreateSessionOptions {
+                directory: ws,
+                title: Some("New Chat".to_string()),
+                model: Some(model),
+                ..Default::default()
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(sess) = rx.await {
+                _ = this.update(cx, |panel, cx| {
+                    let sid = sess.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    panel.active_session_id = sid.clone();
+                    panel.active_title = "New Chat".into();
+                    panel.messages.clear();
+                    panel.refresh_session_view(cx);
+                    cx.emit(ChatPanelEvent::ActiveSessionChanged(sid));
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn handle_engine_event(&mut self, evt_type: &str, cx: &mut Context<Self>) {
+        if evt_type.starts_with("message.")
+            || evt_type.starts_with("session.")
+            || evt_type.starts_with("question.")
+            || evt_type.starts_with("permission.")
+        {
+            self.refresh_session_view(cx);
+        }
+    }
+
+    fn bootstrap_workspace_data(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let ws = self.workspace_root.clone();
+        let rx = self.engine.spawn_bg(async move {
+            let sessions = eng.engine().list_sessions(ws.as_deref(), 20);
+            let files = ws
+                .as_deref()
+                .map(|r| eng.engine().find_files(std::path::Path::new(r), "", 120))
+                .unwrap_or_default();
+            let cmds = eng
+                .engine()
+                .list_commands(ws.as_deref().unwrap_or(""))
+                .await
+                .into_iter()
+                .map(|c| SlashSuggestion {
+                    name: c.name,
+                    description: c.description.unwrap_or_default().into(),
+                })
+                .collect::<Vec<_>>();
+            (sessions, files, cmds)
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((sessions, files, cmds)) = rx.await {
+                _ = this.update(cx, |panel, cx| {
+                    panel.workspace_files = files;
+                    panel.slash_commands = cmds;
+                    if panel.active_session_id.is_none() {
+                        if let Some(first) = sessions.first() {
+                            panel.active_session_id =
+                                first.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        }
+                    }
+                    panel.refresh_session_view(cx);
+                    cx.emit(ChatPanelEvent::ActiveSessionChanged(
+                        panel.active_session_id.clone(),
+                    ));
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn refresh_session_view(&mut self, cx: &mut Context<Self>) {
+        let Some(sid) = self.active_session_id.clone() else {
+            self.is_streaming = false;
+            self.questions.clear();
+            self.permissions.clear();
+            cx.notify();
+            return;
+        };
+        let eng = self.engine.clone();
+        let rx = self.engine.spawn_blocking(move || {
+            let session = eng.engine().get_session(&sid);
+            let page = eng.engine().list_session_messages(&sid, true, false, 0, 100);
+            let msgs = parse_ui_messages(&page.data);
+            let active_runs = eng.engine().active_run_ids();
+            let streaming = active_runs.iter().any(|id| id == &sid);
+            let qs = parse_pending_questions(&eng.engine().list_pending_questions(Some(&sid)));
+            let perms = parse_pending_permissions(&eng.engine().list_pending_permissions());
+            (session, msgs, streaming, qs, perms)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((session, msgs, streaming, qs, perms)) = rx.await {
+                _ = this.update(cx, |panel, cx| {
+                    if let Some(s) = session {
+                        panel.active_title = s
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .filter(|t| !t.trim().is_empty())
+                            .unwrap_or("New Chat")
+                            .to_string()
+                            .into();
+                        let inbox_texts = s
+                            .get("inbox")
+                            .and_then(|v| v.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| {
+                                        x.get("text")
+                                            .and_then(|t| t.as_str())
+                                            .map(|t| t.to_string())
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        panel.queued_prompts = inbox_texts;
+                    }
+                    panel.messages = msgs;
+                    panel.is_streaming = streaming;
+                    panel.questions = qs;
+                    panel.permissions = perms;
+                    cx.emit(ChatPanelEvent::MessagesUpdated);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn selected_model_json(&self) -> serde_json::Value {
+        if let Some(m) = self.model_choices.get(self.model_index) {
+            json!({
+                "providerID": m.provider_id,
+                "id": m.id,
+                "variant": REASONING_EFFORTS[self.effort_index]
+            })
+        } else {
+            self.engine.engine().default_model_ref()
+        }
+    }
+
+    fn cycle_model(&mut self, cx: &mut Context<Self>) {
+        if self.model_choices.is_empty() {
+            return;
+        }
+        self.model_index = (self.model_index + 1) % self.model_choices.len();
+        let choice = self.model_choices[self.model_index].clone();
+        cx.emit(ChatPanelEvent::ModelChanged(choice.label.clone()));
+        if let Some(sid) = self.active_session_id.clone() {
+            let eng = self.engine.clone();
+            let model_val = self.selected_model_json();
+            let _ = self.engine.spawn_blocking(move || {
+                let _ = eng.engine().switch_session_model(&sid, model_val);
+            });
+        }
+        cx.notify();
+    }
+
+    fn cycle_effort(&mut self, cx: &mut Context<Self>) {
+        self.effort_index = (self.effort_index + 1) % REASONING_EFFORTS.len();
+        cx.notify();
+    }
+
+    fn attach_file_native(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach file to prompt".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                _ = this.update(cx, |panel, cx| {
+                    for p in paths {
+                        let full = p.to_string_lossy().to_string();
+                        let name = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("file")
+                            .to_string();
+                        if !panel.attached_files.iter().any(|(_, u)| u == &full) {
+                            panel.attached_files.push((name, full));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn insert_suggestion(&mut self, replacement: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.composer.read(cx).value().to_string();
+        let next = if let Some((prefix, _)) = current.rsplit_once(char::is_whitespace) {
+            format!("{} {} ", prefix, replacement)
+        } else {
+            format!("{} ", replacement)
+        };
+        self.composer
+            .update(cx, |c, cx| c.set_value(next, window, cx));
+        self.mention_query = None;
+        self.slash_query = None;
+        cx.notify();
+    }
+
+    pub fn send_current_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value().trim().to_string();
+        if text.is_empty() && self.attached_files.is_empty() {
+            return;
+        }
+        self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+        self.mention_query = None;
+        self.slash_query = None;
+
+        if self.is_streaming {
+            if let Some(sid) = self.active_session_id.clone() {
+                let eng = self.engine.clone();
+                let q_text = text.clone();
+                let rx = self
+                    .engine
+                    .spawn_blocking(move || eng.engine().enqueue_session_inbox(&sid, &q_text, "queue"));
+                cx.spawn(async move |this, cx| {
+                    if rx.await.is_ok() {
+                        _ = this.update(cx, |panel, cx| panel.refresh_session_view(cx));
+                    }
+                })
+                .detach();
+            }
+            return;
+        }
+
+        let files_val = if self.attached_files.is_empty() {
+            None
+        } else {
+            Some(json!(
+                self.attached_files
+                    .drain(..)
+                    .map(|(name, uri)| json!({ "name": name, "uri": uri }))
+                    .collect::<Vec<_>>()
+            ))
+        };
+
+        self.is_streaming = true;
+        self.messages.push(ChatMessageView {
+            id: "optimistic-user".to_string(),
+            role: ChatRole::User,
+            content: text.clone().into(),
+            reasoning: None,
+            steps: Vec::new(),
+            files: Vec::new(),
+        });
+        cx.notify();
+
+        let eng = self.engine.clone();
+        let ws = self.workspace_root.clone();
+        let sid_opt = self.active_session_id.clone();
+        let model = self.selected_model_json();
+        let rx = self.engine.spawn_bg(async move {
+            let sid = match sid_opt {
+                Some(id) => id,
+                None => {
+                    let s = eng.engine().create_session(CreateSessionOptions {
+                        directory: ws.clone(),
+                        model: Some(model),
+                        ..Default::default()
+                    });
+                    s["id"].as_str().unwrap_or("").to_string()
+                }
+            };
+            let res = eng
+                .engine()
+                .send_prompt(SendPromptOptions {
+                    session_id: sid.clone(),
+                    directory: ws,
+                    text,
+                    agent: None,
+                    files: files_val,
+                })
+                .await;
+            (sid, res)
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Ok((sid, _res)) = rx.await {
+                _ = this.update(cx, |panel, cx| {
+                    panel.active_session_id = Some(sid);
+                    panel.is_streaming = false;
+                    panel.refresh_session_view(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn abort_turn(&mut self, cx: &mut Context<Self>) {
+        let Some(sid) = self.active_session_id.clone() else {
+            return;
+        };
+        self.engine.engine().abort_session(&sid);
+        self.is_streaming = false;
+        cx.notify();
+    }
+
+    fn compact_session(&mut self, cx: &mut Context<Self>) {
+        let Some(sid) = self.active_session_id.clone() else {
+            return;
+        };
+        if self.is_compacting {
+            return;
+        }
+        self.is_compacting = true;
+        cx.notify();
+        let eng = self.engine.clone();
+        let rx = self
+            .engine
+            .spawn_bg(async move { eng.engine().summarize_session(&sid, json!({})).await });
+        cx.spawn(async move |this, cx| {
+            let _ = rx.await;
+            _ = this.update(cx, |panel, cx| {
+                panel.is_compacting = false;
+                panel.refresh_session_view(cx);
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for ChatPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let model_label = self
+            .model_choices
+            .get(self.model_index)
+            .map(|m| m.label.clone())
+            .unwrap_or_else(|| "default".into());
+        let effort_label: SharedString = REASONING_EFFORTS[self.effort_index].into();
+        let show_thinking = self.show_thinking;
+
+        let mention_matches: Vec<String> = match self.mention_query.as_deref() {
+            Some(q) => self
+                .workspace_files
+                .iter()
+                .filter(|f| q.is_empty() || f.to_lowercase().contains(q))
+                .take(6)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        let slash_matches: Vec<SlashSuggestion> = match self.slash_query.as_deref() {
+            Some(q) => self
+                .slash_commands
+                .iter()
+                .filter(|c| q.is_empty() || c.name.to_lowercase().contains(q))
+                .take(6)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+
+        div()
+            .id("right-chat-panel")
+            .v_flex()
+            .size_full()
+            .min_h_0()
+            .bg(cx.theme().sidebar)
+            .child(
+                div()
+                    .h(px(34.))
+                    .px_3()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(cx.theme().sidebar_border)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .child(Icon::new(IconName::Bot).size_3())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(self.active_title.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("chat-toggle-thinking")
+                                    .icon(if show_thinking {
+                                        IconName::Eye
+                                    } else {
+                                        IconName::EyeOff
+                                    })
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Toggle Thinking")
+                                    .on_click(cx.listener(|panel, _, _, cx| {
+                                        panel.show_thinking = !panel.show_thinking;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("chat-compact")
+                                    .icon(IconName::Inbox)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Compact Session")
+                                    .on_click(cx.listener(|panel, _, _, cx| {
+                                        panel.compact_session(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("chat-search-sessions")
+                                    .icon(IconName::Search)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Search Sessions (Ctrl+K)")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(ChatPanelEvent::OpenSearchSessions);
+                                    })),
+                            )
+                            .child(
+                                Button::new("chat-new")
+                                    .icon(IconName::Plus)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("New Chat")
+                                    .on_click(cx.listener(|panel, _, _, cx| {
+                                        panel.create_new_chat(cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("chat-message-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .v_flex()
+                    .gap_2()
+                    .when(self.messages.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .v_flex()
+                                .p_4()
+                                .gap_1()
+                                .items_center()
+                                .child(Icon::new(IconName::Bot).size_6())
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Start a conversation"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Runs in-process directly against arunika-engine."),
+                                ),
+                        )
+                    })
+                    .children(self.messages.iter().enumerate().map(|(ix, msg)| {
+                        let is_user = msg.role == ChatRole::User;
+                        div()
+                            .id(("chat-msg", ix))
+                            .v_flex()
+                            .p_2()
+                            .gap_1()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(if is_user {
+                                cx.theme().secondary
+                            } else {
+                                cx.theme().background
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_semibold()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child(if is_user { "You" } else { "Arunika" }),
+                            )
+                            .when(show_thinking, |d| {
+                                d.when_some(msg.reasoning.clone(), |d2, r| {
+                                    d2.child(
+                                        div()
+                                            .p_2()
+                                            .rounded_sm()
+                                            .bg(cx.theme().tab_bar)
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(r),
+                                    )
+                                })
+                            })
+                            .when(!msg.steps.is_empty(), |d| {
+                                d.child(div().v_flex().gap_1().children(msg.steps.iter().map(
+                                    |st| {
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child(st.label.clone())
+                                            .child(st.status.clone())
+                                    },
+                                )))
+                            })
+                            .when(!msg.content.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(cx.theme().foreground)
+                                        .child(msg.content.clone()),
+                                )
+                            })
+                    }))
+                    .children(self.questions.iter().enumerate().map(|(ix, q)| {
+                        let q_id = q.id.clone();
+                        let q_id_rej = q.id.clone();
+                        div()
+                            .id(("chat-qcard", ix))
+                            .v_flex()
+                            .p_3()
+                            .gap_2()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().popover)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(q.header.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child(q.question.clone()),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .children(q.options.iter().enumerate().map(|(oix, opt)| {
+                                        let ans = opt.label.to_string();
+                                        let rid = q_id.clone();
+                                        Button::new(("qopt", ix * 100 + oix))
+                                            .label(opt.label.clone())
+                                            .secondary()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |p, _, _, cx| {
+                                                p.engine
+                                                    .engine()
+                                                    .reply_question(&rid, vec![vec![ans.clone()]]);
+                                                p.refresh_session_view(cx);
+                                            }))
+                                    }))
+                                    .child(
+                                        Button::new(("qrej", ix))
+                                            .label("Dismiss")
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |p, _, _, cx| {
+                                                p.engine.engine().reject_question(&q_id_rej);
+                                                p.refresh_session_view(cx);
+                                            })),
+                                    ),
+                            )
+                    }))
+                    .children(self.permissions.iter().enumerate().map(|(ix, perm)| {
+                        let pid_once = perm.id.clone();
+                        let pid_always = perm.id.clone();
+                        let pid_reject = perm.id.clone();
+                        div()
+                            .id(("chat-pcard", ix))
+                            .v_flex()
+                            .p_3()
+                            .gap_2()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().popover)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(format!("Permission: {}", perm.permission)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(perm.patterns.clone()),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .gap_1()
+                                    .child(
+                                        Button::new(("ponce", ix))
+                                            .label("Allow Once")
+                                            .secondary()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |p, _, _, cx| {
+                                                p.engine
+                                                    .engine()
+                                                    .reply_permission(&pid_once, "once", None);
+                                                p.refresh_session_view(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("palways", ix))
+                                            .label("Always")
+                                            .secondary()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |p, _, _, cx| {
+                                                p.engine.engine().reply_permission(
+                                                    &pid_always,
+                                                    "always",
+                                                    None,
+                                                );
+                                                p.refresh_session_view(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("prej", ix))
+                                            .label("Deny")
+                                            .danger()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |p, _, _, cx| {
+                                                p.engine
+                                                    .engine()
+                                                    .reply_permission(&pid_reject, "reject", None);
+                                                p.refresh_session_view(cx);
+                                            })),
+                                    ),
+                            )
+                    })),
+            )
+            .when(!self.queued_prompts.is_empty(), |this| {
+                this.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(cx.theme().sidebar_border)
+                        .text_size(px(11.))
+                        .text_color(cx.theme().muted_foreground)
+                        .font_features(tabular_nums())
+                        .child(format!("Queued prompts: {}", self.queued_prompts.len())),
+                )
+            })
+            .when(!mention_matches.is_empty() || !slash_matches.is_empty(), |this| {
+                this.child(
+                    div()
+                        .v_flex()
+                        .p_1()
+                        .gap_1()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .children(mention_matches.iter().enumerate().map(|(ix, path)| {
+                            let file_name = PathBuf::from(path)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or(path)
+                                .to_string();
+                            let token = format!("@{}", file_name);
+                            Button::new(("chat-mention", ix))
+                                .label(token.clone())
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(move |p, _, window, cx| {
+                                    p.insert_suggestion(&token, window, cx);
+                                }))
+                        }))
+                        .children(slash_matches.iter().enumerate().map(|(ix, cmd)| {
+                            let token = format!("/{}", cmd.name);
+                            Button::new(("chat-slash", ix))
+                                .label(format!("{}  {}", token, cmd.description))
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(move |p, _, window, cx| {
+                                    p.insert_suggestion(&token, window, cx);
+                                }))
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .v_flex()
+                    .p_2()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(cx.theme().sidebar_border)
+                    .bg(cx.theme().background)
+                    .when(!self.attached_files.is_empty(), |d| {
+                        d.child(div().h_flex().flex_wrap().gap_1().children(
+                            self.attached_files.iter().map(|(name, _)| {
+                                div()
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_md()
+                                    .bg(cx.theme().secondary)
+                                    .text_size(px(11.))
+                                    .child(name.clone())
+                            }),
+                        ))
+                    })
+                    .child(Textarea::new(&self.composer).small())
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .child(
+                                        Button::new("chat-attach")
+                                            .icon(IconName::Plus)
+                                            .ghost()
+                                            .xsmall()
+                                            .tooltip("Attach File")
+                                            .on_click(cx.listener(|p, _, _, cx| {
+                                                p.attach_file_native(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("chat-model-cycle")
+                                            .label(model_label)
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(|p, _, _, cx| {
+                                                p.cycle_model(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("chat-effort-cycle")
+                                            .label(effort_label)
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(|p, _, _, cx| {
+                                                p.cycle_effort(cx);
+                                            })),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .when(self.is_streaming, |d| {
+                                        d.child(
+                                            Button::new("chat-abort")
+                                                .icon(IconName::Square)
+                                                .label("Stop")
+                                                .danger()
+                                                .xsmall()
+                                                .on_click(cx.listener(|p, _, _, cx| {
+                                                    p.abort_turn(cx);
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new("chat-send")
+                                            .icon(IconName::Play)
+                                            .label(if self.is_streaming { "Queue" } else { "Send" })
+                                            .primary()
+                                            .xsmall()
+                                            .on_click(cx.listener(|p, _, window, cx| {
+                                                p.send_current_prompt(window, cx);
+                                            })),
+                                    ),
+                            ),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::*;
+    use serde_json::json;
+
+    #[test]
+    fn mention_and_slash_detectors_match_trailing_tokens() {
+        assert_eq!(detect_at_mention_query("check @bud"), Some("bud".to_string()));
+        assert_eq!(detect_at_mention_query("plain text"), None);
+        assert_eq!(detect_slash_query("/rev"), Some("rev".to_string()));
+        assert_eq!(detect_slash_query("/cmd extra"), None);
+    }
+
+    #[test]
+    fn parse_ui_messages_and_questions_extract_fields_cleanly() {
+        let msgs = parse_ui_messages(&[
+            json!({ "id": "m1", "role": "user", "content": "hi" }),
+            json!({
+                "id": "m2",
+                "role": "assistant",
+                "content": "done",
+                "reasoning": "checked docs",
+                "executionSteps": [{ "label": "Read budget.xlsx", "status": "done" }]
+            }),
+        ]);
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, ChatRole::User);
+        assert_eq!(msgs[1].steps.len(), 1);
+
+        let qs = parse_pending_questions(&[json!({
+            "id": "req_1",
+            "questions": [{
+                "header": "Target Sheet",
+                "question": "Which sheet?",
+                "options": [{ "label": "Summary" }, { "label": "Detail" }]
+            }]
+        })]);
+        assert_eq!(qs.len(), 1);
+        assert_eq!(qs[0].options.len(), 2);
+    }
+}

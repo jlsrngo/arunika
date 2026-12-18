@@ -1,3 +1,4 @@
+pub mod chat;
 pub mod explorer;
 pub mod search;
 pub mod sop;
