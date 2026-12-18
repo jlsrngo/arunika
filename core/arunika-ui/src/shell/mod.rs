@@ -4,8 +4,10 @@ pub mod status_bar;
 pub mod title_bar;
 
 use crate::engine_bridge::EngineBridge;
+use crate::pages::history::{HistoryPage, HistoryPageEvent};
 use crate::pages::knowledge::{KnowledgePage, KnowledgePageEvent};
 use crate::pages::settings::{SettingsPage, SettingsPageEvent};
+use crate::pages::tasks::{TasksBoardPage, TasksPageEvent};
 use crate::panels::center::{CenterPanel, CenterPanelEvent};
 use crate::panels::chat::{ChatPanel, ChatPanelEvent};
 use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
@@ -18,9 +20,8 @@ use crate::panels::source_control::{SourceControlEvent, SourceControlPanel};
 use crate::theme::toggle_theme_mode;
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin, PanelHandle};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _, Subscription,
@@ -72,6 +73,8 @@ pub struct WorkstationShell {
     sop_center: Entity<SopCenterView>,
     center_panel: Entity<CenterPanel>,
     chat_panel: Entity<ChatPanel>,
+    history_page: Entity<HistoryPage>,
+    tasks_page: Entity<TasksBoardPage>,
     settings_page: Entity<SettingsPage>,
     knowledge_page: Entity<KnowledgePage>,
     ingestion_banner: Entity<FolderIngestionBanner>,
@@ -115,6 +118,8 @@ impl WorkstationShell {
         });
         let chat_panel =
             cx.new(|cx| ChatPanel::new(engine.clone(), initial_ws.clone(), window, cx));
+        let history_page = cx.new(|cx| HistoryPage::new(engine.clone(), window, cx));
+        let tasks_page = cx.new(|cx| TasksBoardPage::new(engine.clone(), window, cx));
         let settings_page = cx.new(|cx| SettingsPage::new(engine.clone(), window, cx));
         let knowledge_page = cx.new(|cx| KnowledgePage::new(engine.clone(), window, cx));
         let ingestion_banner =
@@ -167,6 +172,7 @@ impl WorkstationShell {
                 shell.sop_center.update(cx, |sc, _| sc.set_workspace(root_opt.clone()));
                 shell.center_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
                 shell.chat_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
+                shell.tasks_page.update(cx, |tp, cx| tp.set_workspace_path(next_ws.clone().into(), cx));
                 shell.settings_page.update(cx, |sp, cx| sp.set_workspace_path(next_ws.clone().into(), cx));
                 shell.knowledge_page.update(cx, |kp, cx| {
                     kp.set_workspace_path(next_ws.clone().into(), window, cx)
@@ -390,6 +396,29 @@ impl WorkstationShell {
             }
         });
 
+        let history_sub = cx.subscribe(&history_page, |shell, _, event, cx| match event {
+            HistoryPageEvent::CloseRequested => {
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+            HistoryPageEvent::OpenSession { session_id, .. } => {
+                let sid = session_id.clone();
+                shell.chat_panel.update(cx, |cp, cx| cp.select_session(sid, cx));
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+        });
+
+        let tasks_sub = cx.subscribe_in(&tasks_page, window, |shell, _, event, window, cx| match event {
+            TasksPageEvent::CloseRequested => {
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+            TasksPageEvent::OpenFile { path, name } => {
+                let p = path.clone();
+                let n = name.clone();
+                shell.center_panel.update(cx, |cp, cx| cp.open_file(p, n, window, cx));
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+        });
+
         let left_handle = Arc::new(PanelHandle::new(left_host.clone()));
         let center_handle = Arc::new(PanelHandle::new(center_host.clone()));
         let right_handle = Arc::new(PanelHandle::new(right_host.clone()));
@@ -448,6 +477,8 @@ impl WorkstationShell {
             sop_center,
             center_panel,
             chat_panel,
+            history_page,
+            tasks_page,
             settings_page,
             knowledge_page,
             ingestion_banner,
@@ -473,6 +504,8 @@ impl WorkstationShell {
                 center_sub,
                 settings_sub,
                 knowledge_sub,
+                history_sub,
+                tasks_sub,
             ],
         };
         shell.sync_hosts(cx);
@@ -569,6 +602,11 @@ impl WorkstationShell {
     pub fn select_route(&mut self, route: AppRoute, cx: &mut Context<Self>) {
         if self.active_route != route {
             self.active_route = route;
+            if route == AppRoute::History {
+                self.history_page.update(cx, |hp, cx| hp.refresh(cx));
+            } else if route == AppRoute::Tasks {
+                self.tasks_page.update(cx, |tp, cx| tp.refresh(cx));
+            }
             cx.notify();
         }
     }
@@ -810,53 +848,18 @@ impl Render for WorkstationShell {
                                 .child(self.dock_area.clone()),
                         )
                     })
+                    .when(self.active_route == AppRoute::History, |this| {
+                        this.child(self.history_page.clone())
+                    })
+                    .when(self.active_route == AppRoute::Tasks, |this| {
+                        this.child(self.tasks_page.clone())
+                    })
                     .when(self.active_route == AppRoute::Settings, |this| {
                         this.child(self.settings_page.clone())
                     })
                     .when(self.active_route == AppRoute::Knowledge, |this| {
                         this.child(self.knowledge_page.clone())
-                    })
-                    .when(
-                        self.active_route != AppRoute::Workstation
-                            && self.active_route != AppRoute::Settings
-                            && self.active_route != AppRoute::Knowledge,
-                        |this| {
-                            let route_label = self.active_route.label();
-                            let back_view = view_entity.clone();
-                            this.child(
-                                div()
-                                    .v_flex()
-                                    .size_full()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .text_xl()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child(route_label),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(cx.theme().secondary_foreground)
-                                            .child("Page module is scheduled in Batch 13."),
-                                    )
-                                    .child(
-                                        Button::new("back-to-workstation")
-                                            .label("Back to Workstation")
-                                            .secondary()
-                                            .small()
-                                            .on_click(move |_, _, cx| {
-                                                back_view.update(cx, |shell, cx| {
-                                                    shell.select_route(AppRoute::Workstation, cx);
-                                                });
-                                            }),
-                                    ),
-                            )
-                        },
-                    ),
+                    }),
             )
             .child(render_status_bar(&self.status, on_word_wrap, cx))
             .child(self.quick_open.clone())

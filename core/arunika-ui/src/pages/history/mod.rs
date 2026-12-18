@@ -1,0 +1,602 @@
+pub mod model;
+
+use crate::engine_bridge::EngineBridge;
+use crate::theme::tabular_nums;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::{
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, uniform_list,
+};
+use model::{HistoryFilterTab, HistoryFlatRow, HistorySessionItem, filter_and_group_sessions, parse_history_sessions};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::ops::Range;
+
+#[derive(Debug, Clone)]
+pub enum HistoryPageEvent {
+    CloseRequested,
+    OpenSession {
+        session_id: String,
+        directory: String,
+    },
+}
+
+impl gpui_kit::EventEmitter<HistoryPageEvent> for HistoryPage {}
+
+pub struct HistoryPage {
+    engine: EngineBridge,
+    sessions: Vec<HistorySessionItem>,
+    filter_tab: HistoryFilterTab,
+    search_input: Entity<InputState>,
+    search_query: String,
+    collapsed_groups: HashSet<String>,
+    pending_delete_id: Option<String>,
+    confirm_cleanup: bool,
+    banner: Option<(bool, SharedString)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl HistoryPage {
+    pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search session title or workspace..."));
+        let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
+            if let InputEvent::Change = event {
+                this.search_query = state.read(cx).value().to_string();
+                cx.notify();
+            }
+        });
+        let page = Self {
+            engine,
+            sessions: Vec::new(),
+            filter_tab: HistoryFilterTab::All,
+            search_input,
+            search_query: String::new(),
+            collapsed_groups: HashSet::new(),
+            pending_delete_id: None,
+            confirm_cleanup: false,
+            banner: None,
+            _subscriptions: vec![search_sub],
+        };
+        page.refresh(cx);
+        page
+    }
+
+    pub fn refresh(&self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let rx = self.engine.spawn_blocking(move || {
+            let list = eng.engine().list_sessions(None, 500);
+            list.into_iter()
+                .map(|mut s| {
+                    if let Some(id) = s.get("id").and_then(|v| v.as_str()).map(|x| x.to_string()) {
+                        let msgs = eng.engine().list_session_messages(&id, false, false, 500, 0);
+                        s["messageCount"] = serde_json::json!(msgs.data.len());
+                    }
+                    s
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(raw) = rx.await {
+                let parsed = parse_history_sessions(&raw);
+                let _ = this.update(cx, |page, cx| {
+                    page.sessions = parsed;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn delete_session(&mut self, id: String, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let sid = id.clone();
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().delete_session(&sid));
+        cx.spawn(async move |this, cx| {
+            let _ = rx.await;
+            let _ = this.update(cx, |page, cx| {
+                page.pending_delete_id = None;
+                page.banner = Some((true, format!("Deleted session {}.", id).into()));
+                page.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn cleanup_empty_sessions(&mut self, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/session/cleanup-empty", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.confirm_cleanup = false;
+                match res {
+                    Ok(v) => {
+                        let removed = v
+                            .pointer("/data/removed")
+                            .or_else(|| v.get("removed"))
+                            .and_then(|n| n.as_u64())
+                            .unwrap_or(0);
+                        page.banner =
+                            Some((true, format!("Removed {} empty sessions.", removed).into()));
+                        page.refresh(cx);
+                    }
+                    Err(e) => {
+                        page.banner = Some((false, e.into()));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for HistoryPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let total_cnt = self.sessions.len();
+        let active_cnt = self.sessions.iter().filter(|s| s.message_count > 0).count();
+        let empty_cnt = total_cnt.saturating_sub(active_cnt);
+        let rows = filter_and_group_sessions(
+            &self.sessions,
+            &self.search_query,
+            self.filter_tab,
+            &self.collapsed_groups,
+        );
+        let row_count = rows.len();
+        let pending_del = self.pending_delete_id.clone();
+
+        div()
+            .v_flex()
+            .flex_1()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(cx.theme().background)
+            .p_6()
+            .gap_4()
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Session History"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!(
+                                        "{} total · {} active · {} empty sessions",
+                                        total_cnt, active_cnt, empty_cnt
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(230.0)).child(Input::new(&self.search_input).small()))
+                            .child(
+                                Button::new("hist-refresh")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .label("Refresh")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh(cx);
+                                    })),
+                            )
+                            .when(empty_cnt > 0 && !self.confirm_cleanup, |this| {
+                                this.child(
+                                    Button::new("hist-cleanup-req")
+                                        .label(format!("Cleanup Empty ({})", empty_cnt))
+                                        .secondary()
+                                        .small()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_cleanup = true;
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("hist-back-ws")
+                                    .label("Workstation")
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(HistoryPageEvent::CloseRequested);
+                                    })),
+                            ),
+                    ),
+            )
+            .when(self.confirm_cleanup, |this| {
+                this.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(6.0))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(cx.theme().danger)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(format!(
+                                    "Delete all {} empty sessions permanently?",
+                                    empty_cnt
+                                )),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("hist-cleanup-cancel")
+                                        .label("Cancel")
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_cleanup = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("hist-cleanup-confirm")
+                                        .label("Confirm Cleanup")
+                                        .danger()
+                                        .xsmall()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cleanup_empty_sessions(cx);
+                                        })),
+                                ),
+                        ),
+                )
+            })
+            .when_some(self.banner.clone(), |this, (ok, msg)| {
+                this.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(6.0))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(if ok {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().danger
+                        })
+                        .child(div().text_xs().text_color(cx.theme().foreground).child(msg))
+                        .child(
+                            Button::new("hist-banner-close")
+                                .icon(Icon::new(IconName::Close).xsmall())
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.banner = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .child(
+                div().h_flex().items_center().gap_2().children([
+                    Button::new("hist-tab-all")
+                        .label(format!("{} ({})", HistoryFilterTab::All.label(), total_cnt))
+                        .with_variant(if self.filter_tab == HistoryFilterTab::All {
+                            gpui_kit::component::button::ButtonVariant::Secondary
+                        } else {
+                            gpui_kit::component::button::ButtonVariant::Ghost
+                        })
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.filter_tab = HistoryFilterTab::All;
+                            cx.notify();
+                        })),
+                    Button::new("hist-tab-active")
+                        .label(format!(
+                            "{} ({})",
+                            HistoryFilterTab::Active.label(),
+                            active_cnt
+                        ))
+                        .with_variant(if self.filter_tab == HistoryFilterTab::Active {
+                            gpui_kit::component::button::ButtonVariant::Secondary
+                        } else {
+                            gpui_kit::component::button::ButtonVariant::Ghost
+                        })
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.filter_tab = HistoryFilterTab::Active;
+                            cx.notify();
+                        })),
+                    Button::new("hist-tab-empty")
+                        .label(format!(
+                            "{} ({})",
+                            HistoryFilterTab::Empty.label(),
+                            empty_cnt
+                        ))
+                        .with_variant(if self.filter_tab == HistoryFilterTab::Empty {
+                            gpui_kit::component::button::ButtonVariant::Secondary
+                        } else {
+                            gpui_kit::component::button::ButtonVariant::Ghost
+                        })
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.filter_tab = HistoryFilterTab::Empty;
+                            cx.notify();
+                        })),
+                ]),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .rounded(px(8.0))
+                    .bg(cx.theme().secondary)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .p_3()
+                    .when(row_count == 0, |this| {
+                        this.child(
+                            div()
+                                .v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("No Matching Sessions"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Start a conversation in Workstation or adjust your filter."),
+                                ),
+                        )
+                    })
+                    .when(row_count > 0, |this| {
+                        this.child(
+                            uniform_list(
+                                "history-session-list",
+                                row_count,
+                                cx.processor(move |_, range: Range<usize>, _, cx| {
+                                    let mut out = Vec::with_capacity(range.len());
+                                    for idx in range {
+                                        match &rows[idx] {
+                                            HistoryFlatRow::GroupHeader {
+                                                label,
+                                                count,
+                                                collapsed,
+                                            } => {
+                                                let grp = label.clone();
+                                                out.push(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "hist-grp-{}",
+                                                            idx
+                                                        )))
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .gap_2()
+                                                        .px_2()
+                                                        .py_1()
+                                                        .mt_1()
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                if !this
+                                                                    .collapsed_groups
+                                                                    .remove(&grp)
+                                                                {
+                                                                    this.collapsed_groups
+                                                                        .insert(grp.clone());
+                                                                }
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .child(
+                                                            Icon::new(if *collapsed {
+                                                                IconName::ChevronRight
+                                                            } else {
+                                                                IconName::ChevronDown
+                                                            })
+                                                            .xsmall()
+                                                            .text_color(
+                                                                cx.theme().muted_foreground,
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(label.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(
+                                                                    cx.theme().muted_foreground,
+                                                                )
+                                                                .font_features(tabular_nums())
+                                                                .child(format!("({})", count)),
+                                                        ),
+                                                );
+                                            }
+                                            HistoryFlatRow::Session(sess) => {
+                                                let sid_open = sess.id.clone();
+                                                let dir_open = sess.directory.clone();
+                                                let sid_ask = sess.id.clone();
+                                                let sid_del = sess.id.clone();
+                                                let confirming = pending_del.as_deref()
+                                                    == Some(sess.id.as_str());
+                                                out.push(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "hist-row-{}",
+                                                            sess.id
+                                                        )))
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .gap_3()
+                                                        .px_3()
+                                                        .py_2()
+                                                        .mb_1()
+                                                        .rounded(px(6.0))
+                                                        .bg(cx.theme().background)
+                                                        .border_1()
+                                                        .border_color(cx.theme().border)
+                                                        .child(
+                                                            div()
+                                                                .v_flex()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .gap_0p5()
+                                                                .child(
+                                                                    div()
+                                                                        .text_sm()
+                                                                        .font_semibold()
+                                                                        .text_color(
+                                                                            cx.theme().foreground,
+                                                                        )
+                                                                        .truncate()
+                                                                        .child(sess.title.clone()),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_xs()
+                                                                        .text_color(
+                                                                            cx.theme()
+                                                                                .muted_foreground,
+                                                                        )
+                                                                        .truncate()
+                                                                        .font_features(tabular_nums())
+                                                                        .child(format!(
+                                                                            "{} msgs · {}",
+                                                                            sess.message_count,
+                                                                            if sess
+                                                                                .directory
+                                                                                .is_empty()
+                                                                            {
+                                                                                "No Folder"
+                                                                            } else {
+                                                                                &sess.directory
+                                                                            }
+                                                                        )),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .h_flex()
+                                                                .items_center()
+                                                                .gap_1()
+                                                                .child(
+                                                                    Button::new(SharedString::from(
+                                                                        format!(
+                                                                            "hist-open-{}",
+                                                                            sess.id
+                                                                        ),
+                                                                    ))
+                                                                    .label("Open")
+                                                                    .secondary()
+                                                                    .xsmall()
+                                                                    .on_click(cx.listener(
+                                                                        move |_, _, _, cx| {
+                                                                            cx.emit(
+                                                                                HistoryPageEvent::OpenSession {
+                                                                                    session_id: sid_open.clone(),
+                                                                                    directory: dir_open.clone(),
+                                                                                },
+                                                                            );
+                                                                        },
+                                                                    )),
+                                                                )
+                                                                .when(!confirming, |this| {
+                                                                    this.child(
+                                                                        Button::new(SharedString::from(
+                                                                            format!(
+                                                                                "hist-del-ask-{}",
+                                                                                sess.id
+                                                                            ),
+                                                                        ))
+                                                                        .icon(Icon::new(
+                                                                            IconName::Delete,
+                                                                        )
+                                                                        .xsmall())
+                                                                        .ghost()
+                                                                        .xsmall()
+                                                                        .on_click(cx.listener(
+                                                                            move |this, _, _, cx| {
+                                                                                this.pending_delete_id = Some(sid_ask.clone());
+                                                                                cx.notify();
+                                                                            },
+                                                                        )),
+                                                                    )
+                                                                })
+                                                                .when(confirming, |this| {
+                                                                    this.child(
+                                                                        Button::new(SharedString::from(
+                                                                            format!(
+                                                                                "hist-del-ok-{}",
+                                                                                sess.id
+                                                                            ),
+                                                                        ))
+                                                                        .label("Confirm")
+                                                                        .danger()
+                                                                        .xsmall()
+                                                                        .on_click(cx.listener(
+                                                                            move |this, _, _, cx| {
+                                                                                this.delete_session(
+                                                                                    sid_del.clone(),
+                                                                                    cx,
+                                                                                );
+                                                                            },
+                                                                        )),
+                                                                    )
+                                                                }),
+                                                        ),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    out
+                                }),
+                            )
+                            .size_full(),
+                        )
+                    }),
+            )
+    }
+}

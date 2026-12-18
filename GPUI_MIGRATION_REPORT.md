@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–12 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 13 (Halaman History & Tasks Board).
+**Status Saat Ini:** Batch 1–13 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 14 (Read-Only Spreadsheet / Grid Viewer).
 
 ---
 
@@ -38,7 +38,7 @@
 | **Batch 10** | Panel tengah: Tab bar, breadcrumbs, editor teks, & split diff viewer | `WorkstationCenterPanel.tsx`, `tabs/*` | `core/arunika-ui/src/panels/center/*` | **Selesai** |
 | **Batch 11** | Halaman Settings | `SettingsPage.tsx` | `core/arunika-ui/src/pages/settings/*` | **Selesai** |
 | **Batch 12** | Halaman Knowledge | `KnowledgePage.tsx` | `core/arunika-ui/src/pages/knowledge/*` | **Selesai** |
-| **Batch 13** | Halaman History & Tasks Board | `HistoryPage.tsx`, `TasksBoardPage.tsx` | `core/arunika-ui/src/pages/{history,tasks}.rs` | Belum |
+| **Batch 13** | Halaman History & Tasks Board | `HistoryPage.tsx`, `TasksBoardPage.tsx` | `core/arunika-ui/src/pages/{history,tasks}/*` | **Selesai** |
 | **Batch 14** | Viewer: Spreadsheet / Grid | `SpreadsheetViewer.tsx`, `grid/GridRenderer.tsx` | `core/arunika-ui/src/viewers/grid.rs` | Belum |
 | **Batch 15** | Viewer: Word Document | `WordViewer.tsx` | `core/arunika-ui/src/viewers/word.rs` | Belum |
 | **Batch 16** | Viewer: Presentation Deck | `DeckViewer.tsx` | `core/arunika-ui/src/viewers/deck.rs` | Belum |
@@ -125,6 +125,13 @@
   - Node Inspector kanan untuk edit judul/lokasi/konten/URL Google Sheets, toggle active prompt context, kelola relasi edge (`Link to Core` & hapus edge), hapus node, import file via OS picker, serta Sync URLs (`/api/knowledge*`).
 - Menghubungkan `KnowledgePage` ke rute `AppRoute::Knowledge` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
 
+### Batch 13 — Halaman History (`HistoryPage`) & Tasks Board (`TasksBoardPage`)
+- Membangun [`core/arunika-ui/src/pages/history/model.rs`](core/arunika-ui/src/pages/history/model.rs) & [`core/arunika-ui/src/pages/history/mod.rs`](core/arunika-ui/src/pages/history/mod.rs):
+  - Filter `All` / `Active` / `Empty`, pencarian judul/direktori, grouping collapsible berbasis `uniform_list` tervirtualisasi, buka sesi langsung ke Chat, hapus dengan konfirmasi inline, serta cleanup empty sessions via `/api/session/cleanup-empty`.
+- Membangun [`core/arunika-ui/src/pages/tasks/model.rs`](core/arunika-ui/src/pages/tasks/model.rs) & [`core/arunika-ui/src/pages/tasks/mod.rs`](core/arunika-ui/src/pages/tasks/mod.rs):
+  - Kanban board 4 kolom (`Overdue`, `Today`, `In Progress`, `Upcoming`) + tampilan Completed History, tambah/edit/hapus tugas, toggle subtasks, lampiran file yang langsung membuka ke `CenterPanel`, persisten via `/api/tasks`.
+- Menghubungkan `HistoryPage` & `TasksBoardPage` ke rute `AppRoute::History` & `AppRoute::Tasks` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -133,7 +140,7 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (19/19)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, Chat, Center/SplitDiff, Settings, Knowledge, tema, `EngineBridge`, dan shell lulus dalam 0.37s. |
+| `cargo test -p arunika-ui` | **Lulus (21/21)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, Chat, Center/SplitDiff, Settings, Knowledge, History, Tasks, tema, `EngineBridge`, dan shell lulus dalam 0.02s. |
 | `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.77s`, 0 error. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
@@ -144,4 +151,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 13:** Implementasikan halaman History (`core/arunika-ui/src/pages/history/*`) dan Tasks Board (`core/arunika-ui/src/pages/tasks/*`).
+1. **Batch 14:** Implementasikan Read-Only Spreadsheet / Grid Viewer (`core/arunika-ui/src/viewers/grid.rs`) berbasis crate `arunika-grid` (tanpa ribbon/editor).
