@@ -230,6 +230,21 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .route("/mcp/resources", get(handle_mcp_resources))
         .route("/api/mcp/resources/read", post(handle_mcp_resource_read))
         .route("/mcp/resources/read", post(handle_mcp_resource_read))
+        .route(
+            "/api/mcp/:name/auth",
+            get(handle_mcp_auth_status).delete(handle_mcp_auth_remove),
+        )
+        .route(
+            "/mcp/:name/auth",
+            get(handle_mcp_auth_status).delete(handle_mcp_auth_remove),
+        )
+        .route("/api/mcp/:name/auth/start", post(handle_mcp_auth_start))
+        .route("/mcp/:name/auth/start", post(handle_mcp_auth_start))
+        .route(
+            "/api/mcp/:name/auth/callback",
+            post(handle_mcp_auth_callback),
+        )
+        .route("/mcp/:name/auth/callback", post(handle_mcp_auth_callback))
         .merge(desktop::router())
         .merge(diff::router())
         .merge(knowledge::router())
@@ -396,6 +411,114 @@ pub async fn handle_mcp_resource_read(
     };
     match arunika_tool_runtime::mcp::read_mcp_resource(&ws, server, uri).await {
         Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+pub async fn handle_mcp_auth_status(
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    let entry = arunika_tool_runtime::mcp::get_mcp_auth(&name);
+    let authenticated = entry
+        .as_ref()
+        .and_then(|e| e.tokens.as_ref())
+        .map(|t| !t.access_token.trim().is_empty())
+        .unwrap_or(false);
+    Json(json!({
+        "server": name,
+        "authenticated": authenticated,
+        "serverUrl": entry.and_then(|e| e.server_url)
+    }))
+    .into_response()
+}
+
+pub async fn handle_mcp_auth_remove(
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> Response {
+    match arunika_tool_runtime::mcp::remove_mcp_auth(&name) {
+        Ok(()) => Json(json!({ "removed": true })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn handle_mcp_auth_start(
+    axum::extract::Path(name): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let dir = headers
+        .get("x-arunika-directory")
+        .or_else(|| headers.get("x-opencode-directory"))
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| q.get("directory").map(|s| s.as_str()))
+        .unwrap_or("");
+    let ws = if dir.trim().is_empty() {
+        String::new()
+    } else {
+        paths::normalize_workspace_path(dir)
+    };
+    let redirect_uri = body
+        .get("redirectUri")
+        .or_else(|| body.get("redirect_uri"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("http://127.0.0.1:4096/mcp/oauth/callback");
+    let client_id = body
+        .get("clientId")
+        .or_else(|| body.get("client_id"))
+        .and_then(|v| v.as_str());
+    let scope = body.get("scope").and_then(|v| v.as_str());
+    match arunika_tool_runtime::mcp::start_mcp_oauth(&ws, &name, redirect_uri, client_id, scope)
+        .await
+    {
+        Ok(val) => Json(val).into_response(),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
+    }
+}
+
+pub async fn handle_mcp_auth_callback(
+    axum::extract::Path(name): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    let dir = headers
+        .get("x-arunika-directory")
+        .or_else(|| headers.get("x-opencode-directory"))
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| q.get("directory").map(|s| s.as_str()))
+        .unwrap_or("");
+    let ws = if dir.trim().is_empty() {
+        String::new()
+    } else {
+        paths::normalize_workspace_path(dir)
+    };
+    let Some(code) = body.get("code").and_then(|v| v.as_str()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing 'code'" })),
+        )
+            .into_response();
+    };
+    let Some(state) = body.get("state").and_then(|v| v.as_str()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Missing 'state'" })),
+        )
+            .into_response();
+    };
+    let redirect_uri = body
+        .get("redirectUri")
+        .or_else(|| body.get("redirect_uri"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("http://127.0.0.1:4096/mcp/oauth/callback");
+    match arunika_tool_runtime::mcp::finish_mcp_oauth(&ws, &name, code, state, redirect_uri).await
+    {
+        Ok(_) => Json(json!({ "authenticated": true })).into_response(),
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response(),
     }
 }

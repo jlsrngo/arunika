@@ -32,6 +32,12 @@ pub fn openapi_document() -> Value {
             "/api/mcp": { "get": { "summary": "List MCP server status and tools" } },
             "/api/mcp/resources": { "get": { "summary": "List MCP resources" } },
             "/api/mcp/resources/read": { "post": { "summary": "Read an MCP resource" } },
+            "/api/mcp/{name}/auth": {
+                "get": { "summary": "Get MCP OAuth status" },
+                "delete": { "summary": "Remove MCP OAuth credentials" }
+            },
+            "/api/mcp/{name}/auth/start": { "post": { "summary": "Start MCP OAuth PKCE flow" } },
+            "/api/mcp/{name}/auth/callback": { "post": { "summary": "Complete MCP OAuth callback" } },
             "/api/formatter": { "get": { "summary": "List formatter status" } },
             "/api/formatter/file": { "post": { "summary": "Format a file" } },
             "/api/ide": { "get": { "summary": "List detected and installed IDEs" } },
