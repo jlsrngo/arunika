@@ -1,7 +1,11 @@
 pub mod addr;
+pub mod model;
+pub mod store;
 pub mod value;
 
 pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRef, MAX_COLS, MAX_ROWS};
+pub use model::{GridConfig, GridModel};
+pub use store::CellStore;
 pub use value::GridValue;
 
 #[cfg(test)]
@@ -28,5 +32,27 @@ mod tests {
         assert_eq!(GridValue::from_input("42"), GridValue::Number(42.0));
         assert_eq!(GridValue::from_input("true"), GridValue::Bool(true));
         assert_eq!(GridValue::from_input("Coffee").as_display_string(), "Coffee");
+    }
+
+    #[test]
+    fn cow_store_and_model_row_col_ops() {
+        let mut grid = GridModel::new("Ledger", 3, 2);
+        grid.set_cell(CellRef::new(0, 0), GridValue::from_input("Item"));
+        grid.set_cell(CellRef::new(1, 1), GridValue::from_input("15000"));
+        let snapshot = grid.clone();
+
+        grid.add_row(Some(1));
+        assert_eq!(grid.row_count, 4);
+        assert_eq!(grid.get_cell(CellRef::new(2, 1)), GridValue::Number(15000.0));
+        assert_eq!(snapshot.get_cell(CellRef::new(1, 1)), GridValue::Number(15000.0));
+
+        assert!(grid.remove_row(1));
+        assert_eq!(grid.row_count, 3);
+        assert_eq!(grid.get_cell(CellRef::new(1, 1)), GridValue::Number(15000.0));
+
+        grid.resize_row(0, 10.0);
+        grid.resize_column(1, 180.0);
+        assert_eq!(grid.row_height(0), grid.config.min_row_height);
+        assert_eq!(grid.col_width(1), 180.0);
     }
 }
