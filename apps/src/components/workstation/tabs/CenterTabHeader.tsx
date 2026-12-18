@@ -1,5 +1,5 @@
 import { memo, type ReactNode, useCallback } from "react";
-import { X, Copy, Check, Download, Save, Maximize2, Minimize2, ClipboardCheck, Scale, Presentation } from "lucide-react";
+import { X, Copy, Check, Download, Save, Maximize2, Minimize2, ClipboardCheck, Scale, Presentation, FileText, FileSpreadsheet } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { getFileIcon } from "../../workspace/tree-utils";
 import { CenterTab } from "./types";
@@ -11,9 +11,9 @@ function getTabIcon(tab: CenterTab): ReactNode {
   if (tab.type === "app") {
     switch (tab.fileType) {
       case "wordcraft-app":
-        return <img src="/artcraft/wordcraft/wordcraft.png" alt="WordCraft" className={iconClass} />;
+        return <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />;
       case "gridcraft-app":
-        return <img src="/artcraft/gridcraft/gridcraft.png" alt="GridCraft" className={iconClass} />;
+        return <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />;
       case "pdfcraft-app":
         return <img src="/artcraft/pdfcraft/pdfcraft.png" alt="PdfCraft" className={iconClass} />;
       case "deckcraft-app":

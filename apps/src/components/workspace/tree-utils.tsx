@@ -1,4 +1,4 @@
-import { FileText, FileImage, File, FileCode, FileArchive } from "lucide-react";
+import { FileText, FileSpreadsheet, FileImage, File, FileCode, FileArchive } from "lucide-react";
 
 export interface FileItem {
   id: string;
@@ -83,23 +83,11 @@ export function getFileIcon(name: string) {
   const ext = lowerName.split(".").pop() || "";
 
   if (["xlsx", "xls", "xlsm", "xlsb", "csv", "tsv"].includes(ext)) {
-    return (
-      <img
-        src="/artcraft/gridcraft/gridcraft.png"
-        alt="GridCraft"
-        className="w-3.5 h-3.5 object-contain rounded-xs shrink-0"
-      />
-    );
+    return <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />;
   }
 
   if (["docx", "doc", "rtf", "odt"].includes(ext)) {
-    return (
-      <img
-        src="/artcraft/wordcraft/wordcraft.png"
-        alt="WordCraft"
-        className="w-3.5 h-3.5 object-contain rounded-xs shrink-0"
-      />
-    );
+    return <FileText className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />;
   }
 
   if (["txt", "text"].includes(ext)) {

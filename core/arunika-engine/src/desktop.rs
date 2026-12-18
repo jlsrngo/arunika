@@ -1637,8 +1637,6 @@ pub async fn handle_check_artcraft_updates() -> Json<Value> {
     let mut any_has_update = false;
 
     let target_apps = [
-        ("GridCraft", "storytold/gridcraft", "Spreadsheet Engine (.xlsx, .csv)"),
-        ("WordCraft", "storytold/wordcraft", "Official Rich Document & A4 Layout (.docx, .md)"),
         ("PdfCraft", "storytold/pdfcraft", "Offline PDF Reader & Data Cartographer (.pdf)"),
         ("DeckCraft", "storytold/deckcraft", "Slide Presenter & Carousel (.pptx)"),
     ];

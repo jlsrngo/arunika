@@ -2,12 +2,6 @@
 const CACHE_NAME = "artcraft-wasm-cache-v1";
 
 const ARTCRAFT_RESOURCES = [
-  "/artcraft/gridcraft/index.html",
-  "/artcraft/gridcraft/gridcraft-web-f3f8c58ab634d6ba.js",
-  "/artcraft/gridcraft/gridcraft-web-f3f8c58ab634d6ba_bg.wasm",
-  "/artcraft/wordcraft/index.html",
-  "/artcraft/wordcraft/wordcraft-web-9e321acdac2ac7dc.js",
-  "/artcraft/wordcraft/wordcraft-web-9e321acdac2ac7dc_bg.wasm",
   "/artcraft/pdfcraft/index.html",
   "/artcraft/pdfcraft/pdfcraft-web-81b252c29472c32d.js",
   "/artcraft/pdfcraft/pdfcraft-web-81b252c29472c32d_bg.wasm",
@@ -46,36 +40,10 @@ export function initArtCraftPreloader() {
         }
       }
 
-      warmGridCraftInstance();
     } catch (err) {
       console.warn("[ArtCraft Preloader] Background cache warning:", err);
     }
   });
-}
-
-function warmGridCraftInstance() {
-  if (typeof document === "undefined") return;
-  const WARM_CONTAINER_ID = "artcraft-warm-preloader";
-  if (document.getElementById(WARM_CONTAINER_ID)) return;
-
-  const container = document.createElement("div");
-  container.id = WARM_CONTAINER_ID;
-  container.style.position = "absolute";
-  container.style.width = "1px";
-  container.style.height = "1px";
-  container.style.overflow = "hidden";
-  container.style.opacity = "0";
-  container.style.pointerEvents = "none";
-  container.style.top = "-9999px";
-  container.style.left = "-9999px";
-
-  const warmIframe = document.createElement("iframe");
-  warmIframe.src = "/artcraft/gridcraft/index.html?warm=1";
-  warmIframe.tabIndex = -1;
-  warmIframe.setAttribute("aria-hidden", "true");
-
-  container.appendChild(warmIframe);
-  document.body.appendChild(container);
 }
 
 export function disableDefaultWebBehaviors(targetWindow: Window, isChildIframe = false) {

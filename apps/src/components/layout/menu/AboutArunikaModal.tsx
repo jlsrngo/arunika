@@ -390,7 +390,7 @@ export const AboutArunikaModal = memo(function AboutArunikaModal({
                 </div>
               ) : (
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Monitoring upstream storytold repos for GridCraft, WordCraft, PdfCraft, and DeckCraft.
+                  Monitoring upstream storytold repos for PdfCraft and DeckCraft.
                 </p>
               )}
             </div>

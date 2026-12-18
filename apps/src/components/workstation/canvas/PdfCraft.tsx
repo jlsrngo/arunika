@@ -11,7 +11,6 @@ export interface PdfCraftProps {
   onContentChange?: (newContent: string) => void;
   onSave?: () => Promise<void> | void;
   onDirtyChange?: (dirty: boolean) => void;
-  onSendToGridCraft?: (tableData: { headers: string[]; rows: string[][] }, suggestedName: string) => void;
 }
 
 export const PdfCraft = memo(function PdfCraft({

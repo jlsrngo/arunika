@@ -1,18 +1,6 @@
 {
   "lastChecked": "2026-10-24T23:50:00.000Z",
   "apps": {
-    "GridCraft": {
-      "repo": "storytold/gridcraft",
-      "lastCommit": "3099df934f82873133be421945f3ba21359c2588",
-      "status": "synced",
-      "role": "Spreadsheet Engine (.xlsx, .csv)"
-    },
-    "WordCraft": {
-      "repo": "storytold/wordcraft",
-      "lastCommit": "254351c028baadfe32811a0ea49eebc5d0124fe7",
-      "status": "synced",
-      "role": "Official Rich Document & A4 Layout (.docx, .md)"
-    },
     "PdfCraft": {
       "repo": "storytold/pdfcraft",
       "lastCommit": "d445410807e7eefbe5b96f9662ab963ae8dd2a3a",

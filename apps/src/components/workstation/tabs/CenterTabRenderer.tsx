@@ -9,10 +9,6 @@ const SpreadsheetViewer = lazy(() =>
   import("../canvas/SpreadsheetViewer").then((m) => ({ default: m.SpreadsheetViewer }))
 );
 
-const WordCraft = lazy(() =>
-  import("../canvas/WordCraft").then((m) => ({ default: m.WordCraft }))
-);
-
 const DeckCraft = lazy(() =>
   import("../canvas/DeckCraft").then((m) => ({ default: m.DeckCraft }))
 );
@@ -92,16 +88,6 @@ export const CenterTabRenderer = memo(function CenterTabRenderer({
       (tab.fileType === "deckcraft-app" ||
         ["pptx", "ppt", "odp"].includes(tab.fileType?.toLowerCase() || "") ||
         (/\.(pptx|ppt|odp)$/i).test(tab.title))
-  );
-
-  const isTabWordDoc = Boolean(
-    !isTabCanvas &&
-      !isTabPdf &&
-      !isTabSpreadsheet &&
-      !isTabDeck &&
-      (tab.fileType === "wordcraft-app" ||
-        ["docx", "doc", "odt", "rtf"].includes(tab.fileType?.toLowerCase() || "") ||
-        (/\.(docx|doc|odt|rtf)$/i).test(tab.title))
   );
 
   const isTabSopPlaybook = Boolean(
@@ -200,19 +186,6 @@ export const CenterTabRenderer = memo(function CenterTabRenderer({
             onCloseTab(tab.id);
           }}
         />
-      ) : isTabWordDoc ? (
-        <Suspense fallback={null}>
-          <WordCraft
-            content={tabContent}
-            filePath={tab.path}
-            activeFolder={activeFolder}
-            tabId={tab.id}
-            title={tab.title}
-            onContentChange={(newContent) => onTextChangeForTab(tab.id, newContent)}
-            onSave={() => onSaveForTab(tab.id)}
-            onDirtyChange={(dirty) => onDirtyChange(tab.id, dirty)}
-          />
-        </Suspense>
       ) : (
         isActive && (
           <CenterEditorView

@@ -3,8 +3,6 @@ const fs = require("fs");
 const path = require("path");
 
 const ARTCRAFT_REPOS = [
-  { name: "GridCraft", repo: "storytold/gridcraft", target: "core/arunika-docs" },
-  { name: "WordCraft", repo: "storytold/wordcraft", target: "core/arunika-docs" },
   { name: "DeckCraft", repo: "storytold/deckcraft", target: "core/arunika-docs" }
 ];
 

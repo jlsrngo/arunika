@@ -47,48 +47,6 @@ export const AppsMenu = memo(function AppsMenu({
           </div>
 
           <MenuItem
-            iconColor="bg-[#CCFF00] border border-[#141413]"
-            icon={
-              <img
-                src="/artcraft/gridcraft/gridcraft.png"
-                alt="GridCraft"
-                className="w-3.5 h-3.5 rounded-xs object-contain shrink-0"
-              />
-            }
-            label="GridCraft"
-            rightBadge={
-              <span className="text-[10px] text-[var(--text-muted)] font-mono">
-                .xlsx / .csv
-              </span>
-            }
-            onClick={() => {
-              commands.openApp("gridcraft");
-              onClose();
-            }}
-          />
-
-          <MenuItem
-            iconColor="bg-[#B388FF] border border-[#141413]"
-            icon={
-              <img
-                src="/artcraft/wordcraft/wordcraft.png"
-                alt="WordCraft"
-                className="w-3.5 h-3.5 rounded-xs object-contain shrink-0"
-              />
-            }
-            label="WordCraft"
-            rightBadge={
-              <span className="text-[10px] text-[var(--text-muted)] font-mono">
-                .docx / canvas
-              </span>
-            }
-            onClick={() => {
-              commands.openApp("wordcraft");
-              onClose();
-            }}
-          />
-
-          <MenuItem
             iconColor="bg-[#FF9F43] border border-[#141413]"
             icon={
               <img
