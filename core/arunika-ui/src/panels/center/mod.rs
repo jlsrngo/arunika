@@ -8,6 +8,7 @@ use crate::panels::source_control::model::DocumentChangeItem;
 use crate::theme::tabular_nums;
 use crate::viewers::deck::DeckViewer;
 use crate::viewers::grid::GridViewer;
+use crate::viewers::pdf::PdfViewer;
 use crate::viewers::word::WordViewer;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
@@ -52,6 +53,7 @@ pub struct CenterPanel {
     grid_viewers: HashMap<String, Entity<GridViewer>>,
     word_viewers: HashMap<String, Entity<WordViewer>>,
     deck_viewers: HashMap<String, Entity<DeckViewer>>,
+    pdf_viewers: HashMap<String, Entity<PdfViewer>>,
     sop_center: Entity<SopCenterView>,
     word_wrap: bool,
     copied_notice: bool,
@@ -76,6 +78,7 @@ impl CenterPanel {
             grid_viewers: HashMap::new(),
             word_viewers: HashMap::new(),
             deck_viewers: HashMap::new(),
+            pdf_viewers: HashMap::new(),
             sop_center,
             word_wrap: true,
             copied_notice: false,
@@ -166,6 +169,12 @@ impl CenterPanel {
             let dv_title: SharedString = title.clone();
             let viewer = cx.new(|cx| DeckViewer::new(eng, full_path, dv_title, cx));
             self.deck_viewers.insert(tab_id.clone(), viewer);
+        } else if kind == TabKind::Pdf {
+            let eng = self.engine.clone();
+            let full_path = self.resolve_abs_path(&path);
+            let pv_title: SharedString = title.clone();
+            let viewer = cx.new(|cx| PdfViewer::new(eng, full_path, pv_title, cx));
+            self.pdf_viewers.insert(tab_id.clone(), viewer);
         } else if kind == TabKind::File {
             self.ensure_editor(&tab_id, "Loading...", false, window, cx);
             let eng = self.engine.clone();
@@ -360,6 +369,7 @@ impl CenterPanel {
         self.grid_viewers.remove(tab_id);
         self.word_viewers.remove(tab_id);
         self.deck_viewers.remove(tab_id);
+        self.pdf_viewers.remove(tab_id);
         if self.active_tab_id.as_deref() == Some(tab_id) {
             self.active_tab_id = self
                 .tabs
@@ -802,6 +812,13 @@ impl Render for CenterPanel {
                                 this
                             }
                         }
+                        Some(tab) if tab.kind == TabKind::Pdf => {
+                            if let Some(pv) = self.pdf_viewers.get(&tab.id).cloned() {
+                                this.child(pv)
+                            } else {
+                                this
+                            }
+                        }
                         Some(tab) if tab.kind == TabKind::Diff => {
                             let row_count = tab.diff_rows.len();
                             let is_new = tab.before_content.trim().is_empty();
@@ -1014,34 +1031,7 @@ impl Render for CenterPanel {
                                     ),
                             )
                         }
-                        Some(tab) => this.child(
-                            div()
-                                .v_flex()
-                                .size_full()
-                                .items_center()
-                                .justify_center()
-                                .p_6()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_base()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .child(tab.kind.app_badge().unwrap_or("Document Viewer")),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().secondary_foreground)
-                                        .child(tab.path.unwrap_or_else(|| tab.title.to_string())),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Read-only native document viewer connects in Batches 14-17."),
-                                ),
-                        ),
+                        Some(_) => this,
                     }),
             )
     }
