@@ -1,4 +1,7 @@
-use crate::model::{DeckDocument, ShapeKind, SlideElement};
+use crate::model::{
+    ChartKind, ChartLegendPos, DeckDocument, MediaKind, ShapeKind, SlideChart, SlideElement,
+    SlideLayout, SmartArtKind, TextAlign,
+};
 use kurbo::Rect;
 use std::sync::OnceLock;
 
@@ -204,7 +207,8 @@ pub fn export_pdf_bytes(doc: &DeckDocument, opts: &PdfOptions) -> Result<Vec<u8>
     let outline = build_outline(doc, &pages);
     document.set_outline(outline);
 
-    for v in &pages {
+    let total_selected = slides.len();
+    for (page_idx, v) in pages.iter().enumerate() {
         let (pw, ph) = match opts.layout {
             PageLayout::Slides => (sw as f64, sh as f64),
             _ => opts.paper,
@@ -215,7 +219,15 @@ pub fn export_pdf_bytes(doc: &DeckDocument, opts: &PdfOptions) -> Result<Vec<u8>
         {
             let mut surf = page.surface();
             for (i, b) in v {
-                draw_slide_placeholder(&mut surf, *i, *b, doc, &font)?;
+                draw_slide_placeholder(
+                    &mut surf,
+                    *i,
+                    page_idx,
+                    total_selected,
+                    *b,
+                    doc,
+                    &font,
+                )?;
                 match opts.layout {
                     PageLayout::Slides => {}
                     PageLayout::Notes => {
@@ -311,7 +323,11 @@ fn draw_notes_section(
     let heading = if slide.title.trim().is_empty() {
         format!("Speaker Notes — Slide {}", slide_idx + 1)
     } else {
-        format!("Speaker Notes — Slide {}: {}", slide_idx + 1, slide.title.trim())
+        format!(
+            "Speaker Notes — Slide {}: {}",
+            slide_idx + 1,
+            slide.title.trim()
+        )
     };
     surf.set_fill(Some(parse_color("#334155")));
     surf.draw_text(
@@ -383,6 +399,29 @@ fn draw_handout_chrome(
     }
 }
 
+fn estimate_text_width(text: &str, font_size: f32) -> f32 {
+    let mut units = 0.0_f32;
+    for ch in text.chars() {
+        units += match ch {
+            'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '!' | '|' => 0.28,
+            'f' | 'j' | 'r' | 't' | ' ' | '-' | '(' | ')' => 0.36,
+            'm' | 'w' | 'M' | 'W' | 'G' | 'Q' => 0.82,
+            c if c.is_ascii_uppercase() => 0.66,
+            _ => 0.54,
+        };
+    }
+    units * font_size
+}
+
+fn aligned_x(x: f32, w: f32, text: &str, font_size: f32, align: TextAlign) -> f32 {
+    let tw = estimate_text_width(text, font_size);
+    match align {
+        TextAlign::Left => x,
+        TextAlign::Center => (x + (w - tw) * 0.5).max(x),
+        TextAlign::Right => (x + w - tw).max(x),
+    }
+}
+
 fn wrap_lines(text: &str, max_chars: usize) -> Vec<String> {
     let mut out = Vec::new();
     for raw_line in text.lines() {
@@ -441,9 +480,100 @@ fn stroke_rect(surf: &mut krilla::surface::Surface, r: Rect, hex: &str, width: f
     surf.set_stroke(None);
 }
 
+fn draw_slide_header(
+    surf: &mut krilla::surface::Surface,
+    slide_idx: usize,
+    doc: &DeckDocument,
+    sw: f32,
+    sh: f32,
+    font: &krilla::text::Font,
+) {
+    let slide = &doc.slides[slide_idx];
+    let has_top_textbox = slide.elements.iter().any(|el| match el {
+        SlideElement::TextBox { y_pt, paragraphs, .. } => {
+            *y_pt < 100.0
+                && !slide.title.trim().is_empty()
+                && paragraphs
+                    .iter()
+                    .flat_map(|p| p.iter())
+                    .map(|r| r.text.as_str())
+                    .collect::<String>()
+                    .contains(slide.title.trim())
+        }
+        _ => false,
+    });
+    if has_top_textbox || slide.title.trim().is_empty() {
+        return;
+    }
+
+    match slide.layout {
+        SlideLayout::Title | SlideLayout::SectionHeader => {
+            let accent = if slide.layout == SlideLayout::SectionHeader {
+                &doc.theme.accent_color
+            } else {
+                &doc.theme.primary_color
+            };
+            surf.set_fill(Some(parse_color(accent)));
+            surf.draw_path(&rect_path(Rect::new(48.0, 0.0, 56.0, sh as f64)));
+
+            let title_y = sh * 0.44;
+            let title_x = aligned_x(80.0, sw - 160.0, slide.title.trim(), 30.0, TextAlign::Center);
+            surf.set_fill(Some(parse_color(&doc.theme.primary_color)));
+            surf.draw_text(
+                krilla::geom::Point::from_xy(title_x, title_y),
+                font.clone(),
+                30.0,
+                slide.title.trim(),
+                false,
+                krilla::text::TextDirection::Auto,
+            );
+            if let Some(sub) = slide.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let sub_x = aligned_x(80.0, sw - 160.0, sub, 16.0, TextAlign::Center);
+                surf.set_fill(Some(parse_color(&doc.theme.accent_color)));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(sub_x, title_y + 34.0),
+                    font.clone(),
+                    16.0,
+                    sub,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+        }
+        _ => {
+            surf.set_fill(Some(parse_color(&doc.theme.accent_color)));
+            surf.draw_path(&rect_path(Rect::new(0.0, 0.0, sw as f64, 5.0)));
+
+            surf.set_fill(Some(parse_color(&doc.theme.primary_color)));
+            surf.draw_text(
+                krilla::geom::Point::from_xy(48.0, 52.0),
+                font.clone(),
+                24.0,
+                slide.title.trim(),
+                false,
+                krilla::text::TextDirection::Auto,
+            );
+            if let Some(sub) = slide.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                surf.set_fill(Some(parse_color("#64748B")));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(48.0, 76.0),
+                    font.clone(),
+                    13.0,
+                    sub,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+            draw_line(surf, 48.0, 88.0, sw - 48.0, 88.0, "#E2E8F0", 1.0);
+        }
+    }
+}
+
 fn draw_slide_placeholder(
     surf: &mut krilla::surface::Surface,
     slide_idx: usize,
+    _page_idx: usize,
+    total_selected: usize,
     bounds: Rect,
     doc: &DeckDocument,
     font: &krilla::text::Font,
@@ -462,6 +592,8 @@ fn draw_slide_placeholder(
             .unwrap_or(&doc.theme.bg_color),
     )));
     surf.draw_path(&rect_path(Rect::new(0.0, 0.0, sw as f64, sh as f64)));
+
+    draw_slide_header(surf, slide_idx, doc, sw, sh, font);
 
     for element in &slide.elements {
         match element {
@@ -484,40 +616,50 @@ fn draw_slide_placeholder(
                         (*y_pt + *h_pt) as f64,
                     )));
                 }
+                let max_y = *y_pt + *h_pt;
                 let mut y = *y_pt + 18.0;
                 for paragraph in paragraphs {
-                    let text = paragraph
+                    let raw_text = paragraph
                         .iter()
                         .map(|run| run.text.as_str())
                         .collect::<String>();
-                    if !text.is_empty() {
-                        let size = paragraph
-                            .iter()
-                            .find_map(|run| run.font_size_pt)
-                            .unwrap_or(18.0);
-                        let color_hex = paragraph
-                            .iter()
-                            .find_map(|run| run.color.as_deref())
-                            .unwrap_or(&doc.theme.text_color);
-                        let x = match align {
-                            crate::model::TextAlign::Left => *x_pt,
-                            crate::model::TextAlign::Center => *x_pt + *w_pt * 0.5,
-                            crate::model::TextAlign::Right => *x_pt + *w_pt,
-                        };
-                        let text = if *bullet {
-                            format!("• {text}")
-                        } else {
-                            text
-                        };
+                    if raw_text.is_empty() {
+                        y += 10.0;
+                        continue;
+                    }
+                    let size = paragraph
+                        .iter()
+                        .find_map(|run| run.font_size_pt)
+                        .unwrap_or(18.0);
+                    let color_hex = paragraph
+                        .iter()
+                        .find_map(|run| run.color.as_deref())
+                        .unwrap_or(&doc.theme.text_color);
+                    let has_underline = paragraph.iter().any(|run| run.underline);
+                    let full = if *bullet {
+                        format!("• {raw_text}")
+                    } else {
+                        raw_text
+                    };
+                    let max_chars = ((*w_pt / (size * 0.54).max(4.0)).floor() as usize).max(8);
+                    for line in wrap_lines(&full, max_chars) {
+                        if *h_pt > 0.0 && y > max_y {
+                            break;
+                        }
+                        let x = aligned_x(*x_pt, *w_pt, &line, size, *align);
                         surf.set_fill(Some(parse_color(color_hex)));
                         surf.draw_text(
                             krilla::geom::Point::from_xy(x, y),
                             font.clone(),
                             size,
-                            &text,
+                            &line,
                             false,
                             krilla::text::TextDirection::Auto,
                         );
+                        if has_underline {
+                            let uw = estimate_text_width(&line, size);
+                            draw_line(surf, x, y + 2.0, x + uw, y + 2.0, color_hex, 0.8);
+                        }
                         y += size * 1.35;
                     }
                 }
@@ -538,22 +680,31 @@ fn draw_slide_placeholder(
                     (*x_pt + *w_pt) as f64,
                     (*y_pt + *h_pt) as f64,
                 );
+                let path = shape_path(*shape, shape_bounds);
                 if let Some(color) = fill_color {
                     surf.set_fill(Some(parse_color(color)));
-                    surf.draw_path(&shape_path(*shape, shape_bounds));
+                    surf.draw_path(&path);
                 }
                 if let Some(color) = line_color {
                     surf.set_fill(None);
                     surf.set_stroke(Some(parse_stroke(color)));
-                    surf.draw_path(&shape_path(*shape, shape_bounds));
+                    surf.draw_path(&path);
                     surf.set_stroke(None);
                 }
                 if !text.is_empty() {
-                    surf.set_fill(Some(parse_color(&doc.theme.text_color)));
+                    let size = 14.0_f32;
+                    let tx = aligned_x(*x_pt + 6.0, (*w_pt - 12.0).max(10.0), text, size, TextAlign::Center);
+                    let ty = *y_pt + (*h_pt * 0.5) + (size * 0.35);
+                    let txt_color = if fill_color.is_some() {
+                        "#FFFFFF"
+                    } else {
+                        &doc.theme.text_color
+                    };
+                    surf.set_fill(Some(parse_color(txt_color)));
                     surf.draw_text(
-                        krilla::geom::Point::from_xy(*x_pt, *y_pt + 18.0),
+                        krilla::geom::Point::from_xy(tx, ty),
                         font.clone(),
-                        16.0,
+                        size,
                         text,
                         false,
                         krilla::text::TextDirection::Auto,
@@ -582,6 +733,9 @@ fn draw_slide_placeholder(
                         if *has_header && ri == 0 {
                             surf.set_fill(Some(parse_color(&doc.theme.primary_color)));
                             surf.draw_path(&rect_path(rect));
+                        } else if ri % 2 == 1 {
+                            surf.set_fill(Some(parse_color("#F8FAFC")));
+                            surf.draw_path(&rect_path(rect));
                         }
                         surf.set_fill(None);
                         surf.set_stroke(Some(parse_stroke("#CBD5E1")));
@@ -592,18 +746,21 @@ fn draw_slide_placeholder(
                         } else {
                             doc.theme.text_color.as_str()
                         };
+                        let max_chars = ((col_w - 8.0) / 5.6).floor().max(4.0) as usize;
                         surf.set_fill(Some(parse_color(cell_color)));
-                        surf.draw_text(
-                            krilla::geom::Point::from_xy(
-                                rect.x0 as f32 + 5.0,
-                                rect.y0 as f32 + 15.0,
-                            ),
-                            font.clone(),
-                            10.0,
-                            cell,
-                            false,
-                            krilla::text::TextDirection::Auto,
-                        );
+                        for (li, line) in wrap_lines(cell, max_chars).into_iter().take(3).enumerate() {
+                            surf.draw_text(
+                                krilla::geom::Point::from_xy(
+                                    rect.x0 as f32 + 5.0,
+                                    rect.y0 as f32 + 14.0 + li as f32 * 12.0,
+                                ),
+                                font.clone(),
+                                10.0,
+                                &line,
+                                false,
+                                krilla::text::TextDirection::Auto,
+                            );
+                        }
                     }
                 }
             }
@@ -615,34 +772,13 @@ fn draw_slide_placeholder(
                 chart,
             } => draw_chart(surf, *x_pt, *y_pt, *w_pt, *h_pt, chart, doc, font),
             SlideElement::SmartArt {
+                smart_kind,
                 items,
                 x_pt,
                 y_pt,
                 w_pt,
                 h_pt,
-                ..
-            } => {
-                let box_w = *w_pt / items.len().max(1) as f32;
-                for (i, item) in items.iter().enumerate() {
-                    let rect = Rect::new(
-                        (*x_pt + i as f32 * box_w) as f64,
-                        *y_pt as f64,
-                        (*x_pt + (i + 1) as f32 * box_w - 6.0) as f64,
-                        (*y_pt + *h_pt) as f64,
-                    );
-                    surf.set_fill(Some(parse_color(&doc.theme.accent_color)));
-                    surf.draw_path(&rect_path(rect));
-                    surf.set_fill(Some(parse_color("#FFFFFF")));
-                    surf.draw_text(
-                        krilla::geom::Point::from_xy(rect.x0 as f32 + 6.0, rect.y0 as f32 + 18.0),
-                        font.clone(),
-                        12.0,
-                        item,
-                        false,
-                        krilla::text::TextDirection::Auto,
-                    );
-                }
-            }
+            } => draw_smartart(surf, *smart_kind, items, *x_pt, *y_pt, *w_pt, *h_pt, doc, font),
             SlideElement::Image {
                 media_id,
                 x_pt,
@@ -665,12 +801,267 @@ fn draw_slide_placeholder(
                     surf.pop();
                 }
             }
-            SlideElement::Media { .. } => {}
+            SlideElement::Media {
+                media_kind,
+                x_pt,
+                y_pt,
+                w_pt,
+                h_pt,
+                label,
+                ..
+            } => {
+                let rect = Rect::new(
+                    *x_pt as f64,
+                    *y_pt as f64,
+                    (*x_pt + *w_pt) as f64,
+                    (*y_pt + *h_pt) as f64,
+                );
+                surf.set_fill(Some(parse_color("#0F172A")));
+                surf.draw_path(&rect_path(rect));
+                stroke_rect(surf, rect, "#475569", 1.0);
+                let tag = match media_kind {
+                    MediaKind::Audio => "Audio",
+                    MediaKind::Video => "Video",
+                };
+                let caption = if label.trim().is_empty() {
+                    format!("[{tag}]")
+                } else {
+                    format!("[{tag}: {}]", label.trim())
+                };
+                let tx = aligned_x(*x_pt + 8.0, (*w_pt - 16.0).max(16.0), &caption, 12.0, TextAlign::Center);
+                surf.set_fill(Some(parse_color("#E2E8F0")));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(tx, *y_pt + *h_pt * 0.5 + 4.0),
+                    font.clone(),
+                    12.0,
+                    &caption,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
         }
+    }
+
+    if total_selected > 1 {
+        let footer = format!("{} / {}", slide_idx + 1, doc.slides.len());
+        surf.set_fill(Some(parse_color("#94A3B8")));
+        surf.draw_text(
+            krilla::geom::Point::from_xy(sw - 64.0, sh - 16.0),
+            font.clone(),
+            9.0,
+            &footer,
+            false,
+            krilla::text::TextDirection::Auto,
+        );
     }
 
     surf.pop();
     Ok(())
+}
+
+fn draw_smartart(
+    surf: &mut krilla::surface::Surface,
+    kind: SmartArtKind,
+    items: &[String],
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    doc: &DeckDocument,
+    font: &krilla::text::Font,
+) {
+    if items.is_empty() {
+        return;
+    }
+    let palette = series_palette(doc);
+    match kind {
+        SmartArtKind::Hierarchy => {
+            let root_w = (w * 0.42).max(80.0);
+            let root_h = (h * 0.34).max(28.0);
+            let root_x = x + (w - root_w) * 0.5;
+            let root_rect = Rect::new(root_x as f64, y as f64, (root_x + root_w) as f64, (y + root_h) as f64);
+            surf.set_fill(Some(parse_color(palette[0])));
+            surf.draw_path(&shape_path(ShapeKind::RoundRect, root_rect));
+            let tx = aligned_x(root_x + 4.0, root_w - 8.0, &items[0], 12.0, TextAlign::Center);
+            surf.set_fill(Some(parse_color("#FFFFFF")));
+            surf.draw_text(
+                krilla::geom::Point::from_xy(tx, y + root_h * 0.5 + 4.0),
+                font.clone(),
+                12.0,
+                &items[0],
+                false,
+                krilla::text::TextDirection::Auto,
+            );
+            let children = &items[1..];
+            if !children.is_empty() {
+                let child_y = y + h * 0.56;
+                let child_h = (h * 0.36).max(26.0);
+                let col_w = w / children.len() as f32;
+                let mid_y = y + root_h + (child_y - (y + root_h)) * 0.5;
+                draw_line(surf, x + w * 0.5, y + root_h, x + w * 0.5, mid_y, "#94A3B8", 1.0);
+                for (ci, item) in children.iter().enumerate() {
+                    let cx0 = x + ci as f32 * col_w + 4.0;
+                    let cw = (col_w - 8.0).max(24.0);
+                    let cx_mid = cx0 + cw * 0.5;
+                    draw_line(surf, x + w * 0.5, mid_y, cx_mid, mid_y, "#94A3B8", 1.0);
+                    draw_line(surf, cx_mid, mid_y, cx_mid, child_y, "#94A3B8", 1.0);
+                    let rect = Rect::new(cx0 as f64, child_y as f64, (cx0 + cw) as f64, (child_y + child_h) as f64);
+                    surf.set_fill(Some(parse_color(palette[(ci + 1) % palette.len()])));
+                    surf.draw_path(&shape_path(ShapeKind::RoundRect, rect));
+                    let c_tx = aligned_x(cx0 + 4.0, cw - 8.0, item, 11.0, TextAlign::Center);
+                    surf.set_fill(Some(parse_color("#FFFFFF")));
+                    surf.draw_text(
+                        krilla::geom::Point::from_xy(c_tx, child_y + child_h * 0.5 + 4.0),
+                        font.clone(),
+                        11.0,
+                        item,
+                        false,
+                        krilla::text::TextDirection::Auto,
+                    );
+                }
+            }
+        }
+        SmartArtKind::Matrix => {
+            let cols = if items.len() <= 2 { items.len() } else { 2 };
+            let rows = (items.len() + cols - 1) / cols.max(1);
+            let cw = w / cols.max(1) as f32;
+            let rh = h / rows.max(1) as f32;
+            for (idx, item) in items.iter().enumerate() {
+                let r = idx / cols.max(1);
+                let c = idx % cols.max(1);
+                let rx = x + c as f32 * cw + 4.0;
+                let ry = y + r as f32 * rh + 4.0;
+                let rw = (cw - 8.0).max(20.0);
+                let rht = (rh - 8.0).max(20.0);
+                let rect = Rect::new(rx as f64, ry as f64, (rx + rw) as f64, (ry + rht) as f64);
+                surf.set_fill(Some(parse_color(palette[idx % palette.len()])));
+                surf.draw_path(&shape_path(ShapeKind::RoundRect, rect));
+                let tx = aligned_x(rx + 4.0, rw - 8.0, item, 11.5, TextAlign::Center);
+                surf.set_fill(Some(parse_color("#FFFFFF")));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(tx, ry + rht * 0.5 + 4.0),
+                    font.clone(),
+                    11.5,
+                    item,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+        }
+        SmartArtKind::Pyramid => {
+            let n = items.len().max(1);
+            let layer_h = h / n as f32;
+            for (idx, item) in items.iter().enumerate() {
+                let frac = (idx + 1) as f32 / n as f32;
+                let lw = (w * (0.35 + 0.65 * frac)).min(w);
+                let lx = x + (w - lw) * 0.5;
+                let ly = y + idx as f32 * layer_h + 2.0;
+                let rect = Rect::new(lx as f64, ly as f64, (lx + lw) as f64, (ly + layer_h - 4.0) as f64);
+                surf.set_fill(Some(parse_color(palette[idx % palette.len()])));
+                surf.draw_path(&rect_path(rect));
+                let tx = aligned_x(lx + 4.0, lw - 8.0, item, 11.5, TextAlign::Center);
+                surf.set_fill(Some(parse_color("#FFFFFF")));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(tx, ly + (layer_h - 4.0) * 0.5 + 4.0),
+                    font.clone(),
+                    11.5,
+                    item,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+        }
+        SmartArtKind::Cycle => {
+            let cx = x + w * 0.5;
+            let cy = y + h * 0.5;
+            let radius = (w.min(h) * 0.34).max(32.0);
+            let node_w = (w * 0.24).clamp(60.0, 140.0);
+            let node_h = 30.0_f32;
+            let n = items.len().max(1);
+            for idx in 0..n {
+                let a0 = -std::f32::consts::FRAC_PI_2
+                    + (idx as f32 / n as f32) * std::f32::consts::TAU;
+                let a1 = -std::f32::consts::FRAC_PI_2
+                    + (((idx + 1) % n) as f32 / n as f32) * std::f32::consts::TAU;
+                draw_line(
+                    surf,
+                    cx + radius * a0.cos(),
+                    cy + radius * a0.sin(),
+                    cx + radius * a1.cos(),
+                    cy + radius * a1.sin(),
+                    "#94A3B8",
+                    1.2,
+                );
+            }
+            for (idx, item) in items.iter().enumerate() {
+                let angle = -std::f32::consts::FRAC_PI_2
+                    + (idx as f32 / n as f32) * std::f32::consts::TAU;
+                let nx = cx + radius * angle.cos() - node_w * 0.5;
+                let ny = cy + radius * angle.sin() - node_h * 0.5;
+                let rect = Rect::new(nx as f64, ny as f64, (nx + node_w) as f64, (ny + node_h) as f64);
+                surf.set_fill(Some(parse_color(palette[idx % palette.len()])));
+                surf.draw_path(&shape_path(ShapeKind::RoundRect, rect));
+                let tx = aligned_x(nx + 4.0, node_w - 8.0, item, 10.5, TextAlign::Center);
+                surf.set_fill(Some(parse_color("#FFFFFF")));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(tx, ny + node_h * 0.5 + 3.5),
+                    font.clone(),
+                    10.5,
+                    item,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+        }
+        SmartArtKind::List => {
+            let row_h = (h / items.len().max(1) as f32).min(48.0);
+            for (idx, item) in items.iter().enumerate() {
+                let ry = y + idx as f32 * row_h + 3.0;
+                let rh = (row_h - 6.0).max(20.0);
+                let rect = Rect::new(x as f64, ry as f64, (x + w) as f64, (ry + rh) as f64);
+                surf.set_fill(Some(parse_color("#F1F5F9")));
+                surf.draw_path(&rect_path(rect));
+                surf.set_fill(Some(parse_color(palette[idx % palette.len()])));
+                surf.draw_path(&rect_path(Rect::new(x as f64, ry as f64, (x + 6.0) as f64, (ry + rh) as f64)));
+                surf.set_fill(Some(parse_color(&doc.theme.text_color)));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(x + 14.0, ry + rh * 0.5 + 4.0),
+                    font.clone(),
+                    11.5,
+                    item,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+        }
+        SmartArtKind::Process => {
+            let gap = 14.0_f32;
+            let n = items.len().max(1);
+            let box_w = ((w - gap * (n.saturating_sub(1)) as f32) / n as f32).max(24.0);
+            for (i, item) in items.iter().enumerate() {
+                let bx = x + i as f32 * (box_w + gap);
+                let rect = Rect::new(bx as f64, y as f64, (bx + box_w) as f64, (y + h) as f64);
+                surf.set_fill(Some(parse_color(palette[i % palette.len()])));
+                surf.draw_path(&shape_path(ShapeKind::RoundRect, rect));
+                let tx = aligned_x(bx + 4.0, box_w - 8.0, item, 11.5, TextAlign::Center);
+                surf.set_fill(Some(parse_color("#FFFFFF")));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(tx, y + h * 0.5 + 4.0),
+                    font.clone(),
+                    11.5,
+                    item,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+                if i + 1 < n {
+                    let ax0 = bx + box_w + 2.0;
+                    let ax1 = ax0 + gap - 4.0;
+                    let ay = y + h * 0.5;
+                    draw_line(surf, ax0, ay, ax1, ay, "#64748B", 1.5);
+                }
+            }
+        }
+    }
 }
 
 fn resolve_font(custom_bytes: Option<&[u8]>) -> Result<krilla::text::Font> {
@@ -678,9 +1069,7 @@ fn resolve_font(custom_bytes: Option<&[u8]>) -> Result<krilla::text::Font> {
         return krilla::text::Font::new(bytes.to_vec().into(), 0)
             .ok_or_else(|| "failed to parse provided PDF font bytes".to_string());
     }
-    CACHED_SYSTEM_FONT
-        .get_or_init(load_system_font)
-        .clone()
+    CACHED_SYSTEM_FONT.get_or_init(load_system_font).clone()
 }
 
 fn load_system_font() -> Result<krilla::text::Font> {
@@ -728,18 +1117,47 @@ fn parse_stroke(hex: &str) -> krilla::paint::Stroke {
     }
 }
 
+fn polygon_path(pts: &[(f32, f32)]) -> krilla::geom::Path {
+    let mut pb = krilla::geom::PathBuilder::new();
+    if let Some(&(first_x, first_y)) = pts.first() {
+        pb.move_to(first_x, first_y);
+        for &(px, py) in &pts[1..] {
+            pb.line_to(px, py);
+        }
+        pb.close();
+    }
+    pb.finish().unwrap()
+}
+
 fn shape_path(shape: ShapeKind, bounds: Rect) -> krilla::geom::Path {
     let mut pb = krilla::geom::PathBuilder::new();
     let x0 = bounds.x0 as f32;
     let y0 = bounds.y0 as f32;
     let x1 = bounds.x1 as f32;
     let y1 = bounds.y1 as f32;
+    let w = (x1 - x0).max(1.0);
+    let h = (y1 - y0).max(1.0);
+    let cx = (x0 + x1) * 0.5;
+    let cy = (y0 + y1) * 0.5;
+
     match shape {
+        ShapeKind::RoundRect => {
+            let r = (w.min(h) * 0.16).min(14.0);
+            let k = r * 0.5522848;
+            pb.move_to(x0 + r, y0);
+            pb.line_to(x1 - r, y0);
+            pb.cubic_to(x1 - r + k, y0, x1, y0 + r - k, x1, y0 + r);
+            pb.line_to(x1, y1 - r);
+            pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
+            pb.line_to(x0 + r, y1);
+            pb.cubic_to(x0 + r - k, y1, x0, y1 - r + k, x0, y1 - r);
+            pb.line_to(x0, y0 + r);
+            pb.cubic_to(x0, y0 + r - k, x0 + r - k, y0, x0 + r, y0);
+            pb.close();
+        }
         ShapeKind::Ellipse => {
-            let cx = (x0 + x1) * 0.5;
-            let cy = (y0 + y1) * 0.5;
-            let rx = (x1 - x0) * 0.5;
-            let ry = (y1 - y0) * 0.5;
+            let rx = w * 0.5;
+            let ry = h * 0.5;
             let k = 0.5522848;
             pb.move_to(cx + rx, cy);
             pb.cubic_to(cx + rx, cy + ry * k, cx + rx * k, cy + ry, cx, cy + ry);
@@ -749,23 +1167,147 @@ fn shape_path(shape: ShapeKind, bounds: Rect) -> krilla::geom::Path {
             pb.close();
         }
         ShapeKind::Triangle => {
-            pb.move_to((x0 + x1) * 0.5, y0);
-            pb.line_to(x1, y1);
-            pb.line_to(x0, y1);
-            pb.close();
+            return polygon_path(&[(cx, y0), (x1, y1), (x0, y1)]);
         }
         ShapeKind::Diamond => {
-            pb.move_to((x0 + x1) * 0.5, y0);
-            pb.line_to(x1, (y0 + y1) * 0.5);
-            pb.line_to((x0 + x1) * 0.5, y1);
-            pb.line_to(x0, (y0 + y1) * 0.5);
+            return polygon_path(&[(cx, y0), (x1, cy), (cx, y1), (x0, cy)]);
+        }
+        ShapeKind::Pentagon => {
+            let pts: Vec<(f32, f32)> = (0..5)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 5.0;
+                    (cx + w * 0.5 * a.cos(), cy + h * 0.5 * a.sin())
+                })
+                .collect();
+            return polygon_path(&pts);
+        }
+        ShapeKind::Hexagon => {
+            return polygon_path(&[
+                (x0 + w * 0.25, y0),
+                (x0 + w * 0.75, y0),
+                (x1, cy),
+                (x0 + w * 0.75, y1),
+                (x0 + w * 0.25, y1),
+                (x0, cy),
+            ]);
+        }
+        ShapeKind::Star5 => {
+            let pts: Vec<(f32, f32)> = (0..10)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                    let r = if i % 2 == 0 { 0.5 } else { 0.21 };
+                    (cx + w * r * a.cos(), cy + h * r * a.sin())
+                })
+                .collect();
+            return polygon_path(&pts);
+        }
+        ShapeKind::RightArrow => {
+            let head = x0 + w * 0.62;
+            return polygon_path(&[
+                (x0, y0 + h * 0.28),
+                (head, y0 + h * 0.28),
+                (head, y0),
+                (x1, cy),
+                (head, y1),
+                (head, y0 + h * 0.72),
+                (x0, y0 + h * 0.72),
+            ]);
+        }
+        ShapeKind::LeftArrow => {
+            let head = x0 + w * 0.38;
+            return polygon_path(&[
+                (x0, cy),
+                (head, y0),
+                (head, y0 + h * 0.28),
+                (x1, y0 + h * 0.28),
+                (x1, y0 + h * 0.72),
+                (head, y0 + h * 0.72),
+                (head, y1),
+            ]);
+        }
+        ShapeKind::UpArrow => {
+            let head = y0 + h * 0.38;
+            return polygon_path(&[
+                (cx, y0),
+                (x1, head),
+                (x0 + w * 0.72, head),
+                (x0 + w * 0.72, y1),
+                (x0 + w * 0.28, y1),
+                (x0 + w * 0.28, head),
+                (x0, head),
+            ]);
+        }
+        ShapeKind::DownArrow => {
+            let head = y0 + h * 0.62;
+            return polygon_path(&[
+                (x0 + w * 0.28, y0),
+                (x0 + w * 0.72, y0),
+                (x0 + w * 0.72, head),
+                (x1, head),
+                (cx, y1),
+                (x0, head),
+                (x0 + w * 0.28, head),
+            ]);
+        }
+        ShapeKind::Callout => {
+            let body_b = y0 + h * 0.76;
+            return polygon_path(&[
+                (x0, y0),
+                (x1, y0),
+                (x1, body_b),
+                (x0 + w * 0.45, body_b),
+                (x0 + w * 0.24, y1),
+                (x0 + w * 0.28, body_b),
+                (x0, body_b),
+            ]);
+        }
+        ShapeKind::Cloud => {
+            let rx = w * 0.5;
+            let ry = h * 0.5;
+            pb.move_to(x0 + w * 0.22, y0 + h * 0.78);
+            pb.cubic_to(x0, y0 + h * 0.78, x0, y0 + h * 0.38, x0 + w * 0.24, y0 + h * 0.38);
+            pb.cubic_to(x0 + w * 0.28, y0 + h * 0.08, x0 + w * 0.66, y0 + h * 0.06, x0 + w * 0.72, y0 + h * 0.34);
+            pb.cubic_to(x0 + rx + rx * 0.98, y0 + h * 0.34, x1, y0 + h * 0.78, x0 + w * 0.76, y0 + h * 0.78);
+            pb.cubic_to(x0 + w * 0.62, y0 + cy * 0.0 + h * 0.90, x0 + w * 0.36, y0 + ry + ry * 0.75, x0 + w * 0.22, y0 + h * 0.78);
             pb.close();
+        }
+        ShapeKind::Heart => {
+            pb.move_to(cx, y1);
+            pb.cubic_to(x0, y0 + h * 0.62, x0, y0 + h * 0.08, cx, y0 + h * 0.32);
+            pb.cubic_to(x1, y0 + h * 0.08, x1, y0 + h * 0.62, cx, y1);
+            pb.close();
+        }
+        ShapeKind::Plus => {
+            let (xa, xb) = (x0 + w * 0.33, x0 + w * 0.67);
+            let (ya, yb) = (y0 + h * 0.33, y0 + h * 0.67);
+            return polygon_path(&[
+                (xa, y0),
+                (xb, y0),
+                (xb, ya),
+                (x1, ya),
+                (x1, yb),
+                (xb, yb),
+                (xb, y1),
+                (xa, y1),
+                (xa, yb),
+                (x0, yb),
+                (x0, ya),
+                (xa, ya),
+            ]);
+        }
+        ShapeKind::Minus => {
+            return polygon_path(&[
+                (x0, y0 + h * 0.38),
+                (x1, y0 + h * 0.38),
+                (x1, y0 + h * 0.62),
+                (x0, y0 + h * 0.62),
+            ]);
         }
         ShapeKind::Line | ShapeKind::Connector => {
             pb.move_to(x0, y0);
             pb.line_to(x1, y1);
         }
-        _ => {
+        ShapeKind::Rect => {
             pb.move_to(x0, y0);
             pb.line_to(x1, y0);
             pb.line_to(x1, y1);
@@ -776,16 +1318,28 @@ fn shape_path(shape: ShapeKind, bounds: Rect) -> krilla::geom::Path {
     pb.finish().unwrap()
 }
 
+fn series_palette(doc: &DeckDocument) -> [&str; 6] {
+    [
+        doc.theme.accent_color.as_str(),
+        doc.theme.primary_color.as_str(),
+        "#0EA5E9",
+        "#10B981",
+        "#F59E0B",
+        "#8B5CF6",
+    ]
+}
+
 fn draw_chart(
     surf: &mut krilla::surface::Surface,
     x: f32,
     y: f32,
     w: f32,
     h: f32,
-    chart: &crate::model::SlideChart,
+    chart: &SlideChart,
     doc: &DeckDocument,
     font: &krilla::text::Font,
 ) {
+    let palette = series_palette(doc);
     surf.set_fill(Some(parse_color(&doc.theme.text_color)));
     surf.draw_text(
         krilla::geom::Point::from_xy(x, y + 14.0),
@@ -795,27 +1349,298 @@ fn draw_chart(
         false,
         krilla::text::TextDirection::Auto,
     );
+
+    let has_legend = chart.legend != ChartLegendPos::None && !chart.series.is_empty();
+    let plot_x = x + if chart.y_axis_title.is_some() { 38.0 } else { 28.0 };
+    let plot_y = y + 24.0;
+    let legend_h = if has_legend { 22.0 } else { 0.0 };
+    let plot_w = (w - (plot_x - x) - 10.0).max(40.0);
+    let plot_h = (h - 46.0 - legend_h).max(40.0);
+
     let values: Vec<f64> = chart
         .series
         .iter()
         .flat_map(|s| s.values.iter().copied())
         .collect();
-    let max = values.iter().copied().fold(0.0f64, f64::max).max(1.0);
-    let count = chart.categories.len().max(values.len()).max(1);
-    let group_w = w / count as f32;
-    let bar_w = group_w * 0.7 / chart.series.len().max(1) as f32;
-    for (si, series) in chart.series.iter().enumerate() {
-        for (i, value) in series.values.iter().enumerate() {
-            let bh = (value.max(0.0) / max) as f32 * (h - 28.0);
-            let x0 = x + i as f32 * group_w + si as f32 * bar_w;
-            let rect = Rect::new(
-                x0 as f64,
-                (y + h - bh) as f64,
-                (x0 + bar_w) as f64,
-                (y + h) as f64,
+    let max_val = values.iter().copied().fold(0.0f64, f64::max).max(1.0);
+
+    let is_pie_like = matches!(
+        chart.kind,
+        ChartKind::Pie | ChartKind::Doughnut | ChartKind::Sunburst
+    );
+    let is_radar = matches!(chart.kind, ChartKind::Radar | ChartKind::FilledRadar);
+    let is_horizontal = matches!(
+        chart.kind,
+        ChartKind::Bar | ChartKind::StackedBar | ChartKind::PercentBar | ChartKind::Funnel
+    );
+    let is_line_like = matches!(
+        chart.kind,
+        ChartKind::Line
+            | ChartKind::LineMarkers
+            | ChartKind::StackedLine
+            | ChartKind::Area
+            | ChartKind::StackedArea
+            | ChartKind::Scatter
+            | ChartKind::Bubble
+    );
+
+    if is_pie_like {
+        let first_vals = chart
+            .series
+            .first()
+            .map(|s| s.values.as_slice())
+            .unwrap_or(&[]);
+        let sum: f64 = first_vals.iter().map(|v| v.max(0.0)).sum::<f64>().max(1.0);
+        let cx = plot_x + plot_w * 0.5;
+        let cy = plot_y + plot_h * 0.5;
+        let rad = (plot_w.min(plot_h) * 0.42).max(16.0);
+        let mut angle = -std::f32::consts::FRAC_PI_2;
+        for (idx, val) in first_vals.iter().enumerate() {
+            let sweep = (val.max(0.0) / sum) as f32 * std::f32::consts::TAU;
+            let end_angle = angle + sweep;
+            let steps = ((sweep / 0.25).ceil() as usize).clamp(3, 24);
+            let mut pb = krilla::geom::PathBuilder::new();
+            pb.move_to(cx, cy);
+            for s in 0..=steps {
+                let a = angle + sweep * (s as f32 / steps as f32);
+                pb.line_to(cx + rad * a.cos(), cy + rad * a.sin());
+            }
+            pb.close();
+            if let Some(wedge) = pb.finish() {
+                surf.set_fill(Some(parse_color(palette[idx % palette.len()])));
+                surf.draw_path(&wedge);
+            }
+            angle = end_angle;
+        }
+        if chart.kind == ChartKind::Doughnut {
+            let inner = rad * 0.48;
+            let hole = shape_path(
+                ShapeKind::Ellipse,
+                Rect::new((cx - inner) as f64, (cy - inner) as f64, (cx + inner) as f64, (cy + inner) as f64),
             );
-            surf.set_fill(Some(parse_color(&doc.theme.accent_color)));
-            surf.draw_path(&rect_path(rect));
+            surf.set_fill(Some(parse_color(&doc.theme.bg_color)));
+            surf.draw_path(&hole);
+        }
+    } else if is_radar {
+        let count = chart.categories.len().max(3);
+        let cx = plot_x + plot_w * 0.5;
+        let cy = plot_y + plot_h * 0.5;
+        let rad = (plot_w.min(plot_h) * 0.42).max(16.0);
+        for ring in 1..=3 {
+            let r = rad * (ring as f32 / 3.0);
+            let pts: Vec<(f32, f32)> = (0..count)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / count as f32) * std::f32::consts::TAU;
+                    (cx + r * a.cos(), cy + r * a.sin())
+                })
+                .collect();
+            let mut stroke = parse_stroke("#CBD5E1");
+            stroke.width = 0.6;
+            surf.set_fill(None);
+            surf.set_stroke(Some(stroke));
+            surf.draw_path(&polygon_path(&pts));
+            surf.set_stroke(None);
+        }
+        for (si, series) in chart.series.iter().enumerate() {
+            let pts: Vec<(f32, f32)> = (0..count)
+                .map(|i| {
+                    let v = series.values.get(i).copied().unwrap_or(0.0).max(0.0);
+                    let r = rad * (v / max_val) as f32;
+                    let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / count as f32) * std::f32::consts::TAU;
+                    (cx + r * a.cos(), cy + r * a.sin())
+                })
+                .collect();
+            let path = polygon_path(&pts);
+            let col = palette[si % palette.len()];
+            if chart.kind == ChartKind::FilledRadar {
+                let mut fill = parse_color(col);
+                fill.opacity = krilla::num::NormalizedF32::new(0.25).unwrap();
+                surf.set_fill(Some(fill));
+                surf.draw_path(&path);
+            }
+            let mut stroke = parse_stroke(col);
+            stroke.width = 1.6;
+            surf.set_fill(None);
+            surf.set_stroke(Some(stroke));
+            surf.draw_path(&path);
+            surf.set_stroke(None);
+        }
+    } else {
+        if chart.show_gridlines {
+            for g in 0..=4 {
+                let gy = plot_y + plot_h * (g as f32 / 4.0);
+                draw_line(surf, plot_x, gy, plot_x + plot_w, gy, "#E2E8F0", 0.6);
+            }
+        }
+        draw_line(surf, plot_x, plot_y, plot_x, plot_y + plot_h, "#94A3B8", 1.0);
+        draw_line(surf, plot_x, plot_y + plot_h, plot_x + plot_w, plot_y + plot_h, "#94A3B8", 1.0);
+
+        let count = chart
+            .categories
+            .len()
+            .max(chart.series.iter().map(|s| s.values.len()).max().unwrap_or(0))
+            .max(1);
+
+        if is_horizontal {
+            let group_h = plot_h / count as f32;
+            let bar_h = (group_h * 0.7 / chart.series.len().max(1) as f32).max(4.0);
+            for (si, series) in chart.series.iter().enumerate() {
+                let col = palette[si % palette.len()];
+                for (i, value) in series.values.iter().enumerate() {
+                    let bw = (value.max(0.0) / max_val) as f32 * (plot_w - 8.0);
+                    let y0 = plot_y + i as f32 * group_h + si as f32 * bar_h + 2.0;
+                    let bar_x0 = if chart.kind == ChartKind::Funnel {
+                        plot_x + (plot_w - bw) * 0.5
+                    } else {
+                        plot_x
+                    };
+                    let rect = Rect::new(bar_x0 as f64, y0 as f64, (bar_x0 + bw) as f64, (y0 + bar_h) as f64);
+                    surf.set_fill(Some(parse_color(col)));
+                    surf.draw_path(&rect_path(rect));
+                }
+            }
+        } else if is_line_like {
+            let step_x = if count > 1 {
+                plot_w / (count - 1) as f32
+            } else {
+                plot_w
+            };
+            for (si, series) in chart.series.iter().enumerate() {
+                let col = palette[si % palette.len()];
+                let mut pts = Vec::new();
+                for (i, value) in series.values.iter().enumerate() {
+                    let px = plot_x + i as f32 * step_x;
+                    let py = plot_y + plot_h - (value.max(0.0) / max_val) as f32 * plot_h;
+                    pts.push((px, py));
+                }
+                if matches!(chart.kind, ChartKind::Area | ChartKind::StackedArea) && pts.len() >= 2 {
+                    let mut pb = krilla::geom::PathBuilder::new();
+                    pb.move_to(pts[0].0, plot_y + plot_h);
+                    for &(px, py) in &pts {
+                        pb.line_to(px, py);
+                    }
+                    pb.line_to(pts.last().unwrap().0, plot_y + plot_h);
+                    pb.close();
+                    if let Some(area) = pb.finish() {
+                        let mut fill = parse_color(col);
+                        fill.opacity = krilla::num::NormalizedF32::new(0.25).unwrap();
+                        surf.set_fill(Some(fill));
+                        surf.draw_path(&area);
+                    }
+                }
+                if !matches!(chart.kind, ChartKind::Scatter | ChartKind::Bubble) && pts.len() >= 2 {
+                    let mut pb = krilla::geom::PathBuilder::new();
+                    pb.move_to(pts[0].0, pts[0].1);
+                    for &(px, py) in &pts[1..] {
+                        pb.line_to(px, py);
+                    }
+                    if let Some(line_p) = pb.finish() {
+                        let mut stroke = parse_stroke(col);
+                        stroke.width = 2.0;
+                        surf.set_fill(None);
+                        surf.set_stroke(Some(stroke));
+                        surf.draw_path(&line_p);
+                        surf.set_stroke(None);
+                    }
+                }
+                if matches!(
+                    chart.kind,
+                    ChartKind::LineMarkers | ChartKind::Scatter | ChartKind::Bubble
+                ) {
+                    let r = if chart.kind == ChartKind::Bubble { 6.0 } else { 3.2 };
+                    surf.set_fill(Some(parse_color(col)));
+                    for (px, py) in &pts {
+                        surf.draw_path(&shape_path(
+                            ShapeKind::Ellipse,
+                            Rect::new((*px - r) as f64, (*py - r) as f64, (*px + r) as f64, (*py + r) as f64),
+                        ));
+                    }
+                }
+            }
+        } else {
+            let group_w = plot_w / count as f32;
+            let bar_w = (group_w * 0.7 / chart.series.len().max(1) as f32).max(4.0);
+            for (si, series) in chart.series.iter().enumerate() {
+                let col = palette[si % palette.len()];
+                for (i, value) in series.values.iter().enumerate() {
+                    let bh = (value.max(0.0) / max_val) as f32 * plot_h;
+                    let bx0 = plot_x + i as f32 * group_w + si as f32 * bar_w + 4.0;
+                    let rect = Rect::new(
+                        bx0 as f64,
+                        (plot_y + plot_h - bh) as f64,
+                        (bx0 + bar_w) as f64,
+                        (plot_y + plot_h) as f64,
+                    );
+                    surf.set_fill(Some(parse_color(col)));
+                    surf.draw_path(&rect_path(rect));
+                    if chart.show_data_labels {
+                        surf.set_fill(Some(parse_color("#334155")));
+                        surf.draw_text(
+                            krilla::geom::Point::from_xy(bx0, (plot_y + plot_h - bh - 3.0).max(plot_y + 8.0)),
+                            font.clone(),
+                            8.0,
+                            &format!("{value:.0}"),
+                            false,
+                            krilla::text::TextDirection::Auto,
+                        );
+                    }
+                }
+            }
+            for (i, cat) in chart.categories.iter().enumerate().take(count) {
+                let lx = plot_x + i as f32 * group_w + 4.0;
+                surf.set_fill(Some(parse_color("#64748B")));
+                surf.draw_text(
+                    krilla::geom::Point::from_xy(lx, plot_y + plot_h + 12.0),
+                    font.clone(),
+                    8.5,
+                    cat,
+                    false,
+                    krilla::text::TextDirection::Auto,
+                );
+            }
+        }
+
+        if chart.trendline.is_some() {
+            if let Some(first_ser) = chart.series.first() {
+                let n = first_ser.values.len();
+                if n >= 2 {
+                    let y0 = plot_y + plot_h - (first_ser.values[0].max(0.0) / max_val) as f32 * plot_h;
+                    let y1 = plot_y + plot_h - (first_ser.values[n - 1].max(0.0) / max_val) as f32 * plot_h;
+                    draw_line(surf, plot_x, y0, plot_x + plot_w, y1, "#EF4444", 1.2);
+                }
+            }
+        }
+    }
+
+    if let Some(ref xt) = chart.x_axis_title {
+        surf.set_fill(Some(parse_color("#475569")));
+        surf.draw_text(
+            krilla::geom::Point::from_xy(plot_x + plot_w * 0.4, plot_y + plot_h + 22.0),
+            font.clone(),
+            9.0,
+            xt,
+            false,
+            krilla::text::TextDirection::Auto,
+        );
+    }
+
+    if has_legend {
+        let ly = y + h - 8.0;
+        let mut lx = plot_x;
+        for (si, ser) in chart.series.iter().enumerate() {
+            let col = palette[si % palette.len()];
+            surf.set_fill(Some(parse_color(col)));
+            surf.draw_path(&rect_path(Rect::new(lx as f64, (ly - 7.0) as f64, (lx + 8.0) as f64, (ly + 1.0) as f64)));
+            surf.set_fill(Some(parse_color("#475569")));
+            surf.draw_text(
+                krilla::geom::Point::from_xy(lx + 11.0, ly),
+                font.clone(),
+                8.5,
+                &ser.name,
+                false,
+                krilla::text::TextDirection::Auto,
+            );
+            lx += estimate_text_width(&ser.name, 8.5) + 24.0;
         }
     }
 }
@@ -851,7 +1676,7 @@ fn parse_color(hex: &str) -> krilla::paint::Fill {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{DeckDocument, Slide};
+    use crate::model::{ChartSeries, ChartTrendline, DeckDocument, Slide, TextRun};
 
     #[test]
     fn pdf_exports_slide_page_and_rejects_empty_selection() {
@@ -911,5 +1736,107 @@ mod tests {
         assert!(parse_slides_range("0", 4).is_err());
         assert!(parse_slides_range("4-2", 4).is_err());
         assert!(parse_slides_range("5", 4).is_err());
+    }
+
+    #[test]
+    fn pdf_renders_all_shapes_chart_kinds_smartart_and_wrapped_text() {
+        let mut deck = DeckDocument::new("Parity Deck");
+        let mut s1 = Slide::default();
+        s1.title = "Shapes & Charts".to_string();
+        s1.subtitle = Some("Full vector parity check".to_string());
+        s1.layout = SlideLayout::TitleContent;
+        s1.elements.push(SlideElement::TextBox {
+            x_pt: 48.0,
+            y_pt: 110.0,
+            w_pt: 320.0,
+            h_pt: 100.0,
+            paragraphs: vec![vec![TextRun {
+                text: "Centered wrapped heading text spanning multiple lines".to_string(),
+                underline: true,
+                color: Some("#0F172A".to_string()),
+                font_size_pt: Some(14.0),
+                ..Default::default()
+            }]],
+            align: TextAlign::Center,
+            fill_color: Some("#F1F5F9".to_string()),
+            bullet: false,
+        });
+        for (idx, kind) in [
+            ShapeKind::RoundRect,
+            ShapeKind::Star5,
+            ShapeKind::RightArrow,
+            ShapeKind::Cloud,
+            ShapeKind::Heart,
+            ShapeKind::Hexagon,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            s1.elements.push(SlideElement::Shape {
+                shape: kind,
+                x_pt: 48.0 + idx as f32 * 64.0,
+                y_pt: 230.0,
+                w_pt: 52.0,
+                h_pt: 44.0,
+                fill_color: Some("#2563EB".to_string()),
+                line_color: Some("#0F172A".to_string()),
+                text: format!("{}", idx + 1),
+            });
+        }
+        s1.elements.push(SlideElement::Chart {
+            x_pt: 48.0,
+            y_pt: 300.0,
+            w_pt: 400.0,
+            h_pt: 200.0,
+            chart: SlideChart {
+                kind: ChartKind::LineMarkers,
+                title: "Revenue Trend".to_string(),
+                categories: vec!["Q1".into(), "Q2".into(), "Q3".into()],
+                series: vec![ChartSeries {
+                    name: "Actual".into(),
+                    values: vec![120.0, 180.0, 240.0],
+                }],
+                legend: ChartLegendPos::Bottom,
+                show_data_labels: true,
+                show_gridlines: true,
+                x_axis_title: Some("Quarter".into()),
+                y_axis_title: None,
+                trendline: Some(ChartTrendline::Linear),
+            },
+        });
+        s1.elements.push(SlideElement::Chart {
+            x_pt: 480.0,
+            y_pt: 300.0,
+            w_pt: 420.0,
+            h_pt: 200.0,
+            chart: SlideChart {
+                kind: ChartKind::Doughnut,
+                title: "Share".to_string(),
+                categories: vec!["A".into(), "B".into()],
+                series: vec![ChartSeries {
+                    name: "Mix".into(),
+                    values: vec![65.0, 35.0],
+                }],
+                legend: ChartLegendPos::Bottom,
+                show_data_labels: false,
+                show_gridlines: false,
+                x_axis_title: None,
+                y_axis_title: None,
+                trendline: None,
+            },
+        });
+        s1.elements.push(SlideElement::SmartArt {
+            smart_kind: SmartArtKind::Hierarchy,
+            items: vec!["CEO".into(), "Ops".into(), "Eng".into()],
+            x_pt: 480.0,
+            y_pt: 110.0,
+            w_pt: 420.0,
+            h_pt: 150.0,
+        });
+        deck.slides.push(s1);
+
+        let pdf = export_pdf_bytes(&deck, &PdfOptions::default()).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pdf.len() > 2000);
     }
 }
