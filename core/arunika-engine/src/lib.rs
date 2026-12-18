@@ -22,6 +22,7 @@ pub mod question;
 pub mod remote_access;
 pub mod session;
 pub mod snapshot;
+pub mod storage;
 pub mod tasks;
 pub mod tool;
 pub mod worktree;
