@@ -234,7 +234,7 @@ fn run_agent_turn_inner(
     );
 
 
-    let ctx = prepare_turn_context(
+    let mut ctx = prepare_turn_context(
         rt,
         session_id,
         workspace_dir,
@@ -245,6 +245,28 @@ fn run_agent_turn_inner(
         prompt_text,
         files,
     );
+    let sys_hook_out = rt
+        .tools()
+        .run_plugin_hook(
+            workspace_dir,
+            "experimental.chat.system.transform",
+            json!({
+                "sessionID": session_id,
+                "model": { "providerID": provider_id, "id": model_id }
+            }),
+            json!({ "system": [ctx.sys_prompt] }),
+        )
+        .await;
+    if let Some(parts) = sys_hook_out.get("system").and_then(|v| v.as_array()) {
+        let joined = parts
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if !joined.trim().is_empty() {
+            ctx.sys_prompt = joined;
+        }
+    }
     let sys_prompt = ctx.sys_prompt;
     let mut chat_messages = ctx.chat_messages;
     let user_turn_msg = ctx.user_turn_msg;
@@ -436,6 +458,62 @@ fn run_agent_turn_inner(
         } else if !tools_def.is_empty() {
             req_body["tools"] = Value::Array(tools_def.clone());
         }
+        let hook_input = json!({
+            "sessionID": session_id,
+            "agent": agent.name,
+            "model": { "providerID": provider_id, "id": model_id },
+            "message": user_turn_msg.clone()
+        });
+        let params_out = rt
+            .tools()
+            .run_plugin_hook(
+                workspace_dir,
+                "chat.params",
+                hook_input.clone(),
+                json!({
+                    "temperature": Value::Null,
+                    "topP": Value::Null,
+                    "topK": Value::Null,
+                    "maxOutputTokens": Value::Null,
+                    "options": {}
+                }),
+            )
+            .await;
+        if let Some(t) = params_out.get("temperature").and_then(|v| v.as_f64()) {
+            req_body["temperature"] = json!(t);
+        }
+        if let Some(p) = params_out.get("topP").and_then(|v| v.as_f64()) {
+            req_body["top_p"] = json!(p);
+        }
+        if let Some(k) = params_out.get("topK").and_then(|v| v.as_u64()) {
+            req_body["top_k"] = json!(k);
+        }
+        if let Some(m) = params_out.get("maxOutputTokens").and_then(|v| v.as_u64()) {
+            req_body["max_tokens"] = json!(m);
+        }
+        if let Some(opts) = params_out.get("options").and_then(|v| v.as_object()) {
+            for (k, v) in opts {
+                req_body[k] = v.clone();
+            }
+        }
+        let headers_out = rt
+            .tools()
+            .run_plugin_hook(
+                workspace_dir,
+                "chat.headers",
+                hook_input,
+                json!({ "headers": {} }),
+            )
+            .await;
+        let extra_headers: Vec<(String, String)> = headers_out
+            .get("headers")
+            .and_then(|v| v.as_object())
+            .map(|m| {
+                m.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let mut attempt = step_retry_attempt;
         let mut sse_res_opt: Option<SseResponseResult> = None;
@@ -446,11 +524,14 @@ fn run_agent_turn_inner(
                 break;
             }
 
-            let req_builder = client
+            let mut req_builder = client
                 .post(format!("{}/chat/completions", base_url))
                 .header("Content-Type", "application/json")
-                .header("Authorization", format!("Bearer {}", api_key))
-                .json(&req_body);
+                .header("Authorization", format!("Bearer {}", api_key));
+            for (k, v) in &extra_headers {
+                req_builder = req_builder.header(k, v);
+            }
+            let req_builder = req_builder.json(&req_body);
 
             let resp = match send_abortable(rt, session_id, req_builder).await {
                 Ok(r) => r,
@@ -580,11 +661,14 @@ fn run_agent_turn_inner(
                             }
                         }
 
-                        let retry_req = client
+                        let mut retry_req = client
                             .post(format!("{}/chat/completions", base_url))
                             .header("Content-Type", "application/json")
-                            .header("Authorization", format!("Bearer {}", api_key))
-                            .json(&req_body);
+                            .header("Authorization", format!("Bearer {}", api_key));
+                        for (k, v) in &extra_headers {
+                            retry_req = retry_req.header(k, v);
+                        }
+                        let retry_req = retry_req.json(&req_body);
 
                         match send_abortable(rt, session_id, retry_req).await {
                             Err(()) => {

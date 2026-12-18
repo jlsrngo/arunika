@@ -120,7 +120,7 @@ pub(super) async fn execute_step_tool_calls(
                 .and_then(|v| v.as_str())
                 .unwrap_or("{}");
 
-            let mut args_val = match rt.tools().repair_tool_args(args_str) {
+            let args_val = match rt.tools().repair_tool_args(args_str) {
                 Ok(val) => val,
                 Err(err) => {
                     let original = fn_name.clone();

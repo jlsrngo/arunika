@@ -56,6 +56,15 @@ pub trait ToolExecutor: Send + Sync {
     fn resolve_tool_name(&self, name: &str) -> String {
         name.to_string()
     }
+    fn run_plugin_hook<'a>(
+        &'a self,
+        _workspace_dir: &'a str,
+        _hook: &'a str,
+        _input: Value,
+        output: Value,
+    ) -> BoxFuture<'a, Value> {
+        Box::pin(async move { output })
+    }
     fn run_native_ocr(&self, _image_path: &Path) -> Result<String, String> {
         Err("Native OCR not available".to_string())
     }

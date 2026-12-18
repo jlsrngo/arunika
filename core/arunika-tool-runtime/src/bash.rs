@@ -66,6 +66,7 @@ pub fn bash_tool_definition() -> Value {
 pub async fn execute_bash(
     host: &dyn ToolHost,
     session_id: &str,
+    call_id: &str,
     workspace_dir: &str,
     arguments: &Value,
 ) -> Value {
@@ -115,6 +116,9 @@ pub async fn execute_bash(
     cmd.current_dir(&workdir);
     cmd.env("PYTHONIOENCODING", "utf-8");
     cmd.env("PYTHONUTF8", "1");
+    for (k, v) in super::plugin::shell_env_vars(workspace_dir, session_id, call_id).await {
+        cmd.env(k, v);
+    }
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
     cmd.kill_on_drop(true);

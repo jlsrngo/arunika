@@ -127,6 +127,23 @@ pub async fn handle_prompt(
         .to_string();
 
     let user_msg_id = gen_id("msg");
+    let chat_msg_out = rt
+        .tools()
+        .run_plugin_hook(
+            &workspace_dir,
+            "chat.message",
+            json!({
+                "sessionID": session_id,
+                "agent": agent_name,
+                "model": { "providerID": provider_id, "modelID": model_id },
+                "messageID": user_msg_id
+            }),
+            json!({ "text": prompt_text }),
+        )
+        .await;
+    if let Some(new_text) = chat_msg_out.get("text").and_then(|v| v.as_str()) {
+        prompt_text = new_text.to_string();
+    }
     let created_ms = now_ms();
     let mut user_msg = json!({
         "id": user_msg_id,

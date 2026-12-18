@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod zen;
 pub mod open_app;
 pub mod plan;
+pub mod plugin;
 pub mod question;
 pub mod read;
 pub mod reconcile;
@@ -119,8 +120,19 @@ impl ToolExecutor for ToolRuntime {
                     defs.push(mcp::mcp_tool_to_openai_definition(&spec));
                 }
             }
+            plugin::apply_tool_definition_hooks(workspace_dir, &mut defs).await;
             defs
         })
+    }
+
+    fn run_plugin_hook<'a>(
+        &'a self,
+        workspace_dir: &'a str,
+        hook: &'a str,
+        input: Value,
+        output: Value,
+    ) -> BoxFuture<'a, Value> {
+        Box::pin(async move { plugin::run_hook(workspace_dir, hook, &input, output).await })
     }
 
     fn repair_tool_args(&self, raw: &str) -> Result<Value, String> {
@@ -325,6 +337,45 @@ fn detect_bash_external_paths(workspace_dir: &str, command: &str, workdir: Optio
 }
 
 pub async fn execute_tool_call(
+    host: &dyn ToolHost,
+    session_id: &str,
+    assistant_msg_id: &str,
+    call_id: &str,
+    name: &str,
+    arguments: &Value,
+    workspace_dir: &str,
+) -> Value {
+    let mut hooked_args = arguments.clone();
+    if let Err(e) = plugin::before_tool_execute(
+        workspace_dir,
+        session_id,
+        call_id,
+        name,
+        &mut hooked_args,
+    )
+    .await
+    {
+        return json!({
+            "error": format!("Plugin blocked tool '{}': {}", name, e),
+            "blocked": true
+        });
+    }
+    let mut result = execute_tool_call_inner(
+        host,
+        session_id,
+        assistant_msg_id,
+        call_id,
+        name,
+        &hooked_args,
+        workspace_dir,
+    )
+    .await;
+    plugin::after_tool_execute(workspace_dir, session_id, call_id, name, &hooked_args, &mut result)
+        .await;
+    result
+}
+
+async fn execute_tool_call_inner(
     host: &dyn ToolHost,
     session_id: &str,
     assistant_msg_id: &str,
@@ -567,7 +618,7 @@ pub async fn execute_tool_call(
             tasks::execute_manage_tasks(host, session_id, workspace_dir, arguments)
         }
         "bash" | "shell" | "terminal" => {
-            bash::execute_bash(host, session_id, workspace_dir, arguments).await
+            bash::execute_bash(host, session_id, call_id, workspace_dir, arguments).await
         }
         other if other.starts_with("mcp_") => {
             let (_, mcp_tools) = mcp::discover_mcp_tools(workspace_dir).await;
