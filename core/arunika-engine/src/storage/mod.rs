@@ -213,6 +213,69 @@ pub fn list_in(base: &Path, prefix: &[&str]) -> Result<Vec<Vec<String>>, Storage
     Ok(keys)
 }
 
+pub const CURRENT_MIGRATION_VERSION: u32 = 2;
+
+pub fn migration_version_in(base: &Path) -> u32 {
+    std::fs::read_to_string(base.join("migration"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+pub fn ensure_migrated() -> Result<u32, StorageError> {
+    ensure_migrated_in(&storage_dir())
+}
+
+pub fn ensure_migrated_in(base: &Path) -> Result<u32, StorageError> {
+    std::fs::create_dir_all(base).map_err(|e| StorageError::Io(e.to_string()))?;
+    let mut ver = migration_version_in(base);
+    if ver < 1 {
+        for sub in ["session", "project", "todo", "workspace"] {
+            std::fs::create_dir_all(base.join(sub))
+                .map_err(|e| StorageError::Io(e.to_string()))?;
+        }
+        let legacy_dir = base.join("sessions");
+        if legacy_dir.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(&legacy_dir) {
+                let target_dir = base.join("session").join("global");
+                let _ = std::fs::create_dir_all(&target_dir);
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("json") {
+                        if let Some(name) = p.file_name() {
+                            let dest = target_dir.join(name);
+                            if !dest.exists() {
+                                let _ = std::fs::rename(&p, &dest);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ver = 1;
+        std::fs::write(base.join("migration"), ver.to_string())
+            .map_err(|e| StorageError::Io(e.to_string()))?;
+    }
+    if ver < 2 {
+        let keys = list_in(base, &["session"])?;
+        let now = arunika_contracts::paths::now_ms();
+        for key in keys {
+            let refs: Vec<&str> = key.iter().map(|s| s.as_str()).collect();
+            let _ = update_in(base, &refs, |v: &mut serde_json::Value| {
+                if let Some(obj) = v.as_object_mut() {
+                    if !obj.contains_key("updatedAt") {
+                        obj.insert("updatedAt".to_string(), serde_json::json!(now));
+                    }
+                }
+            });
+        }
+        ver = 2;
+        std::fs::write(base.join("migration"), ver.to_string())
+            .map_err(|e| StorageError::Io(e.to_string()))?;
+    }
+    Ok(ver)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +325,34 @@ mod tests {
             read_in::<Value>(&base, &["session", "proj_1", "ses_a"]),
             Err(StorageError::NotFound(_))
         ));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_storage_migrations_are_idempotent() {
+        let base = std::env::temp_dir().join(format!(
+            "arunika_storage_mig_{}",
+            arunika_contracts::paths::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("sessions")).unwrap();
+        std::fs::write(
+            base.join("sessions").join("ses_legacy.json"),
+            r#"{"id":"ses_legacy"}"#,
+        )
+        .unwrap();
+
+        let ver = ensure_migrated_in(&base).unwrap();
+        assert_eq!(ver, CURRENT_MIGRATION_VERSION);
+        assert_eq!(migration_version_in(&base), CURRENT_MIGRATION_VERSION);
+
+        let migrated: Value = read_in(&base, &["session", "global", "ses_legacy"]).unwrap();
+        assert_eq!(migrated["id"], "ses_legacy");
+        assert!(migrated["updatedAt"].is_u64());
+
+        let ver2 = ensure_migrated_in(&base).unwrap();
+        assert_eq!(ver2, CURRENT_MIGRATION_VERSION);
 
         let _ = std::fs::remove_dir_all(&base);
     }
