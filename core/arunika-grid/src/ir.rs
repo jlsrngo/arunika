@@ -1,6 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::model::{ChartType, GridChart, GridTable};
+use crate::model::{ChartType, DataValidation, DataValidationKind, GridChart, GridTable};
 use crate::style::{
     normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
 };
@@ -58,6 +58,12 @@ pub enum GridIrAction {
         categories_range: String,
         values_range: String,
         anchor_cell: Option<String>,
+    },
+    SetValidation {
+        range: String,
+        kind: DataValidationKind,
+        formula1: String,
+        formula2: Option<String>,
     },
     FreezePanes { cell: Option<String> },
     AddSheet {
@@ -346,6 +352,27 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                     categories_range: cat,
                     values_range: val,
                     anchor_cell: anchor,
+                });
+            }
+            GridIrAction::SetValidation {
+                range,
+                kind,
+                formula1,
+                formula2,
+            } => {
+                let r = RangeRef::parse(range).ok_or_else(|| {
+                    format!("[CHECK] action[{idx}] invalid validation range `{range}`")
+                })?;
+                if formula1.trim().is_empty() {
+                    return Err(format!(
+                        "[CHECK] action[{idx}] `formula1` cannot be empty for set_validation"
+                    ));
+                }
+                engine.model.add_validation(DataValidation {
+                    range: r,
+                    kind: *kind,
+                    formula1: formula1.trim().to_string(),
+                    formula2: formula2.as_ref().map(|s| s.trim().to_string()),
                 });
             }
             GridIrAction::FreezePanes { cell } => {

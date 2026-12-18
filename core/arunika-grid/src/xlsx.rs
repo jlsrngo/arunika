@@ -1,6 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::model::{ChartType, GridChart, GridModel};
+use crate::model::{ChartType, DataValidationKind, GridChart, GridModel};
 use crate::style::{BorderStyle, CellStyle, CondFormatRule, CondOperator, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -439,6 +439,42 @@ fn build_sheet_xml(
             }
         }
         xml.push_str("</conditionalFormatting>");
+    }
+
+    if !model.validations.is_empty() {
+        xml.push_str(&format!(
+            "<dataValidations count=\"{}\">",
+            model.validations.len()
+        ));
+        for dv in &model.validations {
+            let sqref = dv.range.a1();
+            let f1 = xml_escape(&dv.formula1);
+            match dv.kind {
+                DataValidationKind::List => {
+                    xml.push_str(&format!(
+                        "<dataValidation type=\"list\" allowBlank=\"1\" sqref=\"{sqref}\"><formula1>{f1}</formula1></dataValidation>"
+                    ));
+                }
+                DataValidationKind::Whole | DataValidationKind::Decimal => {
+                    let t = if matches!(dv.kind, DataValidationKind::Whole) {
+                        "whole"
+                    } else {
+                        "decimal"
+                    };
+                    if let Some(f2_raw) = &dv.formula2 {
+                        let f2 = xml_escape(f2_raw);
+                        xml.push_str(&format!(
+                            "<dataValidation type=\"{t}\" operator=\"between\" allowBlank=\"1\" sqref=\"{sqref}\"><formula1>{f1}</formula1><formula2>{f2}</formula2></dataValidation>"
+                        ));
+                    } else {
+                        xml.push_str(&format!(
+                            "<dataValidation type=\"{t}\" operator=\"greaterThanOrEqual\" allowBlank=\"1\" sqref=\"{sqref}\"><formula1>{f1}</formula1></dataValidation>"
+                        ));
+                    }
+                }
+            }
+        }
+        xml.push_str("</dataValidations>");
     }
 
     if !model.charts.is_empty() {

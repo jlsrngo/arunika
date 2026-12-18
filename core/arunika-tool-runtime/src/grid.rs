@@ -33,6 +33,7 @@ pub fn grid_ir_tool_definition() -> Value {
                 "set_autofilter",
                 "add_table",
                 "add_chart",
+                "set_validation",
                 "freeze_panes",
                 "add_sheet",
                 "switch_sheet",
@@ -66,7 +67,7 @@ pub fn grid_ir_tool_definition() -> Value {
         "key_col": { "type": "integer", "minimum": 0 },
         "ascending": { "type": "boolean" },
         "step": { "type": "number" },
-        "kind": { "type": "string", "enum": ["cell_is", "data_bar", "color_scale"] },
+        "kind": { "type": "string", "enum": ["cell_is", "data_bar", "color_scale", "list", "whole", "decimal"] },
         "operator": { "type": "string", "enum": ["gt", "lt", "ge", "le", "eq", "ne"] },
         "color": { "type": "string", "description": "Hex RGB color for data_bar e.g. #638EC6" },
         "min_color": { "type": "string" },
@@ -79,7 +80,9 @@ pub fn grid_ir_tool_definition() -> Value {
         "chart_type": { "type": "string", "enum": ["column", "bar", "line", "pie"] },
         "categories_range": { "type": "string" },
         "values_range": { "type": "string" },
-        "anchor_cell": { "type": "string" }
+        "anchor_cell": { "type": "string" },
+        "formula1": { "type": "string", "description": "Validation rule value or list e.g. \"A,B,C\" or 0" },
+        "formula2": { "type": "string", "description": "Optional upper bound for whole/decimal validation" }
     });
     json!({
         "type": "function",

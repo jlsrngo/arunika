@@ -1,7 +1,7 @@
 use arunika_grid::{
     apply_ir, col_to_letters, export_workbook_xlsx_bytes, letters_to_col, parse_a1_prefix,
-    BorderStyle, CellRef, CellStore, ChartType, CondOperator, GridEngine, GridIrAction, GridValue,
-    RangeRef, Selection, TextAlign, MAX_COLS, MAX_ROWS,
+    BorderStyle, CellRef, CellStore, ChartType, CondOperator, DataValidationKind, GridEngine,
+    GridIrAction, GridValue, RangeRef, Selection, TextAlign, MAX_COLS, MAX_ROWS,
 };
 
 #[test]
@@ -584,4 +584,42 @@ fn oracle_chart_ooxml_xlsx_e2e() {
     .unwrap();
     assert!(chart2.contains("<c:pieChart>"));
     assert!(chart2.contains("Revenue Share"));
+}
+
+#[test]
+fn oracle_data_validation_xlsx_e2e() {
+    let mut eng = GridEngine::new("Validation", 10, 4);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetValidation {
+                range: "A2:A10".to_string(),
+                kind: DataValidationKind::List,
+                formula1: "\"Draft,Review,Approved\"".to_string(),
+                formula2: None,
+            },
+            GridIrAction::SetValidation {
+                range: "B2:B10".to_string(),
+                kind: DataValidationKind::Whole,
+                formula1: "1".to_string(),
+                formula2: Some("100".to_string()),
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+
+    let mut sheet1 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+        &mut sheet1,
+    )
+    .unwrap();
+    assert!(sheet1.contains("<dataValidations count=\"2\">"));
+    assert!(sheet1.contains("type=\"list\""));
+    assert!(sheet1.contains("sqref=\"A2:A10\""));
+    assert!(sheet1.contains("type=\"whole\" operator=\"between\""));
+    assert!(sheet1.contains("<formula2>100</formula2>"));
 }
