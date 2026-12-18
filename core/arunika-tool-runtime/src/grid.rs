@@ -319,6 +319,48 @@ mod tests {
         assert_eq!(err["ok"], false);
         assert!(err["error"].as_str().unwrap_or("").starts_with("[CHECK]"));
 
+        let chart_req = json!({
+            "id": "sales-report",
+            "name": "Dashboard",
+            "row_count": 20,
+            "col_count": 10,
+            "actions": [
+                {
+                    "op": "set_range",
+                    "start": "A1",
+                    "values": [
+                        ["Bulan", "Omzet"],
+                        ["Jan", "12000000"],
+                        ["Feb", "18500000"],
+                        ["Mar", "24000000"]
+                    ]
+                },
+                { "op": "set_style", "range": "B2:B4", "num_fmt": "#,##0" },
+                {
+                    "op": "add_chart",
+                    "title": "Omzet Bulanan",
+                    "chart_type": "column",
+                    "categories_range": "A2:A4",
+                    "values_range": "B2:B4",
+                    "anchor_cell": "D1"
+                }
+            ],
+            "read_range": "A1:B4",
+            "output_path": "laporan_grafik.xlsx"
+        });
+        let chart_res = execute_grid_ir(&ws, &chart_req);
+        println!("GRID_IR_CHART_RESULT={}", serde_json::to_string_pretty(&chart_res).unwrap());
+        assert_eq!(chart_res["ok"], true);
+        let chart_bytes = std::fs::read(tmp.join("laporan_grafik.xlsx")).unwrap();
+        assert!(chart_bytes.starts_with(b"PK"));
+        assert!(chart_bytes
+            .windows(b"xl/charts/chart1.xml".len())
+            .any(|w| w == b"xl/charts/chart1.xml"));
+        assert!(chart_bytes
+            .windows(b"xl/drawings/drawing1.xml".len())
+            .any(|w| w == b"xl/drawings/drawing1.xml"));
+        println!("XLSX_SIZE_BYTES={}", chart_bytes.len());
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
