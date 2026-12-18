@@ -22,3 +22,9 @@
 6. **Event Streaming & Persistence**:
    - Token deltas, reasoning states, and tool events are emitted via `EventSink::emit(...)` to SSE `/api/event` for live Center Panel updates.
    - Session messages are persisted via `LlmHostContext::with_session_store` & `save_session_store`.
+
+## 2. Declarative JSON IR Execution (`grid_ir`)
+
+- **LLM Sends JSON IR Only:** For structured grid operations, the LLM emits declarative JSON IR actions (`set_cell`, `set_range`, `add_row`, `remove_row`, `add_column`, `remove_column`, `resize_row`, `resize_column`, `select`, `undo`, `redo`) via the `grid_ir` JSON Schema tool.
+- **Single-Authority Rust Execution:** `arunika-grid::apply_ir` validates every cell/range reference and dimension, returning `[CHECK]` errors on invalid input, and executes deterministically on `GridEngine` (64-row CoW `CellStore` + undo/redo).
+- **UI Isolation:** `apps/src/components/workstation/grid/` only renders virtualized state and syncs edits with Arunika's shared tab state.

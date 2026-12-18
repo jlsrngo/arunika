@@ -17,8 +17,9 @@ CI (`.github/workflows/ci.yml`) uses `scripts/gate-plan.mjs` to test only affect
 - Changes in `core/arunika-llm-runtime/**` → runs `cargo test -p arunika-llm-runtime`.
 - Changes in `core/arunika-tool-runtime/**` → runs `cargo test -p arunika-tool-runtime`.
 - Changes in `core/arunika-docs/**` → runs `cargo test -p arunika-docs -p arunika-tool-runtime` + `runtime_integration`.
+- Changes in `core/arunika-grid/**` → runs `cargo test -p arunika-grid`.
 - Changes in `core/arunika-contracts/**`, `core/arunika-engine/**`, `src-tauri/**`, or `Cargo.*` → runs `cargo test --workspace`.
-- Changes in `apps/**` → runs `bun run build` in `apps/`.
+- Changes in `apps/**` → runs `npm run build -w apps`.
 
 ---
 
