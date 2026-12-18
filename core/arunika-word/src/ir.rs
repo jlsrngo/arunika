@@ -1,0 +1,461 @@
+use crate::engine::WordEngine;
+use crate::model::{
+    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, Run, SectionProps,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunSpec {
+    pub text: String,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strike: bool,
+    #[serde(default)]
+    pub superscript: bool,
+    #[serde(default)]
+    pub subscript: bool,
+    #[serde(default)]
+    pub font_family: Option<String>,
+    #[serde(default)]
+    pub font_size_pt: Option<f32>,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub highlight: Option<String>,
+    #[serde(default)]
+    pub hyperlink: Option<String>,
+}
+
+impl From<RunSpec> for Run {
+    fn from(r: RunSpec) -> Self {
+        Self {
+            text: r.text,
+            props: CharProps {
+                bold: r.bold,
+                italic: r.italic,
+                underline: r.underline,
+                strike: r.strike,
+                superscript: r.superscript,
+                subscript: r.subscript,
+                font_family: r.font_family,
+                font_size_pt: r.font_size_pt,
+                color: r.color,
+                highlight: r.highlight,
+            },
+            hyperlink: r.hyperlink,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum WordIrAction {
+    AddParagraph {
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        runs: Option<Vec<RunSpec>>,
+        #[serde(default)]
+        style_id: Option<String>,
+        #[serde(default)]
+        align: Option<Align>,
+        #[serde(default)]
+        space_before_pt: Option<f32>,
+        #[serde(default)]
+        space_after_pt: Option<f32>,
+        #[serde(default)]
+        line_spacing: Option<f32>,
+        #[serde(default)]
+        indent_left_pt: Option<f32>,
+        #[serde(default)]
+        indent_first_pt: Option<f32>,
+        #[serde(default)]
+        page_break_before: bool,
+        #[serde(default)]
+        keep_with_next: bool,
+        #[serde(default)]
+        shading: Option<String>,
+        #[serde(default)]
+        border_bottom: bool,
+        #[serde(default)]
+        bookmark: Option<String>,
+    },
+    SetParagraph {
+        index: usize,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        runs: Option<Vec<RunSpec>>,
+        #[serde(default)]
+        align: Option<Align>,
+        #[serde(default)]
+        style_id: Option<String>,
+    },
+    FormatRuns {
+        index: usize,
+        #[serde(default)]
+        bold: bool,
+        #[serde(default)]
+        italic: bool,
+        #[serde(default)]
+        underline: bool,
+        #[serde(default)]
+        strike: bool,
+        #[serde(default)]
+        font_family: Option<String>,
+        #[serde(default)]
+        font_size_pt: Option<f32>,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        highlight: Option<String>,
+    },
+    RemoveBlock {
+        index: usize,
+    },
+    AddHeading {
+        level: u8,
+        text: String,
+    },
+    AddList {
+        kind: ListKind,
+        items: Vec<String>,
+        #[serde(default)]
+        level: u8,
+    },
+    AddTable {
+        rows: Vec<Vec<String>>,
+        #[serde(default = "default_true")]
+        has_header: bool,
+    },
+    SetTableCell {
+        index: usize,
+        row: usize,
+        col: usize,
+        text: String,
+        #[serde(default)]
+        shading: Option<String>,
+    },
+    MergeTableCells {
+        index: usize,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+    },
+    AddPageBreak,
+    SetSection {
+        #[serde(default)]
+        orientation: Option<PageOrientation>,
+        #[serde(default)]
+        page_width_pt: Option<f32>,
+        #[serde(default)]
+        page_height_pt: Option<f32>,
+        #[serde(default)]
+        margin_top_pt: Option<f32>,
+        #[serde(default)]
+        margin_bottom_pt: Option<f32>,
+        #[serde(default)]
+        margin_left_pt: Option<f32>,
+        #[serde(default)]
+        margin_right_pt: Option<f32>,
+        #[serde(default)]
+        columns: Option<u16>,
+        #[serde(default)]
+        header_text: Option<String>,
+        #[serde(default)]
+        footer_text: Option<String>,
+        #[serde(default)]
+        page_numbers: Option<bool>,
+        #[serde(default)]
+        watermark: Option<String>,
+    },
+    AddComment {
+        index: usize,
+        author: String,
+        text: String,
+    },
+    AddFootnote {
+        index: usize,
+        text: String,
+    },
+    FindReplace {
+        find: String,
+        replace: String,
+        #[serde(default)]
+        case_sensitive: bool,
+    },
+    Undo,
+    Redo,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WordIrRequest {
+    pub id: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub actions: Vec<WordIrAction>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WordIrSummary {
+    pub title: String,
+    pub block_count: usize,
+    pub paragraph_count: usize,
+    pub table_count: usize,
+    pub word_count: usize,
+    pub char_count: usize,
+    pub comment_count: usize,
+    pub footnote_count: usize,
+    pub applied_actions: usize,
+}
+
+pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Result<WordIrSummary, String> {
+    let mut applied = 0usize;
+    for (idx, act) in actions.iter().enumerate() {
+        match act {
+            WordIrAction::AddParagraph {
+                text,
+                runs,
+                style_id,
+                align,
+                space_before_pt,
+                space_after_pt,
+                line_spacing,
+                indent_left_pt,
+                indent_first_pt,
+                page_break_before,
+                keep_with_next,
+                shading,
+                border_bottom,
+                bookmark,
+            } => {
+                let run_vec = if let Some(rs) = runs {
+                    rs.iter().cloned().map(Run::from).collect()
+                } else if let Some(t) = text {
+                    vec![Run::plain(t)]
+                } else {
+                    return Err(format!("[CHECK] action[{idx}] add_paragraph requires `text` or `runs`"));
+                };
+                let props = ParaProps {
+                    style_id: style_id.clone(),
+                    align: align.unwrap_or_default(),
+                    space_before_pt: *space_before_pt,
+                    space_after_pt: *space_after_pt,
+                    line_spacing: *line_spacing,
+                    indent_left_pt: *indent_left_pt,
+                    indent_first_pt: *indent_first_pt,
+                    page_break_before: *page_break_before,
+                    keep_with_next: *keep_with_next,
+                    list_kind: None,
+                    list_level: 0,
+                    shading: shading.clone(),
+                    border_bottom: *border_bottom,
+                };
+                engine.add_paragraph(run_vec, props, bookmark.clone());
+            }
+            WordIrAction::SetParagraph {
+                index,
+                text,
+                runs,
+                align,
+                style_id,
+            } => {
+                let run_vec = if let Some(rs) = runs {
+                    rs.iter().cloned().map(Run::from).collect()
+                } else if let Some(t) = text {
+                    vec![Run::plain(t)]
+                } else {
+                    return Err(format!("[CHECK] action[{idx}] set_paragraph requires `text` or `runs`"));
+                };
+                let existing_props = match engine.doc.blocks.get(*index) {
+                    Some(Block::Para(p)) => p.props.clone(),
+                    _ => ParaProps::default(),
+                };
+                let mut next_props = existing_props;
+                if let Some(a) = align {
+                    next_props.align = *a;
+                }
+                if style_id.is_some() {
+                    next_props.style_id = style_id.clone();
+                }
+                engine.set_paragraph(*index, run_vec, Some(next_props))?;
+            }
+            WordIrAction::FormatRuns {
+                index,
+                bold,
+                italic,
+                underline,
+                strike,
+                font_family,
+                font_size_pt,
+                color,
+                highlight,
+            } => {
+                engine.format_runs(
+                    *index,
+                    CharProps {
+                        bold: *bold,
+                        italic: *italic,
+                        underline: *underline,
+                        strike: *strike,
+                        superscript: false,
+                        subscript: false,
+                        font_family: font_family.clone(),
+                        font_size_pt: *font_size_pt,
+                        color: color.clone(),
+                        highlight: highlight.clone(),
+                    },
+                )?;
+            }
+            WordIrAction::RemoveBlock { index } => {
+                engine.remove_block(*index)?;
+            }
+            WordIrAction::AddHeading { level, text } => {
+                if *level > 6 {
+                    return Err(format!("[CHECK] action[{idx}] heading level must be 0..=6"));
+                }
+                engine.add_heading(*level, text);
+            }
+            WordIrAction::AddList { kind, items, level } => {
+                if items.is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] add_list requires non-empty `items`"));
+                }
+                for item in items {
+                    engine.add_list_item(*kind, *level, item);
+                }
+            }
+            WordIrAction::AddTable { rows, has_header } => {
+                if rows.is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] add_table requires non-empty `rows`"));
+                }
+                engine.append_table_from_strings(rows.clone(), *has_header);
+            }
+            WordIrAction::SetTableCell {
+                index,
+                row,
+                col,
+                text,
+                shading,
+            } => {
+                engine.set_table_cell(*index, *row, *col, text.clone(), shading.clone())?;
+            }
+            WordIrAction::MergeTableCells {
+                index,
+                r1,
+                c1,
+                r2,
+                c2,
+            } => {
+                engine.merge_table_cells(*index, *r1, *c1, *r2, *c2)?;
+            }
+            WordIrAction::AddPageBreak => {
+                engine.add_page_break();
+            }
+            WordIrAction::SetSection {
+                orientation,
+                page_width_pt,
+                page_height_pt,
+                margin_top_pt,
+                margin_bottom_pt,
+                margin_left_pt,
+                margin_right_pt,
+                columns,
+                header_text,
+                footer_text,
+                page_numbers,
+                watermark,
+            } => {
+                let mut sec: SectionProps = engine.doc.section.clone();
+                if let Some(o) = orientation {
+                    sec.orientation = *o;
+                }
+                if let Some(w) = page_width_pt {
+                    sec.page_width_pt = *w;
+                }
+                if let Some(h) = page_height_pt {
+                    sec.page_height_pt = *h;
+                }
+                if let Some(m) = margin_top_pt {
+                    sec.margin_top_pt = *m;
+                }
+                if let Some(m) = margin_bottom_pt {
+                    sec.margin_bottom_pt = *m;
+                }
+                if let Some(m) = margin_left_pt {
+                    sec.margin_left_pt = *m;
+                }
+                if let Some(m) = margin_right_pt {
+                    sec.margin_right_pt = *m;
+                }
+                if let Some(c) = columns {
+                    sec.columns = (*c).max(1);
+                }
+                if header_text.is_some() {
+                    sec.header_text = header_text.clone();
+                }
+                if footer_text.is_some() {
+                    sec.footer_text = footer_text.clone();
+                }
+                if let Some(pn) = page_numbers {
+                    sec.page_numbers = *pn;
+                }
+                if watermark.is_some() {
+                    sec.watermark = watermark.clone();
+                }
+                engine.set_section(sec);
+            }
+            WordIrAction::AddComment {
+                index,
+                author,
+                text,
+            } => {
+                engine.add_comment(*index, author, text)?;
+            }
+            WordIrAction::AddFootnote { index, text } => {
+                engine.add_footnote(*index, text)?;
+            }
+            WordIrAction::FindReplace {
+                find,
+                replace,
+                case_sensitive,
+            } => {
+                if find.is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] find_replace requires non-empty `find`"));
+                }
+                engine.find_replace(find, replace, *case_sensitive);
+            }
+            WordIrAction::Undo => {
+                engine.undo();
+            }
+            WordIrAction::Redo => {
+                engine.redo();
+            }
+        }
+        applied += 1;
+    }
+
+    Ok(WordIrSummary {
+        title: engine.doc.title.clone(),
+        block_count: engine.doc.blocks.len(),
+        paragraph_count: engine.doc.paragraph_count(),
+        table_count: engine.doc.table_count(),
+        word_count: engine.doc.word_count(),
+        char_count: engine.doc.char_count(),
+        comment_count: engine.doc.comments.len(),
+        footnote_count: engine.doc.footnotes.len(),
+        applied_actions: applied,
+    })
+}

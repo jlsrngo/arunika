@@ -1,0 +1,324 @@
+use crate::model::{
+    Block, CharProps, Comment, Footnote, ListKind, ParaProps, Paragraph, Run, SectionProps, Table,
+    TableCell, TableRow, VMerge, WordDocument,
+};
+
+#[derive(Clone, Debug)]
+pub struct WordEngine {
+    pub doc: WordDocument,
+    undo_stack: Vec<WordDocument>,
+    redo_stack: Vec<WordDocument>,
+    next_comment_id: u32,
+    next_footnote_id: u32,
+}
+
+impl Default for WordEngine {
+    fn default() -> Self {
+        Self::new("Document 1")
+    }
+}
+
+impl WordEngine {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            doc: WordDocument::new(title),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            next_comment_id: 1,
+            next_footnote_id: 1,
+        }
+    }
+
+    pub fn from_doc(doc: WordDocument) -> Self {
+        let next_comment_id = doc.comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+        let next_footnote_id = doc.footnotes.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        Self {
+            doc,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            next_comment_id,
+            next_footnote_id,
+        }
+    }
+
+    fn snapshot(&mut self) {
+        if self.undo_stack.len() >= 100 {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(self.doc.clone());
+        self.redo_stack.clear();
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.redo_stack.push(self.doc.clone());
+            self.doc = prev;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.doc.clone());
+            self.doc = next;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn add_paragraph(&mut self, runs: Vec<Run>, props: ParaProps, bookmark: Option<String>) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Para(Paragraph {
+            props,
+            runs,
+            bookmark,
+        }));
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn add_heading(&mut self, level: u8, text: impl Into<String>) -> usize {
+        let style = match level {
+            0 => "Title",
+            1 => "Heading1",
+            2 => "Heading2",
+            3 => "Heading3",
+            4 => "Heading4",
+            5 => "Heading5",
+            _ => "Heading6",
+        };
+        let props = ParaProps {
+            style_id: Some(style.to_string()),
+            keep_with_next: true,
+            ..Default::default()
+        };
+        self.add_paragraph(vec![Run::plain(text)], props, None)
+    }
+
+    pub fn add_list_item(&mut self, kind: ListKind, level: u8, text: impl Into<String>) -> usize {
+        let props = ParaProps {
+            list_kind: Some(kind),
+            list_level: level.min(8),
+            ..Default::default()
+        };
+        self.add_paragraph(vec![Run::plain(text)], props, None)
+    }
+
+    pub fn add_page_break(&mut self) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::PageBreak);
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn set_paragraph(
+        &mut self,
+        index: usize,
+        runs: Vec<Run>,
+        props: Option<ParaProps>,
+    ) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        if !matches!(self.doc.blocks[index], Block::Para(_)) {
+            return Err(format!("[CHECK] block {index} is not a paragraph"));
+        }
+        self.snapshot();
+        if let Block::Para(p) = &mut self.doc.blocks[index] {
+            p.runs = runs;
+            if let Some(pr) = props {
+                p.props = pr;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn format_runs(&mut self, block_index: usize, props: CharProps) -> Result<(), String> {
+        if block_index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {block_index} out of bounds"));
+        }
+        if !matches!(self.doc.blocks[block_index], Block::Para(_)) {
+            return Err(format!("[CHECK] block {block_index} is not a paragraph"));
+        }
+        self.snapshot();
+        if let Block::Para(p) = &mut self.doc.blocks[block_index] {
+            for r in &mut p.runs {
+                r.props = props.clone();
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove_block(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        self.snapshot();
+        self.doc.blocks.remove(index);
+        Ok(())
+    }
+
+    pub fn add_table(&mut self, table: Table) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Table(table));
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn set_table_cell(
+        &mut self,
+        block_index: usize,
+        row: usize,
+        col: usize,
+        text: String,
+        shading: Option<String>,
+    ) -> Result<(), String> {
+        if block_index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {block_index} out of bounds"));
+        }
+        let is_table = matches!(self.doc.blocks[block_index], Block::Table(_));
+        if !is_table {
+            return Err(format!("[CHECK] block {block_index} is not a table"));
+        }
+        self.snapshot();
+        if let Block::Table(t) = &mut self.doc.blocks[block_index] {
+            if row >= t.rows.len() {
+                return Err(format!("[CHECK] table row {row} out of bounds"));
+            }
+            if col >= t.rows[row].cells.len() {
+                return Err(format!("[CHECK] table col {col} out of bounds"));
+            }
+            let mut cell = TableCell::with_text(text);
+            if shading.is_some() {
+                cell.shading = shading;
+            } else {
+                cell.shading = t.rows[row].cells[col].shading.clone();
+            }
+            cell.span = t.rows[row].cells[col].span;
+            cell.v_merge = t.rows[row].cells[col].v_merge;
+            cell.width_pt = t.rows[row].cells[col].width_pt;
+            t.rows[row].cells[col] = cell;
+        }
+        Ok(())
+    }
+
+    pub fn merge_table_cells(
+        &mut self,
+        block_index: usize,
+        r1: usize,
+        c1: usize,
+        r2: usize,
+        c2: usize,
+    ) -> Result<(), String> {
+        if block_index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {block_index} out of bounds"));
+        }
+        if !matches!(self.doc.blocks[block_index], Block::Table(_)) {
+            return Err(format!("[CHECK] block {block_index} is not a table"));
+        }
+        let (r_min, r_max) = (r1.min(r2), r1.max(r2));
+        let (c_min, c_max) = (c1.min(c2), c1.max(c2));
+        self.snapshot();
+        if let Block::Table(t) = &mut self.doc.blocks[block_index] {
+            if r_max >= t.rows.len() {
+                return Err(format!("[CHECK] table row {r_max} out of bounds"));
+            }
+            for r in r_min..=r_max {
+                if c_max >= t.rows[r].cells.len() {
+                    return Err(format!("[CHECK] table col {c_max} out of bounds"));
+                }
+            }
+            let h_span = (c_max - c_min + 1) as u16;
+            for r in r_min..=r_max {
+                t.rows[r].cells[c_min].span = h_span;
+                if r_max > r_min {
+                    t.rows[r].cells[c_min].v_merge = Some(if r == r_min {
+                        VMerge::Restart
+                    } else {
+                        VMerge::Continue
+                    });
+                }
+                for _ in (c_min + 1)..=c_max {
+                    t.rows[r].cells.remove(c_min + 1);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn set_section(&mut self, section: SectionProps) {
+        self.snapshot();
+        self.doc.section = section;
+    }
+
+    pub fn add_comment(
+        &mut self,
+        block_index: usize,
+        author: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Result<u32, String> {
+        if block_index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {block_index} out of bounds"));
+        }
+        self.snapshot();
+        let id = self.next_comment_id;
+        self.next_comment_id += 1;
+        self.doc.comments.push(Comment {
+            id,
+            block_index,
+            author: author.into(),
+            date: "2026-01-01T00:00:00Z".to_string(),
+            text: text.into(),
+            resolved: false,
+        });
+        Ok(id)
+    }
+
+    pub fn add_footnote(&mut self, block_index: usize, text: impl Into<String>) -> Result<u32, String> {
+        if block_index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {block_index} out of bounds"));
+        }
+        self.snapshot();
+        let id = self.next_footnote_id;
+        self.next_footnote_id += 1;
+        self.doc.footnotes.push(Footnote {
+            id,
+            block_index,
+            text: text.into(),
+        });
+        Ok(id)
+    }
+
+    pub fn find_replace(&mut self, find: &str, replace: &str, case_sensitive: bool) -> usize {
+        self.snapshot();
+        self.doc.find_replace(find, replace, case_sensitive)
+    }
+
+    pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {
+        let mut table_rows = Vec::with_capacity(rows.len());
+        let max_cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
+        for (idx, r) in rows.into_iter().enumerate() {
+            let mut cells: Vec<TableCell> = r.into_iter().map(TableCell::with_text).collect();
+            while cells.len() < max_cols {
+                cells.push(TableCell::default());
+            }
+            table_rows.push(TableRow {
+                cells,
+                is_header: has_header && idx == 0,
+                cant_split: false,
+            });
+        }
+        let col_w = (self.doc.section.page_width_pt
+            - self.doc.section.margin_left_pt
+            - self.doc.section.margin_right_pt)
+            .max(100.0)
+            / (max_cols as f32);
+        self.add_table(Table {
+            col_widths_pt: vec![col_w; max_cols],
+            rows: table_rows,
+            style_name: Some("TableGrid".to_string()),
+            banded_rows: true,
+            border_color: Some("#CBD5E1".to_string()),
+        })
+    }
+}

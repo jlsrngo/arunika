@@ -1,0 +1,285 @@
+use arunika_word::{
+    apply_word_ir, export_docx_bytes, import_docx_bytes, Align, Block, ListKind, PageOrientation,
+    WordEngine, WordIrAction,
+};
+use std::io::{Cursor, Read};
+use zip::ZipArchive;
+
+fn read_zip_part(bytes: &[u8], part: &str) -> String {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut f = zip.by_name(part).unwrap();
+    let mut s = String::new();
+    f.read_to_string(&mut s).unwrap();
+    s
+}
+
+#[test]
+fn oracle_headings_runs_and_styles_docx_e2e() {
+    let mut eng = WordEngine::new("Styles Oracle");
+    let actions = vec![
+        WordIrAction::AddHeading {
+            level: 0,
+            text: "Annual Review".to_string(),
+        },
+        WordIrAction::AddHeading {
+            level: 1,
+            text: "Financial Highlights".to_string(),
+        },
+        WordIrAction::AddParagraph {
+            text: None,
+            runs: Some(vec![
+                arunika_word::RunSpec {
+                    text: "Revenue ".to_string(),
+                    bold: true,
+                    italic: false,
+                    underline: false,
+                    strike: false,
+                    superscript: false,
+                    subscript: false,
+                    font_family: Some("Georgia".to_string()),
+                    font_size_pt: Some(12.0),
+                    color: Some("#1E293B".to_string()),
+                    highlight: None,
+                    hyperlink: None,
+                },
+                arunika_word::RunSpec {
+                    text: "exceeded target".to_string(),
+                    bold: false,
+                    italic: true,
+                    underline: true,
+                    strike: false,
+                    superscript: false,
+                    subscript: false,
+                    font_family: None,
+                    font_size_pt: None,
+                    color: None,
+                    highlight: Some("yellow".to_string()),
+                    hyperlink: Some("https://example.com".to_string()),
+                },
+            ]),
+            style_id: None,
+            align: Some(Align::Justify),
+            space_before_pt: Some(6.0),
+            space_after_pt: Some(12.0),
+            line_spacing: Some(1.5),
+            indent_left_pt: None,
+            indent_first_pt: None,
+            page_break_before: false,
+            keep_with_next: false,
+            shading: None,
+            border_bottom: false,
+            bookmark: Some("sec_fin".to_string()),
+        },
+    ];
+    let summary = apply_word_ir(&mut eng, &actions).unwrap();
+    assert_eq!(summary.applied_actions, 3);
+    assert_eq!(summary.paragraph_count, 3);
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let doc_xml = read_zip_part(&bytes, "word/document.xml");
+    assert!(doc_xml.contains("<w:pStyle w:val=\"Title\"/>"));
+    assert!(doc_xml.contains("<w:pStyle w:val=\"Heading1\"/>"));
+    assert!(doc_xml.contains("<w:jc w:val=\"both\"/>"));
+    assert!(doc_xml.contains("<w:b/>"));
+    assert!(doc_xml.contains("<w:i/>"));
+    assert!(doc_xml.contains("<w:hyperlink r:id="));
+    assert!(doc_xml.contains("<w:bookmarkStart"));
+
+    let rels_xml = read_zip_part(&bytes, "word/_rels/document.xml.rels");
+    assert!(rels_xml.contains("https://example.com"));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.paragraph_count(), 3);
+    if let Block::Para(p) = &imported.blocks[2] {
+        assert_eq!(p.props.align, Align::Justify);
+        assert!(p.runs[0].props.bold);
+        assert_eq!(p.runs[1].hyperlink.as_deref(), Some("https://example.com"));
+        assert_eq!(p.bookmark.as_deref(), Some("sec_fin"));
+    } else {
+        panic!("expected paragraph");
+    }
+}
+
+#[test]
+fn oracle_lists_and_tables_with_merge_docx_e2e() {
+    let mut eng = WordEngine::new("Tables and Lists");
+    let actions = vec![
+        WordIrAction::AddList {
+            kind: ListKind::Bullet,
+            items: vec!["Alpha".to_string(), "Beta".to_string()],
+            level: 0,
+        },
+        WordIrAction::AddList {
+            kind: ListKind::Numbered,
+            items: vec!["Step 1".to_string(), "Step 2".to_string()],
+            level: 0,
+        },
+        WordIrAction::AddTable {
+            rows: vec![
+                vec!["Quarter".to_string(), "North".to_string(), "South".to_string()],
+                vec!["Q1".to_string(), "100".to_string(), "150".to_string()],
+                vec!["Total".to_string(), "250".to_string(), "".to_string()],
+            ],
+            has_header: true,
+        },
+        WordIrAction::SetTableCell {
+            index: 4,
+            row: 0,
+            col: 0,
+            text: "Period".to_string(),
+            shading: Some("#1E293B".to_string()),
+        },
+        WordIrAction::MergeTableCells {
+            index: 4,
+            r1: 2,
+            c1: 1,
+            r2: 2,
+            c2: 2,
+        },
+    ];
+    apply_word_ir(&mut eng, &actions).unwrap();
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let num_xml = read_zip_part(&bytes, "word/numbering.xml");
+    assert!(num_xml.contains("bullet"));
+    assert!(num_xml.contains("decimal"));
+
+    let doc_xml = read_zip_part(&bytes, "word/document.xml");
+    assert!(doc_xml.contains("<w:tblHeader/>"));
+    assert!(doc_xml.contains("<w:gridSpan w:val=\"2\"/>"));
+    assert!(doc_xml.contains("w:fill=\"1E293B\""));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.table_count(), 1);
+    if let Block::Table(t) = &imported.blocks[4] {
+        assert!(t.rows[0].is_header);
+        assert_eq!(t.rows[0].cells[0].text(), "Period");
+        assert_eq!(t.rows[2].cells[1].span, 2);
+    } else {
+        panic!("expected table");
+    }
+}
+
+#[test]
+fn oracle_sections_headers_footers_comments_footnotes_e2e() {
+    let mut eng = WordEngine::new("Governance Memo");
+    let actions = vec![
+        WordIrAction::AddHeading {
+            level: 1,
+            text: "Policy Update".to_string(),
+        },
+        WordIrAction::AddParagraph {
+            text: Some("All branches must reconcile cash daily.".to_string()),
+            runs: None,
+            style_id: None,
+            align: None,
+            space_before_pt: None,
+            space_after_pt: None,
+            line_spacing: None,
+            indent_left_pt: None,
+            indent_first_pt: None,
+            page_break_before: false,
+            keep_with_next: false,
+            shading: None,
+            border_bottom: false,
+            bookmark: None,
+        },
+        WordIrAction::SetSection {
+            orientation: Some(PageOrientation::Landscape),
+            page_width_pt: None,
+            page_height_pt: None,
+            margin_top_pt: Some(54.0),
+            margin_bottom_pt: Some(54.0),
+            margin_left_pt: Some(72.0),
+            margin_right_pt: Some(72.0),
+            columns: Some(2),
+            header_text: Some("CONFIDENTIAL".to_string()),
+            footer_text: Some("Arunika Corp".to_string()),
+            page_numbers: Some(true),
+            watermark: None,
+        },
+        WordIrAction::AddComment {
+            index: 1,
+            author: "Auditor".to_string(),
+            text: "Verify cutoff time.".to_string(),
+        },
+        WordIrAction::AddFootnote {
+            index: 1,
+            text: "SOP-FIN-2026 Section 4.2".to_string(),
+        },
+        WordIrAction::FindReplace {
+            find: "daily".to_string(),
+            replace: "every evening".to_string(),
+            case_sensitive: false,
+        },
+    ];
+    let summary = apply_word_ir(&mut eng, &actions).unwrap();
+    assert_eq!(summary.comment_count, 1);
+    assert_eq!(summary.footnote_count, 1);
+    assert!(eng.doc.plain_text().contains("every evening"));
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let hdr_xml = read_zip_part(&bytes, "word/header1.xml");
+    assert!(hdr_xml.contains("CONFIDENTIAL"));
+    let ftr_xml = read_zip_part(&bytes, "word/footer1.xml");
+    assert!(ftr_xml.contains("Arunika Corp"));
+    assert!(ftr_xml.contains("PAGE"));
+    let cmt_xml = read_zip_part(&bytes, "word/comments.xml");
+    assert!(cmt_xml.contains("Verify cutoff time."));
+    let fn_xml = read_zip_part(&bytes, "word/footnotes.xml");
+    assert!(fn_xml.contains("SOP-FIN-2026 Section 4.2"));
+    let doc_xml = read_zip_part(&bytes, "word/document.xml");
+    assert!(doc_xml.contains("w:orient=\"landscape\""));
+    assert!(doc_xml.contains("<w:cols w:num=\"2\""));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.section.orientation, PageOrientation::Landscape);
+    assert_eq!(imported.section.columns, 2);
+    assert_eq!(imported.section.header_text.as_deref(), Some("CONFIDENTIAL"));
+    assert!(imported.section.page_numbers);
+    assert_eq!(imported.comments.len(), 1);
+    assert_eq!(imported.footnotes.len(), 1);
+}
+
+#[test]
+fn oracle_markdown_html_and_undo_redo_e2e() {
+    let mut eng = WordEngine::new("Export Formats");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddHeading {
+                level: 1,
+                text: "Overview".to_string(),
+            },
+            WordIrAction::AddParagraph {
+                text: Some("First paragraph.".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::Undo,
+        ],
+    )
+    .unwrap();
+    assert_eq!(eng.doc.paragraph_count(), 1);
+    apply_word_ir(&mut eng, &[WordIrAction::Redo]).unwrap();
+    assert_eq!(eng.doc.paragraph_count(), 2);
+
+    let md = eng.doc.to_markdown();
+    assert!(md.contains("# Overview"));
+    assert!(md.contains("First paragraph."));
+
+    let html = eng.doc.to_html();
+    assert!(html.contains("<h1>Overview</h1>"));
+    assert!(html.contains("<p>First paragraph.</p>"));
+}

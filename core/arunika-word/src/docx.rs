@@ -1,0 +1,1071 @@
+use crate::model::{
+    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, Paragraph, Run, SectionProps,
+    Table, TableCell, TableRow, VMerge, WordDocument,
+};
+use std::collections::HashMap;
+use std::io::{Cursor, Read, Write};
+use zip::write::FileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&gt;", ">")
+        .replace("&lt;", "<")
+        .replace("&amp;", "&")
+}
+
+fn pt_to_twips(pt: f32) -> i32 {
+    (pt * 20.0).round() as i32
+}
+
+fn twips_to_pt(twips: f32) -> f32 {
+    twips / 20.0
+}
+
+fn clean_hex(s: &str) -> String {
+    s.trim().trim_start_matches('#').to_uppercase()
+}
+
+pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
+    let buf = Cursor::new(Vec::new());
+    let mut zip = ZipWriter::new(buf);
+    let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    let has_header = doc.section.header_text.is_some();
+    let has_footer = doc.section.footer_text.is_some() || doc.section.page_numbers;
+    let has_comments = !doc.comments.is_empty();
+    let has_footnotes = !doc.footnotes.is_empty();
+    let has_lists = doc.blocks.iter().any(|b| match b {
+        Block::Para(p) => p.props.list_kind.is_some(),
+        _ => false,
+    });
+
+    let mut hyperlink_rels: Vec<(String, String)> = Vec::new();
+    let mut rel_id_counter = 2usize;
+
+    let mut body_xml = String::new();
+    let mut comment_map: HashMap<usize, Vec<u32>> = HashMap::new();
+    for c in &doc.comments {
+        comment_map.entry(c.block_index).or_default().push(c.id);
+    }
+    let mut footnote_map: HashMap<usize, Vec<u32>> = HashMap::new();
+    for f in &doc.footnotes {
+        footnote_map.entry(f.block_index).or_default().push(f.id);
+    }
+
+    for (bi, block) in doc.blocks.iter().enumerate() {
+        match block {
+            Block::Para(p) => {
+                write_paragraph_xml(
+                    &mut body_xml,
+                    p,
+                    comment_map.get(&bi).map(|v| v.as_slice()).unwrap_or(&[]),
+                    footnote_map.get(&bi).map(|v| v.as_slice()).unwrap_or(&[]),
+                    &mut hyperlink_rels,
+                    &mut rel_id_counter,
+                );
+            }
+            Block::Table(t) => {
+                write_table_xml(&mut body_xml, t, &mut hyperlink_rels, &mut rel_id_counter);
+            }
+            Block::PageBreak => {
+                body_xml.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
+            }
+        }
+    }
+
+    let mut doc_rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
+    );
+
+    let mut next_rid = rel_id_counter.max(2);
+    let mut header_rid: Option<String> = None;
+    let mut footer_rid: Option<String> = None;
+
+    if has_lists {
+        let rid = format!("rId{next_rid}");
+        next_rid += 1;
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering\" Target=\"numbering.xml\"/>"
+        ));
+    }
+    if has_header {
+        let rid = format!("rId{next_rid}");
+        next_rid += 1;
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>"
+        ));
+        header_rid = Some(rid);
+    }
+    if has_footer {
+        let rid = format!("rId{next_rid}");
+        next_rid += 1;
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer\" Target=\"footer1.xml\"/>"
+        ));
+        footer_rid = Some(rid);
+    }
+    if has_comments {
+        let rid = format!("rId{next_rid}");
+        next_rid += 1;
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"comments.xml\"/>"
+        ));
+    }
+    if has_footnotes {
+        let rid = format!("rId{next_rid}");
+        let _ = next_rid;
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>"
+        ));
+    }
+    for (rid, url) in &hyperlink_rels {
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{}\" TargetMode=\"External\"/>",
+            xml_escape(url)
+        ));
+    }
+    doc_rels.push_str("</Relationships>");
+
+    let (pg_w, pg_h, orient_attr) = match doc.section.orientation {
+        PageOrientation::Portrait => (
+            pt_to_twips(doc.section.page_width_pt),
+            pt_to_twips(doc.section.page_height_pt),
+            "",
+        ),
+        PageOrientation::Landscape => (
+            pt_to_twips(doc.section.page_height_pt.max(doc.section.page_width_pt)),
+            pt_to_twips(doc.section.page_width_pt.min(doc.section.page_height_pt)),
+            " w:orient=\"landscape\"",
+        ),
+    };
+    let mut sect_pr = String::from("<w:sectPr>");
+    if let Some(hrid) = &header_rid {
+        sect_pr.push_str(&format!("<w:headerReference w:type=\"default\" r:id=\"{hrid}\"/>"));
+    }
+    if let Some(frid) = &footer_rid {
+        sect_pr.push_str(&format!("<w:footerReference w:type=\"default\" r:id=\"{frid}\"/>"));
+    }
+    sect_pr.push_str(&format!(
+        "<w:pgSz w:w=\"{pg_w}\" w:h=\"{pg_h}\"{orient_attr}/>\
+<w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>",
+        pt_to_twips(doc.section.margin_top_pt),
+        pt_to_twips(doc.section.margin_right_pt),
+        pt_to_twips(doc.section.margin_bottom_pt),
+        pt_to_twips(doc.section.margin_left_pt),
+    ));
+    if doc.section.columns > 1 {
+        sect_pr.push_str(&format!("<w:cols w:num=\"{}\" w:space=\"720\"/>", doc.section.columns));
+    }
+    sect_pr.push_str("</w:sectPr>");
+
+    let document_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+<w:body>{body_xml}{sect_pr}</w:body></w:document>"
+    );
+
+    let mut content_types = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+<Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
+<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>",
+    );
+    if has_lists {
+        content_types.push_str(
+            "<Override PartName=\"/word/numbering.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml\"/>",
+        );
+    }
+    if has_header {
+        content_types.push_str(
+            "<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>",
+        );
+    }
+    if has_footer {
+        content_types.push_str(
+            "<Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>",
+        );
+    }
+    if has_comments {
+        content_types.push_str(
+            "<Override PartName=\"/word/comments.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml\"/>",
+        );
+    }
+    if has_footnotes {
+        content_types.push_str(
+            "<Override PartName=\"/word/footnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>",
+        );
+    }
+    content_types.push_str("</Types>");
+
+    let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\
+</Relationships>";
+
+    zip_write_str(&mut zip, opts, "[Content_Types].xml", &content_types)?;
+    zip_write_str(&mut zip, opts, "_rels/.rels", root_rels)?;
+    zip_write_str(&mut zip, opts, "word/_rels/document.xml.rels", &doc_rels)?;
+    zip_write_str(&mut zip, opts, "word/document.xml", &document_xml)?;
+    zip_write_str(&mut zip, opts, "word/styles.xml", &build_styles_xml())?;
+
+    if has_lists {
+        zip_write_str(&mut zip, opts, "word/numbering.xml", &build_numbering_xml())?;
+    }
+    if let Some(htext) = &doc.section.header_text {
+        let hdr = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:p><w:pPr><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:color w:val=\"64748B\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:hdr>",
+            xml_escape(htext)
+        );
+        zip_write_str(&mut zip, opts, "word/header1.xml", &hdr)?;
+    }
+    if has_footer {
+        let mut ftr = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:ftr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>",
+        );
+        if let Some(ftext) = &doc.section.footer_text {
+            ftr.push_str(&format!(
+                "<w:r><w:rPr><w:sz w:val=\"18\"/><w:color w:val=\"64748B\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+                xml_escape(ftext)
+            ));
+        }
+        if doc.section.page_numbers {
+            if doc.section.footer_text.is_some() {
+                ftr.push_str("<w:r><w:t xml:space=\"preserve\">  |  Page </w:t></w:r>");
+            } else {
+                ftr.push_str("<w:r><w:t xml:space=\"preserve\">Page </w:t></w:r>");
+            }
+            ftr.push_str("<w:fldSimple w:instr=\" PAGE \"/>");
+        }
+        ftr.push_str("</w:p></w:ftr>");
+        zip_write_str(&mut zip, opts, "word/footer1.xml", &ftr)?;
+    }
+    if has_comments {
+        let mut cxml = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:comments xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        );
+        for c in &doc.comments {
+            cxml.push_str(&format!(
+                "<w:comment w:id=\"{}\" w:author=\"{}\" w:date=\"{}\"><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:comment>",
+                c.id,
+                xml_escape(&c.author),
+                xml_escape(&c.date),
+                xml_escape(&c.text)
+            ));
+        }
+        cxml.push_str("</w:comments>");
+        zip_write_str(&mut zip, opts, "word/comments.xml", &cxml)?;
+    }
+    if has_footnotes {
+        let mut fxml = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:footnotes xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        );
+        for f in &doc.footnotes {
+            fxml.push_str(&format!(
+                "<w:footnote w:id=\"{}\"><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:footnote>",
+                f.id,
+                xml_escape(&f.text)
+            ));
+        }
+        fxml.push_str("</w:footnotes>");
+        zip_write_str(&mut zip, opts, "word/footnotes.xml", &fxml)?;
+    }
+
+    let finished = zip.finish().map_err(|e| e.to_string())?;
+    Ok(finished.into_inner())
+}
+
+fn zip_write_str(
+    zip: &mut ZipWriter<Cursor<Vec<u8>>>,
+    opts: FileOptions,
+    name: &str,
+    content: &str,
+) -> Result<(), String> {
+    zip.start_file(name, opts).map_err(|e| e.to_string())?;
+    zip.write_all(content.as_bytes()).map_err(|e| e.to_string())
+}
+
+fn write_paragraph_xml(
+    out: &mut String,
+    p: &Paragraph,
+    comment_ids: &[u32],
+    footnote_ids: &[u32],
+    hyperlink_rels: &mut Vec<(String, String)>,
+    rel_counter: &mut usize,
+) {
+    out.push_str("<w:p>");
+    if let Some(bm) = &p.bookmark {
+        out.push_str(&format!(
+            "<w:bookmarkStart w:id=\"0\" w:name=\"{}\"/>",
+            xml_escape(bm)
+        ));
+    }
+
+    let pr = &p.props;
+    let has_ppr = pr.style_id.is_some()
+        || pr.align != Align::Left
+        || pr.space_before_pt.is_some()
+        || pr.space_after_pt.is_some()
+        || pr.line_spacing.is_some()
+        || pr.indent_left_pt.is_some()
+        || pr.indent_first_pt.is_some()
+        || pr.page_break_before
+        || pr.keep_with_next
+        || pr.list_kind.is_some()
+        || pr.shading.is_some()
+        || pr.border_bottom;
+
+    if has_ppr {
+        out.push_str("<w:pPr>");
+        if let Some(style) = &pr.style_id {
+            out.push_str(&format!("<w:pStyle w:val=\"{}\"/>", xml_escape(style)));
+        }
+        if pr.keep_with_next {
+            out.push_str("<w:keepNext/>");
+        }
+        if pr.page_break_before {
+            out.push_str("<w:pageBreakBefore/>");
+        }
+        if let Some(lk) = pr.list_kind {
+            let num_id = match lk {
+                ListKind::Bullet => 1,
+                ListKind::Numbered => 2,
+            };
+            out.push_str(&format!(
+                "<w:numPr><w:ilvl w:val=\"{}\"/><w:numId w:val=\"{num_id}\"/></w:numPr>",
+                pr.list_level
+            ));
+        }
+        if pr.border_bottom {
+            out.push_str("<w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"4\" w:color=\"CBD5E1\"/></w:pBdr>");
+        }
+        if let Some(sh) = &pr.shading {
+            out.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", clean_hex(sh)));
+        }
+        if pr.space_before_pt.is_some() || pr.space_after_pt.is_some() || pr.line_spacing.is_some() {
+            let before = pr
+                .space_before_pt
+                .map(|v| format!(" w:before=\"{}\"", pt_to_twips(v)))
+                .unwrap_or_default();
+            let after = pr
+                .space_after_pt
+                .map(|v| format!(" w:after=\"{}\"", pt_to_twips(v)))
+                .unwrap_or_default();
+            let line = pr
+                .line_spacing
+                .map(|v| format!(" w:line=\"{}\" w:lineRule=\"auto\"", (v * 240.0).round() as i32))
+                .unwrap_or_default();
+            out.push_str(&format!("<w:spacing{before}{after}{line}/>"));
+        }
+        if pr.indent_left_pt.is_some() || pr.indent_first_pt.is_some() {
+            let left = pr
+                .indent_left_pt
+                .map(|v| format!(" w:left=\"{}\"", pt_to_twips(v)))
+                .unwrap_or_default();
+            let first = pr
+                .indent_first_pt
+                .map(|v| format!(" w:firstLine=\"{}\"", pt_to_twips(v)))
+                .unwrap_or_default();
+            out.push_str(&format!("<w:ind{left}{first}/>"));
+        }
+        if pr.align != Align::Left {
+            let jc = match pr.align {
+                Align::Left => "left",
+                Align::Center => "center",
+                Align::Right => "right",
+                Align::Justify => "both",
+            };
+            out.push_str(&format!("<w:jc w:val=\"{jc}\"/>"));
+        }
+        out.push_str("</w:pPr>");
+    }
+
+    for cid in comment_ids {
+        out.push_str(&format!("<w:commentRangeStart w:id=\"{cid}\"/>"));
+    }
+
+    for r in &p.runs {
+        if let Some(url) = &r.hyperlink {
+            let rid = format!("rId{}", *rel_counter);
+            *rel_counter += 1;
+            hyperlink_rels.push((rid.clone(), url.clone()));
+            out.push_str(&format!("<w:hyperlink r:id=\"{rid}\">"));
+            write_run_xml(out, r);
+            out.push_str("</w:hyperlink>");
+        } else {
+            write_run_xml(out, r);
+        }
+    }
+
+    for cid in comment_ids {
+        out.push_str(&format!(
+            "<w:commentRangeEnd w:id=\"{cid}\"/><w:r><w:commentReference w:id=\"{cid}\"/></w:r>"
+        ));
+    }
+    for fid in footnote_ids {
+        out.push_str(&format!(
+            "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:footnoteReference w:id=\"{fid}\"/></w:r>"
+        ));
+    }
+
+    if p.bookmark.is_some() {
+        out.push_str("<w:bookmarkEnd w:id=\"0\"/>");
+    }
+    out.push_str("</w:p>");
+}
+
+fn write_run_xml(out: &mut String, r: &Run) {
+    out.push_str("<w:r>");
+    let cp = &r.props;
+    let has_rpr = cp.bold
+        || cp.italic
+        || cp.underline
+        || cp.strike
+        || cp.superscript
+        || cp.subscript
+        || cp.font_family.is_some()
+        || cp.font_size_pt.is_some()
+        || cp.color.is_some()
+        || cp.highlight.is_some()
+        || r.hyperlink.is_some();
+
+    if has_rpr {
+        out.push_str("<w:rPr>");
+        if let Some(ff) = &cp.font_family {
+            let esc = xml_escape(ff);
+            out.push_str(&format!(
+                "<w:rFonts w:ascii=\"{esc}\" w:hAnsi=\"{esc}\" w:cs=\"{esc}\"/>"
+            ));
+        }
+        if cp.bold {
+            out.push_str("<w:b/>");
+        }
+        if cp.italic {
+            out.push_str("<w:i/>");
+        }
+        if cp.strike {
+            out.push_str("<w:strike/>");
+        }
+        if let Some(c) = &cp.color {
+            out.push_str(&format!("<w:color w:val=\"{}\"/>", clean_hex(c)));
+        } else if r.hyperlink.is_some() {
+            out.push_str("<w:color w:val=\"2563EB\"/>");
+        }
+        if let Some(sz) = cp.font_size_pt {
+            let half_pt = (sz * 2.0).round() as i32;
+            out.push_str(&format!("<w:sz w:val=\"{half_pt}\"/><w:szCs w:val=\"{half_pt}\"/>"));
+        }
+        if cp.underline || r.hyperlink.is_some() {
+            out.push_str("<w:u w:val=\"single\"/>");
+        }
+        if let Some(hl) = &cp.highlight {
+            out.push_str(&format!("<w:highlight w:val=\"{}\"/>", xml_escape(hl)));
+        }
+        if cp.superscript {
+            out.push_str("<w:vertAlign w:val=\"superscript\"/>");
+        } else if cp.subscript {
+            out.push_str("<w:vertAlign w:val=\"subscript\"/>");
+        }
+        out.push_str("</w:rPr>");
+    }
+
+    out.push_str(&format!(
+        "<w:t xml:space=\"preserve\">{}</w:t></w:r>",
+        xml_escape(&r.text)
+    ));
+}
+
+fn write_table_xml(
+    out: &mut String,
+    t: &Table,
+    hyperlink_rels: &mut Vec<(String, String)>,
+    rel_counter: &mut usize,
+) {
+    let bcolor = t
+        .border_color
+        .as_deref()
+        .map(clean_hex)
+        .unwrap_or_else(|| "CBD5E1".to_string());
+    out.push_str("<w:tbl><w:tblPr>");
+    if let Some(sn) = &t.style_name {
+        out.push_str(&format!("<w:tblStyle w:val=\"{}\"/>", xml_escape(sn)));
+    }
+    out.push_str(&format!(
+        "<w:tblW w:w=\"0\" w:type=\"auto\"/>\
+<w:tblBorders>\
+<w:top w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{bcolor}\"/>\
+<w:left w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{bcolor}\"/>\
+<w:bottom w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{bcolor}\"/>\
+<w:right w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{bcolor}\"/>\
+<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{bcolor}\"/>\
+<w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"{bcolor}\"/>\
+</w:tblBorders>\
+</w:tblPr>"
+    ));
+    if !t.col_widths_pt.is_empty() {
+        out.push_str("<w:tblGrid>");
+        for w in &t.col_widths_pt {
+            out.push_str(&format!("<w:gridCol w:w=\"{}\"/>", pt_to_twips(*w)));
+        }
+        out.push_str("</w:tblGrid>");
+    }
+    for (ri, row) in t.rows.iter().enumerate() {
+        out.push_str("<w:tr>");
+        if row.is_header || row.cant_split {
+            out.push_str("<w:trPr>");
+            if row.is_header {
+                out.push_str("<w:tblHeader/>");
+            }
+            if row.cant_split {
+                out.push_str("<w:cantSplit/>");
+            }
+            out.push_str("</w:trPr>");
+        }
+        for cell in &row.cells {
+            out.push_str("<w:tc><w:tcPr>");
+            if let Some(w) = cell.width_pt {
+                out.push_str(&format!("<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", pt_to_twips(w)));
+            }
+            if cell.span > 1 {
+                out.push_str(&format!("<w:gridSpan w:val=\"{}\"/>", cell.span));
+            }
+            if let Some(vm) = cell.v_merge {
+                match vm {
+                    VMerge::Restart => out.push_str("<w:vMerge w:val=\"restart\"/>"),
+                    VMerge::Continue => out.push_str("<w:vMerge/>"),
+                }
+            }
+            if let Some(sh) = &cell.shading {
+                out.push_str(&format!("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>", clean_hex(sh)));
+            } else if t.banded_rows && ri % 2 == 1 && !row.is_header {
+                out.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F8FAFC\"/>");
+            }
+            out.push_str("</w:tcPr>");
+            if cell.blocks.is_empty() {
+                out.push_str("<w:p/>");
+            } else {
+                for cb in &cell.blocks {
+                    match cb {
+                        Block::Para(p) => write_paragraph_xml(
+                            out,
+                            p,
+                            &[],
+                            &[],
+                            hyperlink_rels,
+                            rel_counter,
+                        ),
+                        Block::Table(nt) => {
+                            write_table_xml(out, nt, hyperlink_rels, rel_counter)
+                        }
+                        Block::PageBreak => {}
+                    }
+                }
+            }
+            out.push_str("</w:tc>");
+        }
+        out.push_str("</w:tr>");
+    }
+    out.push_str("</w:tbl>");
+}
+
+fn build_styles_xml() -> String {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr></w:rPrDefault>\
+<w:pPrDefault><w:pPr><w:spacing w:after=\"160\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>\
+<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Title\"><w:name w:val=\"Title\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:spacing w:before=\"0\" w:after=\"240\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"56\"/><w:color w:val=\"0F172A\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"240\" w:after=\"120\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"36\"/><w:color w:val=\"1E293B\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"200\" w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"28\"/><w:color w:val=\"334155\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"160\" w:after=\"80\"/></w:pPr><w:rPr><w:b/><w:sz w:val=\"24\"/><w:color w:val=\"475569\"/></w:rPr></w:style>\
+<w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/><w:color w:val=\"475569\"/></w:rPr></w:style>\
+<w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/></w:style>\
+</w:styles>".to_string()
+}
+
+fn build_numbering_xml() -> String {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:numbering xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+<w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"•\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>\
+<w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>\
+<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num>\
+<w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>\
+</w:numbering>".to_string()
+}
+
+pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| format!("invalid .docx zip: {e}"))?;
+
+    let doc_xml = read_zip_entry(&mut archive, "word/document.xml")
+        .ok_or_else(|| "missing word/document.xml".to_string())?;
+    let rels_xml = read_zip_entry(&mut archive, "word/_rels/document.xml.rels").unwrap_or_default();
+    let header_xml = read_zip_entry(&mut archive, "word/header1.xml");
+    let footer_xml = read_zip_entry(&mut archive, "word/footer1.xml");
+    let comments_xml = read_zip_entry(&mut archive, "word/comments.xml");
+    let footnotes_xml = read_zip_entry(&mut archive, "word/footnotes.xml");
+
+    let rel_targets = parse_rels_map(&rels_xml);
+    let mut doc = WordDocument::new("Imported Document");
+
+    let body = extract_tag_inner(&doc_xml, "<w:body", "</w:body>").unwrap_or(&doc_xml);
+    let mut pos = 0usize;
+    while pos < body.len() {
+        let next_p = body[pos..].find("<w:p").filter(|&i| {
+            let after = body[pos + i + 4..].chars().next();
+            matches!(after, Some('>') | Some(' '))
+        });
+        let next_t = body[pos..].find("<w:tbl").filter(|&i| {
+            let after = body[pos + i + 6..].chars().next();
+            matches!(after, Some('>') | Some(' '))
+        });
+        let next_s = body[pos..].find("<w:sectPr");
+
+        let min_off = [next_p, next_t, next_s].into_iter().flatten().min();
+        let Some(off) = min_off else {
+            break;
+        };
+        let abs = pos + off;
+        if Some(off) == next_s {
+            if let Some(end) = body[abs..].find("</w:sectPr>") {
+                doc.section = parse_sect_pr(&body[abs..abs + end + 11]);
+                pos = abs + end + 11;
+            } else {
+                break;
+            }
+        } else if Some(off) == next_p {
+            if let Some((end, p_xml)) = find_balanced_tag(&body[abs..], "<w:p", "</w:p>") {
+                if p_xml.contains("<w:br w:type=\"page\"") && extract_plain_text(p_xml).is_empty() {
+                    doc.blocks.push(Block::PageBreak);
+                } else {
+                    doc.blocks.push(Block::Para(parse_paragraph(p_xml, &rel_targets)));
+                }
+                pos = abs + end;
+            } else {
+                break;
+            }
+        } else if let Some((end, t_xml)) = find_balanced_tag(&body[abs..], "<w:tbl", "</w:tbl>") {
+            doc.blocks.push(Block::Table(parse_table(t_xml, &rel_targets)));
+            pos = abs + end;
+        } else {
+            break;
+        }
+    }
+
+    if let Some(hxml) = header_xml {
+        let ht = extract_plain_text(&hxml).trim().to_string();
+        if !ht.is_empty() {
+            doc.section.header_text = Some(ht);
+        }
+    }
+    if let Some(fxml) = footer_xml {
+        if fxml.contains("PAGE") {
+            doc.section.page_numbers = true;
+        }
+        let ft = extract_plain_text(&fxml)
+            .replace("Page", "")
+            .replace('|', "")
+            .trim()
+            .to_string();
+        if !ft.is_empty() {
+            doc.section.footer_text = Some(ft);
+        }
+    }
+    if let Some(cxml) = comments_xml {
+        let mut cpos = 0usize;
+        while let Some(off) = cxml[cpos..].find("<w:comment ") {
+            let abs = cpos + off;
+            if let Some(end) = cxml[abs..].find("</w:comment>") {
+                let block = &cxml[abs..abs + end + 12];
+                let id = extract_attr(block, "w:id").and_then(|s| s.parse().ok()).unwrap_or(1);
+                let author = extract_attr(block, "w:author").unwrap_or_else(|| "Author".to_string());
+                let date = extract_attr(block, "w:date").unwrap_or_default();
+                let text = extract_plain_text(block);
+                doc.comments.push(crate::model::Comment {
+                    id,
+                    block_index: 0,
+                    author,
+                    date,
+                    text,
+                    resolved: false,
+                });
+                cpos = abs + end + 12;
+            } else {
+                break;
+            }
+        }
+    }
+    if let Some(fnxml) = footnotes_xml {
+        let mut fpos = 0usize;
+        while let Some(off) = fnxml[fpos..].find("<w:footnote ") {
+            let abs = fpos + off;
+            if let Some(end) = fnxml[abs..].find("</w:footnote>") {
+                let block = &fnxml[abs..abs + end + 13];
+                let id = extract_attr(block, "w:id").and_then(|s| s.parse().ok()).unwrap_or(1);
+                let text = extract_plain_text(block);
+                if id > 0 && !text.is_empty() {
+                    doc.footnotes.push(crate::model::Footnote {
+                        id,
+                        block_index: 0,
+                        text,
+                    });
+                }
+                fpos = abs + end + 13;
+            } else {
+                break;
+            }
+        }
+    }
+
+    Ok(doc)
+}
+
+fn read_zip_entry(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
+    let mut f = archive.by_name(name).ok()?;
+    let mut s = String::new();
+    f.read_to_string(&mut s).ok()?;
+    Some(s)
+}
+
+fn parse_rels_map(xml: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut pos = 0usize;
+    while let Some(off) = xml[pos..].find("<Relationship ") {
+        let abs = pos + off;
+        if let Some(end) = xml[abs..].find('>') {
+            let tag = &xml[abs..abs + end + 1];
+            if let (Some(id), Some(target)) = (extract_attr(tag, "Id"), extract_attr(tag, "Target")) {
+                map.insert(id, target);
+            }
+            pos = abs + end + 1;
+        } else {
+            break;
+        }
+    }
+    map
+}
+
+fn parse_sect_pr(xml: &str) -> SectionProps {
+    let mut sec = SectionProps::default();
+    if let Some(w) = extract_attr(xml, "w:w").and_then(|v| v.parse::<f32>().ok()) {
+        sec.page_width_pt = twips_to_pt(w);
+    }
+    if let Some(h) = extract_attr(xml, "w:h").and_then(|v| v.parse::<f32>().ok()) {
+        sec.page_height_pt = twips_to_pt(h);
+    }
+    if extract_attr(xml, "w:orient").as_deref() == Some("landscape") {
+        sec.orientation = PageOrientation::Landscape;
+    }
+    if let Some(v) = extract_attr(xml, "w:top").and_then(|v| v.parse::<f32>().ok()) {
+        sec.margin_top_pt = twips_to_pt(v);
+    }
+    if let Some(v) = extract_attr(xml, "w:bottom").and_then(|v| v.parse::<f32>().ok()) {
+        sec.margin_bottom_pt = twips_to_pt(v);
+    }
+    if let Some(v) = extract_attr(xml, "w:left").and_then(|v| v.parse::<f32>().ok()) {
+        sec.margin_left_pt = twips_to_pt(v);
+    }
+    if let Some(v) = extract_attr(xml, "w:right").and_then(|v| v.parse::<f32>().ok()) {
+        sec.margin_right_pt = twips_to_pt(v);
+    }
+    if let Some(c) = extract_attr(xml, "w:num").and_then(|v| v.parse::<u16>().ok()) {
+        sec.columns = c.max(1);
+    }
+    sec
+}
+
+fn parse_paragraph(xml: &str, rels: &HashMap<String, String>) -> Paragraph {
+    let mut props = ParaProps::default();
+    if let Some(ppr) = extract_tag_inner(xml, "<w:pPr", "</w:pPr>") {
+        if let Some(st) = extract_tag_attr(ppr, "<w:pStyle", "w:val") {
+            props.style_id = Some(st);
+        }
+        if let Some(jc) = extract_tag_attr(ppr, "<w:jc", "w:val") {
+            props.align = match jc.as_str() {
+                "center" => Align::Center,
+                "right" => Align::Right,
+                "both" | "justify" => Align::Justify,
+                _ => Align::Left,
+            };
+        }
+        if ppr.contains("<w:keepNext") {
+            props.keep_with_next = true;
+        }
+        if ppr.contains("<w:pageBreakBefore") {
+            props.page_break_before = true;
+        }
+        if let Some(num_id) = extract_tag_attr(ppr, "<w:numId", "w:val") {
+            props.list_kind = Some(if num_id == "1" {
+                ListKind::Bullet
+            } else {
+                ListKind::Numbered
+            });
+        }
+        if let Some(lvl) = extract_tag_attr(ppr, "<w:ilvl", "w:val").and_then(|s| s.parse().ok()) {
+            props.list_level = lvl;
+        }
+    }
+
+    let mut runs = Vec::new();
+    let mut pos = 0usize;
+    while pos < xml.len() {
+        let next_hl = xml[pos..].find("<w:hyperlink");
+        let next_r = xml[pos..].find("<w:r").filter(|&i| {
+            let after = xml[pos + i + 4..].chars().next();
+            matches!(after, Some('>') | Some(' '))
+        });
+        match (next_hl, next_r) {
+            (Some(hl_off), r_opt) if r_opt.map(|ro| hl_off < ro).unwrap_or(true) => {
+                let abs = pos + hl_off;
+                if let Some((end, hl_xml)) = find_balanced_tag(&xml[abs..], "<w:hyperlink", "</w:hyperlink>") {
+                    let url = extract_attr(hl_xml, "r:id").and_then(|id| rels.get(&id).cloned());
+                    let mut rpos = 0usize;
+                    while let Some(roff) = hl_xml[rpos..].find("<w:r") {
+                        let rabs = rpos + roff;
+                        if let Some((rend, rxml)) = find_balanced_tag(&hl_xml[rabs..], "<w:r", "</w:r>") {
+                            let mut run = parse_run(rxml);
+                            run.hyperlink = url.clone();
+                            if !run.text.is_empty() {
+                                runs.push(run);
+                            }
+                            rpos = rabs + rend;
+                        } else {
+                            break;
+                        }
+                    }
+                    pos = abs + end;
+                } else {
+                    break;
+                }
+            }
+            (_, Some(r_off)) => {
+                let abs = pos + r_off;
+                if let Some((end, rxml)) = find_balanced_tag(&xml[abs..], "<w:r", "</w:r>") {
+                    let run = parse_run(rxml);
+                    if !run.text.is_empty() {
+                        runs.push(run);
+                    }
+                    pos = abs + end;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    if runs.is_empty() {
+        runs.push(Run::plain(""));
+    }
+
+    let bookmark = extract_tag_attr(xml, "<w:bookmarkStart", "w:name");
+    Paragraph {
+        props,
+        runs,
+        bookmark,
+    }
+}
+
+fn parse_run(xml: &str) -> Run {
+    let mut cp = CharProps::default();
+    if let Some(rpr) = extract_tag_inner(xml, "<w:rPr", "</w:rPr>") {
+        cp.bold = rpr.contains("<w:b/>") || rpr.contains("<w:b ");
+        cp.italic = rpr.contains("<w:i/>") || rpr.contains("<w:i ");
+        cp.underline = rpr.contains("<w:u ");
+        cp.strike = rpr.contains("<w:strike");
+        if let Some(c) = extract_tag_attr(rpr, "<w:color", "w:val") {
+            cp.color = Some(format!("#{c}"));
+        }
+        if let Some(sz) = extract_tag_attr(rpr, "<w:sz", "w:val").and_then(|s| s.parse::<f32>().ok()) {
+            cp.font_size_pt = Some(sz / 2.0);
+        }
+        if let Some(ff) = extract_tag_attr(rpr, "<w:rFonts", "w:ascii") {
+            cp.font_family = Some(ff);
+        }
+    }
+    let text = extract_plain_text(xml);
+    Run {
+        text,
+        props: cp,
+        hyperlink: None,
+    }
+}
+
+fn parse_table(xml: &str, rels: &HashMap<String, String>) -> Table {
+    let mut rows = Vec::new();
+    let mut pos = 0usize;
+    while let Some(off) = xml[pos..].find("<w:tr") {
+        let abs = pos + off;
+        if let Some((end, tr_xml)) = find_balanced_tag(&xml[abs..], "<w:tr", "</w:tr>") {
+            let is_header = tr_xml.contains("<w:tblHeader");
+            let mut cells = Vec::new();
+            let mut cpos = 0usize;
+            while let Some(coff) = tr_xml[cpos..].find("<w:tc") {
+                let cabs = cpos + coff;
+                let after = tr_xml[cabs + 5..].chars().next();
+                if !matches!(after, Some('>') | Some(' ')) {
+                    cpos = cabs + 5;
+                    continue;
+                }
+                if let Some((cend, tc_xml)) = find_balanced_tag(&tr_xml[cabs..], "<w:tc", "</w:tc>") {
+                    let span = extract_tag_attr(tc_xml, "<w:gridSpan", "w:val")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(1);
+                    let shading = extract_tag_attr(tc_xml, "<w:shd", "w:fill")
+                        .filter(|s| s != "auto")
+                        .map(|s| format!("#{s}"));
+                    let mut cell_blocks = Vec::new();
+                    let mut ppos = 0usize;
+                    while let Some(poff) = tc_xml[ppos..].find("<w:p") {
+                        let pabs = ppos + poff;
+                        let pafter = tc_xml[pabs + 4..].chars().next();
+                        if !matches!(pafter, Some('>') | Some(' ')) {
+                            ppos = pabs + 4;
+                            continue;
+                        }
+                        if let Some((pend, pxml)) = find_balanced_tag(&tc_xml[pabs..], "<w:p", "</w:p>") {
+                            cell_blocks.push(Block::Para(parse_paragraph(pxml, rels)));
+                            ppos = pabs + pend;
+                        } else {
+                            break;
+                        }
+                    }
+                    if cell_blocks.is_empty() {
+                        cell_blocks.push(Block::Para(Paragraph::with_text("")));
+                    }
+                    cells.push(TableCell {
+                        blocks: cell_blocks,
+                        span,
+                        v_merge: None,
+                        width_pt: None,
+                        shading,
+                    });
+                    cpos = cabs + cend;
+                } else {
+                    break;
+                }
+            }
+            rows.push(TableRow {
+                cells,
+                is_header,
+                cant_split: tr_xml.contains("<w:cantSplit"),
+            });
+            pos = abs + end;
+        } else {
+            break;
+        }
+    }
+    Table {
+        col_widths_pt: Vec::new(),
+        rows,
+        style_name: Some("TableGrid".to_string()),
+        banded_rows: true,
+        border_color: None,
+    }
+}
+
+fn find_balanced_tag<'a>(s: &'a str, open_prefix: &str, close_tag: &str) -> Option<(usize, &'a str)> {
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < s.len() {
+        if s[i..].starts_with(open_prefix) {
+            let after = s[i + open_prefix.len()..].chars().next();
+            if matches!(after, Some('>') | Some(' ')) {
+                if let Some(gt) = s[i..].find('>') {
+                    if gt > 0 && s.as_bytes()[i + gt - 1] == b'/' {
+                        if depth == 0 {
+                            return Some((i + gt + 1, &s[..i + gt + 1]));
+                        }
+                    } else {
+                        depth += 1;
+                    }
+                    i += gt + 1;
+                    continue;
+                }
+            }
+        }
+        if s[i..].starts_with(close_tag) {
+            if depth > 0 {
+                depth -= 1;
+            }
+            if depth == 0 {
+                let end = i + close_tag.len();
+                return Some((end, &s[..end]));
+            }
+            i += close_tag.len();
+            continue;
+        }
+        let ch_len = s[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+        i += ch_len;
+    }
+    None
+}
+
+fn extract_tag_inner<'a>(xml: &'a str, start_prefix: &str, end_tag: &str) -> Option<&'a str> {
+    let s = xml.find(start_prefix)?;
+    let gt = xml[s..].find('>')?;
+    let content_start = s + gt + 1;
+    let e = xml[content_start..].find(end_tag)?;
+    Some(&xml[content_start..content_start + e])
+}
+
+fn extract_attr(tag: &str, attr: &str) -> Option<String> {
+    let pat = format!("{attr}=\"");
+    let idx = tag.find(&pat)?;
+    let rest = &tag[idx + pat.len()..];
+    let end = rest.find('"')?;
+    Some(xml_unescape(&rest[..end]))
+}
+
+fn extract_tag_attr(xml: &str, tag_prefix: &str, attr: &str) -> Option<String> {
+    let idx = xml.find(tag_prefix)?;
+    let end = xml[idx..].find('>')?;
+    extract_attr(&xml[idx..idx + end + 1], attr)
+}
+
+fn extract_plain_text(xml: &str) -> String {
+    let mut out = String::new();
+    let mut pos = 0usize;
+    while let Some(off) = xml[pos..].find("<w:t") {
+        let abs = pos + off;
+        let after = xml[abs + 4..].chars().next();
+        if !matches!(after, Some('>') | Some(' ')) {
+            pos = abs + 4;
+            continue;
+        }
+        let Some(gt) = xml[abs..].find('>') else {
+            break;
+        };
+        let content_start = abs + gt + 1;
+        let Some(end) = xml[content_start..].find("</w:t>") else {
+            break;
+        };
+        out.push_str(&xml_unescape(&xml[content_start..content_start + end]));
+        pos = content_start + end + 6;
+    }
+    out
+}

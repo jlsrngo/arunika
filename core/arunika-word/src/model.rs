@@ -1,0 +1,577 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ListKind {
+    #[default]
+    Bullet,
+    Numbered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PageOrientation {
+    #[default]
+    Portrait,
+    Landscape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VMerge {
+    Restart,
+    Continue,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct CharProps {
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strike: bool,
+    #[serde(default)]
+    pub superscript: bool,
+    #[serde(default)]
+    pub subscript: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct ParaProps {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_id: Option<String>,
+    #[serde(default)]
+    pub align: Align,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_before_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_after_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_spacing: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indent_left_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indent_first_pt: Option<f32>,
+    #[serde(default)]
+    pub page_break_before: bool,
+    #[serde(default)]
+    pub keep_with_next: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_kind: Option<ListKind>,
+    #[serde(default)]
+    pub list_level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading: Option<String>,
+    #[serde(default)]
+    pub border_bottom: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct Run {
+    pub text: String,
+    #[serde(default)]
+    pub props: CharProps,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hyperlink: Option<String>,
+}
+
+impl Run {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            props: CharProps::default(),
+            hyperlink: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct Paragraph {
+    #[serde(default)]
+    pub props: ParaProps,
+    pub runs: Vec<Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmark: Option<String>,
+}
+
+impl Paragraph {
+    pub fn with_text(text: impl Into<String>) -> Self {
+        Self {
+            props: ParaProps::default(),
+            runs: vec![Run::plain(text)],
+            bookmark: None,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for r in &self.runs {
+            out.push_str(&r.text);
+        }
+        out
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TableCell {
+    pub blocks: Vec<Block>,
+    #[serde(default = "default_span")]
+    pub span: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v_merge: Option<VMerge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_pt: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading: Option<String>,
+}
+
+fn default_span() -> u16 {
+    1
+}
+
+impl Default for TableCell {
+    fn default() -> Self {
+        Self {
+            blocks: vec![Block::Para(Paragraph::with_text(""))],
+            span: 1,
+            v_merge: None,
+            width_pt: None,
+            shading: None,
+        }
+    }
+}
+
+impl TableCell {
+    pub fn with_text(text: impl Into<String>) -> Self {
+        Self {
+            blocks: vec![Block::Para(Paragraph::with_text(text))],
+            span: 1,
+            v_merge: None,
+            width_pt: None,
+            shading: None,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        self.blocks
+            .iter()
+            .filter_map(|b| match b {
+                Block::Para(p) => Some(p.text()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct TableRow {
+    pub cells: Vec<TableCell>,
+    #[serde(default)]
+    pub is_header: bool,
+    #[serde(default)]
+    pub cant_split: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct Table {
+    #[serde(default)]
+    pub col_widths_pt: Vec<f32>,
+    pub rows: Vec<TableRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_name: Option<String>,
+    #[serde(default)]
+    pub banded_rows: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_color: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Block {
+    Para(Paragraph),
+    Table(Table),
+    PageBreak,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SectionProps {
+    pub page_width_pt: f32,
+    pub page_height_pt: f32,
+    pub orientation: PageOrientation,
+    pub margin_top_pt: f32,
+    pub margin_bottom_pt: f32,
+    pub margin_left_pt: f32,
+    pub margin_right_pt: f32,
+    pub columns: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footer_text: Option<String>,
+    #[serde(default)]
+    pub page_numbers: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watermark: Option<String>,
+}
+
+impl Default for SectionProps {
+    fn default() -> Self {
+        Self {
+            page_width_pt: 595.3,
+            page_height_pt: 841.9,
+            orientation: PageOrientation::Portrait,
+            margin_top_pt: 72.0,
+            margin_bottom_pt: 72.0,
+            margin_left_pt: 72.0,
+            margin_right_pt: 72.0,
+    columns: 1,
+            header_text: None,
+            footer_text: None,
+            page_numbers: false,
+            watermark: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Comment {
+    pub id: u32,
+    pub block_index: usize,
+    pub author: String,
+    pub date: String,
+    pub text: String,
+    #[serde(default)]
+    pub resolved: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Footnote {
+    pub id: u32,
+    pub block_index: usize,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WordDocument {
+    pub title: String,
+    pub author: String,
+    pub blocks: Vec<Block>,
+    pub section: SectionProps,
+    #[serde(default)]
+    pub comments: Vec<Comment>,
+    #[serde(default)]
+    pub footnotes: Vec<Footnote>,
+}
+
+impl Default for WordDocument {
+    fn default() -> Self {
+        Self::new("Document 1")
+    }
+}
+
+impl WordDocument {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            author: "Arunika".to_string(),
+            blocks: Vec::new(),
+            section: SectionProps::default(),
+            comments: Vec::new(),
+            footnotes: Vec::new(),
+        }
+    }
+
+    pub fn word_count(&self) -> usize {
+        self.plain_text().split_whitespace().count()
+    }
+
+    pub fn char_count(&self) -> usize {
+        self.plain_text().chars().filter(|c| !c.is_whitespace()).count()
+    }
+
+    pub fn paragraph_count(&self) -> usize {
+        self.blocks
+            .iter()
+            .filter(|b| matches!(b, Block::Para(_)))
+            .count()
+    }
+
+    pub fn table_count(&self) -> usize {
+        self.blocks
+            .iter()
+            .filter(|b| matches!(b, Block::Table(_)))
+            .count()
+    }
+
+    pub fn plain_text(&self) -> String {
+        let mut lines = Vec::new();
+        for b in &self.blocks {
+            match b {
+                Block::Para(p) => lines.push(p.text()),
+                Block::Table(t) => {
+                    for row in &t.rows {
+                        let cells: Vec<String> = row.cells.iter().map(|c| c.text()).collect();
+                        lines.push(cells.join("\t"));
+                    }
+                }
+                Block::PageBreak => {}
+            }
+        }
+        lines.join("\n")
+    }
+
+    pub fn to_markdown(&self) -> String {
+        let mut out = Vec::new();
+        let mut num_counter = 0usize;
+        for b in &self.blocks {
+            match b {
+                Block::Para(p) => {
+                    let text = p.text();
+                    if let Some(style) = p.props.style_id.as_deref() {
+                        match style {
+                            "Title" | "Heading1" => {
+                                num_counter = 0;
+                                out.push(format!("# {text}"));
+                                continue;
+                            }
+                            "Heading2" => {
+                                num_counter = 0;
+                                out.push(format!("## {text}"));
+                                continue;
+                            }
+                            "Heading3" => {
+                                num_counter = 0;
+                                out.push(format!("### {text}"));
+                                continue;
+                            }
+                            "Heading4" => {
+                                num_counter = 0;
+                                out.push(format!("#### {text}"));
+                                continue;
+                            }
+                            "Quote" => {
+                                num_counter = 0;
+                                out.push(format!("> {text}"));
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(lk) = p.props.list_kind {
+                        let indent = "  ".repeat(p.props.list_level as usize);
+                        match lk {
+                            ListKind::Bullet => {
+                                num_counter = 0;
+                                out.push(format!("{indent}- {text}"));
+                            }
+                            ListKind::Numbered => {
+                                num_counter += 1;
+                                out.push(format!("{indent}{num_counter}. {text}"));
+                            }
+                        }
+                    } else {
+                        num_counter = 0;
+                        let mut rendered = String::new();
+                        for r in &p.runs {
+                            let mut seg = r.text.clone();
+                            if r.props.bold && r.props.italic {
+                                seg = format!("***{seg}***");
+                            } else if r.props.bold {
+                                seg = format!("**{seg}**");
+                            } else if r.props.italic {
+                                seg = format!("*{seg}*");
+                            }
+                            if let Some(url) = &r.hyperlink {
+                                seg = format!("[{seg}]({url})");
+                            }
+                            rendered.push_str(&seg);
+                        }
+                        out.push(rendered);
+                    }
+                }
+                Block::Table(t) => {
+                    num_counter = 0;
+                    if t.rows.is_empty() {
+                        continue;
+                    }
+                    for (ri, row) in t.rows.iter().enumerate() {
+                        let cells: Vec<String> = row
+                            .cells
+                            .iter()
+                            .map(|c| c.text().replace('\n', " "))
+                            .collect();
+                        out.push(format!("| {} |", cells.join(" | ")));
+                        if ri == 0 {
+                            let sep: Vec<&str> = cells.iter().map(|_| "---").collect();
+                            out.push(format!("| {} |", sep.join(" | ")));
+                        }
+                    }
+                }
+                Block::PageBreak => {
+                    num_counter = 0;
+                    out.push("---".to_string());
+                }
+            }
+        }
+        out.join("\n\n")
+    }
+
+    pub fn to_html(&self) -> String {
+        let mut html = String::from("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>");
+        html.push_str(&escape_html(&self.title));
+        html.push_str("</title></head><body>");
+        for b in &self.blocks {
+            match b {
+                Block::Para(p) => {
+                    let tag = match p.props.style_id.as_deref() {
+                        Some("Title") | Some("Heading1") => "h1",
+                        Some("Heading2") => "h2",
+                        Some("Heading3") => "h3",
+                        Some("Heading4") => "h4",
+                        Some("Quote") => "blockquote",
+                        _ => "p",
+                    };
+                    html.push('<');
+                    html.push_str(tag);
+                    html.push('>');
+                    for r in &p.runs {
+                        let mut seg = escape_html(&r.text);
+                        if r.props.bold {
+                            seg = format!("<strong>{seg}</strong>");
+                        }
+                        if r.props.italic {
+                            seg = format!("<em>{seg}</em>");
+                        }
+                        if r.props.underline {
+                            seg = format!("<u>{seg}</u>");
+                        }
+                        if r.props.strike {
+                            seg = format!("<s>{seg}</s>");
+                        }
+                        if let Some(url) = &r.hyperlink {
+                            seg = format!("<a href=\"{}\">{seg}</a>", escape_html(url));
+                        }
+                        html.push_str(&seg);
+                    }
+                    html.push_str("</");
+                    html.push_str(tag);
+                    html.push('>');
+                }
+                Block::Table(t) => {
+                    html.push_str("<table border=\"1\" cellspacing=\"0\" cellpadding=\"4\">");
+                    for row in &t.rows {
+                        html.push_str("<tr>");
+                        let cell_tag = if row.is_header { "th" } else { "td" };
+                        for cell in &row.cells {
+                            let colspan = if cell.span > 1 {
+                                format!(" colspan=\"{}\"", cell.span)
+                            } else {
+                                String::new()
+                            };
+                            html.push_str(&format!("<{cell_tag}{colspan}>"));
+                            html.push_str(&escape_html(&cell.text()));
+                            html.push_str(&format!("</{cell_tag}>"));
+                        }
+                        html.push_str("</tr>");
+                    }
+                    html.push_str("</table>");
+                }
+                Block::PageBreak => {
+                    html.push_str("<hr style=\"page-break-after:always\"/>");
+                }
+            }
+        }
+        html.push_str("</body></html>");
+        html
+    }
+
+    pub fn find_replace(&mut self, find: &str, replace: &str, case_sensitive: bool) -> usize {
+        if find.is_empty() {
+            return 0;
+        }
+        let mut count = 0usize;
+        for block in &mut self.blocks {
+            count += replace_in_block(block, find, replace, case_sensitive);
+        }
+        count
+    }
+}
+
+fn replace_in_block(block: &mut Block, find: &str, replace: &str, case_sensitive: bool) -> usize {
+    match block {
+        Block::Para(p) => replace_in_para(p, find, replace, case_sensitive),
+        Block::Table(t) => {
+            let mut n = 0;
+            for row in &mut t.rows {
+                for cell in &mut row.cells {
+                    for cb in &mut cell.blocks {
+                        n += replace_in_block(cb, find, replace, case_sensitive);
+                    }
+                }
+            }
+            n
+        }
+        Block::PageBreak => 0,
+    }
+}
+
+fn replace_in_para(p: &mut Paragraph, find: &str, replace: &str, case_sensitive: bool) -> usize {
+    let mut n = 0;
+    for r in &mut p.runs {
+        if case_sensitive {
+            let matches = r.text.matches(find).count();
+            if matches > 0 {
+                r.text = r.text.replace(find, replace);
+                n += matches;
+            }
+        } else {
+            let lower_text = r.text.to_lowercase();
+            let lower_find = find.to_lowercase();
+            if lower_find.is_empty() {
+                continue;
+            }
+            let mut out = String::with_capacity(r.text.len());
+            let mut idx = 0usize;
+            while let Some(pos) = lower_text[idx..].find(&lower_find) {
+                let abs = idx + pos;
+                out.push_str(&r.text[idx..abs]);
+                out.push_str(replace);
+                idx = abs + lower_find.len();
+                n += 1;
+            }
+            if n > 0 {
+                out.push_str(&r.text[idx..]);
+                r.text = out;
+            }
+        }
+    }
+    n
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
