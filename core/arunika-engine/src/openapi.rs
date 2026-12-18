@@ -72,6 +72,12 @@ pub fn openapi_document() -> Value {
         "/api/account/poll": { "post": { "summary": "Poll OAuth device-code token" } },
         "/api/account/active": { "post": { "summary": "Set active account and organization" } },
         "/api/account/{id}": { "delete": { "summary": "Remove stored account" } },
+        "/api/workspace": {
+            "get": { "summary": "List registered workspaces" },
+            "post": { "summary": "Create local or worktree workspace" }
+        },
+        "/api/workspace/{id}": { "delete": { "summary": "Remove workspace" } },
+        "/api/workspace/{id}/warp": { "post": { "summary": "Warp session to target workspace" } },
         "/doc": { "get": { "summary": "OpenAPI 3.1 specification" } }
     });
     if let Some(obj) = part_a.as_object() {

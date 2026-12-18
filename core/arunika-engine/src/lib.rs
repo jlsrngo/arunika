@@ -3,6 +3,7 @@ pub mod account;
 pub mod acp;
 pub mod automation;
 pub mod background;
+pub mod control_plane;
 pub mod desktop;
 pub mod diff;
 pub mod files;
@@ -273,6 +274,7 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(share::router())
         .merge(sync::router())
         .merge(account::router())
+        .merge(control_plane::router())
         .fallback(handle_fallback)
         .layer(axum::Extension(rt.llm.clone()))
         .layer(axum::Extension(rt))
