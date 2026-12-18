@@ -210,6 +210,7 @@ async fn handle_inbox_enqueue(
 }
 
 async fn handle_command_list(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
@@ -224,7 +225,13 @@ async fn handle_command_list(
     } else {
         normalize_workspace_path(dir)
     };
-    Json(command::list_commands_for_workspace(&ws)).into_response()
+    let list = match rt {
+        Some(Extension(r)) => {
+            command::list_commands_with_mcp(r.llm.tools(), &ws).await
+        }
+        None => command::list_commands_for_workspace(&ws),
+    };
+    Json(list).into_response()
 }
 
 async fn handle_prompt_route(

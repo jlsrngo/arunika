@@ -1,4 +1,6 @@
+use arunika_contracts::ToolExecutor;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -210,7 +212,7 @@ pub fn list_commands_for_workspace(workspace_dir: &str) -> Vec<CommandInfo> {
     list
 }
 
-pub fn resolve_slash_command(workspace_dir: &str, input: &str) -> Option<(CommandInfo, String)> {
+pub fn parse_slash_invocation(input: &str) -> Option<(String, String)> {
     let trimmed = input.trim_start();
     let rest = trimmed.strip_prefix('/')?;
     let mut parts = rest.splitn(2, char::is_whitespace);
@@ -218,16 +220,202 @@ pub fn resolve_slash_command(workspace_dir: &str, input: &str) -> Option<(Comman
     if cmd_name.is_empty() {
         return None;
     }
-    let args = parts.next().unwrap_or("").trim();
+    let args = parts.next().unwrap_or("").trim().to_string();
+    Some((cmd_name, args))
+}
+
+fn run_shell_substitution(command: &str) -> String {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd.exe");
+        c.arg("/C").arg(trimmed);
+        c
+    } else {
+        let mut c = std::process::Command::new("/bin/sh");
+        c.args(["-c", trimmed]);
+        c
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    match cmd.output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if stdout.is_empty() {
+                stderr
+            } else if stderr.is_empty() {
+                stdout
+            } else {
+                format!("{}\n{}", stdout, stderr)
+            }
+        }
+        Err(e) => format!("Shell command failed: {}", e),
+    }
+}
+
+pub fn expand_shell_substitutions(template: &str) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(pos) = rest.find("!`") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 2..];
+        if let Some(end) = after.find('`') {
+            let cmd = &after[..end];
+            out.push_str(&run_shell_substitution(cmd));
+            rest = &after[end + 1..];
+        } else {
+            out.push_str("!`");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn mcp_prompt_argument_names(prompt: &Value) -> Vec<String> {
+    prompt
+        .get("arguments")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    a.get("name")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn mcp_prompt_arguments_map(prompt: &Value) -> Value {
+    let map: serde_json::Map<String, Value> = mcp_prompt_argument_names(prompt)
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| (n, Value::String(format!("${}", i + 1))))
+        .collect();
+    Value::Object(map)
+}
+
+fn mcp_prompt_hints(prompt: &Value) -> Vec<String> {
+    (1..=mcp_prompt_argument_names(prompt).len())
+        .map(|i| format!("${}", i))
+        .collect()
+}
+
+fn mcp_command_info(prompt: &Value, template: String, hints: Vec<String>) -> Option<CommandInfo> {
+    let name = prompt
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    Some(CommandInfo {
+        name,
+        description: prompt
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        agent: None,
+        model: None,
+        source: "mcp".to_string(),
+        template,
+        subtask: false,
+        hints,
+    })
+}
+
+pub async fn list_commands_with_mcp(
+    executor: &dyn ToolExecutor,
+    workspace_dir: &str,
+) -> Vec<CommandInfo> {
+    let mut map: HashMap<String, CommandInfo> = list_commands_for_workspace(workspace_dir)
+        .into_iter()
+        .map(|c| (c.name.to_lowercase(), c))
+        .collect();
+    for prompt in executor.list_mcp_prompts(workspace_dir).await {
+        let Some(server) = prompt.get("server").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(name) = prompt.get("name").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let template = executor
+            .get_mcp_prompt(
+                workspace_dir,
+                server.to_string(),
+                name.to_string(),
+                mcp_prompt_arguments_map(&prompt),
+            )
+            .await
+            .unwrap_or_default();
+        let hints = mcp_prompt_hints(&prompt);
+        if let Some(info) = mcp_command_info(&prompt, template, hints) {
+            map.insert(info.name.to_lowercase(), info);
+        }
+    }
+    let mut list: Vec<CommandInfo> = map.into_values().collect();
+    list.sort_by(|a, b| a.name.cmp(&b.name));
+    list
+}
+
+pub async fn resolve_slash_command_async(
+    executor: &dyn ToolExecutor,
+    workspace_dir: &str,
+    input: &str,
+) -> Option<(CommandInfo, String)> {
+    let (cmd_name, args) = parse_slash_invocation(input)?;
+    if let Some(found) = list_commands_for_workspace(workspace_dir)
+        .into_iter()
+        .find(|c| c.name.to_lowercase() == cmd_name)
+    {
+        let expanded = expand_command_template(&found.template, &args);
+        return Some((found, expand_shell_substitutions(&expanded)));
+    }
+    let prompts = executor.list_mcp_prompts(workspace_dir).await;
+    let prompt = prompts.iter().find(|p| {
+        p.get("name")
+            .and_then(|v| v.as_str())
+            .map(|n| n.to_lowercase() == cmd_name)
+            .unwrap_or(false)
+    })?;
+    let server = prompt.get("server").and_then(|v| v.as_str())?;
+    let prompt_name = prompt.get("name").and_then(|v| v.as_str())?;
+    let template = executor
+        .get_mcp_prompt(
+            workspace_dir,
+            server.to_string(),
+            prompt_name.to_string(),
+            mcp_prompt_arguments_map(prompt),
+        )
+        .await
+        .ok()?;
+    let expanded = expand_command_template(&template, &args);
+    let hints = mcp_prompt_hints(prompt);
+    let info = mcp_command_info(prompt, template, hints)?;
+    Some((info, expand_shell_substitutions(&expanded)))
+}
+
+pub fn resolve_slash_command(workspace_dir: &str, input: &str) -> Option<(CommandInfo, String)> {
+    let (cmd_name, args) = parse_slash_invocation(input)?;
     let commands = list_commands_for_workspace(workspace_dir);
-    let cmd = commands.into_iter().find(|c| c.name.to_lowercase() == cmd_name)?;
-    let expanded = expand_command_template(&cmd.template, args);
-    Some((cmd, expanded))
+    let cmd = commands
+        .into_iter()
+        .find(|c| c.name.to_lowercase() == cmd_name)?;
+    let expanded = expand_command_template(&cmd.template, &args);
+    Some((cmd, expand_shell_substitutions(&expanded)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn test_expand_command_template_positional_and_arguments() {
@@ -267,5 +455,99 @@ mod tests {
 
         assert!(resolve_slash_command(&ws, "normal prompt").is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_shell_substitution_in_command_templates() {
+        let expanded = expand_shell_substitutions("Before !`echo hello` after");
+        assert_eq!(expanded, "Before hello after");
+        assert_eq!(expand_shell_substitutions("no shell here"), "no shell here");
+        assert_eq!(expand_shell_substitutions("broken !`marker"), "broken !`marker");
+
+        let dir = std::env::temp_dir().join(format!("arunika_cmd_shell_{}", std::process::id()));
+        let cmd_dir = dir.join(".opencode").join("command");
+        let _ = std::fs::create_dir_all(&cmd_dir);
+        std::fs::write(
+            cmd_dir.join("shelltest.md"),
+            "---\ndescription: Shell test\n---\nOutput !`echo generated` for $ARGUMENTS",
+        )
+        .unwrap();
+        let ws = dir.to_string_lossy().to_string();
+        let (cmd, text) = resolve_slash_command(&ws, "/shelltest target").unwrap();
+        assert_eq!(cmd.name, "shelltest");
+        assert_eq!(text, "Output generated for target");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    struct TestMcpExecutor;
+
+    impl ToolExecutor for TestMcpExecutor {
+        fn tool_definitions(&self) -> Vec<Value> {
+            Vec::new()
+        }
+        fn repair_tool_args(&self, raw: &str) -> Result<Value, String> {
+            serde_json::from_str(raw).map_err(|e| e.to_string())
+        }
+        fn bound_output(&self, _tool_name: &str, output: &str) -> (String, bool) {
+            (output.to_string(), false)
+        }
+        fn list_mcp_prompts<'a>(
+            &'a self,
+            _workspace_dir: &'a str,
+        ) -> arunika_contracts::BoxFuture<'a, Vec<Value>> {
+            Box::pin(async {
+                vec![json!({
+                    "server": "docs",
+                    "name": "explain",
+                    "description": "Explain a file",
+                    "arguments": [{ "name": "file", "required": true }, { "name": "style" }]
+                })]
+            })
+        }
+        fn get_mcp_prompt<'a>(
+            &'a self,
+            _workspace_dir: &'a str,
+            server: String,
+            prompt: String,
+            arguments: Value,
+        ) -> arunika_contracts::BoxFuture<'a, Result<String, String>> {
+            Box::pin(async move {
+                let file = arguments.get("file").and_then(|v| v.as_str()).unwrap_or("");
+                let style = arguments.get("style").and_then(|v| v.as_str()).unwrap_or("");
+                Ok(format!("{}: Explain {} in {} for {}", server, file, style, prompt))
+            })
+        }
+        fn execute<'a>(
+            &'a self,
+            _ctx: arunika_contracts::ToolExecutionContext,
+            _name: &'a str,
+            _args: &'a Value,
+        ) -> arunika_contracts::BoxFuture<'a, Value> {
+            Box::pin(async { Value::Null })
+        }
+    }
+
+    #[tokio::test]
+    async fn test_mcp_prompt_commands_list_and_resolve() {
+        let exec = TestMcpExecutor;
+        let list = list_commands_with_mcp(&exec, "").await;
+        let explain = list
+            .iter()
+            .find(|c| c.name == "explain")
+            .expect("mcp command listed");
+        assert_eq!(explain.source, "mcp");
+        assert_eq!(explain.description.as_deref(), Some("Explain a file"));
+        assert_eq!(explain.hints, vec!["$1", "$2"]);
+        assert!(explain.template.contains("$1"));
+        assert!(list.iter().any(|c| c.name == "init"));
+
+        let (cmd, text) = resolve_slash_command_async(&exec, "", "/explain main.rs brief")
+            .await
+            .expect("mcp command resolved");
+        assert_eq!(cmd.source, "mcp");
+        assert_eq!(cmd.name, "explain");
+        assert_eq!(text, "docs: Explain main.rs in brief for explain");
+        assert!(resolve_slash_command_async(&exec, "", "/unknown").await.is_none());
+        assert!(resolve_slash_command_async(&exec, "", "plain text").await.is_none());
     }
 }

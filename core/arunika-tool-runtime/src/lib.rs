@@ -156,6 +156,22 @@ impl ToolExecutor for ToolRuntime {
         mcp::mcp_instructions_block(workspace_dir)
     }
 
+    fn list_mcp_prompts<'a>(&'a self, workspace_dir: &'a str) -> BoxFuture<'a, Vec<Value>> {
+        Box::pin(async move { mcp::list_mcp_prompts(workspace_dir).await })
+    }
+
+    fn get_mcp_prompt<'a>(
+        &'a self,
+        workspace_dir: &'a str,
+        server: String,
+        prompt: String,
+        arguments: Value,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            mcp::get_mcp_prompt(workspace_dir, &server, &prompt, arguments).await
+        })
+    }
+
     fn resolve_tool_name(&self, name: &str) -> String {
         let lower = name.to_lowercase();
         if lower == name {

@@ -88,8 +88,12 @@ pub async fn handle_prompt(
     }
 
     let mut cmd_agent: Option<String> = None;
-    if let Some((cmd_info, expanded_prompt)) =
-        super::command::resolve_slash_command(&workspace_dir, &prompt_text)
+    if let Some((cmd_info, expanded_prompt)) = super::command::resolve_slash_command_async(
+        rt.tools(),
+        &workspace_dir,
+        &prompt_text,
+    )
+    .await
     {
         prompt_text = expanded_prompt;
         cmd_agent = cmd_info.agent.clone();

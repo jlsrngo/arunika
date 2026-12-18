@@ -53,6 +53,18 @@ pub trait ToolExecutor: Send + Sync {
     fn mcp_instructions_block(&self, _workspace_dir: &str) -> Option<String> {
         None
     }
+    fn list_mcp_prompts<'a>(&'a self, _workspace_dir: &'a str) -> BoxFuture<'a, Vec<Value>> {
+        Box::pin(async { Vec::new() })
+    }
+    fn get_mcp_prompt<'a>(
+        &'a self,
+        _workspace_dir: &'a str,
+        _server: String,
+        _prompt: String,
+        _arguments: Value,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async { Err("MCP prompts not available".to_string()) })
+    }
     fn resolve_tool_name(&self, name: &str) -> String {
         name.to_string()
     }

@@ -601,6 +601,121 @@ pub async fn discover_mcp_tools(workspace_dir: &str) -> (Vec<McpServerStatus>, V
     (statuses, tools)
 }
 
+pub async fn fetch_prompts_for_server(
+    workspace_dir: &str,
+    server: &McpServerConfig,
+) -> Vec<Value> {
+    let Ok(res) = rpc_call(workspace_dir, server, "prompts/list", json!({})).await else {
+        return Vec::new();
+    };
+    let Some(arr) = res.get("prompts").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for p in arr {
+        let Some(name) = p.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let arguments = p
+            .get("arguments")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        let arg_name = x.get("name").and_then(|v| v.as_str())?;
+                        if arg_name.is_empty() {
+                            return None;
+                        }
+                        Some(json!({
+                            "name": arg_name,
+                            "description": x.get("description").cloned().unwrap_or(Value::Null),
+                            "required": x.get("required").and_then(|v| v.as_bool()).unwrap_or(false)
+                        }))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        out.push(json!({
+            "server": server.name,
+            "name": name,
+            "description": p.get("description").cloned().unwrap_or(Value::Null),
+            "arguments": arguments
+        }));
+    }
+    out
+}
+
+pub async fn fetch_prompt_for_server(
+    workspace_dir: &str,
+    server: &McpServerConfig,
+    prompt_name: &str,
+    arguments: Value,
+) -> Result<String, String> {
+    let res = rpc_call(
+        workspace_dir,
+        server,
+        "prompts/get",
+        json!({
+            "name": prompt_name,
+            "arguments": if arguments.is_null() || !arguments.is_object() {
+                json!({})
+            } else {
+                arguments
+            }
+        }),
+    )
+    .await?;
+    let text = res
+        .get("messages")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let content = m.get("content")?;
+                    if content.get("type").and_then(|v| v.as_str()) == Some("text") {
+                        content
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    Ok(text)
+}
+
+pub async fn list_mcp_prompts(workspace_dir: &str) -> Vec<Value> {
+    let servers = load_mcp_servers(workspace_dir);
+    let mut out = Vec::new();
+    for server in servers.iter().filter(|s| s.enabled) {
+        out.extend(fetch_prompts_for_server(workspace_dir, server).await);
+    }
+    out
+}
+
+pub async fn get_mcp_prompt(
+    workspace_dir: &str,
+    server_name: &str,
+    prompt_name: &str,
+    arguments: Value,
+) -> Result<String, String> {
+    let servers = load_mcp_servers(workspace_dir);
+    let Some(server) = servers
+        .iter()
+        .find(|s| s.name == server_name && s.enabled)
+    else {
+        return Err(format!(
+            "MCP server '{}' is not configured or disabled.",
+            server_name
+        ));
+    };
+    fetch_prompt_for_server(workspace_dir, server, prompt_name, arguments).await
+}
+
 pub fn mcp_tool_to_openai_definition(spec: &McpToolSpec) -> Value {
     json!({
         "type": "function",
@@ -772,5 +887,76 @@ mod tests {
         let expected = "<mcp_instructions>\n  <server name=\"alpha\">\n    hello\n  </server>\n  <server name=\"zeta\">\n    first\n    second\n  </server>\n</mcp_instructions>";
         assert_eq!(block, expected);
         assert!(render_mcp_instructions(&[]).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_mcp_prompts_list_and_get_over_remote_transport() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..6 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let (status, body) = if req_str.contains("\"initialize\"") {
+                    (
+                        "200 OK",
+                        r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}"#,
+                    )
+                } else if req_str.contains("notifications/initialized") {
+                    ("202 Accepted", "")
+                } else if req_str.contains("\"prompts/list\"") {
+                    (
+                        "200 OK",
+                        r#"{"jsonrpc":"2.0","id":2,"result":{"prompts":[{"name":"explain","description":"Explain topic","arguments":[{"name":"topic","required":true},{"name":"style"}]}]}}"#,
+                    )
+                } else if req_str.contains("\"prompts/get\"") && req_str.contains("rust") {
+                    (
+                        "200 OK",
+                        r#"{"jsonrpc":"2.0","id":2,"result":{"messages":[{"role":"user","content":{"type":"text","text":"Explain rust done"}},{"role":"user","content":{"type":"text","text":"Use concise style"}}]}}"#,
+                    )
+                } else {
+                    ("400 Bad Request", r#"{"error":"unexpected request"}"#)
+                };
+                let resp = format!(
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status,
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let server = McpServerConfig {
+            name: "mockprompts".to_string(),
+            enabled: true,
+            timeout_ms: 3000,
+            transport: McpTransport::Remote {
+                url: format!("http://{}/mcp", addr),
+                headers: HashMap::new(),
+            },
+        };
+        let prompts = fetch_prompts_for_server(".", &server).await;
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0]["name"], "explain");
+        assert_eq!(prompts[0]["server"], "mockprompts");
+        assert_eq!(prompts[0]["arguments"][0]["name"], "topic");
+
+        let text = fetch_prompt_for_server(
+            ".",
+            &server,
+            "explain",
+            json!({ "topic": "rust", "style": "concise" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(text, "Explain rust done\nUse concise style");
     }
 }
