@@ -3,6 +3,7 @@ pub mod pages;
 pub mod panels;
 pub mod shell;
 pub mod theme;
+pub mod viewers;
 
 #[cfg(test)]
 mod tests {

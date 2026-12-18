@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–13 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 14 (Read-Only Spreadsheet / Grid Viewer).
+**Status Saat Ini:** Batch 1–14 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 15 (Read-Only Word Document Viewer).
 
 ---
 
@@ -39,7 +39,7 @@
 | **Batch 11** | Halaman Settings | `SettingsPage.tsx` | `core/arunika-ui/src/pages/settings/*` | **Selesai** |
 | **Batch 12** | Halaman Knowledge | `KnowledgePage.tsx` | `core/arunika-ui/src/pages/knowledge/*` | **Selesai** |
 | **Batch 13** | Halaman History & Tasks Board | `HistoryPage.tsx`, `TasksBoardPage.tsx` | `core/arunika-ui/src/pages/{history,tasks}/*` | **Selesai** |
-| **Batch 14** | Viewer: Spreadsheet / Grid | `SpreadsheetViewer.tsx`, `grid/GridRenderer.tsx` | `core/arunika-ui/src/viewers/grid.rs` | Belum |
+| **Batch 14** | Viewer: Spreadsheet / Grid (read-only) | `SpreadsheetViewer.tsx`, `grid/GridRenderer.tsx` | `core/arunika-ui/src/viewers/grid.rs` | **Selesai** |
 | **Batch 15** | Viewer: Word Document | `WordViewer.tsx` | `core/arunika-ui/src/viewers/word.rs` | Belum |
 | **Batch 16** | Viewer: Presentation Deck | `DeckViewer.tsx` | `core/arunika-ui/src/viewers/deck.rs` | Belum |
 | **Batch 17** | Viewer: PDF | `PdfViewer.tsx` | `core/arunika-ui/src/viewers/pdf.rs` | Belum |
@@ -132,6 +132,11 @@
   - Kanban board 4 kolom (`Overdue`, `Today`, `In Progress`, `Upcoming`) + tampilan Completed History, tambah/edit/hapus tugas, toggle subtasks, lampiran file yang langsung membuka ke `CenterPanel`, persisten via `/api/tasks`.
 - Menghubungkan `HistoryPage` & `TasksBoardPage` ke rute `AppRoute::History` & `AppRoute::Tasks` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
 
+### Batch 14 — Read-Only Spreadsheet / Grid Viewer (`GridViewer`)
+- Menambahkan dependensi crate internal [`core/arunika-grid`](core/arunika-grid/Cargo.toml) ke [`core/arunika-ui/Cargo.toml`](core/arunika-ui/Cargo.toml).
+- Membangun [`core/arunika-ui/src/viewers/grid.rs`](core/arunika-ui/src/viewers/grid.rs) (penampil **strictly read-only** tanpa ribbon/editor): parser `.xlsx`/`.xls` (`import_xlsx_bytes`) & `.csv`/`.tsv`, sheet switcher tabs, grid `uniform_list` tervirtualisasi dengan header kolom `A/B/C`, perataan angka & OpenType `tnum`, serta bar inspeksi sel read-only (nilai + formula).
+- Menghubungkan `TabKind::Grid` ke `GridViewer` di [`core/arunika-ui/src/panels/center/mod.rs`](core/arunika-ui/src/panels/center/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -140,7 +145,7 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (21/21)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, Chat, Center/SplitDiff, Settings, Knowledge, History, Tasks, tema, `EngineBridge`, dan shell lulus dalam 0.02s. |
+| `cargo test -p arunika-ui` | **Lulus (22/22)** | Semua test panel, halaman Settings/Knowledge/History/Tasks, serta `GridViewer` read-only lulus dalam 0.02s. |
 | `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.77s`, 0 error. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
@@ -151,4 +156,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 14:** Implementasikan Read-Only Spreadsheet / Grid Viewer (`core/arunika-ui/src/viewers/grid.rs`) berbasis crate `arunika-grid` (tanpa ribbon/editor).
+1. **Batch 15:** Implementasikan Read-Only Word Document Viewer (`core/arunika-ui/src/viewers/word.rs`) berbasis crate `arunika-word` (tanpa ribbon/editor).

@@ -6,6 +6,7 @@ use crate::panels::sop::SopCenterView;
 use crate::panels::sop::model::{SopCenterMode, SopPlaybookDef};
 use crate::panels::source_control::model::DocumentChangeItem;
 use crate::theme::tabular_nums;
+use crate::viewers::grid::GridViewer;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -46,6 +47,7 @@ pub struct CenterPanel {
     active_tab_id: Option<String>,
     editor_states: HashMap<String, Entity<EditorState>>,
     editor_subs: HashMap<String, Subscription>,
+    grid_viewers: HashMap<String, Entity<GridViewer>>,
     sop_center: Entity<SopCenterView>,
     word_wrap: bool,
     copied_notice: bool,
@@ -67,6 +69,7 @@ impl CenterPanel {
             active_tab_id: None,
             editor_states: HashMap::new(),
             editor_subs: HashMap::new(),
+            grid_viewers: HashMap::new(),
             sop_center,
             word_wrap: true,
             copied_notice: false,
@@ -76,6 +79,17 @@ impl CenterPanel {
     pub fn set_workspace(&mut self, root: Option<String>, cx: &mut Context<Self>) {
         self.workspace_root = root;
         cx.notify();
+    }
+
+    fn resolve_abs_path(&self, path: &str) -> String {
+        let p = std::path::Path::new(path);
+        if p.is_absolute() {
+            return path.to_string();
+        }
+        if let Some(ws) = &self.workspace_root {
+            return PathBuf::from(ws).join(p).to_string_lossy().to_string();
+        }
+        path.to_string()
     }
 
     pub fn set_word_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -114,7 +128,7 @@ impl CenterPanel {
         self.tabs.push(CenterTabItem {
             id: tab_id.clone(),
             kind,
-            title,
+            title: title.clone(),
             path: Some(path.clone()),
             content: String::new(),
             original_content: String::new(),
@@ -128,7 +142,13 @@ impl CenterPanel {
             dirty: false,
             line_count: 1,
         });
-        if kind == TabKind::File {
+        if kind == TabKind::Grid {
+            let eng = self.engine.clone();
+            let full_path = self.resolve_abs_path(&path);
+            let gv_title: SharedString = title.clone();
+            let viewer = cx.new(|cx| GridViewer::new(eng, full_path, gv_title, cx));
+            self.grid_viewers.insert(tab_id.clone(), viewer);
+        } else if kind == TabKind::File {
             self.ensure_editor(&tab_id, "Loading...", false, window, cx);
             let eng = self.engine.clone();
             let ws = self.workspace_root.clone();
@@ -319,6 +339,7 @@ impl CenterPanel {
         self.tabs.remove(pos);
         self.editor_states.remove(tab_id);
         self.editor_subs.remove(tab_id);
+        self.grid_viewers.remove(tab_id);
         if self.active_tab_id.as_deref() == Some(tab_id) {
             self.active_tab_id = self
                 .tabs
@@ -739,6 +760,13 @@ impl Render for CenterPanel {
                         }
                         Some(tab) if tab.kind == TabKind::Sop => {
                             this.child(self.sop_center.clone())
+                        }
+                        Some(tab) if tab.kind == TabKind::Grid => {
+                            if let Some(gv) = self.grid_viewers.get(&tab.id).cloned() {
+                                this.child(gv)
+                            } else {
+                                this
+                            }
                         }
                         Some(tab) if tab.kind == TabKind::Diff => {
                             let row_count = tab.diff_rows.len();
