@@ -66,30 +66,133 @@ fn path_to_file_uri(p: &Path) -> String {
     }
 }
 
+pub struct LspServerSpec {
+    pub id: &'static str,
+    pub exts: &'static [&'static str],
+    pub bin: &'static str,
+    pub args: &'static [&'static str],
+}
+
+pub const LSP_SERVERS: &[LspServerSpec] = &[
+    LspServerSpec { id: "typescript", exts: &["ts", "tsx", "mts", "cts", "mtsx", "ctsx", "js", "jsx", "mjs", "cjs"], bin: "typescript-language-server", args: &["--stdio"] },
+    LspServerSpec { id: "deno", exts: &["ts", "tsx", "js", "jsx", "mjs"], bin: "deno", args: &["lsp"] },
+    LspServerSpec { id: "vue", exts: &["vue"], bin: "vue-language-server", args: &["--stdio"] },
+    LspServerSpec { id: "eslint", exts: &["eslintrc"], bin: "vscode-eslint-language-server", args: &["--stdio"] },
+    LspServerSpec { id: "oxlint", exts: &["oxlintrc"], bin: "oxlint", args: &["--lsp"] },
+    LspServerSpec { id: "biome", exts: &["biome"], bin: "biome", args: &["lsp-proxy"] },
+    LspServerSpec { id: "gopls", exts: &["go"], bin: "gopls", args: &[] },
+    LspServerSpec { id: "ruby-lsp", exts: &["rb", "rake", "gemspec", "ru", "erb"], bin: "ruby-lsp", args: &[] },
+    LspServerSpec { id: "ty", exts: &["pyi"], bin: "ty", args: &["server"] },
+    LspServerSpec { id: "pyright", exts: &["py"], bin: "pyright-langserver", args: &["--stdio"] },
+    LspServerSpec { id: "elixir-ls", exts: &["ex", "exs"], bin: "elixir-ls", args: &[] },
+    LspServerSpec { id: "zls", exts: &["zig", "zon"], bin: "zls", args: &[] },
+    LspServerSpec { id: "csharp", exts: &["cs", "csx"], bin: "csharp-ls", args: &[] },
+    LspServerSpec { id: "razor", exts: &["cshtml", "razor"], bin: "rzls", args: &["--stdio"] },
+    LspServerSpec { id: "fsharp", exts: &["fs", "fsi", "fsx", "fsscript"], bin: "fsautocomplete", args: &[] },
+    LspServerSpec { id: "sourcekit-lsp", exts: &["swift"], bin: "sourcekit-lsp", args: &[] },
+    LspServerSpec { id: "rust", exts: &["rs"], bin: "rust-analyzer", args: &[] },
+    LspServerSpec { id: "clangd", exts: &["c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx"], bin: "clangd", args: &[] },
+    LspServerSpec { id: "svelte", exts: &["svelte"], bin: "svelte-language-server", args: &["--stdio"] },
+    LspServerSpec { id: "astro", exts: &["astro"], bin: "astro-ls", args: &["--stdio"] },
+    LspServerSpec { id: "jdtls", exts: &["java"], bin: "jdtls", args: &[] },
+    LspServerSpec { id: "kotlin-ls", exts: &["kt", "kts"], bin: "kotlin-language-server", args: &[] },
+    LspServerSpec { id: "yaml-ls", exts: &["yaml", "yml"], bin: "yaml-language-server", args: &["--stdio"] },
+    LspServerSpec { id: "lua-ls", exts: &["lua"], bin: "lua-language-server", args: &[] },
+    LspServerSpec { id: "intelephense", exts: &["php"], bin: "intelephense", args: &["--stdio"] },
+    LspServerSpec { id: "prisma", exts: &["prisma"], bin: "prisma-language-server", args: &["--stdio"] },
+    LspServerSpec { id: "dart", exts: &["dart"], bin: "dart", args: &["language-server"] },
+    LspServerSpec { id: "ocaml-lsp", exts: &["ml", "mli"], bin: "ocamllsp", args: &[] },
+    LspServerSpec { id: "bash", exts: &["sh", "bash", "zsh", "ksh"], bin: "bash-language-server", args: &["start"] },
+    LspServerSpec { id: "terraform", exts: &["tf", "tfvars"], bin: "terraform-ls", args: &["serve"] },
+    LspServerSpec { id: "texlab", exts: &["tex", "latex"], bin: "texlab", args: &[] },
+    LspServerSpec { id: "dockerfile", exts: &["dockerfile"], bin: "docker-langserver", args: &["--stdio"] },
+    LspServerSpec { id: "gleam", exts: &["gleam"], bin: "gleam", args: &["lsp"] },
+    LspServerSpec { id: "clojure-lsp", exts: &["clj", "cljs", "cljc", "edn"], bin: "clojure-lsp", args: &[] },
+    LspServerSpec { id: "nixd", exts: &["nix"], bin: "nixd", args: &[] },
+    LspServerSpec { id: "tinymist", exts: &["typ", "typc"], bin: "tinymist", args: &[] },
+    LspServerSpec { id: "haskell-language-server", exts: &["hs", "lhs"], bin: "haskell-language-server-wrapper", args: &[] },
+    LspServerSpec { id: "julials", exts: &["jl"], bin: "julia", args: &["--startup-file=no"] },
+];
+
 fn language_id_for_ext(ext: &str) -> &'static str {
     match ext {
         "rs" => "rust",
-        "ts" => "typescript",
-        "tsx" => "typescriptreact",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" | "mtsx" | "ctsx" => "typescriptreact",
         "js" | "mjs" | "cjs" => "javascript",
         "jsx" => "javascriptreact",
         "py" => "python",
+        "pyi" => "python",
         "go" => "go",
         "json" => "json",
+        "rb" | "rake" | "gemspec" | "ru" => "ruby",
+        "erb" => "erb",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => "cpp",
+        "cs" | "csx" => "csharp",
+        "fs" | "fsi" | "fsx" | "fsscript" => "fsharp",
+        "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "php" => "php",
+        "lua" => "lua",
+        "swift" => "swift",
+        "zig" | "zon" => "zig",
+        "ex" | "exs" => "elixir",
+        "hs" | "lhs" => "haskell",
+        "ml" | "mli" => "ocaml",
+        "clj" | "cljs" | "cljc" | "edn" => "clojure",
+        "sh" | "bash" | "zsh" | "ksh" => "shellscript",
+        "yaml" | "yml" => "yaml",
+        "tf" | "tfvars" => "terraform",
+        "tex" | "latex" => "latex",
+        "svelte" => "svelte",
+        "vue" => "vue",
+        "astro" => "astro",
+        "dart" => "dart",
+        "nix" => "nix",
+        "typ" | "typc" => "typst",
+        "gleam" => "gleam",
+        "prisma" => "prisma",
+        "dockerfile" => "dockerfile",
+        "jl" => "julia",
         _ => "plaintext",
     }
 }
 
-fn server_command_for_ext(ext: &str) -> Option<(&'static str, &'static [&'static str])> {
-    match ext {
-        "rs" => Some(("rust-analyzer", &[])),
-        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => {
-            Some(("typescript-language-server", &["--stdio"]))
+fn binary_on_path(bin: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return true;
         }
-        "py" => Some(("pyright-langserver", &["--stdio"])),
-        "go" => Some(("gopls", &[])),
-        _ => None,
+        #[cfg(windows)]
+        {
+            let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".to_string());
+            exts.split(';')
+                .filter(|e| !e.is_empty())
+                .any(|ext| dir.join(format!("{}{}", bin, ext.to_lowercase())).is_file() || dir.join(format!("{}{}", bin, ext)).is_file())
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    })
+}
+
+fn server_command_for_ext(ext: &str) -> Option<(&'static str, &'static [&'static str])> {
+    let mut first = None;
+    for spec in LSP_SERVERS.iter().filter(|spec| spec.exts.contains(&ext)) {
+        if first.is_none() {
+            first = Some((spec.bin, spec.args));
+        }
+        if binary_on_path(spec.bin) {
+            return Some((spec.bin, spec.args));
+        }
     }
+    first
 }
 
 fn send_lsp_message(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
@@ -634,6 +737,9 @@ mod tests {
             Some("typescript-language-server")
         );
         assert!(server_command_for_ext("unknown_xyz").is_none());
+        assert!(LSP_SERVERS.len() >= 38);
+        assert_eq!(server_command_for_ext("rb").map(|(b, _)| b), Some("ruby-lsp"));
+        assert_eq!(server_command_for_ext("cs").map(|(b, _)| b), Some("csharp-ls"));
         let uri = path_to_file_uri(Path::new("F:/JS/Arunika/Cargo.toml"));
         assert!(uri.starts_with("file:///"));
     }
