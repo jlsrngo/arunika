@@ -37,6 +37,9 @@ pub fn word_ir_tool_definition() -> Value {
                 "reject_revisions",
                 "add_image",
                 "mail_merge",
+                "add_equation",
+                "add_endnote",
+                "add_content_control",
                 "undo",
                 "redo"
             ]
@@ -216,6 +219,20 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
                     "width_pt": width_pt,
                     "height_pt": height_pt,
                     "alt": alt,
+                }),
+                Block::Equation { latex } => json!({
+                    "index": i,
+                    "kind": "equation",
+                    "latex": latex,
+                }),
+                Block::ContentControl { tag, alias, control_kind, value, checked, .. } => json!({
+                    "index": i,
+                    "kind": "content_control",
+                    "tag": tag,
+                    "alias": alias,
+                    "control_kind": control_kind,
+                    "value": value,
+                    "checked": checked,
                 }),
             })
             .collect();

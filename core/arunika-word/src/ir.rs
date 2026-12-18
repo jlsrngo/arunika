@@ -1,6 +1,7 @@
 use crate::engine::WordEngine;
 use crate::model::{
-    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, RevisionKind, Run, SectionProps,
+    Align, Block, CharProps, ContentControlKind, ListKind, PageOrientation, ParaProps,
+    RevisionKind, Run, SectionProps,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -214,6 +215,26 @@ pub enum WordIrAction {
     },
     MailMerge {
         records: Vec<HashMap<String, String>>,
+    },
+    AddEquation {
+        latex: String,
+    },
+    AddEndnote {
+        block_index: usize,
+        text: String,
+    },
+    AddContentControl {
+        tag: String,
+        #[serde(default)]
+        alias: String,
+        #[serde(default)]
+        control_kind: ContentControlKind,
+        #[serde(default)]
+        value: String,
+        #[serde(default)]
+        checked: bool,
+        #[serde(default)]
+        options: Vec<String>,
     },
     Undo,
     Redo,
@@ -500,6 +521,35 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                     return Err(format!("[CHECK] action[{idx}] mail_merge requires non-empty `records`"));
                 }
                 engine.apply_mail_merge(records);
+            }
+            WordIrAction::AddEquation { latex } => {
+                if latex.trim().is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] add_equation requires non-empty `latex`"));
+                }
+                engine.add_equation(latex);
+            }
+            WordIrAction::AddEndnote { block_index, text } => {
+                engine.add_endnote(*block_index, text)?;
+            }
+            WordIrAction::AddContentControl {
+                tag,
+                alias,
+                control_kind,
+                value,
+                checked,
+                options,
+            } => {
+                if tag.trim().is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] add_content_control requires non-empty `tag`"));
+                }
+                engine.add_content_control(
+                    tag,
+                    alias,
+                    *control_kind,
+                    value,
+                    *checked,
+                    options.clone(),
+                );
             }
             WordIrAction::Undo => {
                 engine.undo();

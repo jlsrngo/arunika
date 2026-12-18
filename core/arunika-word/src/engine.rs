@@ -1,6 +1,7 @@
 use crate::model::{
-    Block, CharProps, Comment, Footnote, ListKind, ParaProps, Paragraph, RevisionInfo,
-    RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge, WordDocument,
+    Block, CharProps, Comment, ContentControlKind, Endnote, Footnote, ListKind, ParaProps,
+    Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge,
+    WordDocument,
 };
 use std::collections::HashMap;
 
@@ -11,6 +12,7 @@ pub struct WordEngine {
     redo_stack: Vec<WordDocument>,
     next_comment_id: u32,
     next_footnote_id: u32,
+    next_endnote_id: u32,
 }
 
 impl Default for WordEngine {
@@ -27,18 +29,21 @@ impl WordEngine {
             redo_stack: Vec::new(),
             next_comment_id: 1,
             next_footnote_id: 1,
+            next_endnote_id: 1,
         }
     }
 
     pub fn from_doc(doc: WordDocument) -> Self {
         let next_comment_id = doc.comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
         let next_footnote_id = doc.footnotes.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        let next_endnote_id = doc.endnotes.iter().map(|e| e.id).max().unwrap_or(0) + 1;
         Self {
             doc,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             next_comment_id,
             next_footnote_id,
+            next_endnote_id,
         }
     }
 
@@ -399,6 +404,50 @@ impl WordEngine {
     pub fn apply_mail_merge(&mut self, records: &[HashMap<String, String>]) {
         self.snapshot();
         self.doc = self.doc.mail_merge(records);
+    }
+
+    pub fn add_equation(&mut self, latex: impl Into<String>) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Equation {
+            latex: latex.into(),
+        });
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn add_endnote(&mut self, block_index: usize, text: impl Into<String>) -> Result<u32, String> {
+        if block_index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {block_index} out of bounds"));
+        }
+        self.snapshot();
+        let id = self.next_endnote_id;
+        self.next_endnote_id += 1;
+        self.doc.endnotes.push(Endnote {
+            id,
+            block_index,
+            text: text.into(),
+        });
+        Ok(id)
+    }
+
+    pub fn add_content_control(
+        &mut self,
+        tag: impl Into<String>,
+        alias: impl Into<String>,
+        control_kind: ContentControlKind,
+        value: impl Into<String>,
+        checked: bool,
+        options: Vec<String>,
+    ) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::ContentControl {
+            tag: tag.into(),
+            alias: alias.into(),
+            control_kind,
+            value: value.into(),
+            checked,
+            options,
+        });
+        self.doc.blocks.len() - 1
     }
 
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {

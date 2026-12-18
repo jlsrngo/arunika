@@ -7,9 +7,9 @@ pub use docx::{export_docx_bytes, import_docx_bytes};
 pub use engine::WordEngine;
 pub use ir::{apply_word_ir, RunSpec, WordIrAction, WordIrRequest, WordIrSummary};
 pub use model::{
-    Align, Block, CharProps, Comment, Footnote, ListKind, PageOrientation, ParaProps, Paragraph,
-    RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge,
-    WordDocument,
+    Align, Block, CharProps, Comment, ContentControlKind, Endnote, Footnote, ListKind,
+    PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, Table,
+    TableCell, TableRow, VMerge, WordDocument,
 };
 
 #[cfg(test)]

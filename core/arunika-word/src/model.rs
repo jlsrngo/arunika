@@ -225,6 +225,17 @@ pub struct Table {
     pub border_color: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentControlKind {
+    #[default]
+    PlainText,
+    RichText,
+    CheckBox,
+    DropDown,
+    Date,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Block {
@@ -238,6 +249,22 @@ pub enum Block {
         height_pt: f32,
         #[serde(default)]
         alt: String,
+    },
+    Equation {
+        latex: String,
+    },
+    ContentControl {
+        tag: String,
+        #[serde(default)]
+        alias: String,
+        #[serde(default)]
+        control_kind: ContentControlKind,
+        #[serde(default)]
+        value: String,
+        #[serde(default)]
+        checked: bool,
+        #[serde(default)]
+        options: Vec<String>,
     },
 }
 
@@ -299,6 +326,13 @@ pub struct Footnote {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Endnote {
+    pub id: u32,
+    pub block_index: usize,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WordDocument {
     pub title: String,
     pub author: String,
@@ -308,6 +342,8 @@ pub struct WordDocument {
     pub comments: Vec<Comment>,
     #[serde(default)]
     pub footnotes: Vec<Footnote>,
+    #[serde(default)]
+    pub endnotes: Vec<Endnote>,
     #[serde(default)]
     pub media: BTreeMap<String, Vec<u8>>,
 }
@@ -327,6 +363,7 @@ impl WordDocument {
             section: SectionProps::default(),
             comments: Vec::new(),
             footnotes: Vec::new(),
+            endnotes: Vec::new(),
             media: BTreeMap::new(),
         }
     }
@@ -365,6 +402,19 @@ impl WordDocument {
                     }
                 }
                 Block::PageBreak | Block::Toc { .. } | Block::Image { .. } => {}
+                Block::Equation { latex } => lines.push(latex.clone()),
+                Block::ContentControl {
+                    control_kind,
+                    value,
+                    checked,
+                    ..
+                } => {
+                    if *control_kind == ContentControlKind::CheckBox {
+                        lines.push(if *checked { "[x]".to_string() } else { "[ ]".to_string() });
+                    } else if !value.is_empty() {
+                        lines.push(value.clone());
+                    }
+                }
             }
         }
         lines.join("\n")
@@ -469,6 +519,26 @@ impl WordDocument {
                     num_counter = 0;
                     out.push(format!("![{alt}]({media_id})"));
                 }
+                Block::Equation { latex } => {
+                    num_counter = 0;
+                    out.push(format!("$$\n{latex}\n$$"));
+                }
+                Block::ContentControl {
+                    alias,
+                    tag,
+                    control_kind,
+                    value,
+                    checked,
+                    ..
+                } => {
+                    num_counter = 0;
+                    let label = if alias.is_empty() { tag } else { alias };
+                    if *control_kind == ContentControlKind::CheckBox {
+                        out.push(format!("- [{}] {label}", if *checked { "x" } else { " " }));
+                    } else {
+                        out.push(format!("**{label}:** {value}"));
+                    }
+                }
             }
         }
         out.join("\n\n")
@@ -542,6 +612,32 @@ impl WordDocument {
                 }
                 Block::Image { alt, .. } => {
                     html.push_str(&format!("<figure><figcaption>{}</figcaption></figure>", escape_html(alt)));
+                }
+                Block::Equation { latex } => {
+                    html.push_str(&format!("<div class=\"math\">$${}$$</div>", escape_html(latex)));
+                }
+                Block::ContentControl {
+                    alias,
+                    tag,
+                    control_kind,
+                    value,
+                    checked,
+                    ..
+                } => {
+                    let label = if alias.is_empty() { tag } else { alias };
+                    if *control_kind == ContentControlKind::CheckBox {
+                        html.push_str(&format!(
+                            "<div><input type=\"checkbox\" disabled {}/> {}</div>",
+                            if *checked { "checked" } else { "" },
+                            escape_html(label)
+                        ));
+                    } else {
+                        html.push_str(&format!(
+                            "<div data-sdt=\"{}\">{}</div>",
+                            escape_html(tag),
+                            escape_html(value)
+                        ));
+                    }
                 }
             }
         }
@@ -620,6 +716,17 @@ impl WordDocument {
                         escape_rtf(media_id)
                     ));
                 }
+                Block::Equation { latex } => {
+                    rtf.push_str(&format!("\\pard [Equation: {}]\\par\n", escape_rtf(latex)));
+                }
+                Block::ContentControl { value, checked, control_kind, .. } => {
+                    let txt = if *control_kind == ContentControlKind::CheckBox {
+                        if *checked { "[x]" } else { "[ ]" }
+                    } else {
+                        value.as_str()
+                    };
+                    rtf.push_str(&format!("\\pard {}\\par\n", escape_rtf(txt)));
+                }
             }
         }
         rtf.push('}');
@@ -683,6 +790,12 @@ impl WordDocument {
                 Block::Image { alt, media_id, .. } => {
                     tex.push_str(&format!("% Image: {} ({})\n", escape_latex(alt), escape_latex(media_id)));
                 }
+                Block::Equation { latex } => {
+                    tex.push_str(&format!("\\[\n{latex}\n\\]\n\n"));
+                }
+                Block::ContentControl { value, .. } => {
+                    tex.push_str(&format!("{}\n\n", escape_latex(value)));
+                }
             }
         }
         tex.push_str("\\end{document}\n");
@@ -739,6 +852,24 @@ fn replace_in_block(block: &mut Block, find: &str, replace: &str, case_sensitive
             n
         }
         Block::PageBreak | Block::Toc { .. } | Block::Image { .. } => 0,
+        Block::Equation { latex } => {
+            if case_sensitive && latex.contains(find) {
+                let c = latex.matches(find).count();
+                *latex = latex.replace(find, replace);
+                c
+            } else {
+                0
+            }
+        }
+        Block::ContentControl { value, .. } => {
+            if case_sensitive && value.contains(find) {
+                let c = value.matches(find).count();
+                *value = value.replace(find, replace);
+                c
+            } else {
+                0
+            }
+        }
     }
 }
 

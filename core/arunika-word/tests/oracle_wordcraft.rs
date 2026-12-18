@@ -566,3 +566,64 @@ fn oracle_latex_core_props_settings_and_para_props_roundtrip_e2e() {
         panic!("expected paragraph");
     }
 }
+
+#[test]
+fn oracle_equations_endnotes_and_content_controls_docx_e2e() {
+    let mut eng = WordEngine::new("Technical Spec");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddParagraph {
+                text: Some("Energy-mass equivalence:".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::AddEquation {
+                latex: "E = mc^2".to_string(),
+            },
+            WordIrAction::AddEndnote {
+                block_index: 0,
+                text: "Einstein, 1905.".to_string(),
+            },
+            WordIrAction::AddContentControl {
+                tag: "approved".to_string(),
+                alias: "Approved".to_string(),
+                control_kind: arunika_word::ContentControlKind::CheckBox,
+                value: String::new(),
+                checked: true,
+                options: Vec::new(),
+            },
+        ],
+    )
+    .unwrap();
+
+    assert!(eng.doc.to_markdown().contains("$$"));
+    assert!(eng.doc.to_latex().contains("E = mc^2"));
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let endnotes_xml = read_zip_part(&bytes, "word/endnotes.xml");
+    assert!(endnotes_xml.contains("Einstein, 1905."));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.endnotes.len(), 1);
+    assert_eq!(imported.endnotes[0].text, "Einstein, 1905.");
+    assert!(matches!(
+        &imported.blocks[1],
+        Block::Equation { latex } if latex == "E = mc^2"
+    ));
+    assert!(matches!(
+        &imported.blocks[2],
+        Block::ContentControl { tag, control_kind: arunika_word::ContentControlKind::CheckBox, checked: true, .. } if tag == "approved"
+    ));
+}

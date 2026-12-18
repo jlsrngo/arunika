@@ -1,6 +1,7 @@
 use crate::model::{
-    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, Paragraph, RevisionInfo,
-    RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge, WordDocument,
+    Align, Block, CharProps, ContentControlKind, ListKind, PageOrientation, ParaProps, Paragraph,
+    RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge,
+    WordDocument,
 };
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
@@ -51,6 +52,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     let has_footer = doc.section.footer_text.is_some() || doc.section.page_numbers;
     let has_comments = !doc.comments.is_empty();
     let has_footnotes = !doc.footnotes.is_empty();
+    let has_endnotes = !doc.endnotes.is_empty();
     let has_lists = doc.blocks.iter().any(|b| match b {
         Block::Para(p) => p.props.list_kind.is_some(),
         _ => false,
@@ -69,6 +71,10 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     for f in &doc.footnotes {
         footnote_map.entry(f.block_index).or_default().push(f.id);
     }
+    let mut endnote_map: HashMap<usize, Vec<u32>> = HashMap::new();
+    for e in &doc.endnotes {
+        endnote_map.entry(e.block_index).or_default().push(e.id);
+    }
 
     for (bi, block) in doc.blocks.iter().enumerate() {
         match block {
@@ -78,6 +84,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
                     p,
                     comment_map.get(&bi).map(|v| v.as_slice()).unwrap_or(&[]),
                     footnote_map.get(&bi).map(|v| v.as_slice()).unwrap_or(&[]),
+                    endnote_map.get(&bi).map(|v| v.as_slice()).unwrap_or(&[]),
                     &mut hyperlink_rels,
                     &mut rel_id_counter,
                 );
@@ -119,6 +126,51 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 <pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
 <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
 </pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
+                ));
+            }
+            Block::Equation { latex } => {
+                body_xml.push_str(&format!(
+                    "<w:p><m:oMathPara><m:oMath><m:r><m:t xml:space=\"preserve\">{}</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+                    xml_escape(latex)
+                ));
+            }
+            Block::ContentControl {
+                tag,
+                alias,
+                control_kind,
+                value,
+                checked,
+                options,
+            } => {
+                let kind_pr = match control_kind {
+                    ContentControlKind::CheckBox => format!(
+                        "<w14:checkbox xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\"><w14:checked w14:val=\"{}\"/></w14:checkbox>",
+                        if *checked { "1" } else { "0" }
+                    ),
+                    ContentControlKind::DropDown => {
+                        let items: String = options
+                            .iter()
+                            .map(|o| {
+                                let esc = xml_escape(o);
+                                format!("<w:listItem w:displayText=\"{esc}\" w:value=\"{esc}\"/>")
+                            })
+                            .collect();
+                        format!("<w:dropDownList>{items}</w:dropDownList>")
+                    }
+                    ContentControlKind::Date => "<w:date/>".to_string(),
+                    ContentControlKind::PlainText => "<w:text/>".to_string(),
+                    ContentControlKind::RichText => String::new(),
+                };
+                let display = if *control_kind == ContentControlKind::CheckBox {
+                    if *checked { "☒" } else { "☐" }
+                } else {
+                    value.as_str()
+                };
+                body_xml.push_str(&format!(
+                    "<w:sdt><w:sdtPr><w:alias w:val=\"{}\"/><w:tag w:val=\"{}\"/>{kind_pr}</w:sdtPr><w:sdtContent><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+                    xml_escape(alias),
+                    xml_escape(tag),
+                    xml_escape(display)
                 ));
             }
         }
@@ -169,6 +221,13 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
         next_rid += 1;
         doc_rels.push_str(&format!(
             "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes\" Target=\"footnotes.xml\"/>"
+        ));
+    }
+    if has_endnotes {
+        let rid = format!("rId{next_rid}");
+        next_rid += 1;
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes\" Target=\"endnotes.xml\"/>"
         ));
     }
     {
@@ -226,7 +285,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 
     let document_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">\
 <w:body>{body_xml}{sect_pr}</w:body></w:document>"
     );
 
@@ -263,6 +322,11 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     if has_footnotes {
         content_types.push_str(
             "<Override PartName=\"/word/footnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml\"/>",
+        );
+    }
+    if has_endnotes {
+        content_types.push_str(
+            "<Override PartName=\"/word/endnotes.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml\"/>",
         );
     }
     content_types.push_str(
@@ -387,6 +451,21 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
         fxml.push_str("</w:footnotes>");
         zip_write_str(&mut zip, opts, "word/footnotes.xml", &fxml)?;
     }
+    if has_endnotes {
+        let mut exml = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<w:endnotes xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
+        );
+        for e in &doc.endnotes {
+            exml.push_str(&format!(
+                "<w:endnote w:id=\"{}\"><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:endnote>",
+                e.id,
+                xml_escape(&e.text)
+            ));
+        }
+        exml.push_str("</w:endnotes>");
+        zip_write_str(&mut zip, opts, "word/endnotes.xml", &exml)?;
+    }
 
     let finished = zip.finish().map_err(|e| e.to_string())?;
     Ok(finished.into_inner())
@@ -407,6 +486,7 @@ fn write_paragraph_xml(
     p: &Paragraph,
     comment_ids: &[u32],
     footnote_ids: &[u32],
+    endnote_ids: &[u32],
     hyperlink_rels: &mut Vec<(String, String)>,
     rel_counter: &mut usize,
 ) {
@@ -543,6 +623,11 @@ fn write_paragraph_xml(
     for fid in footnote_ids {
         out.push_str(&format!(
             "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:footnoteReference w:id=\"{fid}\"/></w:r>"
+        ));
+    }
+    for eid in endnote_ids {
+        out.push_str(&format!(
+            "<w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:endnoteReference w:id=\"{eid}\"/></w:r>"
         ));
     }
 
@@ -689,13 +774,18 @@ fn write_table_xml(
                             p,
                             &[],
                             &[],
+                            &[],
                             hyperlink_rels,
                             rel_counter,
                         ),
                         Block::Table(nt) => {
                             write_table_xml(out, nt, hyperlink_rels, rel_counter)
                         }
-                        Block::PageBreak | Block::Toc { .. } | Block::Image { .. } => {}
+                        Block::PageBreak
+                        | Block::Toc { .. }
+                        | Block::Image { .. }
+                        | Block::Equation { .. }
+                        | Block::ContentControl { .. } => {}
                     }
                 }
             }
@@ -742,6 +832,7 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
     let footer_xml = read_zip_entry(&mut archive, "word/footer1.xml");
     let comments_xml = read_zip_entry(&mut archive, "word/comments.xml");
     let footnotes_xml = read_zip_entry(&mut archive, "word/footnotes.xml");
+    let endnotes_xml = read_zip_entry(&mut archive, "word/endnotes.xml");
 
     let rel_targets = parse_rels_map(&rels_xml);
     let mut doc = WordDocument::new("Imported Document");
@@ -800,21 +891,65 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
             }
         } else if Some(off) == next_sdt {
             if let Some((end, sdt_xml)) = find_balanced_tag(&body[abs..], "<w:sdt", "</w:sdt>") {
-                let title = extract_plain_text(sdt_xml);
-                doc.blocks.push(Block::Toc {
-                    title: if title.is_empty() {
-                        "Table of Contents".to_string()
+                if sdt_xml.contains("TOC") {
+                    let title = extract_plain_text(sdt_xml);
+                    doc.blocks.push(Block::Toc {
+                        title: if title.is_empty() {
+                            "Table of Contents".to_string()
+                        } else {
+                            title
+                        },
+                    });
+                } else {
+                    let tag = extract_tag_attr(sdt_xml, "<w:tag", "w:val").unwrap_or_default();
+                    let alias = extract_tag_attr(sdt_xml, "<w:alias", "w:val").unwrap_or_default();
+                    let control_kind = if sdt_xml.contains("w14:checkbox") {
+                        ContentControlKind::CheckBox
+                    } else if sdt_xml.contains("<w:dropDownList") {
+                        ContentControlKind::DropDown
+                    } else if sdt_xml.contains("<w:date") {
+                        ContentControlKind::Date
+                    } else if sdt_xml.contains("<w:text") {
+                        ContentControlKind::PlainText
                     } else {
-                        title
-                    },
-                });
+                        ContentControlKind::RichText
+                    };
+                    let checked = extract_tag_attr(sdt_xml, "<w14:checked", "w14:val")
+                        .map(|v| v == "1" || v == "true")
+                        .unwrap_or(false);
+                    let value = extract_plain_text(sdt_xml);
+                    doc.blocks.push(Block::ContentControl {
+                        tag,
+                        alias,
+                        control_kind,
+                        value,
+                        checked,
+                        options: Vec::new(),
+                    });
+                }
                 pos = abs + end;
             } else {
                 break;
             }
         } else if Some(off) == next_p {
             if let Some((end, p_xml)) = find_balanced_tag(&body[abs..], "<w:p", "</w:p>") {
-                if p_xml.contains("<w:drawing>") {
+                if p_xml.contains("<m:oMath") {
+                    let mut math_txt = String::new();
+                    let mut mpos = 0usize;
+                    while let Some(mo) = p_xml[mpos..].find("<m:t") {
+                        let mabs = mpos + mo;
+                        if let Some(gt) = p_xml[mabs..].find('>') {
+                            let cs = mabs + gt + 1;
+                            if let Some(me) = p_xml[cs..].find("</m:t>") {
+                                math_txt.push_str(&xml_unescape(&p_xml[cs..cs + me]));
+                                mpos = cs + me + 6;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    doc.blocks.push(Block::Equation { latex: math_txt });
+                } else if p_xml.contains("<w:drawing>") {
                     if let Some(rid) = extract_tag_attr(p_xml, "<a:blip", "r:embed") {
                         let target = rel_targets.get(&rid).cloned().unwrap_or_default();
                         let media_id = target.strip_prefix("media/").unwrap_or(&target).to_string();
@@ -915,6 +1050,27 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
                     });
                 }
                 fpos = abs + end + 13;
+            } else {
+                break;
+            }
+        }
+    }
+    if let Some(enxml) = endnotes_xml {
+        let mut epos = 0usize;
+        while let Some(off) = enxml[epos..].find("<w:endnote ") {
+            let abs = epos + off;
+            if let Some(end) = enxml[abs..].find("</w:endnote>") {
+                let block = &enxml[abs..abs + end + 12];
+                let id = extract_attr(block, "w:id").and_then(|s| s.parse().ok()).unwrap_or(1);
+                let text = extract_plain_text(block);
+                if id > 0 && !text.is_empty() {
+                    doc.endnotes.push(crate::model::Endnote {
+                        id,
+                        block_index: 0,
+                        text,
+                    });
+                }
+                epos = abs + end + 12;
             } else {
                 break;
             }
