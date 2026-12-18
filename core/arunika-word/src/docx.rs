@@ -1,7 +1,7 @@
 use crate::model::{
-    Align, Block, CharProps, ContentControlKind, ListKind, PageOrientation, ParaProps, Paragraph,
-    RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge,
-    WordDocument,
+    Align, Block, CharProps, ContentControlKind, DocumentProtection, ListKind, PageOrientation,
+    ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionBreakType, SectionProps, Table,
+    TableCell, TableRow, VMerge, WordDocument,
 };
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
@@ -281,6 +281,29 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     if doc.section.columns > 1 {
         sect_pr.push_str(&format!("<w:cols w:num=\"{}\" w:space=\"720\"/>", doc.section.columns));
     }
+    if doc.section.line_numbering {
+        sect_pr.push_str("<w:lnNumType w:countBy=\"1\" w:start=\"1\" w:restart=\"newPage\"/>");
+    }
+    if let Some(bc) = &doc.section.page_border_color {
+        let hex = clean_hex(bc);
+        sect_pr.push_str(&format!(
+            "<w:pgBorders w:offsetFrom=\"page\">\
+<w:top w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+<w:left w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+<w:bottom w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+<w:right w:val=\"single\" w:sz=\"12\" w:space=\"24\" w:color=\"{hex}\"/>\
+</w:pgBorders>"
+        ));
+    }
+    let break_val = match doc.section.break_type {
+        SectionBreakType::NextPage => None,
+        SectionBreakType::Continuous => Some("continuous"),
+        SectionBreakType::EvenPage => Some("evenPage"),
+        SectionBreakType::OddPage => Some("oddPage"),
+    };
+    if let Some(bv) = break_val {
+        sect_pr.push_str(&format!("<w:type w:val=\"{bv}\"/>"));
+    }
     sect_pr.push_str("</w:sectPr>");
 
     let document_xml = format!(
@@ -347,11 +370,27 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
         Block::Para(p) => p.runs.iter().any(|r| r.revision.is_some()),
         _ => false,
     });
+    let prot_xml = match doc.protection {
+        DocumentProtection::None => String::new(),
+        DocumentProtection::ReadOnly => {
+            "<w:documentProtection w:edit=\"readOnly\" w:enforcement=\"1\"/>".to_string()
+        }
+        DocumentProtection::Comments => {
+            "<w:documentProtection w:edit=\"comments\" w:enforcement=\"1\"/>".to_string()
+        }
+        DocumentProtection::TrackedChanges => {
+            "<w:documentProtection w:edit=\"trackedChanges\" w:enforcement=\"1\"/>".to_string()
+        }
+        DocumentProtection::Forms => {
+            "<w:documentProtection w:edit=\"forms\" w:enforcement=\"1\"/>".to_string()
+        }
+    };
     let settings_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-{}<w:defaultTabStop w:val=\"720\"/></w:settings>",
-        if has_revisions { "<w:trackRevisions/>" } else { "" }
+{}{}<w:defaultTabStop w:val=\"720\"/></w:settings>",
+        if has_revisions { "<w:trackRevisions/>" } else { "" },
+        prot_xml
     );
     let core_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -510,7 +549,9 @@ fn write_paragraph_xml(
         || pr.keep_with_next
         || pr.list_kind.is_some()
         || pr.shading.is_some()
-        || pr.border_bottom;
+        || pr.border_bottom
+        || pr.bidi
+        || pr.drop_cap;
 
     if has_ppr {
         out.push_str("<w:pPr>");
@@ -522,6 +563,12 @@ fn write_paragraph_xml(
         }
         if pr.page_break_before {
             out.push_str("<w:pageBreakBefore/>");
+        }
+        if pr.bidi {
+            out.push_str("<w:bidi/>");
+        }
+        if pr.drop_cap {
+            out.push_str("<w:framePr w:dropCap=\"drop\" w:lines=\"3\" w:wrap=\"around\" w:vAnchor=\"text\" w:hAnchor=\"text\"/>");
         }
         if let Some(lk) = pr.list_kind {
             let num_id = match lk {
@@ -848,6 +895,17 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
             }
         }
     }
+    if let Some(settings_xml) = read_zip_entry(&mut archive, "word/settings.xml") {
+        if let Some(edit) = extract_tag_attr(&settings_xml, "<w:documentProtection", "w:edit") {
+            doc.protection = match edit.as_str() {
+                "readOnly" => DocumentProtection::ReadOnly,
+                "comments" => DocumentProtection::Comments,
+                "trackedChanges" => DocumentProtection::TrackedChanges,
+                "forms" => DocumentProtection::Forms,
+                _ => DocumentProtection::None,
+            };
+        }
+    }
 
     for idx in 0..archive.len() {
         if let Ok(mut f) = archive.by_index(idx) {
@@ -1131,6 +1189,20 @@ fn parse_sect_pr(xml: &str) -> SectionProps {
     if let Some(c) = extract_attr(xml, "w:num").and_then(|v| v.parse::<u16>().ok()) {
         sec.columns = c.max(1);
     }
+    if xml.contains("<w:lnNumType") {
+        sec.line_numbering = true;
+    }
+    if let Some(bc) = extract_tag_attr(xml, "<w:top", "w:color").filter(|_| xml.contains("<w:pgBorders")) {
+        sec.page_border_color = Some(format!("#{bc}"));
+    }
+    if let Some(bt) = extract_tag_attr(xml, "<w:type", "w:val") {
+        sec.break_type = match bt.as_str() {
+            "continuous" => SectionBreakType::Continuous,
+            "evenPage" => SectionBreakType::EvenPage,
+            "oddPage" => SectionBreakType::OddPage,
+            _ => SectionBreakType::NextPage,
+        };
+    }
     sec
 }
 
@@ -1153,6 +1225,12 @@ fn parse_paragraph(xml: &str, rels: &HashMap<String, String>) -> Paragraph {
         }
         if ppr.contains("<w:pageBreakBefore") {
             props.page_break_before = true;
+        }
+        if ppr.contains("<w:bidi") {
+            props.bidi = true;
+        }
+        if ppr.contains("w:dropCap=\"drop\"") {
+            props.drop_cap = true;
         }
         if let Some(num_id) = extract_tag_attr(ppr, "<w:numId", "w:val") {
             props.list_kind = Some(if num_id == "1" {

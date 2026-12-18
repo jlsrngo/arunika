@@ -1,7 +1,7 @@
 use crate::model::{
-    Block, CharProps, Comment, ContentControlKind, Endnote, Footnote, ListKind, ParaProps,
-    Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge,
-    WordDocument,
+    Block, CharProps, Comment, ContentControlKind, DocumentProtection, Endnote, Footnote, ListKind,
+    ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell,
+    TableRow, VMerge, WordDocument,
 };
 use std::collections::HashMap;
 
@@ -448,6 +448,35 @@ impl WordEngine {
             options,
         });
         self.doc.blocks.len() - 1
+    }
+
+    pub fn set_protection(&mut self, protection: DocumentProtection) {
+        self.snapshot();
+        self.doc.protection = protection;
+    }
+
+    pub fn set_paragraph_layout(
+        &mut self,
+        index: usize,
+        bidi: Option<bool>,
+        drop_cap: Option<bool>,
+    ) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        self.snapshot();
+        match &mut self.doc.blocks[index] {
+            Block::Para(p) => {
+                if let Some(b) = bidi {
+                    p.props.bidi = b;
+                }
+                if let Some(d) = drop_cap {
+                    p.props.drop_cap = d;
+                }
+                Ok(())
+            }
+            _ => Err(format!("[CHECK] block {index} is not a paragraph")),
+        }
     }
 
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {

@@ -197,6 +197,9 @@ fn oracle_sections_headers_footers_comments_footnotes_e2e() {
             footer_text: Some("Arunika Corp".to_string()),
             page_numbers: Some(true),
             watermark: None,
+            line_numbering: None,
+            page_border_color: None,
+            break_type: None,
         },
         WordIrAction::AddComment {
             index: 1,
@@ -334,6 +337,9 @@ fn oracle_track_changes_toc_and_watermark_docx_e2e() {
                 footer_text: None,
                 page_numbers: None,
                 watermark: Some("DRAFT".to_string()),
+                line_numbering: None,
+                page_border_color: None,
+                break_type: None,
             },
         ],
     )
@@ -626,4 +632,97 @@ fn oracle_equations_endnotes_and_content_controls_docx_e2e() {
         &imported.blocks[2],
         Block::ContentControl { tag, control_kind: arunika_word::ContentControlKind::CheckBox, checked: true, .. } if tag == "approved"
     ));
+}
+
+#[test]
+fn oracle_section_layout_protection_bidi_dropcap_and_compare_e2e() {
+    let mut base = WordEngine::new("Contract v1");
+    apply_word_ir(
+        &mut base,
+        &[
+            WordIrAction::AddParagraph {
+                text: Some("Opening clause.".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::SetParagraphLayout {
+                index: 0,
+                bidi: Some(true),
+                drop_cap: Some(true),
+            },
+            WordIrAction::SetSection {
+                orientation: None,
+                page_width_pt: None,
+                page_height_pt: None,
+                margin_top_pt: None,
+                margin_bottom_pt: None,
+                margin_left_pt: None,
+                margin_right_pt: None,
+                columns: Some(2),
+                header_text: None,
+                footer_text: None,
+                page_numbers: None,
+                watermark: None,
+                line_numbering: Some(true),
+                page_border_color: Some("#1E293B".to_string()),
+                break_type: Some(arunika_word::SectionBreakType::Continuous),
+            },
+            WordIrAction::SetProtection {
+                protection: arunika_word::DocumentProtection::TrackedChanges,
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_docx_bytes(&base.doc).unwrap();
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert!(imported.section.line_numbering);
+    assert_eq!(imported.section.page_border_color.as_deref(), Some("#1E293B"));
+    assert_eq!(
+        imported.section.break_type,
+        arunika_word::SectionBreakType::Continuous
+    );
+    assert_eq!(
+        imported.protection,
+        arunika_word::DocumentProtection::TrackedChanges
+    );
+    if let Block::Para(p) = &imported.blocks[0] {
+        assert!(p.props.bidi);
+        assert!(p.props.drop_cap);
+    } else {
+        panic!("expected paragraph");
+    }
+
+    let mut revised = WordEngine::new("Contract v2");
+    revised.add_paragraph(
+        vec![arunika_word::Run::plain("Updated clause.")],
+        arunika_word::ParaProps::default(),
+        None,
+    );
+    let diff = base.doc.compare_with(&revised.doc, "Counsel");
+    if let Block::Para(p) = &diff.blocks[0] {
+        assert!(p.runs.iter().any(|r| {
+            r.revision
+                .as_ref()
+                .is_some_and(|rv| rv.kind == arunika_word::RevisionKind::Delete)
+        }));
+        assert!(p.runs.iter().any(|r| {
+            r.revision
+                .as_ref()
+                .is_some_and(|rv| rv.kind == arunika_word::RevisionKind::Insert)
+        }));
+    } else {
+        panic!("expected diff paragraph");
+    }
 }

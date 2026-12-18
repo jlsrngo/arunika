@@ -86,6 +86,10 @@ pub struct ParaProps {
     pub shading: Option<String>,
     #[serde(default)]
     pub border_bottom: bool,
+    #[serde(default)]
+    pub bidi: bool,
+    #[serde(default)]
+    pub drop_cap: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,6 +272,27 @@ pub enum Block {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionBreakType {
+    #[default]
+    NextPage,
+    Continuous,
+    EvenPage,
+    OddPage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentProtection {
+    #[default]
+    None,
+    ReadOnly,
+    Comments,
+    TrackedChanges,
+    Forms,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SectionProps {
     pub page_width_pt: f32,
@@ -286,6 +311,12 @@ pub struct SectionProps {
     pub page_numbers: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watermark: Option<String>,
+    #[serde(default)]
+    pub line_numbering: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_border_color: Option<String>,
+    #[serde(default)]
+    pub break_type: SectionBreakType,
 }
 
 impl Default for SectionProps {
@@ -298,11 +329,14 @@ impl Default for SectionProps {
             margin_bottom_pt: 72.0,
             margin_left_pt: 72.0,
             margin_right_pt: 72.0,
-    columns: 1,
+            columns: 1,
             header_text: None,
             footer_text: None,
             page_numbers: false,
             watermark: None,
+            line_numbering: false,
+            page_border_color: None,
+            break_type: SectionBreakType::NextPage,
         }
     }
 }
@@ -345,6 +379,8 @@ pub struct WordDocument {
     #[serde(default)]
     pub endnotes: Vec<Endnote>,
     #[serde(default)]
+    pub protection: DocumentProtection,
+    #[serde(default)]
     pub media: BTreeMap<String, Vec<u8>>,
 }
 
@@ -364,6 +400,7 @@ impl WordDocument {
             comments: Vec::new(),
             footnotes: Vec::new(),
             endnotes: Vec::new(),
+            protection: DocumentProtection::None,
             media: BTreeMap::new(),
         }
     }
@@ -831,6 +868,91 @@ impl WordDocument {
                     replace_in_block(&mut cloned, &token_chev, v, true);
                 }
                 out.blocks.push(cloned);
+            }
+        }
+        out
+    }
+
+    pub fn compare_with(&self, revised: &WordDocument, author: &str) -> WordDocument {
+        let mut out = WordDocument::new(format!("{} (Compare)", self.title));
+        out.author = author.to_string();
+        out.section = revised.section.clone();
+        out.media = revised.media.clone();
+
+        let max_len = self.blocks.len().max(revised.blocks.len());
+        let date = "2026-01-01T00:00:00Z".to_string();
+        for i in 0..max_len {
+            match (self.blocks.get(i), revised.blocks.get(i)) {
+                (Some(Block::Para(a)), Some(Block::Para(b))) => {
+                    let ta = a.text();
+                    let tb = b.text();
+                    if ta == tb {
+                        out.blocks.push(Block::Para(b.clone()));
+                    } else {
+                        let mut p = Paragraph {
+                            props: b.props.clone(),
+                            runs: Vec::new(),
+                            bookmark: b.bookmark.clone(),
+                        };
+                        if !ta.is_empty() {
+                            p.runs.push(Run {
+                                text: ta,
+                                props: CharProps::default(),
+                                hyperlink: None,
+                                revision: Some(RevisionInfo {
+                                    kind: RevisionKind::Delete,
+                                    author: author.to_string(),
+                                    date: date.clone(),
+                                }),
+                            });
+                        }
+                        if !tb.is_empty() {
+                            p.runs.push(Run {
+                                text: tb,
+                                props: CharProps::default(),
+                                hyperlink: None,
+                                revision: Some(RevisionInfo {
+                                    kind: RevisionKind::Insert,
+                                    author: author.to_string(),
+                                    date: date.clone(),
+                                }),
+                            });
+                        }
+                        out.blocks.push(Block::Para(p));
+                    }
+                }
+                (None, Some(b)) => {
+                    if let Block::Para(bp) = b {
+                        let mut p = bp.clone();
+                        for r in &mut p.runs {
+                            r.revision = Some(RevisionInfo {
+                                kind: RevisionKind::Insert,
+                                author: author.to_string(),
+                                date: date.clone(),
+                            });
+                        }
+                        out.blocks.push(Block::Para(p));
+                    } else {
+                        out.blocks.push(b.clone());
+                    }
+                }
+                (Some(a), None) => {
+                    if let Block::Para(ap) = a {
+                        let mut p = ap.clone();
+                        for r in &mut p.runs {
+                            r.revision = Some(RevisionInfo {
+                                kind: RevisionKind::Delete,
+                                author: author.to_string(),
+                                date: date.clone(),
+                            });
+                        }
+                        out.blocks.push(Block::Para(p));
+                    } else {
+                        out.blocks.push(a.clone());
+                    }
+                }
+                (_, Some(b)) => out.blocks.push(b.clone()),
+                (None, None) => {}
             }
         }
         out

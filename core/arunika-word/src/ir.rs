@@ -1,7 +1,7 @@
 use crate::engine::WordEngine;
 use crate::model::{
-    Align, Block, CharProps, ContentControlKind, ListKind, PageOrientation, ParaProps,
-    RevisionKind, Run, SectionProps,
+    Align, Block, CharProps, ContentControlKind, DocumentProtection, ListKind, PageOrientation,
+    ParaProps, RevisionKind, Run, SectionBreakType, SectionProps,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -177,6 +177,12 @@ pub enum WordIrAction {
         page_numbers: Option<bool>,
         #[serde(default)]
         watermark: Option<String>,
+        #[serde(default)]
+        line_numbering: Option<bool>,
+        #[serde(default)]
+        page_border_color: Option<String>,
+        #[serde(default)]
+        break_type: Option<SectionBreakType>,
     },
     AddComment {
         index: usize,
@@ -235,6 +241,16 @@ pub enum WordIrAction {
         checked: bool,
         #[serde(default)]
         options: Vec<String>,
+    },
+    SetProtection {
+        protection: DocumentProtection,
+    },
+    SetParagraphLayout {
+        index: usize,
+        #[serde(default)]
+        bidi: Option<bool>,
+        #[serde(default)]
+        drop_cap: Option<bool>,
     },
     Undo,
     Redo,
@@ -313,6 +329,7 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                     list_level: 0,
                     shading: shading.clone(),
                     border_bottom: *border_bottom,
+                    ..ParaProps::default()
                 };
                 engine.add_paragraph(run_vec, props, bookmark.clone());
             }
@@ -427,6 +444,9 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                 footer_text,
                 page_numbers,
                 watermark,
+                line_numbering,
+                page_border_color,
+                break_type,
             } => {
                 let mut sec: SectionProps = engine.doc.section.clone();
                 if let Some(o) = orientation {
@@ -464,6 +484,15 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                 }
                 if watermark.is_some() {
                     sec.watermark = watermark.clone();
+                }
+                if let Some(ln) = line_numbering {
+                    sec.line_numbering = *ln;
+                }
+                if page_border_color.is_some() {
+                    sec.page_border_color = page_border_color.clone();
+                }
+                if let Some(bt) = break_type {
+                    sec.break_type = *bt;
                 }
                 engine.set_section(sec);
             }
@@ -550,6 +579,16 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                     *checked,
                     options.clone(),
                 );
+            }
+            WordIrAction::SetProtection { protection } => {
+                engine.set_protection(*protection);
+            }
+            WordIrAction::SetParagraphLayout {
+                index,
+                bidi,
+                drop_cap,
+            } => {
+                engine.set_paragraph_layout(*index, *bidi, *drop_cap)?;
             }
             WordIrAction::Undo => {
                 engine.undo();

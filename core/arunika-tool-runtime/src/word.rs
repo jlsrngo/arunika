@@ -40,6 +40,8 @@ pub fn word_ir_tool_definition() -> Value {
                 "add_equation",
                 "add_endnote",
                 "add_content_control",
+                "set_protection",
+                "set_paragraph_layout",
                 "undo",
                 "redo"
             ]
