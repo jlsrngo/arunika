@@ -1,6 +1,7 @@
 use super::resolve_isolated_path;
 use arunika_grid::{
-    apply_ir, export_workbook_xlsx_bytes, GridEngine, GridIrAction, RangeRef,
+    apply_ir, export_workbook_xlsx_bytes, import_xlsx_bytes, CellRef, GridEngine, GridIrAction,
+    RangeRef,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -82,6 +83,7 @@ pub fn grid_ir_tool_definition() -> Value {
                             "required": ["op"]
                         }
                     },
+                    "input_path": { "type": "string", "description": "Optional workspace-relative .xlsx or .csv file path to load before applying actions" },
                     "read_range": { "type": "string", "description": "Optional A1 range to read back after applying IR" },
                     "output_path": { "type": "string", "description": "Optional workspace-relative .xlsx file path to write directly from the Rust grid engine" }
                 },
@@ -106,6 +108,34 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
     };
 
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(in_rel) = arguments
+        .get("input_path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let target = resolve_isolated_path(workspace_dir, in_rel)
+            .map_err(|e| format!("[CHECK] invalid `input_path` `{in_rel}`: {e}"))?;
+        let bytes = std::fs::read(&target)
+            .map_err(|e| format!("[CHECK] failed reading `{in_rel}`: {e}"))?;
+        let loaded = if in_rel.to_ascii_lowercase().ends_with(".csv") {
+            let text = String::from_utf8_lossy(&bytes);
+            let mut e = GridEngine::new(
+                arguments
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Sheet1"),
+                20,
+                8,
+            );
+            e.model.from_csv(&text);
+            e
+        } else {
+            import_xlsx_bytes(&bytes)?
+        };
+        guard.insert(id.to_string(), loaded);
+    }
+
     let eng = guard.entry(id.to_string()).or_insert_with(|| {
         let name = arguments
             .get("name")
@@ -126,11 +156,14 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
     let read_back = if let Some(range_str) = arguments.get("read_range").and_then(|v| v.as_str()) {
         let range = RangeRef::parse(range_str)
             .ok_or_else(|| format!("[CHECK] invalid `read_range` `{range_str}`"))?;
-        let rows: Vec<Vec<String>> = eng
-            .get_range(range)
-            .into_iter()
-            .map(|r| r.into_iter().map(|c| c.as_display_string()).collect())
-            .collect();
+        let mut rows = Vec::with_capacity(range.height() as usize);
+        for r in range.start.row..=range.end.row {
+            let mut row = Vec::with_capacity(range.width() as usize);
+            for c in range.start.col..=range.end.col {
+                row.push(eng.model.display_cell(CellRef::new(r, c)));
+            }
+            rows.push(row);
+        }
         Some(rows)
     } else {
         None
@@ -209,6 +242,18 @@ mod tests {
         let out_file = tmp.join("laporan.xlsx");
         assert!(out_file.exists());
         assert!(std::fs::read(&out_file).unwrap().starts_with(b"PK"));
+
+        let reimport = execute_grid_ir(
+            &ws,
+            &json!({
+                "id": "ir-test-reimport",
+                "input_path": "laporan.xlsx",
+                "read_range": "A1:C2"
+            }),
+        );
+        assert_eq!(reimport["ok"], true);
+        assert_eq!(reimport["read_range"][1][0], "Tea");
+        assert_eq!(reimport["read_range"][1][1], "3");
 
         let bad = json!({
             "id": "ir-test-xlsx",
