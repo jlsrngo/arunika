@@ -70,10 +70,155 @@ pub fn normalize_provider_entry(pid: &str, raw_val: &Value) -> Value {
     })
 }
 
+fn strip_jsonc_comments(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    let mut in_str = false;
+    let mut escaped = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_str {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+fn strip_trailing_commas(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::with_capacity(raw.len());
+    let mut i = 0;
+    let mut in_str = false;
+    let mut escaped = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_str {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c == ',' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && (chars[j] == '}' || chars[j] == ']') {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+pub fn substitute_config_text(raw: &str, base_dir: Option<&std::path::Path>) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(pos) = rest.find('{') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 1..];
+        if let Some(end) = after.find('}') {
+            let token = &after[..end];
+            if let Some(var) = token.strip_prefix("env:") {
+                if let Ok(val) = std::env::var(var) {
+                    out.push_str(&val);
+                }
+                rest = &after[end + 1..];
+                continue;
+            }
+            if let Some(file) = token.strip_prefix("file:") {
+                let trimmed = file.trim();
+                let path = if let Some(home_rel) = trimmed.strip_prefix("~/") {
+                    home_dir().join(home_rel)
+                } else {
+                    let p = std::path::Path::new(trimmed);
+                    if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        base_dir.unwrap_or(std::path::Path::new(".")).join(p)
+                    }
+                };
+                let content = std::fs::read_to_string(&path)
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default();
+                let escaped = serde_json::to_string(&content).unwrap_or_else(|_| "\"\"".to_string());
+                if escaped.len() >= 2 {
+                    out.push_str(&escaped[1..escaped.len() - 1]);
+                }
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        out.push('{');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn parse_config_text(raw: &str, base_dir: Option<&std::path::Path>) -> Option<Value> {
+    let stripped = raw.trim_start_matches('\u{feff}');
+    let substituted = substitute_config_text(stripped, base_dir);
+    if let Ok(v) = serde_json::from_str::<Value>(&substituted) {
+        return Some(v);
+    }
+    let cleaned = strip_trailing_commas(&strip_jsonc_comments(&substituted));
+    serde_json::from_str::<Value>(&cleaned).ok()
+}
+
 pub fn read_arunika_config() -> Value {
-    let main_path = arunika_config_dir().join("arunika.json");
+    let main_dir = arunika_config_dir();
+    let main_path = main_dir.join("arunika.json");
     let mut val = if let Ok(raw) = std::fs::read_to_string(&main_path) {
-        serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!({}))
+        parse_config_text(&raw, Some(&main_dir)).unwrap_or_else(|| json!({}))
     } else {
         json!({})
     };
@@ -108,7 +253,7 @@ pub fn read_arunika_config() -> Value {
             continue;
         }
         if let Ok(raw) = std::fs::read_to_string(cand_path) {
-            if let Ok(cand_val) = serde_json::from_str::<Value>(&raw) {
+            if let Some(cand_val) = parse_config_text(&raw, cand_path.parent()) {
                 let maps = [
                     cand_val.get("provider").and_then(|v| v.as_object()),
                     cand_val.get("providers").and_then(|v| v.as_object()),
@@ -183,7 +328,7 @@ pub fn read_project_config(workspace_dir: &str) -> Value {
     ];
     for p in candidates {
         if let Ok(raw) = std::fs::read_to_string(&p) {
-            if let Ok(overlay) = serde_json::from_str::<Value>(&raw) {
+            if let Some(overlay) = parse_config_text(&raw, Some(root)) {
                 if overlay.is_object() {
                     merge_json_value(&mut cfg, &overlay);
                 }
@@ -258,6 +403,30 @@ mod tests {
         assert_eq!(cfg.pointer("/agent/build/steps").and_then(|v| v.as_u64()), Some(42));
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_parse_config_text_jsonc_and_variable_substitution() {
+        let parsed = parse_config_text(
+            "\u{feff}// leading comment\n{\n  \"url\": \"https://example.com/a//b\",\n  /* block */\n  \"nested\": { \"arr\": [1, 2, 3,], },\n}\n",
+            None,
+        )
+        .expect("jsonc should parse");
+        assert_eq!(parsed["url"], "https://example.com/a//b");
+        assert_eq!(parsed["nested"]["arr"][2], 3);
+
+        std::env::set_var("ARUNIKA_CFG_TEST_TOKEN", "secret-token");
+        let dir = std::env::temp_dir().join(format!("arunika_cfg_var_{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("instructions.txt"), "line \"one\"\nline two\n").unwrap();
+        let raw = "{\"token\":\"{env:ARUNIKA_CFG_TEST_TOKEN}\",\"missing\":\"{env:ARUNIKA_CFG_DOES_NOT_EXIST}\",\"doc\":\"{file:instructions.txt}\",\"abs\":\"{file:missing.txt}\"}";
+        let val = parse_config_text(raw, Some(&dir)).expect("substituted config should parse");
+        assert_eq!(val["token"], "secret-token");
+        assert_eq!(val["missing"], "");
+        assert_eq!(val["doc"], "line \"one\"\nline two");
+        assert_eq!(val["abs"], "");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::remove_var("ARUNIKA_CFG_TEST_TOKEN");
     }
 }
 
