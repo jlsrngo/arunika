@@ -135,6 +135,10 @@ impl ToolExecutor for ToolRuntime {
         skill::format_available_skills_block(workspace_dir)
     }
 
+    fn mcp_instructions_block(&self, workspace_dir: &str) -> Option<String> {
+        mcp::mcp_instructions_block(workspace_dir)
+    }
+
     fn run_native_ocr(&self, image_path: &Path) -> Result<String, String> {
         image_ocr::run_native_ocr(image_path)
     }

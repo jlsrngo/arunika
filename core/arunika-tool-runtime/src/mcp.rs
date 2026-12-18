@@ -86,6 +86,87 @@ fn merge_mcp_map(target: &mut serde_json::Map<String, Value>, cfg: &Value) {
     }
 }
 
+pub fn render_mcp_instructions(pairs: &[(String, String)]) -> Option<String> {
+    let mut sorted: Vec<&(String, String)> = pairs
+        .iter()
+        .filter(|(name, text)| !name.trim().is_empty() && !text.trim().is_empty())
+        .collect();
+    if sorted.is_empty() {
+        return None;
+    }
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut lines = vec!["<mcp_instructions>".to_string()];
+    for (name, text) in sorted {
+        lines.push(format!("  <server name=\"{}\">", name));
+        for line in text.split('\n') {
+            lines.push(format!("    {}", line));
+        }
+        lines.push("  </server>".to_string());
+    }
+    lines.push("</mcp_instructions>".to_string());
+    Some(lines.join("\n"))
+}
+
+pub fn extract_mcp_instructions(cfg: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(mcp_obj) = cfg.get("mcp").and_then(|v| v.as_object()) {
+        for (name, val) in mcp_obj {
+            let enabled = val.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            if !enabled {
+                continue;
+            }
+            if let Some(text) = val.get("instructions").and_then(|v| v.as_str()) {
+                if !text.trim().is_empty() {
+                    out.push((name.clone(), text.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn mcp_instructions_block(workspace_dir: &str) -> Option<String> {
+    let mut merged = serde_json::Map::new();
+    let home = home_dir();
+    let mut candidates = vec![
+        home.join(".config").join("arunika").join("arunika.json"),
+        home.join(".arunika").join("arunika.json"),
+        home.join(".config").join("opencode").join("opencode.json"),
+    ];
+    if !workspace_dir.trim().is_empty() {
+        let root = Path::new(workspace_dir);
+        candidates.push(root.join("opencode.json"));
+        candidates.push(root.join(".opencode").join("opencode.json"));
+        candidates.push(root.join("arunika.json"));
+        candidates.push(root.join(".arunika").join("arunika.json"));
+    }
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for path in candidates {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+                let mut local = serde_json::Map::new();
+                merge_mcp_map(&mut local, &val);
+                for (k, v) in local {
+                    merged.insert(k, v);
+                }
+                for (name, text) in extract_mcp_instructions(&val) {
+                    if let Some(existing) = pairs.iter_mut().find(|(n, _)| *n == name) {
+                        existing.1 = text;
+                    } else {
+                        pairs.push((name, text));
+                    }
+                }
+            }
+        }
+    }
+    for (name, val) in &merged {
+        if val.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+            pairs.retain(|(n, _)| n != name);
+        }
+    }
+    render_mcp_instructions(&pairs)
+}
+
 pub fn parse_mcp_servers_from_value(mcp_map: &serde_json::Map<String, Value>) -> Vec<McpServerConfig> {
     let mut out = Vec::new();
     for (name, val) in mcp_map {
@@ -674,5 +755,22 @@ mod tests {
         };
         let res = rpc_call(".", &server, "tools/list", json!({})).await.unwrap();
         assert_eq!(res["tools"][0]["name"], "ping");
+    }
+
+    #[test]
+    fn test_render_mcp_instructions_block_and_extract() {
+        let cfg = json!({
+            "mcp": {
+                "zeta": { "type": "remote", "url": "http://x", "instructions": "first\nsecond" },
+                "alpha": { "type": "local", "command": ["x"], "instructions": "hello" },
+                "off": { "type": "local", "command": ["y"], "enabled": false, "instructions": "hidden" }
+            }
+        });
+        let pairs = extract_mcp_instructions(&cfg);
+        assert_eq!(pairs.len(), 2);
+        let block = render_mcp_instructions(&pairs).unwrap();
+        let expected = "<mcp_instructions>\n  <server name=\"alpha\">\n    hello\n  </server>\n  <server name=\"zeta\">\n    first\n    second\n  </server>\n</mcp_instructions>";
+        assert_eq!(block, expected);
+        assert!(render_mcp_instructions(&[]).is_none());
     }
 }

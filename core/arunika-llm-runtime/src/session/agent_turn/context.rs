@@ -75,6 +75,11 @@ pub(super) fn prepare_turn_context(
         sys_prompt.push_str(&instr_block);
     }
 
+    if let Some(mcp_block) = rt.tools().mcp_instructions_block(workspace_dir) {
+        sys_prompt.push_str("\n\n");
+        sys_prompt.push_str(&mcp_block);
+    }
+
     let living_mem = rt.get_living_memory_for_workspace(workspace_dir);
     if !living_mem.trim().is_empty() {
         let bounded_mem = clip_with_budget(&living_mem, LIVING_MEMORY_CHAR_BUDGET);
