@@ -36,24 +36,26 @@ impl AppRoute {
     }
 }
 
-pub struct TitleBarActions<R, L, C, T> {
+pub struct TitleBarActions<R, Q, L, C, T> {
     pub on_select_route: R,
+    pub on_quick_open: Q,
     pub on_toggle_left: L,
     pub on_toggle_right: C,
     pub on_toggle_theme: T,
 }
 
-pub fn render_title_bar<R, L, C, T>(
+pub fn render_title_bar<R, Q, L, C, T>(
     active_route: AppRoute,
     workspace_name: SharedString,
     model_label: SharedString,
     left_open: bool,
     right_open: bool,
-    actions: TitleBarActions<R, L, C, T>,
+    actions: TitleBarActions<R, Q, L, C, T>,
     cx: &App,
 ) -> impl IntoElement
 where
     R: Fn(AppRoute, &mut Window, &mut App) + Clone + 'static,
+    Q: Fn(&mut Window, &mut App) + 'static,
     L: Fn(&mut Window, &mut App) + 'static,
     C: Fn(&mut Window, &mut App) + 'static,
     T: Fn(&mut Window, &mut App) + 'static,
@@ -156,6 +158,14 @@ where
                                 .truncate()
                                 .max_w(px(180.))
                                 .child(model_label),
+                        )
+                        .child(
+                            Button::new("title-quick-open")
+                                .icon(IconName::Search)
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Quick Open (Ctrl+P)")
+                                .on_click(move |_, window, cx| (actions.on_quick_open)(window, cx)),
                         )
                         .child(
                             Button::new("title-toggle-left")

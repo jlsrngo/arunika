@@ -1,4 +1,5 @@
 use crate::panels::explorer::ExplorerPanel;
+use crate::panels::search::WorkspaceSearchPanel;
 use crate::shell::activity_bar::SidebarView;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::StyledExt as _;
@@ -12,17 +13,23 @@ pub struct LeftSidebarHost {
     focus_handle: FocusHandle,
     active_view: SidebarView,
     explorer: Entity<ExplorerPanel>,
+    search: Entity<WorkspaceSearchPanel>,
     workspace_label: SharedString,
     session_count: usize,
     diff_count: usize,
 }
 
 impl LeftSidebarHost {
-    pub fn new(explorer: Entity<ExplorerPanel>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        explorer: Entity<ExplorerPanel>,
+        search: Entity<WorkspaceSearchPanel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
             active_view: SidebarView::Explorer,
             explorer,
+            search,
             workspace_label: "No Workspace".into(),
             session_count: 0,
             diff_count: 0,
@@ -88,6 +95,10 @@ impl Render for LeftSidebarHost {
                 .size_full()
                 .min_h_0()
                 .child(self.explorer.clone()),
+            SidebarView::Search => div()
+                .size_full()
+                .min_h_0()
+                .child(self.search.clone()),
             _ => div()
                 .v_flex()
                 .size_full()

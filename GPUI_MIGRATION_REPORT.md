@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–5 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 6 (Workspace Search & Quick Open).
+**Status Saat Ini:** Batch 1–6 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 7 (Source Control).
 
 ---
 
@@ -31,7 +31,7 @@
 | **Batch 3** | API in-process `arunika-engine` (session, chat, files, settings, event bus) | HTTP client ke `:4096` | `core/arunika-engine/src/*` | **Selesai** |
 | **Batch 4** | Shell layout utama (`TitleBar`, `DockArea`, `ActivityBar`, `StatusBar`) | `UnifiedWorkstationPage.tsx`, `WorkstationActivityBar.tsx`, `CenterStatusBar.tsx` | `core/arunika-ui/src/shell/*` | **Selesai** |
 | **Batch 5** | Panel kiri: File Explorer & Recent Canvases + Connect Folder | `WorkstationLeftExplorer.tsx`, `ExplorerRecentCanvases.tsx`, `ConnectFolderModal.tsx` | `core/arunika-ui/src/panels/explorer/*` | **Selesai** |
-| **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | Belum |
+| **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | **Selesai** |
 | **Batch 7** | Panel kiri: Source Control | `SourceControlPanel.tsx`, `ExplorerSourceControl.tsx` | `core/arunika-ui/src/panels/source_control/*` | Belum |
 | **Batch 8** | Panel kiri & view: SOP Playbook + Folder Ingestion | `SopPlaybookPanel.tsx`, `SopPlaybookCenterView.tsx`, `FolderIngestionBanner.tsx` | `core/arunika-ui/src/panels/sop/*` | Belum |
 | **Batch 9** | Panel kanan: Chat Panel, input, mentions/slash commands, question card | `WorkstationRightChat.tsx`, `chat/*`, `QuestionPromptCard.tsx` | `core/arunika-ui/src/panels/chat/*` | Belum |
@@ -79,6 +79,12 @@
 - Membangun [`core/arunika-ui/src/panels/explorer/model.rs`](core/arunika-ui/src/panels/explorer/model.rs) (`parse_tree_nodes`, `flatten_visible_rows`, `parse_recent_canvases`, `format_canvas_title`) dan [`core/arunika-ui/src/panels/explorer/mod.rs`](core/arunika-ui/src/panels/explorer/mod.rs) (`ExplorerPanel` berbasis `uniform_list` tervirtualisasi, buat file/folder, rename, konfirmasi hapus inline, refresh, Recent Canvases top 5, serta native OS folder picker via `cx.prompt_for_paths` + input path Connect Folder).
 - Menghubungkan `ExplorerPanel` ke `LeftSidebarHost` & event `file.edited` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
 
+### Batch 6 — Panel Kiri Workspace Search & Quick Open
+- Membangun [`core/arunika-ui/src/panels/search/model.rs`](core/arunika-ui/src/panels/search/model.rs) (`group_text_matches`, `flatten_search_rows`, `filter_quick_open_entries`, `filter_session_entries`) dan [`core/arunika-ui/src/panels/search/mod.rs`](core/arunika-ui/src/panels/search/mod.rs):
+  - `WorkspaceSearchPanel`: pencarian teks & nama file workspace ter-debounce 160ms pada worker thread `EngineBridge`, toggle Match Case (`Aa`), grup match per file yang dapat di-collapse dalam `uniform_list` tervirtualisasi, dan buka file langsung pada baris match.
+  - `QuickOpenModal`: overlay flat (`overlay` + `popover` + border hairline tanpa shadow) dengan mode **Files (`Ctrl+P`)** dan **Sessions (`Ctrl+K`)**, ranking file terbaru & prefix match, serta navigasi keyboard `Up`/`Down`/`Enter`/`Escape`.
+- Menambahkan tombol Quick Open di `TitleBar` serta keybinding `ctrl-p`, `ctrl-k`, `ctrl-shift-f`, `escape`, `up`, `down` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -87,15 +93,15 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (5/5)** | Test tema, `EngineBridge`, shell, `flatten_visible_rows`, dan `format_canvas_title` lulus. |
-| `cargo check -p arunika-ui --bins` | **Lulus** | Binary `arunika-ui` bersih tanpa error/warning. |
+| `cargo test -p arunika-ui` | **Lulus (8/8)** | Semua test Explorer, Search/QuickOpen, tema, `EngineBridge`, dan shell lulus dalam 0.01s. |
+| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.86s`, 0 error/warning. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
-| `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk unit test `api::tests::*` (CRUD workspace sandboxed lulus). |
+| `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk unit test `api::tests::*`. |
 | `cargo test -p arunika-engine --test runtime_integration` | **Lulus (6/6)** | Integrasi kontrak antar-runtime lulus dalam 1.27s. |
 
 ---
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 6:** Implementasikan panel kiri Workspace Search (`find_files`, `find_text`, Match Case `Aa`, grup match per file yang bisa di-collapse) serta Quick Open modal (`Ctrl+P` / `SearchSection`) di `core/arunika-ui/src/panels/search/*`.
+1. **Batch 7:** Implementasikan panel kiri Source Control / Document Changes (`compute_workspace_diffs`, badge `N`/`M`, `+added/-deleted` `tnum`, revert & accept per file) di `core/arunika-ui/src/panels/source_control/*`.

@@ -5,6 +5,7 @@ pub mod title_bar;
 
 use crate::engine_bridge::EngineBridge;
 use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
+use crate::panels::search::{QuickOpenEvent, QuickOpenModal, QuickOpenMode, SearchPanelEvent, WorkspaceSearchPanel};
 use crate::theme::toggle_theme_mode;
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
@@ -22,7 +23,17 @@ use title_bar::{AppRoute, TitleBarActions, render_title_bar};
 
 actions!(
     arunika_shell,
-    [ToggleLeftPanel, ToggleRightPanel, ToggleTheme]
+    [
+        ToggleLeftPanel,
+        ToggleRightPanel,
+        ToggleTheme,
+        OpenQuickOpenFiles,
+        OpenQuickOpenSessions,
+        OpenWorkspaceSearch,
+        DismissOverlay,
+        QuickOpenMoveUp,
+        QuickOpenMoveDown
+    ]
 );
 
 pub fn register_shell_keybindings(cx: &mut App) {
@@ -30,6 +41,12 @@ pub fn register_shell_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleLeftPanel, None),
         KeyBinding::new("ctrl-j", ToggleRightPanel, None),
         KeyBinding::new("ctrl-shift-l", ToggleTheme, None),
+        KeyBinding::new("ctrl-p", OpenQuickOpenFiles, None),
+        KeyBinding::new("ctrl-k", OpenQuickOpenSessions, None),
+        KeyBinding::new("ctrl-shift-f", OpenWorkspaceSearch, None),
+        KeyBinding::new("escape", DismissOverlay, None),
+        KeyBinding::new("up", QuickOpenMoveUp, None),
+        KeyBinding::new("down", QuickOpenMoveDown, None),
     ]);
 }
 
@@ -38,6 +55,8 @@ pub struct WorkstationShell {
     engine: EngineBridge,
     dock_area: Entity<DockArea>,
     explorer: Entity<ExplorerPanel>,
+    search_panel: Entity<WorkspaceSearchPanel>,
+    quick_open: Entity<QuickOpenModal>,
     left_host: Entity<LeftSidebarHost>,
     center_host: Entity<CenterWorkspaceHost>,
     right_host: Entity<RightChatHost>,
@@ -64,13 +83,19 @@ impl WorkstationShell {
                     .map(|p| p.to_string_lossy().to_string())
             });
         let explorer = cx.new(|cx| ExplorerPanel::new(engine.clone(), initial_ws.clone(), window, cx));
+        let search_panel =
+            cx.new(|cx| WorkspaceSearchPanel::new(engine.clone(), initial_ws.clone(), window, cx));
+        let quick_open =
+            cx.new(|cx| QuickOpenModal::new(engine.clone(), initial_ws.clone(), window, cx));
         let explorer_for_host = explorer.clone();
-        let left_host = cx.new(|cx| LeftSidebarHost::new(explorer_for_host, cx));
+        let search_for_host = search_panel.clone();
+        let left_host = cx.new(|cx| LeftSidebarHost::new(explorer_for_host, search_for_host, cx));
         let center_host = cx.new(CenterWorkspaceHost::new);
         let right_host = cx.new(RightChatHost::new);
 
         let explorer_sub = cx.subscribe(&explorer, |shell, _, event, cx| match event {
-            ExplorerEvent::OpenFile { name, .. } => {
+            ExplorerEvent::OpenFile { path, name } => {
+                shell.quick_open.update(cx, |m, _| m.record_recent_file(path.clone()));
                 shell.status.lang_mode = detect_lang_label(name).into();
                 cx.notify();
             }
@@ -85,10 +110,33 @@ impl WorkstationShell {
                 } else {
                     workspace_short_name(&next_ws)
                 };
+                shell.search_panel.update(cx, |sp, cx| sp.set_workspace(root_opt.clone(), cx));
+                shell.quick_open.update(cx, |qo, cx| qo.set_workspace(root_opt.clone(), cx));
                 shell.workspace_path = next_ws.into();
                 shell.status.workspace_label = next_label;
                 shell.sync_hosts(cx);
                 shell.refresh_metrics_async(cx);
+                cx.notify();
+            }
+        });
+
+        let search_sub = cx.subscribe(&search_panel, |shell, _, event, cx| match event {
+            SearchPanelEvent::OpenFileAtLine { path, name, line } => {
+                shell.quick_open.update(cx, |m, _| m.record_recent_file(path.clone()));
+                shell.status.lang_mode = detect_lang_label(name).into();
+                if let Some(ln) = line {
+                    shell.status.cursor_line = *ln;
+                }
+                cx.notify();
+            }
+        });
+
+        let quick_open_sub = cx.subscribe(&quick_open, |shell, _, event, cx| match event {
+            QuickOpenEvent::SelectFile { name, .. } => {
+                shell.status.lang_mode = detect_lang_label(name).into();
+                cx.notify();
+            }
+            QuickOpenEvent::SelectSession { .. } | QuickOpenEvent::Closed => {
                 cx.notify();
             }
         });
@@ -145,6 +193,8 @@ impl WorkstationShell {
             engine,
             dock_area,
             explorer,
+            search_panel,
+            quick_open,
             left_host,
             center_host,
             right_host,
@@ -154,7 +204,7 @@ impl WorkstationShell {
             model_label,
             session_count: 0,
             status,
-            _subscriptions: vec![explorer_sub],
+            _subscriptions: vec![explorer_sub, search_sub, quick_open_sub],
         };
         shell.sync_hosts(cx);
         shell.refresh_metrics_async(cx);
@@ -347,6 +397,16 @@ impl Render for WorkstationShell {
                 view.update(cx, |shell, cx| shell.select_route(route, cx));
             }
         };
+        let on_quick_open = {
+            let view = view_entity.clone();
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| {
+                    shell.quick_open.update(cx, |m, cx| {
+                        m.open_mode(QuickOpenMode::Files, window, cx);
+                    });
+                });
+            }
+        };
         let on_toggle_left = {
             let view = view_entity.clone();
             move |window: &mut Window, cx: &mut App| {
@@ -384,6 +444,7 @@ impl Render for WorkstationShell {
         };
 
         div()
+            .relative()
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|shell, _: &ToggleLeftPanel, window, cx| {
                 shell.toggle_dock(DockPlacement::Left, window, cx);
@@ -393,6 +454,39 @@ impl Render for WorkstationShell {
             }))
             .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| {
                 toggle_theme_mode(window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenQuickOpenFiles, window, cx| {
+                shell.quick_open.update(cx, |m, cx| {
+                    m.open_mode(QuickOpenMode::Files, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|shell, _: &OpenQuickOpenSessions, window, cx| {
+                shell.quick_open.update(cx, |m, cx| {
+                    m.open_mode(QuickOpenMode::Sessions, window, cx);
+                });
+            }))
+            .on_action(cx.listener(|shell, _: &OpenWorkspaceSearch, window, cx| {
+                shell.active_route = AppRoute::Workstation;
+                shell.active_sidebar = SidebarView::Search;
+                if !shell.dock_area.read(cx).is_dock_open(DockPlacement::Left) {
+                    shell.toggle_dock(DockPlacement::Left, window, cx);
+                }
+                shell.sync_hosts(cx);
+                shell.search_panel.update(cx, |sp, cx| sp.focus_input(window, cx));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|shell, _: &DismissOverlay, _, cx| {
+                shell.quick_open.update(cx, |m, cx| m.close(cx));
+            }))
+            .on_action(cx.listener(|shell, _: &QuickOpenMoveUp, _, cx| {
+                if shell.quick_open.read(cx).is_open() {
+                    shell.quick_open.update(cx, |m, cx| m.move_selection(-1, cx));
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &QuickOpenMoveDown, _, cx| {
+                if shell.quick_open.read(cx).is_open() {
+                    shell.quick_open.update(cx, |m, cx| m.move_selection(1, cx));
+                }
             }))
             .v_flex()
             .size_full()
@@ -407,6 +501,7 @@ impl Render for WorkstationShell {
                 right_open,
                 TitleBarActions {
                     on_select_route: on_route,
+                    on_quick_open,
                     on_toggle_left,
                     on_toggle_right,
                     on_toggle_theme,
@@ -476,5 +571,6 @@ impl Render for WorkstationShell {
                     }),
             )
             .child(render_status_bar(&self.status, on_word_wrap, cx))
+            .child(self.quick_open.clone())
     }
 }
