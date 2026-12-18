@@ -66,6 +66,11 @@ pub fn openapi_document() -> Value {
             },
             "/api/acp": { "post": { "summary": "Execute ACP JSON-RPC request" } },
             "/api/acp/events": { "get": { "summary": "Stream ACP session/update and permission notifications (SSE)" } },
+            "/api/session/{id}/share": {
+                "post": { "summary": "Share session (discontinued: returns 410)" },
+                "delete": { "summary": "Unshare session locally" }
+            },
+            "/api/sync/events": { "get": { "summary": "List SyncEvent log entries since sequence number" } },
             "/doc": { "get": { "summary": "OpenAPI 3.1 specification" } }
         }
     })

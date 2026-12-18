@@ -21,8 +21,10 @@ pub mod pty;
 pub mod question;
 pub mod remote_access;
 pub mod session;
+pub mod share;
 pub mod snapshot;
 pub mod storage;
+pub mod sync;
 pub mod tasks;
 pub mod tool;
 pub mod worktree;
@@ -267,6 +269,8 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(pty::router())
         .merge(pairing::router())
         .merge(remote_access::router())
+        .merge(share::router())
+        .merge(sync::router())
         .fallback(handle_fallback)
         .layer(axum::Extension(rt.llm.clone()))
         .layer(axum::Extension(rt))
