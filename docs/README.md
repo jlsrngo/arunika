@@ -13,6 +13,7 @@ All AI orchestration, tool execution, document automation (PdfCraft, DeckCraft, 
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 6-crate Cargo boundaries, dependency DAG, trait contracts, TS UI-only rule, and unrestricted terminal execution |
 | [HOW-LLM.md](./HOW-LLM.md) | `agent_turn` loop, context assembly, compaction, provider routing, Local-CLI Bridge, and tool orchestration |
 | [AUDIT-GUIDE.md](./AUDIT-GUIDE.md) | Crate boundary audit checklist, diff-aware CI (`gate-plan.mjs`), and guide for adding tools/providers |
+| [desain.md](./desain.md) | Desktop UI system contract (Tailwind CSS — Strict Flat Edition, semantic tokens, concentric geometry, and negative constraints) |
 
 ---
 
