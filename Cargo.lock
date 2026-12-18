@@ -452,8 +452,11 @@ dependencies = [
 name = "arunika-ui"
 version = "0.1.0"
 dependencies = [
+ "arunika-engine",
  "gpui-kit",
+ "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

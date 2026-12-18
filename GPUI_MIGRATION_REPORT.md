@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1, Batch 2, dan Batch 3 selesai & terverifikasi hijau. Siap masuk ke Batch 4 (Shell layout utama + integrasi in-process engine).
+**Status Saat Ini:** Batch 1–4 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 5 (File Explorer, Recent Canvases, & Connect Folder).
 
 ---
 
@@ -29,7 +29,7 @@
 | **Batch 1** | Dokumentasi arsitektur, desain GPUI, audit & aturan agen | `docs/*`, `AGENTS.md` | `docs/DESIGN.md`, `docs/ARCHITECTURE.md`, `docs/AUDIT-GUIDE.md`, `AGENTS.md` | **Selesai** (`98245823`) |
 | **Batch 2** | Scaffold crate UI, tema flat, & aturan diff-aware gate | `apps/src/index.css` | `core/arunika-ui/{Cargo.toml,src/main.rs,themes/arunika.json}`, `Cargo.toml`, `scripts/gate-plan.mjs` | **Selesai** (`255942bf`) |
 | **Batch 3** | API in-process `arunika-engine` (session, chat, files, settings, event bus) | HTTP client ke `:4096` | `core/arunika-engine/src/*` | **Selesai** |
-| **Batch 4** | Shell layout utama (`TitleBar`, `DockArea`, `ActivityBar`, `StatusBar`) | `UnifiedWorkstationPage.tsx`, `WorkstationActivityBar.tsx`, `CenterStatusBar.tsx` | `core/arunika-ui/src/shell/*` | Belum |
+| **Batch 4** | Shell layout utama (`TitleBar`, `DockArea`, `ActivityBar`, `StatusBar`) | `UnifiedWorkstationPage.tsx`, `WorkstationActivityBar.tsx`, `CenterStatusBar.tsx` | `core/arunika-ui/src/shell/*` | **Selesai** |
 | **Batch 5** | Panel kiri: File Explorer & Recent Canvases + Connect Folder | `WorkstationLeftExplorer.tsx`, `ExplorerRecentCanvases.tsx`, `ConnectFolderModal.tsx` | `core/arunika-ui/src/panels/explorer/*` | Belum |
 | **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | Belum |
 | **Batch 7** | Panel kiri: Source Control | `SourceControlPanel.tsx`, `ExplorerSourceControl.tsx` | `core/arunika-ui/src/panels/source_control/*` | Belum |
@@ -69,6 +69,11 @@
   - **Settings & Dispatch:** `read_settings`, `write_settings`, `patch_settings` (`merge_json_patch`), `default_model_ref`, serta `dispatch_local` untuk fallback route lokal berbasis instance tanpa TCP `:4096`.
 - Memfaktorkan helper bersama di `files.rs`, `desktop.rs`, dan `lib.rs` (sekaligus memperbaiki `let app = Router::new()` di `build_router_with_runtime`).
 
+### Batch 4 — Shell Layout Utama & Optimasi Runtime/Build
+- Memecah `core/arunika-ui` menjadi library + binary (`src/lib.rs`, `src/main.rs`) dengan ketergantungan `arunika-engine` memakai `default-features = false` agar router HTTP `arunika-doc-routes` tidak ikut dikompilasi ke binary UI native.
+- Menambahkan [`core/arunika-ui/src/engine_bridge.rs`](core/arunika-ui/src/engine_bridge.rs) (shared multi-thread Tokio runtime worker agar UI thread GPUI 60/120Hz tidak pernah terblokir I/O) + listener `broadcast::Receiver<Value>` berbasis event tanpa timer polling.
+- Menambahkan [`core/arunika-ui/src/theme.rs`](core/arunika-ui/src/theme.rs) (`apply_arunika_theme`, `toggle_theme_mode`, `tabular_nums` OpenType `tnum`) dan [`core/arunika-ui/src/shell/`](core/arunika-ui/src/shell/mod.rs) (`TitleBar` flat tanpa gradien, `ActivityBar` 48px + badge `tnum`, `DockArea` 3-region via `DockSkin`, `StatusBar`, serta keybinding `ctrl-b`, `ctrl-j`, `ctrl-shift-l`).
+
 ---
 
 ## 4. Status Verifikasi
@@ -76,7 +81,9 @@
 | Pemeriksaan | Hasil | Catatan |
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
-| `cargo test -p arunika-ui` | **Lulus (1/1)** | `arunika_theme_parses_flat_with_all_declared_colors_mapped` lulus. |
+| Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
+| `cargo test -p arunika-ui` | **Lulus (3/3)** | Kompilasi incremental `14.93s`; test tema, `EngineBridge` event bus in-memory, & shell state lulus. |
+| `cargo check -p arunika-ui --bins` | **Lulus** | Binary `arunika-ui` bersih tanpa error/warning. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
 | `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk 3 unit test baru `api::tests::*`. |
@@ -86,4 +93,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 4:** Bangun shell layout utama di `core/arunika-ui/src/shell/*` (`TitleBar` flat, `DockArea`, `ActivityBar`, `StatusBar`), hubungkan `arunika-engine` (`default-features = false`, in-process API + event stream), serta terapkan optimasi runtime GPUI & build profile.
+1. **Batch 5:** Implementasikan panel kiri File Explorer (`folder_tree`, buat file/folder, rename/delete konfirmasi, refresh, Recent Canvases top 5, serta native Connect Folder) di `core/arunika-ui/src/panels/explorer/*` dan hubungkan ke `LeftSidebarHost`.

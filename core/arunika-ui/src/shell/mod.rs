@@ -1,0 +1,425 @@
+pub mod activity_bar;
+pub mod dock_host;
+pub mod status_bar;
+pub mod title_bar;
+
+use crate::engine_bridge::EngineBridge;
+use crate::theme::toggle_theme_mode;
+use activity_bar::{SidebarView, render_activity_bar};
+use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin, PanelHandle};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _, Window,
+    actions, div, prelude::FluentBuilder as _, px,
+};
+use std::sync::Arc;
+use status_bar::{ShellStatusState, render_status_bar};
+use title_bar::{AppRoute, TitleBarActions, render_title_bar};
+
+actions!(
+    arunika_shell,
+    [ToggleLeftPanel, ToggleRightPanel, ToggleTheme]
+);
+
+pub fn register_shell_keybindings(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-b", ToggleLeftPanel, None),
+        KeyBinding::new("ctrl-j", ToggleRightPanel, None),
+        KeyBinding::new("ctrl-shift-l", ToggleTheme, None),
+    ]);
+}
+
+pub struct WorkstationShell {
+    focus_handle: FocusHandle,
+    engine: EngineBridge,
+    dock_area: Entity<DockArea>,
+    left_host: Entity<LeftSidebarHost>,
+    center_host: Entity<CenterWorkspaceHost>,
+    right_host: Entity<RightChatHost>,
+    active_route: AppRoute,
+    active_sidebar: SidebarView,
+    workspace_path: SharedString,
+    model_label: SharedString,
+    session_count: usize,
+    status: ShellStatusState,
+}
+
+impl WorkstationShell {
+    pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (dock_area, dock_skin) = DockSkin::dock_area("arunika-workstation", Some(1), window, cx);
+        dock_skin.set_toggle_button_visible(true, cx);
+
+        let left_host = cx.new(LeftSidebarHost::new);
+        let center_host = cx.new(CenterWorkspaceHost::new);
+        let right_host = cx.new(RightChatHost::new);
+
+        let left_handle = Arc::new(PanelHandle::new(left_host.clone()));
+        let center_handle = Arc::new(PanelHandle::new(center_host.clone()));
+        let right_handle = Arc::new(PanelHandle::new(right_host.clone()));
+
+        dock_area.update(cx, |area, cx| {
+            area.set_dock(
+                DockPlacement::Left,
+                DockLayout::tabs().panel_view(left_handle, cx),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Left, px(256.), window, cx);
+            area.set_center(
+                DockLayout::tabs().panel_view(center_handle, cx),
+                window,
+                cx,
+            );
+            area.set_dock(
+                DockPlacement::Right,
+                DockLayout::tabs().panel_view(right_handle, cx),
+                window,
+                cx,
+            );
+            area.set_dock_size(DockPlacement::Right, px(320.), window, cx);
+        });
+
+        let workspace_path = engine
+            .engine()
+            .active_workspace_root()
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string())
+            })
+            .unwrap_or_else(|| "Workspace".to_string());
+        let workspace_name = workspace_short_name(&workspace_path);
+        let model_val = engine.engine().default_model_ref();
+        let model_label: SharedString = format!(
+            "{}/{}",
+            model_val
+                .get("providerID")
+                .and_then(|v| v.as_str())
+                .unwrap_or("default"),
+            model_val
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("auto")
+        )
+        .into();
+
+        let status = ShellStatusState {
+            workspace_label: workspace_name.clone(),
+            ..Default::default()
+        };
+
+        let shell = Self {
+            focus_handle: cx.focus_handle(),
+            engine,
+            dock_area,
+            left_host,
+            center_host,
+            right_host,
+            active_route: AppRoute::Workstation,
+            active_sidebar: SidebarView::Explorer,
+            workspace_path: workspace_path.into(),
+            model_label,
+            session_count: 0,
+            status,
+        };
+        shell.sync_hosts(cx);
+        shell.refresh_metrics_async(cx);
+        shell.start_event_listener(cx);
+        shell
+    }
+
+    fn sync_hosts(&self, cx: &mut Context<Self>) {
+        let ws_label = self.status.workspace_label.clone();
+        let model_label = self.model_label.clone();
+        let sidebar = self.active_sidebar;
+        let session_count = self.session_count;
+        let diff_count = self.status.diff_count;
+        let active_runs = self.status.active_runs;
+
+        self.left_host.update(cx, |host, cx| {
+            host.set_state(sidebar, ws_label.clone(), session_count, diff_count, cx);
+        });
+        self.center_host.update(cx, |host, cx| {
+            host.set_summary(ws_label, model_label, cx);
+        });
+        self.right_host.update(cx, |host, cx| {
+            host.set_metrics(session_count, active_runs, cx);
+        });
+    }
+
+    fn refresh_metrics_async(&self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let ws = self.workspace_path.to_string();
+        let rx = self.engine.spawn_blocking(move || {
+            let sessions = eng.engine().list_sessions(None, 200).len();
+            let diffs = eng
+                .engine()
+                .compute_workspace_diffs(std::path::Path::new(&ws))
+                .len();
+            let runs = eng.engine().active_run_ids().len();
+            (sessions, diffs, runs)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((sessions, diffs, runs)) = rx.await {
+                _ = this.update(cx, |shell, cx| {
+                    if shell.session_count != sessions
+                        || shell.status.diff_count != diffs
+                        || shell.status.active_runs != runs
+                    {
+                        shell.session_count = sessions;
+                        shell.status.diff_count = diffs;
+                        shell.status.active_runs = runs;
+                        shell.sync_hosts(cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn start_event_listener(&self, cx: &mut Context<Self>) {
+        let mut rx = self.engine.subscribe_events();
+        cx.spawn(async move |this, cx| {
+            loop {
+                match rx.recv().await {
+                    Ok(evt) => {
+                        let evt_type = evt
+                            .pointer("/payload/type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if evt_type.starts_with("session.")
+                            || evt_type.starts_with("file.")
+                            || evt_type.starts_with("message.")
+                        {
+                            let ok = this
+                                .update(cx, |shell, cx| {
+                                    shell.refresh_metrics_async(cx);
+                                })
+                                .is_ok();
+                            if !ok {
+                                break;
+                            }
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn select_route(&mut self, route: AppRoute, cx: &mut Context<Self>) {
+        if self.active_route != route {
+            self.active_route = route;
+            cx.notify();
+        }
+    }
+
+    pub fn select_sidebar_view(
+        &mut self,
+        view: SidebarView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let left_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Left);
+        if !left_open {
+            self.active_sidebar = view;
+            self.dock_area.update(cx, |area, cx| {
+                area.toggle_dock(DockPlacement::Left, window, cx);
+            });
+            self.sync_hosts(cx);
+            cx.notify();
+        } else if self.active_sidebar == view {
+            self.dock_area.update(cx, |area, cx| {
+                area.toggle_dock(DockPlacement::Left, window, cx);
+            });
+            cx.notify();
+        } else {
+            self.active_sidebar = view;
+            self.sync_hosts(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_dock(
+        &mut self,
+        placement: DockPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dock_area.update(cx, |area, cx| {
+            area.toggle_dock(placement, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn toggle_word_wrap(&mut self, cx: &mut Context<Self>) {
+        self.status.word_wrap = !self.status.word_wrap;
+        cx.notify();
+    }
+}
+
+pub fn workspace_short_name(full: &str) -> SharedString {
+    std::path::Path::new(full)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(full)
+        .to_string()
+        .into()
+}
+
+impl Focusable for WorkstationShell {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for WorkstationShell {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let left_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Left);
+        let right_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Right);
+        let view_entity = cx.entity().clone();
+
+        let on_route = {
+            let view = view_entity.clone();
+            move |route: AppRoute, _: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.select_route(route, cx));
+            }
+        };
+        let on_toggle_left = {
+            let view = view_entity.clone();
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.toggle_dock(DockPlacement::Left, window, cx));
+            }
+        };
+        let on_toggle_right = {
+            let view = view_entity.clone();
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| {
+                    shell.toggle_dock(DockPlacement::Right, window, cx)
+                });
+            }
+        };
+        let on_toggle_theme = |window: &mut Window, cx: &mut App| {
+            toggle_theme_mode(window, cx);
+        };
+        let on_select_sidebar = {
+            let view = view_entity.clone();
+            move |sidebar: SidebarView, window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.select_sidebar_view(sidebar, window, cx));
+            }
+        };
+        let on_open_settings = {
+            let view = view_entity.clone();
+            move |_: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.select_route(AppRoute::Settings, cx));
+            }
+        };
+        let on_word_wrap = {
+            let view = view_entity.clone();
+            move |_: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.toggle_word_wrap(cx));
+            }
+        };
+
+        div()
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|shell, _: &ToggleLeftPanel, window, cx| {
+                shell.toggle_dock(DockPlacement::Left, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &ToggleRightPanel, window, cx| {
+                shell.toggle_dock(DockPlacement::Right, window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| {
+                toggle_theme_mode(window, cx);
+            }))
+            .v_flex()
+            .size_full()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(render_title_bar(
+                self.active_route,
+                self.status.workspace_label.clone(),
+                self.model_label.clone(),
+                left_open,
+                right_open,
+                TitleBarActions {
+                    on_select_route: on_route,
+                    on_toggle_left,
+                    on_toggle_right,
+                    on_toggle_theme,
+                },
+                cx,
+            ))
+            .child(
+                div()
+                    .h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(self.active_route == AppRoute::Workstation, |this| {
+                        this.child(render_activity_bar(
+                            self.active_sidebar,
+                            left_open,
+                            self.status.diff_count,
+                            on_select_sidebar,
+                            on_open_settings,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .h_full()
+                                .child(self.dock_area.clone()),
+                        )
+                    })
+                    .when(self.active_route != AppRoute::Workstation, |this| {
+                        let route_label = self.active_route.label();
+                        let back_view = view_entity.clone();
+                        this.child(
+                            div()
+                                .v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(route_label),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child("Page module is scheduled in Batches 11-13."),
+                                )
+                                .child(
+                                    Button::new("back-to-workstation")
+                                        .label("Back to Workstation")
+                                        .secondary()
+                                        .small()
+                                        .on_click(move |_, _, cx| {
+                                            back_view.update(cx, |shell, cx| {
+                                                shell.select_route(AppRoute::Workstation, cx);
+                                            });
+                                        }),
+                                ),
+                        )
+                    }),
+            )
+            .child(render_status_bar(&self.status, on_word_wrap, cx))
+    }
+}
