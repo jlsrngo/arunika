@@ -141,4 +141,22 @@ describe("gridModel & gridBuilder", () => {
     expect(vis.topSpacerPx).toBe(98 * 30);
     expect(vis.totalHeightPx).toBe(30000);
   });
+
+  test("e2e grid workflow: parse -> edit -> resize -> virtualize -> serialize", () => {
+    let model = parseGridFromText("Item,Qty\nCoffee,2\nTea,5", "order.csv");
+    model = addRow(model, 0);
+    model = updateGridCell(model, 0, 3, 0, "Cake");
+    model = updateGridCell(model, 0, 3, 1, "1");
+    model = resizeColumn(model, 0, 0, 150);
+    model = resizeRow(model, 0, 1, 36);
+
+    const dims = computeGridDimensions(model.sheets[0]);
+    expect(dims).toEqual({ rowCount: 4, colCount: 2 });
+    const vis = getVisibleRange(0, 0, 200, 300, model.sheets[0].rowHeights, model.sheets[0].colWidths, 1);
+    expect(vis.startRow).toBe(0);
+    expect(vis.endRow).toBe(3);
+
+    const csv = serializeGridToText(model);
+    expect(csv).toContain("Cake,1");
+  });
 });

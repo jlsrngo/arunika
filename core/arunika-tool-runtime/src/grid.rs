@@ -68,7 +68,7 @@ pub fn grid_ir_tool_definition() -> Value {
     })
 }
 
-pub fn execute_grid_ir(arguments: &Value) -> Result<String, String> {
+fn execute_grid_ir_inner(arguments: &Value) -> Result<Value, String> {
     let id = arguments
         .get("id")
         .and_then(|v| v.as_str())
@@ -113,12 +113,19 @@ pub fn execute_grid_ir(arguments: &Value) -> Result<String, String> {
         None
     };
 
-    serde_json::to_string(&json!({
+    Ok(json!({
+        "ok": true,
         "id": id,
         "summary": summary,
         "read_range": read_back,
     }))
-    .map_err(|e| e.to_string())
+}
+
+pub fn execute_grid_ir(arguments: &Value) -> Value {
+    match execute_grid_ir_inner(arguments) {
+        Ok(v) => v,
+        Err(err) => json!({ "ok": false, "error": err }),
+    }
 }
 
 #[cfg(test)]
@@ -139,8 +146,8 @@ mod tests {
             ],
             "read_range": "A1:C2"
         });
-        let out = execute_grid_ir(&req).unwrap();
-        let parsed: Value = serde_json::from_str(&out).unwrap();
+        let parsed = execute_grid_ir(&req);
+        assert_eq!(parsed["ok"], true);
         assert_eq!(parsed["summary"]["selection"], "A1:C2");
         assert_eq!(parsed["summary"]["non_empty_cells"], 5);
         assert_eq!(parsed["read_range"][1][1], "3");
@@ -149,7 +156,8 @@ mod tests {
             "id": "ir-test-1",
             "actions": [{ "op": "set_cell", "cell": "BAD!", "value": "1" }]
         });
-        let err = execute_grid_ir(&bad).unwrap_err();
-        assert!(err.starts_with("[CHECK]"));
+        let err = execute_grid_ir(&bad);
+        assert_eq!(err["ok"], false);
+        assert!(err["error"].as_str().unwrap_or("").starts_with("[CHECK]"));
     }
 }
