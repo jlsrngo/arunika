@@ -65,6 +65,10 @@ pub enum GridIrAction {
         formula1: String,
         formula2: Option<String>,
     },
+    DefineName {
+        name: String,
+        range: String,
+    },
     FreezePanes { cell: Option<String> },
     AddSheet {
         name: String,
@@ -375,6 +379,18 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                     formula2: formula2.as_ref().map(|s| s.trim().to_string()),
                 });
             }
+            GridIrAction::DefineName { name, range } => {
+                let trimmed = name.trim();
+                if trimmed.is_empty() || CellRef::parse(trimmed).is_some() {
+                    return Err(format!(
+                        "[CHECK] action[{idx}] invalid defined name `{name}`"
+                    ));
+                }
+                let r = RangeRef::parse(range).ok_or_else(|| {
+                    format!("[CHECK] action[{idx}] invalid range `{range}` for define_name")
+                })?;
+                engine.model.define_name(trimmed, r);
+            }
             GridIrAction::FreezePanes { cell } => {
                 let parsed = match cell {
                     Some(c) => Some(CellRef::parse(c).ok_or_else(|| {
@@ -435,7 +451,7 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
         }
     }
 
-        engine.model.recalculate();
+        engine.recalc_workbook();
 
         Ok(GridIrSummary {
         name: engine.model.name.clone(),

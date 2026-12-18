@@ -91,6 +91,8 @@ pub struct GridModel {
     #[serde(default)]
     pub validations: Vec<DataValidation>,
     #[serde(default)]
+    pub named_ranges: BTreeMap<String, RangeRef>,
+    #[serde(default)]
     pub freeze_panes: Option<CellRef>,
     pub row_heights: BTreeMap<u32, f32>,
     pub col_widths: BTreeMap<u32, f32>,
@@ -112,6 +114,7 @@ impl GridModel {
             tables: Vec::new(),
             charts: Vec::new(),
             validations: Vec::new(),
+            named_ranges: BTreeMap::new(),
             freeze_panes: None,
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
@@ -338,6 +341,10 @@ impl GridModel {
 
     pub fn add_validation(&mut self, dv: DataValidation) {
         self.validations.push(dv);
+    }
+
+    pub fn define_name(&mut self, name: &str, range: RangeRef) {
+        self.named_ranges.insert(name.trim().to_string(), range);
     }
 
     pub fn sort_range(&mut self, range: RangeRef, key_col: u32, ascending: bool) {

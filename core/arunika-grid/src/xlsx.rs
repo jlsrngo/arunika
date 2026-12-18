@@ -625,7 +625,22 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
             ));
         }
         let styles_rid = sheets.len() + 1;
-        workbook.push_str("</sheets></workbook>");
+        workbook.push_str("</sheets>");
+        let mut defined_names_xml = String::new();
+        for sheet in sheets {
+            let safe_sheet = xml_escape(&sheet.name.replace('\'', "''"));
+            for (name, range) in &sheet.named_ranges {
+                let n_esc = xml_escape(name);
+                let ref_str = format!("'{safe_sheet}'!{}", range.a1());
+                defined_names_xml.push_str(&format!(
+                    "<definedName name=\"{n_esc}\">{ref_str}</definedName>"
+                ));
+            }
+        }
+        if !defined_names_xml.is_empty() {
+            workbook.push_str(&format!("<definedNames>{defined_names_xml}</definedNames>"));
+        }
+        workbook.push_str("</workbook>");
         wb_rels.push_str(&format!(
             "<Relationship Id=\"rId{styles_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"
         ));

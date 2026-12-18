@@ -661,3 +661,51 @@ fn oracle_data_validation_xlsx_e2e() {
     assert!(sheet1.contains("type=\"whole\" operator=\"between\""));
     assert!(sheet1.contains("<formula2>100</formula2>"));
 }
+
+#[test]
+fn oracle_named_ranges_and_cross_sheet_formulas() {
+    let mut eng = GridEngine::new("Data Produk", 10, 4);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetRange {
+                start: "A1".to_string(),
+                values: vec![
+                    vec!["Item".to_string(), "Harga".to_string()],
+                    vec!["Kopi".to_string(), "25000".to_string()],
+                    vec!["Teh".to_string(), "15000".to_string()],
+                ],
+            },
+            GridIrAction::DefineName {
+                name: "DaftarHarga".to_string(),
+                range: "B2:B3".to_string(),
+            },
+            GridIrAction::AddSheet {
+                name: "Summary".to_string(),
+                row_count: Some(10),
+                col_count: Some(4),
+            },
+            GridIrAction::SetCell {
+                cell: "A1".to_string(),
+                value: "=SUM(DaftarHarga)".to_string(),
+            },
+            GridIrAction::SetCell {
+                cell: "A2".to_string(),
+                value: "='Data Produk'!B2*2".to_string(),
+            },
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::Number(40000.0));
+    assert_eq!(eng.get_cell(CellRef::new(1, 0)), GridValue::Number(50000.0));
+
+    let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut wb_xml = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("xl/workbook.xml").unwrap(), &mut wb_xml)
+        .unwrap();
+    assert!(wb_xml.contains("<definedNames>"));
+    assert!(wb_xml.contains("name=\"DaftarHarga\""));
+    assert!(wb_xml.contains("'Data Produk'!B2:B3"));
+}

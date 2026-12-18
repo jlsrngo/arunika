@@ -10,6 +10,8 @@ enum Tok {
     Str(String),
     Bool(bool),
     Ident(String),
+    QuotedIdent(String),
+    Bang,
     LParen,
     RParen,
     Comma,
@@ -52,6 +54,22 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
             ':' => {
                 out.push(Tok::Colon);
                 i += 1;
+            }
+            '!' => {
+                out.push(Tok::Bang);
+                i += 1;
+            }
+            '\'' => {
+                i += 1;
+                let start = i;
+                while i < bytes.len() && bytes[i] != b'\'' {
+                    i += 1;
+                }
+                let s = std::str::from_utf8(&bytes[start..i]).unwrap_or("");
+                out.push(Tok::QuotedIdent(s.to_string()));
+                if i < bytes.len() {
+                    i += 1;
+                }
             }
             '+' => {
                 out.push(Tok::Plus);
@@ -238,7 +256,8 @@ struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,
     model: &'a GridModel,
-    visiting: &'a mut HashSet<CellRef>,
+    sheets: &'a [&'a GridModel],
+    visiting: &'a mut HashSet<(String, CellRef)>,
 }
 
 impl<'a> Parser<'a> {
@@ -252,18 +271,48 @@ impl<'a> Parser<'a> {
         Some(t)
     }
 
-    fn eval_cell(&mut self, addr: CellRef) -> Result<GridValue, String> {
-        if let Some(expr) = self.model.formulas.get(&addr) {
-            if self.visiting.contains(&addr) {
+    fn find_sheet(&self, sheet_name: &str) -> Result<&'a GridModel, String> {
+        if self.model.name.eq_ignore_ascii_case(sheet_name) {
+            return Ok(self.model);
+        }
+        self.sheets
+            .iter()
+            .copied()
+            .find(|s| s.name.eq_ignore_ascii_case(sheet_name))
+            .ok_or_else(|| "#REF!".to_string())
+    }
+
+    fn eval_cell_on(&mut self, target: &'a GridModel, addr: CellRef) -> Result<GridValue, String> {
+        if let Some(expr) = target.formulas.get(&addr) {
+            let key = (target.name.to_ascii_lowercase(), addr);
+            if self.visiting.contains(&key) {
                 return Err("#CIRC!".to_string());
             }
-            self.visiting.insert(addr);
-            let res = eval_formula_with_visiting(self.model, expr, self.visiting);
-            self.visiting.remove(&addr);
+            self.visiting.insert(key.clone());
+            let res = eval_formula_with_visiting(target, self.sheets, expr, self.visiting);
+            self.visiting.remove(&key);
             res
         } else {
-            Ok(self.model.get_cell(addr))
+            Ok(target.get_cell(addr))
         }
+    }
+
+    fn eval_cell(&mut self, addr: CellRef) -> Result<GridValue, String> {
+        self.eval_cell_on(self.model, addr)
+    }
+
+    fn eval_range_on(&mut self, target: &'a GridModel, range: RangeRef) -> Result<ArgVal, String> {
+        let mut vals = Vec::new();
+        for r in range.start.row..=range.end.row {
+            for c in range.start.col..=range.end.col {
+                vals.push(self.eval_cell_on(target, CellRef::new(r, c))?);
+            }
+        }
+        Ok(ArgVal::Range {
+            vals,
+            rows: range.height() as usize,
+            cols: range.width() as usize,
+        })
     }
 
     fn parse_cmp(&mut self) -> Result<ArgVal, String> {
@@ -372,7 +421,46 @@ impl<'a> Parser<'a> {
                 }
                 Ok(inner)
             }
+            Some(Tok::QuotedIdent(sheet_name)) => {
+                if matches!(self.peek(), Some(Tok::Bang)) {
+                    self.next();
+                    let target = self.find_sheet(&sheet_name)?;
+                    let Some(Tok::Ident(ref_name)) = self.next() else {
+                        return Err("#REF!".to_string());
+                    };
+                    if matches!(self.peek(), Some(Tok::Colon)) {
+                        self.next();
+                        let Some(Tok::Ident(end_name)) = self.next() else {
+                            return Err("#REF!".to_string());
+                        };
+                        let a = CellRef::parse(&ref_name).ok_or_else(|| "#REF!".to_string())?;
+                        let b = CellRef::parse(&end_name).ok_or_else(|| "#REF!".to_string())?;
+                        return self.eval_range_on(target, RangeRef::new(a, b));
+                    }
+                    let addr = CellRef::parse(&ref_name).ok_or_else(|| "#REF!".to_string())?;
+                    return Ok(ArgVal::Scalar(self.eval_cell_on(target, addr)?));
+                }
+                Err("#VALUE!".to_string())
+            }
             Some(Tok::Ident(name)) => {
+                if matches!(self.peek(), Some(Tok::Bang)) {
+                    self.next();
+                    let target = self.find_sheet(&name)?;
+                    let Some(Tok::Ident(ref_name)) = self.next() else {
+                        return Err("#REF!".to_string());
+                    };
+                    if matches!(self.peek(), Some(Tok::Colon)) {
+                        self.next();
+                        let Some(Tok::Ident(end_name)) = self.next() else {
+                            return Err("#REF!".to_string());
+                        };
+                        let a = CellRef::parse(&ref_name).ok_or_else(|| "#REF!".to_string())?;
+                        let b = CellRef::parse(&end_name).ok_or_else(|| "#REF!".to_string())?;
+                        return self.eval_range_on(target, RangeRef::new(a, b));
+                    }
+                    let addr = CellRef::parse(&ref_name).ok_or_else(|| "#REF!".to_string())?;
+                    return Ok(ArgVal::Scalar(self.eval_cell_on(target, addr)?));
+                }
                 if matches!(self.peek(), Some(Tok::LParen)) {
                     self.next();
                     if name.eq_ignore_ascii_case("IFERROR") {
@@ -448,8 +536,27 @@ impl<'a> Parser<'a> {
                     return Err("#REF!".to_string());
                 }
 
-                let addr = CellRef::parse(&name).ok_or_else(|| format!("#NAME? ({name})"))?;
-                Ok(ArgVal::Scalar(self.eval_cell(addr)?))
+                if let Some(addr) = CellRef::parse(&name) {
+                    return Ok(ArgVal::Scalar(self.eval_cell(addr)?));
+                }
+                if let Some((_, nr_range)) = self
+                    .model
+                    .named_ranges
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(&name))
+                {
+                    return self.eval_range_on(self.model, *nr_range);
+                }
+                for s in self.sheets {
+                    if let Some((_, nr_range)) = s
+                        .named_ranges
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(&name))
+                    {
+                        return self.eval_range_on(s, *nr_range);
+                    }
+                }
+                Err(format!("#NAME? ({name})"))
             }
             _ => Err("#VALUE!".to_string()),
         }
@@ -805,8 +912,9 @@ impl<'a> Parser<'a> {
 
 fn eval_formula_with_visiting(
     model: &GridModel,
+    sheets: &[&GridModel],
     expr: &str,
-    visiting: &mut HashSet<CellRef>,
+    visiting: &mut HashSet<(String, CellRef)>,
 ) -> Result<GridValue, String> {
     let toks = tokenize(expr)?;
     if toks.is_empty() {
@@ -816,14 +924,23 @@ fn eval_formula_with_visiting(
         toks: &toks,
         pos: 0,
         model,
+        sheets,
         visiting,
     };
     Ok(parser.parse_cmp()?.into_scalar())
 }
 
 pub fn eval_formula(model: &GridModel, expr: &str) -> GridValue {
+    eval_formula_in_workbook(model, &[model], expr)
+}
+
+pub fn eval_formula_in_workbook(
+    model: &GridModel,
+    sheets: &[&GridModel],
+    expr: &str,
+) -> GridValue {
     let mut visiting = HashSet::new();
-    match eval_formula_with_visiting(model, expr, &mut visiting) {
+    match eval_formula_with_visiting(model, sheets, expr, &mut visiting) {
         Ok(v) => v,
         Err(err) => GridValue::Text(Arc::from(err)),
     }

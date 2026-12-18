@@ -34,6 +34,7 @@ pub fn grid_ir_tool_definition() -> Value {
                 "add_table",
                 "add_chart",
                 "set_validation",
+                "define_name",
                 "freeze_panes",
                 "add_sheet",
                 "switch_sheet",
@@ -45,6 +46,7 @@ pub fn grid_ir_tool_definition() -> Value {
             ]
         },
         "cell": { "type": "string" },
+        "name": { "type": "string", "description": "Sheet, table, or defined range name" },
         "value": { "type": "string" },
         "start": { "type": "string" },
         "values": {

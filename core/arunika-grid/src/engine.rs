@@ -89,6 +89,27 @@ impl GridEngine {
         Ok(target_idx)
     }
 
+    pub fn recalc_workbook(&mut self) {
+        let formulas: Vec<(CellRef, String)> = self
+            .model
+            .formulas
+            .iter()
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
+        if formulas.is_empty() {
+            return;
+        }
+        let sheets_refs: Vec<&GridModel> = self.all_sheets();
+        let mut updates = Vec::with_capacity(formulas.len());
+        for (addr, expr) in formulas {
+            let val = crate::calc::eval_formula_in_workbook(&self.model, &sheets_refs, &expr);
+            updates.push((addr, val));
+        }
+        for (addr, val) in updates {
+            self.model.cells.set(addr, val);
+        }
+    }
+
     fn push_undo(&mut self) {
         if self.undo_stack.len() >= MAX_UNDO_DEPTH {
             self.undo_stack.remove(0);
