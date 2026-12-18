@@ -12,25 +12,29 @@
 2. **Restrukturisasi Core & Server:**
    - `packages/opencode/` dipecah menjadi `packages/core/src/*` (runtime agent, session, tool, permission, mcp, worktree, formatter, automation, artifact, persistent-pty) dan `packages/server/src/*` (HTTP API, auth, pairing, remote-access, event-feed, workerd).
 
-## 2. Status Keselarasan Arunika Saat Ini (Pasca Prioritas 1–3 `v1.19.6`)
+## 2. Status Keselarasan Arunika Saat Ini (Pasca Batch B1–B11)
 
-- **Sudah selaras (Prioritas 1–3):**
-  - Retry & exponential backoff (`session/retry.rs`)
+- **Sudah selaras:**
+  - Retry & exponential backoff (`session/retry.rs`, wired di `agent_turn/mod.rs`)
   - Tool output pruning `PRUNE_PROTECT`/`PRUNE_MINIMUM` (`session/compaction.rs`)
-  - Auto-diagnostics LSP (`lsp.rs` -> `edit.rs`, `write.rs`, `apply_patch.rs`)
-  - Workspace config merging & permission override (`provider/config.rs`, `permission/mod.rs`)
+  - Auto-diagnostics LSP (`lsp.rs` -> `edit.rs`, `write.rs`, `apply_patch.rs`) + registry 38+ server
+  - Workspace config merging (JSONC + `{env:}`/`{file:}`) & permission override (`provider/config.rs`, `permission/mod.rs`)
   - Custom markdown agents & `config.agent` override (`session/agent.rs`)
   - Custom slash commands & `/api/command` (`session/command.rs`, `session/prompt.rs`)
-  - MCP client stdio & StreamableHTTP/SSE + `/api/mcp` (`mcp.rs`, `agent_turn.rs`)
-  - Git worktree (`/api/experimental/worktree*`), bare git snapshot (`snapshot/mod.rs`), formatter (`/api/formatter`), dan IDE detection (`/api/ide`).
+  - MCP client stdio & StreamableHTTP/SSE + `/api/mcp` + `<mcp_instructions>` (`mcp.rs`, `agent_turn/context.rs`)
+  - Git worktree (`/api/experimental/worktree*`), bare git snapshot (`snapshot/mod.rs`), formatter (`/api/formatter`), dan IDE detection (`/api/ide`)
+  - Persistent PTY manager + REST `/api/pty*` + SSE `/api/pty/:id/stream` (`pty/mod.rs`)
+  - Automation scheduler + background job queue per instance (`automation/mod.rs`, `background/mod.rs`)
+  - Discovery `AGENTS.md`/`CLAUDE.md` per direktori + global (`session/instructions.rs`)
+  - Compaction subagent/background summary (`compaction.rs`, `agent_turn/compact_runner.rs`, `summary.rs`)
+  - ACP JSON-RPC subset via stdio + `POST /api/acp` (`acp/mod.rs`)
+  - Pairing & remote-access (`pairing/mod.rs`, `remote_access/mod.rs`)
 
-## 3. Kandidat Gap Baru di `v2.6.0` (Untuk Batch Berikutnya)
+## 3. Sisa Gap & Catatan Parsial `v2.6.0`
 
-| Fitur Baru `v2.6.0` | Lokasi di `opencode` `v2.6.0` | Relevansi untuk Arunika |
+| Fitur Baru `v2.6.0` | Lokasi di `opencode` `v2.6.0` | Sisa di Arunika |
 |---|---|---|
-| `persistent-pty` / PTY WebSocket | `packages/core/src/persistent-pty/` | Terminal interaktif persisten di UI |
-| `automation` / background jobs | `packages/core/src/automation.ts`, `packages/core/src/job.ts`, `session/background.ts` | Jadwal & background task agent |
-| `instructions` / `cwd-instructions` | `packages/core/src/instruction-discovery.ts`, `session/cwd-instructions.ts` | Discovery `AGENTS.md`/`CLAUDE.md` per direktori kerja |
-| `compaction-background` & `compaction-subagents` | `packages/core/src/session/compaction-*.ts` | Compaction non-blocking & ringkasan subagent |
-| `acp` (Agent Client Protocol) | `packages/cli-rs/crates/acp/` | Koneksi IDE/editor eksternal |
-| `pairing` & `remote-access` | `packages/server/src/pairing.ts`, `remote-access.ts` | Akses remote server engine |
+| `persistent-pty` / PTY WebSocket | `packages/core/src/persistent-pty/` | WebSocket + auth ticket belum; saat ini REST `/api/pty*` + SSE stream |
+| `acp` (Agent Client Protocol) | `packages/cli-rs/crates/acp/` | Streaming event permission/tool/usage dari SDK penuh belum; saat ini JSON-RPC subset |
+| `mcp` OAuth / resources / prompts / catalog | `packages/opencode/src/mcp/` | Client tool stdio/HTTP/SSE sudah ada; OAuth, resources/prompts, catalog belum |
+| `plugin` npm/JS/TS & 12 built-in auth plugin | `packages/opencode/src/plugin/` | Loader executable native + hook utama sudah ada; loader npm/JS/TS & built-in auth plugin belum |

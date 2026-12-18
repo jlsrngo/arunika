@@ -138,7 +138,7 @@ Verifikasi dilakukan terhadap repo lokal `F:\JS\Arunika` (HEAD: `c2ff3c62`).
 9. **SSE Streaming LLM:** `agent_turn.rs` menggunakan `"stream": true` dan memancarkan `session.next.text.delta` / `session.next.reasoning.delta` secara real-time dengan fallback JSON non-streaming.
 10. **Tool `lsp` & `<available_skills>`:** `lsp` tool (`lsp.rs`) diimplementasikan dengan klien JSON-RPC stdio (`rust-analyzer`, `typescript-language-server`, `pyright-langserver`, `gopls`); skill workspace/user otomatis diinjeksikan sebagai blok `<available_skills>` ke system prompt.
 11. **Session & Permission UI Parity:** Rute `session/:id/todo`, `diff`, `children`, `fork`, `revert`, `unrevert` diimplementasikan penuh di `arunika-engine`, dan event `permission.asked` ditangani oleh UI (`apps/src/lib/engine.ts`, `useWorkstationChat.ts`).
-12. **MCP Client Eksternal:** Belum diimplementasikan (tidak memakai external MCP server di desktop Arunika saat ini).
+12. **MCP Client Eksternal:** Diimplementasikan (`core/arunika-tool-runtime/src/mcp.rs`): stdio lokal + remote StreamableHTTP/SSE, discovery/eksekusi tool, ekstraksi `instructions` sebagai `<mcp_instructions>`, dan endpoint `/api/mcp`. OAuth/resources/prompts/catalog belum (lihat `docs/opencode-v1.19.6-gap-report.md`).
 
 ---
 
@@ -169,4 +169,4 @@ Verifikasi dilakukan terhadap repo lokal `F:\JS\Arunika` (HEAD: `c2ff3c62`).
 ---
 
 _Dokumen ini dibuat: 2026-12-17_  
-_Status: Tugas 1 masih berjalan (sedang mencari tag acuan yang tepat)_
+_Status: Tugas 1 selesai; status gap per fitur ada di `docs/opencode-v1.19.6-gap-report.md`_

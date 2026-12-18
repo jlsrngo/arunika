@@ -13,6 +13,9 @@ All AI orchestration, tool execution, document automation (ArtCraft 4-suite & Na
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 5-crate Cargo boundaries, dependency DAG, trait contracts, TS UI-only rule, and unrestricted terminal execution |
 | [HOW-LLM.md](./HOW-LLM.md) | `agent_turn` loop, context assembly, compaction, provider routing, Local-CLI Bridge, and tool orchestration |
 | [AUDIT-GUIDE.md](./AUDIT-GUIDE.md) | Crate boundary audit checklist, diff-aware CI (`gate-plan.mjs`), and guide for adding tools/providers |
+| [opencode-reference.md](./opencode-reference.md) | Referensi tag `opencode` acuan, verifikasi F1–F8, dan perbedaan yang disengaja |
+| [opencode-v1.19.6-gap-report.md](./opencode-v1.19.6-gap-report.md) | Inventaris status fitur `opencode` `v1.19.6` vs backend Rust Arunika |
+| [opencode-v2.6.0-delta-report.md](./opencode-v2.6.0-delta-report.md) | Delta arsitektur `opencode` `v2.6.0` dan status keselarasan Arunika |
 
 ---
 
