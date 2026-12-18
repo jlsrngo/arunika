@@ -71,6 +71,7 @@ pub fn execute_write(host: &dyn ToolHost, session_id: &str, workspace_dir: &str,
                             "after": content
                         }),
                     );
+                    let _ = crate::format::format_file(workspace_dir, &p.to_string_lossy());
                     let diags = crate::lsp::collect_file_diagnostics(workspace_dir, &p);
                     if let Some(block) = crate::lsp::format_diagnostics_report(fp, &diags) {
                         json!({

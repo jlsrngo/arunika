@@ -5,6 +5,7 @@ pub mod code_mode;
 pub mod doc_com;
 pub mod doc_read;
 pub mod edit;
+pub mod format;
 pub mod glob;
 pub mod governance;
 pub mod grep;

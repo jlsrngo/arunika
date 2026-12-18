@@ -385,6 +385,10 @@ pub fn execute_edit(host: &dyn ToolHost, session_id: &str, workspace_dir: &str, 
                                     }),
                                 );
                                 let mut output = "Edit applied successfully.".to_string();
+                                let _ = crate::format::format_file(
+                                    workspace_dir,
+                                    &p.to_string_lossy(),
+                                );
                                 let diags = crate::lsp::collect_file_diagnostics(workspace_dir, &p);
                                 if let Some(block) = crate::lsp::format_diagnostics_report(fp, &diags) {
                                     output.push_str("\n\nLSP errors detected in this file, please fix:\n");

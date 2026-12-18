@@ -460,6 +460,7 @@ pub async fn execute_apply_patch(
     let diag_blocks = tokio::task::spawn_blocking(move || {
         let mut blocks = Vec::new();
         for (rel_path, abs_path) in touched_files {
+            let _ = crate::format::format_file(&ws_owned, &abs_path.to_string_lossy());
             let diags = crate::lsp::collect_file_diagnostics(&ws_owned, &abs_path);
             if let Some(block) = crate::lsp::format_diagnostics_report(&rel_path, &diags) {
                 blocks.push(block);
