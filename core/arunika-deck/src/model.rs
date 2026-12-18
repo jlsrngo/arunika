@@ -35,6 +35,21 @@ pub enum ShapeKind {
     RoundRect,
     Ellipse,
     Line,
+    Triangle,
+    Diamond,
+    Pentagon,
+    Hexagon,
+    Star5,
+    RightArrow,
+    LeftArrow,
+    UpArrow,
+    DownArrow,
+    Callout,
+    Cloud,
+    Heart,
+    Plus,
+    Minus,
+    Connector,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -45,6 +60,106 @@ pub enum SlideTransition {
     Fade,
     Push,
     Wipe,
+    Split,
+    Reveal,
+    Cut,
+    RandomBar,
+    Shape,
+    Uncover,
+    Cover,
+    Flash,
+    Morph,
+    Dissolve,
+    Checker,
+    Blinds,
+    Clock,
+    Zoom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SlideLayout {
+    Title,
+    #[default]
+    TitleContent,
+    SectionHeader,
+    TwoContent,
+    Comparison,
+    Blank,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartArtKind {
+    #[default]
+    List,
+    Process,
+    Cycle,
+    Hierarchy,
+    Matrix,
+    Pyramid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    #[default]
+    Audio,
+    Video,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimClass {
+    #[default]
+    Entrance,
+    Emphasis,
+    Exit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimStart {
+    #[default]
+    OnClick,
+    WithPrevious,
+    AfterPrevious,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimKind {
+    #[default]
+    Appear,
+    Fade,
+    FlyIn,
+    FloatIn,
+    Split,
+    Wipe,
+    Shape,
+    Zoom,
+    Spin,
+    Pulse,
+    GrowShrink,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SlideAnimation {
+    pub element_index: usize,
+    #[serde(default)]
+    pub kind: AnimKind,
+    #[serde(default)]
+    pub class: AnimClass,
+    #[serde(default)]
+    pub start: AnimStart,
+    #[serde(default)]
+    pub delay_ms: u32,
+    #[serde(default = "default_anim_dur")]
+    pub duration_ms: u32,
+}
+
+fn default_anim_dur() -> u32 {
+    500
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -206,6 +321,26 @@ pub enum SlideElement {
         h_pt: f32,
         chart: SlideChart,
     },
+    SmartArt {
+        #[serde(default)]
+        smart_kind: SmartArtKind,
+        items: Vec<String>,
+        x_pt: f32,
+        y_pt: f32,
+        w_pt: f32,
+        h_pt: f32,
+    },
+    Media {
+        media_id: String,
+        #[serde(default)]
+        media_kind: MediaKind,
+        x_pt: f32,
+        y_pt: f32,
+        w_pt: f32,
+        h_pt: f32,
+        #[serde(default)]
+        label: String,
+    },
 }
 
 fn default_true() -> bool {
@@ -247,7 +382,30 @@ pub struct Slide {
     #[serde(default)]
     pub transition: SlideTransition,
     #[serde(default)]
+    pub transition_duration_ms: u32,
+    #[serde(default = "default_true")]
+    pub advance_on_click: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_after_ms: Option<u32>,
+    #[serde(default)]
+    pub layout: SlideLayout,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animations: Vec<SlideAnimation>,
+    #[serde(default)]
     pub hidden: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct DeckStats {
+    pub slide_count: usize,
+    pub word_count: usize,
+    pub element_count: usize,
+    pub chart_count: usize,
+    pub table_count: usize,
+    pub smartart_count: usize,
+    pub animation_count: usize,
 }
 
 impl Slide {
@@ -288,6 +446,14 @@ impl Slide {
                     if !alt.is_empty() {
                         lines.push(alt.clone());
                     }
+                }
+                SlideElement::SmartArt { items, .. } => {
+                    if !items.is_empty() {
+                        lines.push(items.join(" -> "));
+                    }
+                }
+                SlideElement::Media { label, media_id, .. } => {
+                    lines.push(if label.is_empty() { media_id.clone() } else { label.clone() });
                 }
             }
         }
@@ -376,6 +542,12 @@ impl DeckDocument {
                     SlideElement::Image { alt, media_id, .. } => {
                         sec.push(format!("![{alt}]({media_id})"));
                     }
+                    SlideElement::SmartArt { smart_kind, items, .. } => {
+                        sec.push(format!("**[SmartArt ({:?}): {}]**", smart_kind, items.join(" → ")));
+                    }
+                    SlideElement::Media { media_kind, label, media_id, .. } => {
+                        sec.push(format!("**[Media ({:?}): {} ({})]**", media_kind, label, media_id));
+                    }
                 }
             }
             if let Some(notes) = &s.notes {
@@ -442,6 +614,20 @@ impl DeckDocument {
                     SlideElement::Image { alt, .. } => {
                         html.push_str(&format!("<div>[Image: {}]</div>", escape_html(alt)));
                     }
+                    SlideElement::SmartArt { items, .. } => {
+                        html.push_str("<ul>");
+                        for item in items {
+                            html.push_str(&format!("<li>{}</li>", escape_html(item)));
+                        }
+                        html.push_str("</ul>");
+                    }
+                    SlideElement::Media { label, media_id, .. } => {
+                        html.push_str(&format!(
+                            "<div>[Media: {} ({})]</div>",
+                            escape_html(label),
+                            escape_html(media_id)
+                        ));
+                    }
                 }
             }
             html.push_str("</section>");
@@ -506,11 +692,53 @@ impl DeckDocument {
                             count += cc;
                         }
                     }
-                    SlideElement::Image { .. } => {}
+                    SlideElement::Image { .. } | SlideElement::Media { .. } => {}
+                    SlideElement::SmartArt { items, .. } => {
+                        for item in items {
+                            let (ni, ci) = replace_text(item, find, replace, case_sensitive);
+                            if ci > 0 {
+                                *item = ni;
+                                count += ci;
+                            }
+                        }
+                    }
                 }
             }
         }
         count
+    }
+
+    pub fn stats(&self) -> DeckStats {
+        let word_count = self
+            .plain_text()
+            .split_whitespace()
+            .count();
+        let mut element_count = 0usize;
+        let mut chart_count = 0usize;
+        let mut table_count = 0usize;
+        let mut smartart_count = 0usize;
+        let mut animation_count = 0usize;
+        for s in &self.slides {
+            element_count += s.elements.len();
+            animation_count += s.animations.len();
+            for el in &s.elements {
+                match el {
+                    SlideElement::Chart { .. } => chart_count += 1,
+                    SlideElement::Table { .. } => table_count += 1,
+                    SlideElement::SmartArt { .. } => smartart_count += 1,
+                    _ => {}
+                }
+            }
+        }
+        DeckStats {
+            slide_count: self.slides.len(),
+            word_count,
+            element_count,
+            chart_count,
+            table_count,
+            smartart_count,
+            animation_count,
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 use crate::model::{
-    ChartKind, ChartLegendPos, ChartSeries, DeckDocument, DeckTheme, ShapeKind, Slide,
-    SlideAspect, SlideChart, SlideElement, SlideTransition, TextAlign, TextRun,
+    AnimClass, AnimKind, AnimStart, ChartKind, ChartLegendPos, ChartSeries, DeckDocument,
+    DeckTheme, MediaKind, ShapeKind, Slide, SlideAnimation, SlideAspect, SlideChart, SlideElement,
+    SlideLayout, SlideTransition, SmartArtKind, TextAlign, TextRun,
 };
 
 #[derive(Clone, Debug)]
@@ -66,10 +67,8 @@ impl DeckEngine {
             title: title.into(),
             subtitle,
             background_color,
-            elements: Vec::new(),
-            notes: None,
-            transition: SlideTransition::None,
-            hidden: false,
+            advance_on_click: true,
+            ..Default::default()
         });
         self.doc.slides.len() - 1
     }
@@ -373,5 +372,135 @@ impl DeckEngine {
     pub fn find_replace(&mut self, find: &str, replace: &str, case_sensitive: bool) -> usize {
         self.snapshot();
         self.doc.find_replace(find, replace, case_sensitive)
+    }
+
+    pub fn add_smartart(
+        &mut self,
+        slide_index: usize,
+        smart_kind: SmartArtKind,
+        items: Vec<String>,
+        x_pt: f32,
+        y_pt: f32,
+        w_pt: f32,
+        h_pt: f32,
+    ) -> Result<usize, String> {
+        if slide_index >= self.doc.slides.len() {
+            return Err(format!("[CHECK] slide index {slide_index} out of bounds"));
+        }
+        if items.is_empty() {
+            return Err("[CHECK] add_smartart requires non-empty items".to_string());
+        }
+        self.snapshot();
+        let slide = &mut self.doc.slides[slide_index];
+        slide.elements.push(SlideElement::SmartArt {
+            smart_kind,
+            items,
+            x_pt,
+            y_pt,
+            w_pt: w_pt.max(120.0),
+            h_pt: h_pt.max(80.0),
+        });
+        Ok(slide.elements.len() - 1)
+    }
+
+    pub fn add_media(
+        &mut self,
+        slide_index: usize,
+        media_id: impl Into<String>,
+        media_kind: MediaKind,
+        bytes: Vec<u8>,
+        x_pt: f32,
+        y_pt: f32,
+        w_pt: f32,
+        h_pt: f32,
+        label: impl Into<String>,
+    ) -> Result<usize, String> {
+        if slide_index >= self.doc.slides.len() {
+            return Err(format!("[CHECK] slide index {slide_index} out of bounds"));
+        }
+        if bytes.is_empty() {
+            return Err("[CHECK] add_media requires non-empty bytes".to_string());
+        }
+        self.snapshot();
+        let id = media_id.into();
+        self.doc.media.insert(id.clone(), bytes);
+        let slide = &mut self.doc.slides[slide_index];
+        slide.elements.push(SlideElement::Media {
+            media_id: id,
+            media_kind,
+            x_pt,
+            y_pt,
+            w_pt: w_pt.max(24.0),
+            h_pt: h_pt.max(24.0),
+            label: label.into(),
+        });
+        Ok(slide.elements.len() - 1)
+    }
+
+    pub fn add_animation(
+        &mut self,
+        slide_index: usize,
+        element_index: usize,
+        kind: AnimKind,
+        class: AnimClass,
+        start: AnimStart,
+        delay_ms: u32,
+        duration_ms: u32,
+    ) -> Result<usize, String> {
+        if slide_index >= self.doc.slides.len() {
+            return Err(format!("[CHECK] slide index {slide_index} out of bounds"));
+        }
+        if element_index >= self.doc.slides[slide_index].elements.len() {
+            return Err(format!("[CHECK] element index {element_index} out of bounds"));
+        }
+        self.snapshot();
+        let slide = &mut self.doc.slides[slide_index];
+        slide.animations.push(SlideAnimation {
+            element_index,
+            kind,
+            class,
+            start,
+            delay_ms,
+            duration_ms: duration_ms.max(50),
+        });
+        Ok(slide.animations.len() - 1)
+    }
+
+    pub fn set_section(&mut self, slide_index: usize, section: Option<String>) -> Result<(), String> {
+        if slide_index >= self.doc.slides.len() {
+            return Err(format!("[CHECK] slide index {slide_index} out of bounds"));
+        }
+        self.snapshot();
+        self.doc.slides[slide_index].section = section;
+        Ok(())
+    }
+
+    pub fn set_layout(&mut self, slide_index: usize, layout: SlideLayout) -> Result<(), String> {
+        if slide_index >= self.doc.slides.len() {
+            return Err(format!("[CHECK] slide index {slide_index} out of bounds"));
+        }
+        self.snapshot();
+        self.doc.slides[slide_index].layout = layout;
+        Ok(())
+    }
+
+    pub fn set_transition_options(
+        &mut self,
+        slide_index: usize,
+        transition: SlideTransition,
+        duration_ms: u32,
+        advance_on_click: bool,
+        advance_after_ms: Option<u32>,
+    ) -> Result<(), String> {
+        if slide_index >= self.doc.slides.len() {
+            return Err(format!("[CHECK] slide index {slide_index} out of bounds"));
+        }
+        self.snapshot();
+        let s = &mut self.doc.slides[slide_index];
+        s.transition = transition;
+        s.transition_duration_ms = duration_ms;
+        s.advance_on_click = advance_on_click;
+        s.advance_after_ms = advance_after_ms;
+        Ok(())
     }
 }

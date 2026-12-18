@@ -1,6 +1,7 @@
 use crate::model::{
-    ChartKind, ChartLegendPos, ChartSeries, ChartTrendline, DeckDocument, ShapeKind, Slide,
-    SlideAspect, SlideChart, SlideElement, SlideTransition, TextAlign, TextRun,
+    AnimClass, AnimKind, AnimStart, ChartKind, ChartLegendPos, ChartSeries, ChartTrendline,
+    DeckDocument, MediaKind, ShapeKind, Slide, SlideAnimation, SlideAspect, SlideChart,
+    SlideElement, SlideTransition, SmartArtKind, TextAlign, TextRun,
 };
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
@@ -460,6 +461,21 @@ fn build_slide_xml(
                     ShapeKind::RoundRect => "roundRect",
                     ShapeKind::Ellipse => "ellipse",
                     ShapeKind::Line => "line",
+                    ShapeKind::Triangle => "triangle",
+                    ShapeKind::Diamond => "diamond",
+                    ShapeKind::Pentagon => "pentagon",
+                    ShapeKind::Hexagon => "hexagon",
+                    ShapeKind::Star5 => "star5",
+                    ShapeKind::RightArrow => "rightArrow",
+                    ShapeKind::LeftArrow => "leftArrow",
+                    ShapeKind::UpArrow => "upArrow",
+                    ShapeKind::DownArrow => "downArrow",
+                    ShapeKind::Callout => "wedgeRectCallout",
+                    ShapeKind::Cloud => "cloud",
+                    ShapeKind::Heart => "heart",
+                    ShapeKind::Plus => "plus",
+                    ShapeKind::Minus => "minus",
+                    ShapeKind::Connector => "straightConnector1",
                 };
                 let fill_xml = fill_color
                     .as_deref()
@@ -593,22 +609,70 @@ fn build_slide_xml(
                     pt_to_emu(*h_pt)
                 ));
             }
+            SlideElement::SmartArt {
+                smart_kind,
+                items,
+                x_pt,
+                y_pt,
+                w_pt,
+                h_pt,
+            } => {
+                let kind_str = match smart_kind {
+                    SmartArtKind::List => "list",
+                    SmartArtKind::Process => "process",
+                    SmartArtKind::Cycle => "cycle",
+                    SmartArtKind::Hierarchy => "hierarchy",
+                    SmartArtKind::Matrix => "matrix",
+                    SmartArtKind::Pyramid => "pyramid",
+                };
+                let joined = xml_escape(&items.join(" | "));
+                sp_tree.push_str(&format!(
+                    "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"SmartArt:{kind_str}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\n\
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"roundRect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"EFF6FF\"/></a:solidFill><a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"3B82F6\"/></a:solidFill></a:ln></p:spPr>\n\
+<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1200\"/><a:t>{joined}</a:t></a:r></a:p></p:txBody></p:sp>",
+                    pt_to_emu(*x_pt),
+                    pt_to_emu(*y_pt),
+                    pt_to_emu(*w_pt),
+                    pt_to_emu(*h_pt),
+                ));
+            }
+            SlideElement::Media {
+                media_id,
+                media_kind,
+                x_pt,
+                y_pt,
+                w_pt,
+                h_pt,
+                label,
+            } => {
+                let mk = match media_kind {
+                    MediaKind::Audio => "audio",
+                    MediaKind::Video => "video",
+                };
+                sp_tree.push_str(&format!(
+                    "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"Media:{mk}:{}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\n\
+<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"F1F5F9\"/></a:solidFill></p:spPr>\n\
+<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>",
+                    xml_escape(media_id),
+                    pt_to_emu(*x_pt),
+                    pt_to_emu(*y_pt),
+                    pt_to_emu(*w_pt),
+                    pt_to_emu(*h_pt),
+                    xml_escape(if label.is_empty() { media_id } else { label }),
+                ));
+            }
         }
     }
 
-    let trans_xml = match slide.transition {
-        SlideTransition::None => String::new(),
-        SlideTransition::Fade => "<p:transition><p:fade/></p:transition>".to_string(),
-        SlideTransition::Push => "<p:transition><p:push/></p:transition>".to_string(),
-        SlideTransition::Wipe => "<p:transition><p:wipe/></p:transition>".to_string(),
-    };
+    let trans_xml = build_transition_xml(slide);
+    let timing_xml = build_timing_xml(&slide.animations);
 
     let show_attr = if slide.hidden { " show=\"0\"" } else { "" };
     let slide_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
 <p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"{show_attr}>\n\
 <p:cSld>{bg_xml}<p:spTree>{sp_tree}</p:spTree></p:cSld>\n\
-<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{trans_xml}\n\
+<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{trans_xml}{timing_xml}\n\
 </p:sld>"
     );
     rels.push_str("</Relationships>");
@@ -732,13 +796,8 @@ pub fn import_pptx_bytes(bytes: &[u8]) -> Result<DeckDocument, String> {
         if sxml.contains("show=\"0\"") {
             slide.hidden = true;
         }
-        if sxml.contains("<p:fade") {
-            slide.transition = SlideTransition::Fade;
-        } else if sxml.contains("<p:push") {
-            slide.transition = SlideTransition::Push;
-        } else if sxml.contains("<p:wipe") {
-            slide.transition = SlideTransition::Wipe;
-        }
+        slide.transition = parse_transition_xml(&sxml);
+        slide.animations = parse_timing_xml(&sxml);
         if let Some(bg_inner) = extract_tag_inner(&sxml, "<p:bg>", "</p:bg>") {
             if let Some(val) = extract_attr(bg_inner, "val") {
                 slide.background_color = Some(format!("#{val}"));
@@ -803,6 +862,49 @@ pub fn import_pptx_bytes(bytes: &[u8]) -> Result<DeckDocument, String> {
                     fill_color: None,
                     bullet: sp.contains("<a:buChar"),
                 });
+            } else if sp.contains("name=\"SmartArt:") {
+                let kind_str = extract_attr(sp, "name")
+                    .and_then(|n| n.strip_prefix("SmartArt:").map(|s| s.to_string()))
+                    .unwrap_or_else(|| "list".to_string());
+                let smart_kind = match kind_str.as_str() {
+                    "process" => SmartArtKind::Process,
+                    "cycle" => SmartArtKind::Cycle,
+                    "hierarchy" => SmartArtKind::Hierarchy,
+                    "matrix" => SmartArtKind::Matrix,
+                    "pyramid" => SmartArtKind::Pyramid,
+                    _ => SmartArtKind::List,
+                };
+                let items: Vec<String> = txt
+                    .split(" | ")
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                slide.elements.push(SlideElement::SmartArt {
+                    smart_kind,
+                    items,
+                    x_pt,
+                    y_pt,
+                    w_pt,
+                    h_pt,
+                });
+            } else if sp.contains("name=\"Media:") {
+                let name = extract_attr(sp, "name").unwrap_or_default();
+                let mut parts = name.splitn(3, ':');
+                let _ = parts.next();
+                let mk = match parts.next() {
+                    Some("video") => MediaKind::Video,
+                    _ => MediaKind::Audio,
+                };
+                let media_id = parts.next().unwrap_or("media").to_string();
+                slide.elements.push(SlideElement::Media {
+                    media_id,
+                    media_kind: mk,
+                    x_pt,
+                    y_pt,
+                    w_pt,
+                    h_pt,
+                    label: txt,
+                });
             } else {
                 let shape = if sp.contains("prst=\"ellipse\"") {
                     ShapeKind::Ellipse
@@ -810,6 +912,36 @@ pub fn import_pptx_bytes(bytes: &[u8]) -> Result<DeckDocument, String> {
                     ShapeKind::RoundRect
                 } else if sp.contains("prst=\"line\"") {
                     ShapeKind::Line
+                } else if sp.contains("prst=\"triangle\"") {
+                    ShapeKind::Triangle
+                } else if sp.contains("prst=\"diamond\"") {
+                    ShapeKind::Diamond
+                } else if sp.contains("prst=\"pentagon\"") {
+                    ShapeKind::Pentagon
+                } else if sp.contains("prst=\"hexagon\"") {
+                    ShapeKind::Hexagon
+                } else if sp.contains("prst=\"star5\"") {
+                    ShapeKind::Star5
+                } else if sp.contains("prst=\"rightArrow\"") {
+                    ShapeKind::RightArrow
+                } else if sp.contains("prst=\"leftArrow\"") {
+                    ShapeKind::LeftArrow
+                } else if sp.contains("prst=\"upArrow\"") {
+                    ShapeKind::UpArrow
+                } else if sp.contains("prst=\"downArrow\"") {
+                    ShapeKind::DownArrow
+                } else if sp.contains("prst=\"wedgeRectCallout\"") {
+                    ShapeKind::Callout
+                } else if sp.contains("prst=\"cloud\"") {
+                    ShapeKind::Cloud
+                } else if sp.contains("prst=\"heart\"") {
+                    ShapeKind::Heart
+                } else if sp.contains("prst=\"plus\"") {
+                    ShapeKind::Plus
+                } else if sp.contains("prst=\"minus\"") {
+                    ShapeKind::Minus
+                } else if sp.contains("prst=\"straightConnector1\"") {
+                    ShapeKind::Connector
                 } else {
                     ShapeKind::Rect
                 };
@@ -1246,4 +1378,170 @@ fn parse_chart_xml(xml: &str) -> SlideChart {
         y_axis_title,
         trendline,
     }
+}
+
+fn build_transition_xml(slide: &Slide) -> String {
+    let tag = match slide.transition {
+        SlideTransition::None => return String::new(),
+        SlideTransition::Fade => "p:fade",
+        SlideTransition::Push => "p:push",
+        SlideTransition::Wipe => "p:wipe",
+        SlideTransition::Split => "p:split",
+        SlideTransition::Reveal => "p:reveal",
+        SlideTransition::Cut => "p:cut",
+        SlideTransition::RandomBar => "p:randomBar",
+        SlideTransition::Shape => "p:wheel",
+        SlideTransition::Uncover => "p:pull",
+        SlideTransition::Cover => "p:cover",
+        SlideTransition::Flash => "p:flash",
+        SlideTransition::Morph => "p14:morph",
+        SlideTransition::Dissolve => "p:dissolve",
+        SlideTransition::Checker => "p:checker",
+        SlideTransition::Blinds => "p:blinds",
+        SlideTransition::Clock => "p:wedge",
+        SlideTransition::Zoom => "p:zoom",
+    };
+    let adv_click = if slide.advance_on_click { "1" } else { "0" };
+    let adv_tm = slide
+        .advance_after_ms
+        .map(|ms| format!(" advTm=\"{ms}\""))
+        .unwrap_or_default();
+    format!("<p:transition advClick=\"{adv_click}\"{adv_tm}><{tag}/></p:transition>")
+}
+
+fn parse_transition_xml(sxml: &str) -> SlideTransition {
+    if sxml.contains("<p:fade") {
+        SlideTransition::Fade
+    } else if sxml.contains("<p:push") {
+        SlideTransition::Push
+    } else if sxml.contains("<p:wipe") {
+        SlideTransition::Wipe
+    } else if sxml.contains("<p:split") {
+        SlideTransition::Split
+    } else if sxml.contains("<p:reveal") {
+        SlideTransition::Reveal
+    } else if sxml.contains("<p:cut") {
+        SlideTransition::Cut
+    } else if sxml.contains("<p:randomBar") {
+        SlideTransition::RandomBar
+    } else if sxml.contains("<p:wheel") {
+        SlideTransition::Shape
+    } else if sxml.contains("<p:pull") {
+        SlideTransition::Uncover
+    } else if sxml.contains("<p:cover") {
+        SlideTransition::Cover
+    } else if sxml.contains("<p:flash") {
+        SlideTransition::Flash
+    } else if sxml.contains("morph") {
+        SlideTransition::Morph
+    } else if sxml.contains("<p:dissolve") {
+        SlideTransition::Dissolve
+    } else if sxml.contains("<p:checker") {
+        SlideTransition::Checker
+    } else if sxml.contains("<p:blinds") {
+        SlideTransition::Blinds
+    } else if sxml.contains("<p:wedge") {
+        SlideTransition::Clock
+    } else if sxml.contains("<p:zoom") {
+        SlideTransition::Zoom
+    } else {
+        SlideTransition::None
+    }
+}
+
+fn build_timing_xml(anims: &[SlideAnimation]) -> String {
+    if anims.is_empty() {
+        return String::new();
+    }
+    let mut nodes = String::new();
+    for (i, a) in anims.iter().enumerate() {
+        let id = i + 3;
+        let kind_s = match a.kind {
+            AnimKind::Appear => "appear",
+            AnimKind::Fade => "fade",
+            AnimKind::FlyIn => "fly_in",
+            AnimKind::FloatIn => "float_in",
+            AnimKind::Split => "split",
+            AnimKind::Wipe => "wipe",
+            AnimKind::Shape => "shape",
+            AnimKind::Zoom => "zoom",
+            AnimKind::Spin => "spin",
+            AnimKind::Pulse => "pulse",
+            AnimKind::GrowShrink => "grow_shrink",
+        };
+        let cls_s = match a.class {
+            AnimClass::Entrance => "entr",
+            AnimClass::Emphasis => "emph",
+            AnimClass::Exit => "exit",
+        };
+        let start_s = match a.start {
+            AnimStart::OnClick => "onClick",
+            AnimStart::WithPrevious => "withPrev",
+            AnimStart::AfterPrevious => "afterPrev",
+        };
+        nodes.push_str(&format!(
+            "<p:par><p:cTn id=\"{id}\" presetID=\"{}\" presetClass=\"{cls_s}\" delay=\"{}\" dur=\"{}\" nodeType=\"{start_s}\" data-arunika-anim=\"{kind_s}:{}\"/></p:par>",
+            i + 1,
+            a.delay_ms,
+            a.duration_ms,
+            a.element_index
+        ));
+    }
+    format!("<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" nodeType=\"tmRoot\"><p:childTnLst>{nodes}</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>")
+}
+
+fn parse_timing_xml(sxml: &str) -> Vec<SlideAnimation> {
+    let mut out = Vec::new();
+    let Some(timing) = extract_tag_inner(sxml, "<p:timing>", "</p:timing>") else {
+        return out;
+    };
+    let mut pos = 0usize;
+    while let Some(off) = timing[pos..].find("data-arunika-anim=\"") {
+        let abs = pos + off + 19;
+        if let Some(end) = timing[abs..].find('"') {
+            let val = &timing[abs..abs + end];
+            let mut parts = val.split(':');
+            let kind = match parts.next().unwrap_or("appear") {
+                "fade" => AnimKind::Fade,
+                "fly_in" => AnimKind::FlyIn,
+                "float_in" => AnimKind::FloatIn,
+                "split" => AnimKind::Split,
+                "wipe" => AnimKind::Wipe,
+                "shape" => AnimKind::Shape,
+                "zoom" => AnimKind::Zoom,
+                "spin" => AnimKind::Spin,
+                "pulse" => AnimKind::Pulse,
+                "grow_shrink" => AnimKind::GrowShrink,
+                _ => AnimKind::Appear,
+            };
+            let element_index = parts.next().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+            let ctx = &timing[pos..abs + end];
+            let class = if ctx.contains("presetClass=\"emph\"") {
+                AnimClass::Emphasis
+            } else if ctx.contains("presetClass=\"exit\"") {
+                AnimClass::Exit
+            } else {
+                AnimClass::Entrance
+            };
+            let start = if ctx.contains("nodeType=\"withPrev\"") {
+                AnimStart::WithPrevious
+            } else if ctx.contains("nodeType=\"afterPrev\"") {
+                AnimStart::AfterPrevious
+            } else {
+                AnimStart::OnClick
+            };
+            out.push(SlideAnimation {
+                element_index,
+                kind,
+                class,
+                start,
+                delay_ms: 0,
+                duration_ms: 500,
+            });
+            pos = abs + end + 1;
+        } else {
+            break;
+        }
+    }
+    out
 }

@@ -6,8 +6,9 @@ pub mod pptx;
 pub use engine::DeckEngine;
 pub use ir::{apply_deck_ir, ChartSeriesSpec, DeckIrAction, DeckIrSummary, DeckRunSpec};
 pub use model::{
-    ChartKind, ChartLegendPos, ChartSeries, ChartTrendline, DeckDocument, DeckTheme, ShapeKind,
-    Slide, SlideAspect, SlideChart, SlideElement, SlideTransition, TextAlign, TextRun,
+    AnimClass, AnimKind, AnimStart, ChartKind, ChartLegendPos, ChartSeries, ChartTrendline,
+    DeckDocument, DeckStats, DeckTheme, MediaKind, ShapeKind, Slide, SlideAnimation, SlideAspect,
+    SlideChart, SlideElement, SlideLayout, SlideTransition, SmartArtKind, TextAlign, TextRun,
 };
 pub use pptx::{export_pptx_bytes, import_pptx_bytes};
 
@@ -110,5 +111,73 @@ mod tests {
             }
             other => panic!("expected Chart, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn deck_smartart_animations_transitions_and_shapes_roundtrip() {
+        let mut eng = DeckEngine::new("Parity Deck");
+        let s0 = eng.add_slide("Roadmap", Some("2026".to_string()), None);
+        let sa_idx = eng
+            .add_smartart(
+                s0,
+                SmartArtKind::Process,
+                vec!["Design".to_string(), "Build".to_string(), "Ship".to_string()],
+                48.0,
+                120.0,
+                840.0,
+                140.0,
+            )
+            .unwrap();
+        eng.add_shape(
+            s0,
+            ShapeKind::Star5,
+            60.0,
+            300.0,
+            120.0,
+            120.0,
+            Some("#FEF3C7".to_string()),
+            Some("#F59E0B".to_string()),
+            "Goal".to_string(),
+        )
+        .unwrap();
+        eng.add_animation(
+            s0,
+            sa_idx,
+            AnimKind::FlyIn,
+            AnimClass::Entrance,
+            AnimStart::OnClick,
+            0,
+            600,
+        )
+        .unwrap();
+        eng.set_transition(s0, SlideTransition::Morph).unwrap();
+        eng.set_section(s0, Some("Overview".to_string())).unwrap();
+        eng.set_layout(s0, SlideLayout::TitleContent).unwrap();
+
+        let stats = eng.doc.stats();
+        assert_eq!(stats.slide_count, 1);
+        assert_eq!(stats.smartart_count, 1);
+        assert_eq!(stats.animation_count, 1);
+
+        let bytes = export_pptx_bytes(&eng.doc).unwrap();
+        let imported = import_pptx_bytes(&bytes).unwrap();
+        assert_eq!(imported.slides[0].transition, SlideTransition::Morph);
+        assert_eq!(imported.slides[0].animations.len(), 1);
+        assert_eq!(imported.slides[0].animations[0].kind, AnimKind::FlyIn);
+        assert!(matches!(
+            &imported.slides[0].elements[0],
+            SlideElement::SmartArt {
+                smart_kind: SmartArtKind::Process,
+                items,
+                ..
+            } if items == &vec!["Design".to_string(), "Build".to_string(), "Ship".to_string()]
+        ));
+        assert!(matches!(
+            &imported.slides[0].elements[1],
+            SlideElement::Shape {
+                shape: ShapeKind::Star5,
+                ..
+            }
+        ));
     }
 }

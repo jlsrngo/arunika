@@ -456,6 +456,37 @@ export const DeckViewer = memo(function DeckViewer({
                       </div>
                     );
                   }
+                  if (el.kind === "smart_art") {
+                    return (
+                      <div
+                        key={ei}
+                        className="absolute border border-blue-200 bg-blue-50/70 p-3 flex items-center gap-2 overflow-hidden"
+                        style={{ left: el.xPt, top: el.yPt, width: el.wPt, height: el.hPt }}
+                      >
+                        {el.items.map((item, ii) => (
+                          <div key={ii} className="flex items-center gap-2 flex-1 min-w-0">
+                            <div className="flex-1 bg-white border border-blue-300 px-2.5 py-2 text-xs font-medium text-zinc-800 text-center truncate">
+                              {item}
+                            </div>
+                            {ii < el.items.length - 1 && (
+                              <span className="text-blue-500 text-xs font-bold select-none">→</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  }
+                  if (el.kind === "media") {
+                    return (
+                      <div
+                        key={ei}
+                        className="absolute border border-zinc-300 bg-zinc-100 flex items-center justify-center text-xs text-zinc-700 font-medium"
+                        style={{ left: el.xPt, top: el.yPt, width: el.wPt, height: el.hPt }}
+                      >
+                        [{el.mediaKind.toUpperCase()}] {el.label}
+                      </div>
+                    );
+                  }
                   return null;
                 })}
               </div>

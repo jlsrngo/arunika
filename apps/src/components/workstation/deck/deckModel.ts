@@ -58,6 +58,24 @@ export type DeckElementView =
       chartKind: string;
       categories: string[];
       series: { name: string; values: number[] }[];
+    }
+  | {
+      kind: "smart_art";
+      xPt: number;
+      yPt: number;
+      wPt: number;
+      hPt: number;
+      smartKind: string;
+      items: string[];
+    }
+  | {
+      kind: "media";
+      xPt: number;
+      yPt: number;
+      wPt: number;
+      hPt: number;
+      mediaKind: string;
+      label: string;
     };
 
 export interface DeckSlideView {
@@ -204,6 +222,26 @@ export function parseDeckMapJson(raw: unknown, fallbackTitle: string): DeckDocum
                 };
               })
             : [],
+        });
+      } else if (e.kind === "smart_art") {
+        elements.push({
+          kind: "smart_art",
+          xPt,
+          yPt,
+          wPt,
+          hPt,
+          smartKind: typeof e.smart_kind === "string" ? e.smart_kind : "list",
+          items: Array.isArray(e.items) ? e.items.map(String) : [],
+        });
+      } else if (e.kind === "media") {
+        elements.push({
+          kind: "media",
+          xPt,
+          yPt,
+          wPt,
+          hPt,
+          mediaKind: typeof e.media_kind === "string" ? e.media_kind : "audio",
+          label: typeof e.label === "string" && e.label ? e.label : String(e.media_id || "Media"),
         });
       }
     }

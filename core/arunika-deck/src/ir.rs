@@ -1,7 +1,8 @@
 use crate::engine::DeckEngine;
 use crate::model::{
-    ChartKind, ChartLegendPos, ChartSeries, ChartTrendline, DeckTheme, ShapeKind, SlideAspect,
-    SlideChart, SlideTransition, TextAlign, TextRun,
+    AnimClass, AnimKind, AnimStart, ChartKind, ChartLegendPos, ChartSeries, ChartTrendline,
+    DeckStats, DeckTheme, ShapeKind, SlideAspect, SlideChart, SlideLayout, SlideTransition,
+    SmartArtKind, TextAlign, TextRun,
 };
 use serde::{Deserialize, Serialize};
 
@@ -184,6 +185,49 @@ pub enum DeckIrAction {
     SetTransition {
         slide_index: usize,
         transition: SlideTransition,
+        #[serde(default)]
+        duration_ms: Option<u32>,
+        #[serde(default)]
+        advance_on_click: Option<bool>,
+        #[serde(default)]
+        advance_after_ms: Option<u32>,
+    },
+    AddSmartArt {
+        slide_index: usize,
+        #[serde(default)]
+        smart_kind: SmartArtKind,
+        items: Vec<String>,
+        #[serde(default = "default_x")]
+        x_pt: f32,
+        #[serde(default = "default_y")]
+        y_pt: f32,
+        #[serde(default = "default_w")]
+        w_pt: f32,
+        #[serde(default = "default_h")]
+        h_pt: f32,
+    },
+    AddAnimation {
+        slide_index: usize,
+        element_index: usize,
+        #[serde(default)]
+        kind: AnimKind,
+        #[serde(default)]
+        class: AnimClass,
+        #[serde(default)]
+        start: AnimStart,
+        #[serde(default)]
+        delay_ms: u32,
+        #[serde(default = "default_anim_dur")]
+        duration_ms: u32,
+    },
+    SetSection {
+        slide_index: usize,
+        #[serde(default)]
+        section: Option<String>,
+    },
+    SetLayout {
+        slide_index: usize,
+        layout: SlideLayout,
     },
     SetBackground {
         slide_index: usize,
@@ -238,6 +282,9 @@ fn default_table_h() -> f32 {
 fn default_true() -> bool {
     true
 }
+fn default_anim_dur() -> u32 {
+    500
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeckIrSummary {
@@ -245,6 +292,7 @@ pub struct DeckIrSummary {
     pub slide_count: usize,
     pub element_count: usize,
     pub applied_actions: usize,
+    pub stats: DeckStats,
 }
 
 pub fn apply_deck_ir(
@@ -438,8 +486,57 @@ pub fn apply_deck_ir(
             DeckIrAction::SetTransition {
                 slide_index,
                 transition,
+                duration_ms,
+                advance_on_click,
+                advance_after_ms,
             } => {
-                engine.set_transition(*slide_index, *transition)?;
+                if duration_ms.is_some() || advance_on_click.is_some() || advance_after_ms.is_some() {
+                    engine.set_transition_options(
+                        *slide_index,
+                        *transition,
+                        duration_ms.unwrap_or(700),
+                        advance_on_click.unwrap_or(true),
+                        *advance_after_ms,
+                    )?;
+                } else {
+                    engine.set_transition(*slide_index, *transition)?;
+                }
+            }
+            DeckIrAction::AddSmartArt {
+                slide_index,
+                smart_kind,
+                items,
+                x_pt,
+                y_pt,
+                w_pt,
+                h_pt,
+            } => {
+                engine.add_smartart(*slide_index, *smart_kind, items.clone(), *x_pt, *y_pt, *w_pt, *h_pt)?;
+            }
+            DeckIrAction::AddAnimation {
+                slide_index,
+                element_index,
+                kind,
+                class,
+                start,
+                delay_ms,
+                duration_ms,
+            } => {
+                engine.add_animation(
+                    *slide_index,
+                    *element_index,
+                    *kind,
+                    *class,
+                    *start,
+                    *delay_ms,
+                    *duration_ms,
+                )?;
+            }
+            DeckIrAction::SetSection { slide_index, section } => {
+                engine.set_section(*slide_index, section.clone())?;
+            }
+            DeckIrAction::SetLayout { slide_index, layout } => {
+                engine.set_layout(*slide_index, *layout)?;
             }
             DeckIrAction::SetBackground {
                 slide_index,
@@ -498,5 +595,6 @@ pub fn apply_deck_ir(
         slide_count: engine.doc.slides.len(),
         element_count,
         applied_actions: actions.len(),
+        stats: engine.doc.stats(),
     })
 }
