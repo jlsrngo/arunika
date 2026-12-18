@@ -320,6 +320,20 @@ impl ResolvedAgent {
     }
 }
 
+pub fn model_uses_patch(model_id: &str) -> bool {
+    let id = model_id.to_lowercase();
+    id.contains("gpt-") && !id.contains("oss") && !id.contains("gpt-4")
+}
+
+pub fn tool_definition_allowed_for_model(name: &str, model_id: &str) -> bool {
+    let use_patch = model_uses_patch(model_id);
+    match name {
+        "apply_patch" => use_patch,
+        "edit" | "edit_file" | "write" | "write_file" | "create_file" => !use_patch,
+        _ => true,
+    }
+}
+
 fn parse_permission_value(val: &Value) -> Vec<OwnedAgentRule> {
     let mut rules = Vec::new();
     if let Some(action) = val.as_str() {
@@ -660,5 +674,21 @@ mod tests {
         assert_eq!(build.steps, 50);
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_model_tool_swap_apply_patch_vs_edit_write() {
+        assert!(model_uses_patch("gpt-5.2-codex"));
+        assert!(model_uses_patch("GPT-5"));
+        assert!(!model_uses_patch("gpt-4o"));
+        assert!(!model_uses_patch("gpt-oss-120b"));
+        assert!(!model_uses_patch("claude-sonnet-4"));
+        assert!(!tool_definition_allowed_for_model("apply_patch", "claude-sonnet-4"));
+        assert!(tool_definition_allowed_for_model("edit", "claude-sonnet-4"));
+        assert!(tool_definition_allowed_for_model("write", "claude-sonnet-4"));
+        assert!(tool_definition_allowed_for_model("apply_patch", "gpt-5.2"));
+        assert!(!tool_definition_allowed_for_model("edit", "gpt-5.2"));
+        assert!(!tool_definition_allowed_for_model("write", "gpt-5.2"));
+        assert!(tool_definition_allowed_for_model("read", "gpt-5.2"));
     }
 }

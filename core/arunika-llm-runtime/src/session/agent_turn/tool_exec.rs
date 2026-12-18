@@ -391,6 +391,7 @@ pub(super) async fn execute_step_tool_calls(
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
                         agent.is_tool_allowed(name)
+                            && crate::session::agent::tool_definition_allowed_for_model(name, model_id)
                     })
                     .collect();
                 rt.with_store(|store| {

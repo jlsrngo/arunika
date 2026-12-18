@@ -286,6 +286,7 @@ fn run_agent_turn_inner(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             agent.is_tool_allowed(name)
+                && crate::session::agent::tool_definition_allowed_for_model(name, model_id)
         })
         .collect();
 
