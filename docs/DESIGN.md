@@ -1,140 +1,148 @@
-# DESIGN.md — Desktop UI System (Tailwind CSS — Strict Flat Edition)
+# DESIGN.md — Desktop UI System (GPUI + gpui-component — Strict Flat Edition)
 
-> **Instruction for AI Agents:** This document is a strict design guardrail contract for building **Desktop** application interfaces using **TypeScript, Vite, and Tailwind CSS**. It is **brand-agnostic** (does not lock specific hex colors) and **strictly flat** (zero drop-shadows and zero gradients). Use the existing project's color palette, while strictly obeying all hierarchy rules, semantic tokens, geometry formulas, and prohibited patterns below.
+> **Instruction for AI Agents:** This document is the strict design contract for the **native Rust desktop UI** in `core/arunika-ui`, built with **GPUI** (Zed's GPU UI framework) and **gpui-component** (shadcn-style component layer from [GPUI Kit](https://github.com/longbridge/gpui-kit), Apache-2.0). It is **brand-agnostic** (hex values live only in the theme file) and **strictly flat** (zero shadows, zero gradients). There is no WebView, HTML, CSS, or JavaScript in the target UI.
+>
+> **Transition:** The legacy React UI in `apps/` is frozen (bug fixes only, no new screens) until each screen is ported. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) §5.
 
 ## 1. Core Philosophy (Desktop-First & Strict Flat)
 
 * **High Information Density, Zero Visual Pollution:** Design for wide screens and pointer precision, not oversized mobile-style buttons.
-* **100% Flat Surface (No Shadows & No Gradients):** No shadow effects (`shadow-*`) and no gradients (`bg-gradient-*`). Depth and separation between elements are formed **only** through:
-  1. Surface tone differences (`--surface-canvas`, `--surface-sidebar`, `--surface-elevated`).
-  2. Thin hairline dividers (`--separator`).
+* **100% Flat Surface (No Shadows & No Gradients):** Depth and separation come **only** from:
+  1. Surface tone differences (`background`, `sidebar.background`, `popover.background`).
+  2. Thin hairline borders (`border`).
   3. Disciplined whitespace.
-* **Strict Layer Separation:** Separate the **Content Layer** (flat, clean, data-focused) from the **Control Layer** (sidebar, toolbar, popover, modal distinguished via background tone, optional `backdrop-blur`, and `border-[var(--separator)]`).
-* **Native Feel:** Prioritize system fonts, low-opacity hairline borders, and fast, responsive micro-interactions.
+* **Strict Layer Separation:** Separate the **Content Layer** (flat, data-focused) from the **Control Layer** (sidebar, title bar, toolbar, popover, dialog) via background tone and `border`.
+* **Native Feel:** System UI font (`.SystemUIFont`, Segoe UI on Windows), hairline borders, fast micro-interactions, GPU-rendered at display refresh rate.
 
-## 2. Locked Design Tokens (Tailwind CSS)
+## 2. Theme & Design Tokens
 
-Agents **must** follow the typography scale, semantic color roles, and spacing below. Avoid arbitrary values like `p-[13px]` or `rounded-[7px]` except where explicitly permitted below.
+### A. Single Source of Truth
 
-### A. Typography (Desktop Scale)
+* All colors, radii, and fonts are defined **only** in `core/arunika-ui/themes/arunika.json` (a GPUI Kit `ThemeSet` with one `light` and one `dark` `ThemeConfig`, validated against GPUI Kit's `.theme-schema.json`).
+* Views read colors **only** through `cx.theme()`. Light/dark switches globally via `ThemeMode`; views must never branch on the mode.
+* Required theme-level settings:
 
-Always apply `font-sans antialiased` at the application root. Use `tabular-nums` on all numbers, tables, prices, timestamps, or metrics so columns never shift.
-
-| Role | Tailwind Class | Size | Notes |
-| --- | --- | --- | --- |
-| **Window / Page Title** | `text-xl font-semibold tracking-tight` | `20px` | Main page title. |
-| **Section Heading** | `text-base font-semibold tracking-tight` | `16px` | Major section heading. |
-| **Card / Panel Title** | `text-sm font-semibold` | `14px` | Group or dialog title. |
-| **Body (Default)** | `text-[13px] leading-5 font-normal` or `text-sm` | `13px–14px` | Desktop application reading standard. |
-| **Secondary / Meta** | `text-xs leading-4 text-[var(--label-secondary)]` | `12px` | Descriptions, labels, timestamps. |
-| **Micro / Badge** | `text-[11px] font-medium leading-none` | `11px` | Minimum text size floor. |
-| **Code / Shortcut** | `font-mono text-[11px]` | `11px` | Keyboard shortcuts (`⌘K`), IDs, logs. |
-
-### B. Color Hierarchy (Brand-Agnostic — Light & Dark Semantic Roles)
-
-This document **does not lock specific hex values**. AI agents must map the project's color palette into the following 4 semantic role layers (switch themes via the `.dark` class at root — **forbidden** to stack repetitive `dark:...` classes on every component):
-
-#### 1. Semantic Token Contract (Define in `src/index.css`)
-
-| Layer | Token Name | Role & Contrast / Tone Rule |
+| Key | Value | Reason |
 | --- | --- | --- |
-| **Layer 1: Surface** | `--surface-canvas` | Main content background (flattest and most neutral). |
-|  | `--surface-sidebar` | Sidebar / inset toolbar background (slightly distinct tone from canvas). |
-|  | `--surface-elevated` | Popover, menu, modal background (must differ in tone from canvas + `border-[var(--separator-strong)]` instead of shadow). |
-|  | `--surface-scrim` | Semi-transparent solid dimming layer behind modals/dialogs. |
-| **Layer 2: Label** | `--label-primary` | Titles, primary copy, active icons (must pass $\ge 4.5:1$ contrast against surface). |
-|  | `--label-secondary` | Subtitles, metadata, section headers (medium contrast, clearly legible). |
-|  | `--label-tertiary` | Placeholders, non-essential hints (supporting text only). |
-|  | `--label-quaternary` | Disabled text/icons or decorative watermarks. |
-| **Layer 3: Separator & Fill** | `--separator` | Low-opacity `1px` hairline divider (~8%–12% opacity), never harsh solid gray. |
-|  | `--separator-strong` | Light focus control/input border & modal/popover outer border (~15%–22% opacity). |
-|  | `--fill-hover` | Subtle neutral hover state for list rows / ghost buttons. |
-|  | `--fill-active` | Pressed state, input background, or neutral pill. |
-|  | `--fill-inactive-select` | Item selection color when window/panel is unfocused (`blur`). |
-| **Layer 4: Accent & Status** | `--accent` | **1 primary solid project accent color** for primary CTA, focus rings, and links. |
-|  | `--accent-hover` | Solid hover variant of `--accent` (slightly darker/lighter per mode). |
-|  | `--accent-fg` | Text/icon color on top of `--accent` (must pass $\ge 4.5:1$ contrast). |
-|  | `--accent-subtle` | Soft transparent variant of `--accent` (~12%–20%) for active row selection. |
-|  | `--status-danger` / `-warning` / `-success` | Solid functional semantic colors for errors, warnings, and success. |
+| `shadow` | `false` | Disables built-in Input/Button shadows (Strict Flat). |
+| `radius` | `6` | Standard controls (`rounded-md`). |
+| `radius.lg` | `8` | Dialogs, panels, notifications (`rounded-lg`). |
+| `font.size` | `16` | Keeps `text_xs`/`text_sm`/`text_base` at 12/14/16px. |
+| `font.family` | `.SystemUIFont` | Native system font. |
 
-*(Map these tokens to Tailwind v4 via `@theme inline` or Tailwind v3 via `theme.extend.colors`.)*
+### B. Semantic Role Mapping
 
-#### 2. Color Hierarchy Usage Rules
+Arunika's semantic roles map to GPUI Kit theme keys. Agents must use the mapped key and must not invent new colors in code.
 
-* **90 / 10 Proportion:** At least 90% of screen area must use neutral tokens (`--surface-*`, `--label-*`, `--separator`, `--fill-*`).
-* **Readable Text:** Body copy and active controls may only use `--label-primary` or `--label-secondary` (never use `--label-tertiary` for essential readable text).
-* **Accent Cap:** At most **1 solid `--accent` button (primary CTA)** per view, toolbar, panel, or modal. All others use secondary (`--fill-active`) or ghost (`--fill-hover`) styles.
-* **Desktop States (Active vs. Inactive):** Selected items use `--accent-subtle` when the panel is active/focused, dropping to `--fill-inactive-select` when the panel loses focus (`window` blur or inactive pane).
-* **Status Colors:** `--status-danger`, `--status-warning`, and `--status-success` are used only for system status, badges, form validation, and destructive actions.
+| Layer | Arunika Role | GPUI Kit Theme Key | Rule |
+| --- | --- | --- | --- |
+| **Surface** | canvas | `background` | Main content background (flattest, most neutral). |
+|  | sidebar | `sidebar.background`, `title_bar.background`, `tab_bar.background` | Slightly distinct tone from canvas. |
+|  | elevated | `popover.background` | Popover, menu, dialog; differs from canvas + `border`, never a shadow. |
+|  | scrim | `overlay` | Semi-transparent solid layer behind dialogs. |
+| **Label** | primary | `foreground` | Titles, body, active icons (≥ 4.5:1 contrast). |
+|  | secondary | `secondary.foreground` | Subtitles, metadata, section headers. |
+|  | tertiary / disabled | `muted.foreground` | Placeholders, hints, disabled text only. |
+| **Separator & Fill** | separator | `border`, `sidebar.border`, `table.row.border` | 1px hairline, ~8–12% opacity look. |
+|  | separator-strong | `input.border` | Input/control border and popover outline. |
+|  | fill-hover | `list.hover.background`, `secondary.hover.background` | Hover for rows and ghost buttons. |
+|  | fill-active | `secondary.background`, `muted.background` | Pressed state, input fill, neutral pill. |
+|  | selection (focused) | `list.active.background`, `table.active.background` | Active row selection in focused pane. |
+| **Accent & Status** | accent | `primary.background`, `ring`, `link` | The single project accent: primary CTA, focus ring, links. |
+|  | accent-hover | `primary.hover.background` | Hover variant of accent. |
+|  | accent-fg | `primary.foreground` | Text on accent (≥ 4.5:1). |
+|  | status | `danger.*`, `warning.*`, `success.*`, `info.*` | System status, validation, destructive actions only. |
 
-### C. Spacing & Density
+> Note: GPUI Kit's `accent.background` means **neutral hover** (menu/list item), not the brand accent. The brand accent is `primary.background`.
 
-Use the `4px` multiple scale:
+### C. Color Usage Rules
 
-* **Micro (`gap-1` / `4px`):** Icon-to-text gap inside buttons.
-* **Tight (`gap-2` / `8px`):** Gap between toolbar buttons or list items.
-* **Standard (`p-3` / `12px` or `p-4` / `16px`):** Internal padding for panels, cards, and dialogs.
-* **Section (`gap-6` / `24px`):** Separation between distinct content blocks.
+* **90 / 10 Proportion:** At least 90% of screen area uses neutral roles (surface, label, separator, fill).
+* **Readable Text:** Essential text uses `foreground` or `secondary.foreground`, never `muted.foreground`.
+* **Accent Cap:** At most **one** `Button::primary()` per view, toolbar, panel, or dialog. Others use the default (secondary), `.ghost()`, or `.outline()` variants.
+* **Status Colors:** `.danger()` / `warning` / `success` only for status, validation, and destructive actions.
 
-## 3. Geometry & Concentric Corner Rules
+### D. Typography (Desktop Scale)
 
-Rounded elements inside rounded containers **must** follow the concentric formula:
+Use `.tabular-nums` equivalent (OpenType `tnum` via `FontFeatures`) for numbers in tables, metrics, timestamps, and prices.
+
+| Role | GPUI Style | Size |
+| --- | --- | --- |
+| **Window / Page Title** | `.text_xl().font_semibold()` | 20px |
+| **Section Heading** | `.text_base().font_semibold()` | 16px |
+| **Card / Panel Title** | `.text_sm().font_semibold()` | 14px |
+| **Body (Default)** | `.text_size(px(13.))` or `.text_sm()` | 13–14px |
+| **Secondary / Meta** | `.text_xs().text_color(cx.theme().secondary_foreground)` | 12px |
+| **Micro / Badge** | `.text_size(px(11.)).font_medium()` | 11px (minimum) |
+| **Code / Shortcut** | `.font_family(cx.theme().mono_font_family).text_size(px(11.))` or `Kbd` | 11px |
+
+### E. Spacing & Density (4px scale)
+
+* **Micro (`.gap_1()` / 4px):** Icon-to-text inside buttons.
+* **Tight (`.gap_2()` / 8px):** Between toolbar buttons or list items.
+* **Standard (`.p_3()` / 12px or `.p_4()` / 16px):** Panel, card, dialog padding.
+* **Section (`.gap_6()` / 24px):** Between distinct content blocks.
+
+Avoid arbitrary `px(..)` values except the 13px/11px text sizes and the fixed layout widths in §4.
+
+## 3. Geometry & Concentric Corners
 
 $$
 R_{\text{inner}} = R_{\text{outer}} - P
 $$
 
-Use these Tailwind class pairs so corners never clash:
+* **`.rounded_xl()` (12px) + `.p_1()` (4px)** → inner `.rounded_lg()` (8px).
+* **`.rounded(px(16.))` + `.p_2()` (8px)** → inner `.rounded_lg()` (8px).
+* **Standard controls (Button, Input, Select):** theme `radius` (6px) — let gpui-component apply it.
+* **Pill / Capsule (Badge, search, segmented):** `.rounded_full()`.
 
-* **Outer Container `rounded-2xl` (`16px`) + Padding `p-2` (`8px`)** $\rightarrow$ Inner Element `rounded-lg` (`8px`).
-* **Outer Container `rounded-xl` (`12px`) + Padding `p-1` (`4px`)** $\rightarrow$ Inner Element `rounded-lg` (`8px`).
-* **Standard Controls (Button, Input, Select):** `rounded-md` (`6px`) or `rounded-lg` (`8px`).
-* **Pill / Capsule (Badge, Search Bar, Segmented Control):** `rounded-full`.
+## 4. Layout Architecture & Ergonomics
 
-## 4. Layout Architecture & Desktop Ergonomics
-
-* **Standard Window Structure:**
-  * **Left Sidebar:** Fixed width `w-56` or `w-60` (`shrink-0`), `bg-[var(--surface-sidebar)]` with right border `border-r border-[var(--separator)]`.
-  * **Main Content:** `flex-1 min-w-0 overflow-y-auto bg-[var(--surface-canvas)]` (`min-w-0` is mandatory to prevent flex container overflow).
-  * **Top Toolbar:** Height `h-12` (`48px`), `sticky top-0 z-10`, `bg-[var(--surface-canvas)] border-b border-[var(--separator)]`.
-  * **Floating Elements (Modal, Popover, Dropdown):** Use `bg-[var(--surface-elevated)] border border-[var(--separator-strong)]` **without `shadow-*`** (for modals, add semi-transparent solid backdrop `bg-[var(--surface-scrim)]`).
-* **Click Target Sizes (Pointer Ergonomics):**
-  * Toolbar buttons & nav items: height `h-7` (`28px`) or `h-8` (`32px`).
-  * Primary buttons in modals/forms: height `h-8` (`32px`) or `h-9` (`36px`).
-  * Standard icons: `w-4 h-4` (`16px`), `strokeWidth={1.75}`.
-* **Readable Content Guide:** For long text, articles, or settings forms, constrain width with `max-w-2xl` or `max-w-prose` (`65ch`) for comfortable wide-monitor reading.
-* **Keyboard Accessibility:** Every interactive element **must** have a clear focus indicator:
-  `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60`
+* **Window Structure:**
+  * **Title Bar:** gpui-component `TitleBar` (client-decorated), `title_bar.background` + `title_bar.border`.
+  * **Workstation Panels:** `DockArea` for left explorer / center tabs / right chat (resizable, serializable layout).
+  * **Left Sidebar:** `Sidebar` or `.w(px(240.)).flex_shrink_0()`, `sidebar.background`, right `.border_r_1().border_color(cx.theme().sidebar_border)`.
+  * **Main Content:** `.flex_1().min_w_0().overflow_hidden()` with `background` (`min_w_0` is mandatory).
+  * **Toolbar:** `.h(px(48.))`, `background`, bottom hairline `border`.
+  * **Floating (Dialog, Popover, PopupMenu, Tooltip):** `popover.background` + `border`; dialogs over `overlay`. Never a shadow.
+* **Click Targets:**
+  * Toolbar buttons & nav items: 28–32px (`.small()` or default size).
+  * Primary buttons in dialogs/forms: 32–36px (default size). Never `.large()` in desktop chrome.
+  * Icons: `Icon::new(IconName::..)` (Lucide) at `.size_4()` (16px).
+* **Readable Content:** Long text, settings forms: `.max_w(px(672.))` (≈ `max-w-2xl`).
+* **Large Data:** Lists and tables must virtualize (`uniform_list`, `List`, or `Table`). Never render all rows.
+* **Keyboard Accessibility:** Every custom interactive element must `track_focus(&focus_handle)` and show a visible focus style using `cx.theme().ring`. Use GPUI `actions!` + key bindings for shortcuts; gpui-component controls already handle focus.
 
 ## 5. Animation & Micro-Interactions
 
 * **Never use `linear` easing** for UI transitions.
-* Use fast, smooth transitions: `transition-all duration-150 ease-out` or spring curve `ease-[cubic-bezier(0.22,1,0.36,1)]`.
-* Provide subtle press feedback on primary buttons: `active:scale-[0.98]`.
-* Hover on list items (sidebar/menu): `hover:bg-[var(--fill-hover)]`.
+* Use `Animation::new(Duration::from_millis(150))` with an ease-out curve (e.g. `ease_out_quint()`).
+* Hover on rows/menus: `.hover(|s| s.bg(cx.theme().list_hover))`.
+* Press feedback: `.active(|s| ..)` with `secondary.active.background` / `primary.active.background`.
 
 ## 6. Negative Constraints (STRICTLY PROHIBITED)
 
-AI Agents are **FORBIDDEN** from doing the following:
+1. **No Shadows:** Never call `.shadow_sm()`, `.shadow_md()`, `.shadow_lg()`, `.shadow_xl()`, `.shadow_2xl()`, or `.shadow(..)` / `BoxShadow`. Theme `shadow` stays `false`.
+2. **No Gradients:** Never use `linear_gradient(..)` or any gradient `Background`. All fills are solid.
+3. **No Color Literals in Views:** Never use `rgb(0x..)`, `rgba(..)`, `hsla(..)`, `gpui::red()`/`white()`/`black()`, or hex strings in `core/arunika-ui/src/**`. Colors come from `cx.theme()` only; hex lives only in `themes/arunika.json`.
+4. **No Mode Branching:** Never write `if cx.theme().mode.is_dark() { .. }` to pick colors. Put both values in the theme.
+5. **No Thick Borders:** Only `.border_1()` hairlines with `border` / `input.border`. Never `.border_2()` or wider.
+6. **No Card-Inside-Card:** Inside a panel, separate sub-sections with whitespace or hairline dividers, not another bordered box.
+7. **No Mobile Sizing:** No 44–48px buttons or `.text_lg()` body text in desktop chrome.
+8. **No Multiple Primary CTAs:** At most one `Button::primary()` per view/toolbar/dialog.
+9. **No Layout Overflow:** Single-line titles truncate (`.truncate()` / `.text_ellipsis()`), flex children use `.min_w_0()`.
+10. **No Web Runtime:** No WebView, HTML/CSS rendering, `gpui-shell` JavaScript runtime, or embedded web app in the UI.
 
-1. **No Shadows of Any Kind:** Never use `shadow-sm`, `shadow`, `shadow-md`, `shadow-lg`, `shadow-xl`, `shadow-2xl`, `drop-shadow-*`, or custom `box-shadow`—even on modals, dropdowns, tooltips, or popovers.
-2. **No Gradients of Any Kind:** Never use `bg-gradient-to-*`, `from-*`, `via-*`, `to-*`, `linear-gradient`, or `radial-gradient` on backgrounds, buttons, text, or borders. All colors must be **solid flat**.
-3. **No Card-Inside-Card Nesting:** When data is already inside a panel/card, separate sub-sections with whitespace or `divide-y divide-[var(--separator)]`, not another bordered box.
-4. **No Raw Color Utilities:** Never use `bg-gray-*`, `bg-slate-*`, `text-zinc-*`, `bg-blue-*`, or literal hex values in `.tsx`. Always use semantic tokens (`--surface-*`, `--label-*`, `--separator`, `--fill-*`, `--accent`).
-5. **No Thick/Solid Borders:** Never use `border-2`, `border-gray-200`, `border-gray-300`, or `border-neutral-700`. Always use low-opacity hairlines (`border-[var(--separator)]` or `--separator-strong`).
-6. **No Mobile Sizing on Desktop:** Never build `h-12` (`48px`) buttons or `text-lg` body text for standard desktop UI.
-7. **No Multiple Primary CTAs:** Within one toolbar, modal, or view, allow at most **1 primary accent button** (`--accent`). Other actions must use secondary or ghost styles.
-8. **No Broken Layouts on Long Content:** Always add `truncate` on single-line titles and `min-w-0` on flex children so text never pushes layout off-screen.
+**Allowed exceptions:** Document "paper" surfaces (Word/PDF/Deck/Grid viewers) render the document's own colors from the `core/` document engines; third-party brand logos (e.g. Google sign-in) ship as unmodified SVG assets.
 
 ## 7. Agent Self-Verification Checklist
 
-Before completing UI code, agents must verify all 8 points:
-
-* [ ] **100% Flat (No Shadow):** Zero `shadow-*` or `drop-shadow-*` classes across all components (including modals/popovers)?
-* [ ] **100% Solid (No Gradient):** Zero `bg-gradient-*` or `linear-gradient` in backgrounds, buttons, or text?
-* [ ] **Color Hierarchy & Tokens:** All colors use semantic tokens without raw classes (`bg-gray-*`, `bg-blue-*`, or literal hex), pass $\ge 4.5:1$ contrast, and maintain >= 90% neutral area?
-* [ ] **Concentric Radius:** Inner element radius is smaller than its outer container (`inner = outer - padding`)?
-* [ ] **Desktop Scale:** Button heights are `h-7`–`h-9` and body text is `13px–14px`?
-* [ ] **Dark Mode:** Theme switching works automatically via root `.dark` class without `dark:` class clutter in components?
-* [ ] **Tabular Numbers:** Numbers in tables/stats use `tabular-nums`?
-* [ ] **Keyboard Focus:** All buttons and inputs include `focus-visible:ring-2`?
+* [ ] **Flat:** Zero `shadow*` calls; theme `shadow: false`?
+* [ ] **Solid:** Zero `linear_gradient`?
+* [ ] **Tokens:** Zero color literals in `src/**`; all colors from `cx.theme()`; ≥ 90% neutral area; ≥ 4.5:1 contrast?
+* [ ] **Concentric Radius:** Inner radius = outer radius − padding?
+* [ ] **Desktop Scale:** Controls 28–36px, body text 13–14px?
+* [ ] **Theme Mode:** Light/dark switches via `ThemeMode` with no mode branching in views?
+* [ ] **Tabular Numbers:** `tnum` on numeric columns/stats?
+* [ ] **Keyboard Focus:** Custom interactive elements track focus and show a `ring` focus style?
+* [ ] **Virtualized:** Large lists/tables use `uniform_list` / `List` / `Table`?

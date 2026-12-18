@@ -2,7 +2,7 @@
 
 ## 1. Core Principles
 
-1. **TypeScript is UI-Only (`apps/`):** There is no TypeScript/Node.js engine, backend, or sidecar. The React + Vite frontend only renders UI, manages view state, and communicates with the Rust backend (`127.0.0.1:4096` or Tauri IPC).
+1. **Pure-Rust Native UI (`core/arunika-ui`):** The target desktop UI is native Rust built on GPUI + gpui-component (no WebView, HTML, CSS, or JavaScript), calling `arunika-engine` in-process. The legacy React + Vite UI (`apps/`) and Tauri shell (`src-tauri`) are frozen (bug fixes only) and are deleted once every screen is ported (see §5). Until then, `apps/` stays UI-only: no TypeScript/Node.js engine, backend, or sidecar.
 2. **Pure-Rust Core & Separated Runtimes:** LLM orchestration and tool execution are separated into two independent library crates (`arunika-llm-runtime` and `arunika-tool-runtime`) within the same Cargo workspace.
 3. **No Terminal Sandbox / Restrictions:** Shell execution via the `bash` tool runs directly without artificial terminal sandboxing or command restrictions, enabling full system and script execution.
 4. **Anti-Embed & In-Repo Source Ownership:**
@@ -26,14 +26,19 @@
 | `arunika-tool-runtime` | `core/arunika-tool-runtime` | Tool registry (`build_tool_definitions`), dispatch (`execute_tool_call`), `ToolRuntime` (`ToolExecutor`), `json_repair`, `truncator`, and all domain tool implementations (`read`, `write`, `edit`, `glob`, `grep`, `bash`, `doc_read`, `doc_com`, `grid`, `image_ocr`, `open_app`, `sop`, `reconcile`, `synthesize`, `governance`, `tasks`, `telegram`, `todo`, `question`, `websearch`, `zen`). |
 | `arunika-llm-runtime` | `core/arunika-llm-runtime` | `agent_turn` loop, `compaction`, `doom_loop`, `title`, `prompt`, `memory`, `provider` adapters & catalog, `bridge` (Local-CLI HTTP Bridge `:20188`), and `cred_store`. |
 | `arunika-engine` | `core/arunika-engine` | Application Host: Axum HTTP/SSE server (`:4096`), session persistence (`sessions-store.json`), `files`, `grid`, `knowledge`, `desktop`, `messaging`, `network`, `permission`, `question`, `tasks`, `watcher`, and `EngineToolHost` / `EngineLlmHost` adapters. |
-| `arunika-desktop` | `src-tauri` | Native Tauri v2 + WebView2 desktop shell hosting `arunika-engine` and exposing native OS/Office commands. |
+| `arunika-ui` *(planned)* | `core/arunika-ui` | Native GPUI + gpui-component desktop app (`arunika.exe`): window, title bar, dock layout, views, theme (`themes/arunika.json`). Calls `arunika-engine` Rust APIs in-process. Follows [`DESIGN.md`](./DESIGN.md). |
+| `arunika-desktop` *(legacy)* | `src-tauri` | Tauri v2 + WebView2 shell hosting `arunika-engine` and native OS/Office commands. Frozen; replaced by `arunika-ui`. |
 
 ---
 
 ## 3. Dependency Graph (Strict Acyclic DAG)
 
 ```text
-src-tauri (arunika-desktop)
+core/arunika-ui (planned, replaces src-tauri)
+  ├── core/arunika-engine
+  └── core/arunika-docs
+
+src-tauri (arunika-desktop, legacy)
   ├── core/arunika-engine
   └── core/arunika-docs
 
@@ -64,6 +69,7 @@ core/arunika-tool-runtime
 - `arunika-tool-runtime` **must never** depend on `arunika-llm-runtime` or `arunika-engine`.
 - `arunika-grid`, `arunika-word`, `arunika-deck`, and `arunika-pdf` **must never** depend on any other workspace crate.
 - Cross-runtime communication occurs exclusively through `arunika-contracts` traits wired by `arunika-engine/src/host.rs`.
+- No crate may depend on `arunika-ui`; it is a leaf application crate. `arunika-ui` must not contain engine, LLM, tool, or document logic; it only renders and dispatches to `arunika-engine`.
 
 ---
 
@@ -73,3 +79,17 @@ core/arunika-tool-runtime
 - **`ToolExecutor`**: Interface used by `arunika-llm-runtime` to fetch tool schemas (`tool_definitions`), repair JSON arguments (`repair_tool_args`), bound output size (`bound_output`), and execute tools (`execute`).
 - **`ToolHost`**: Host services required by `arunika-tool-runtime` (`event_sink`, `capture_baseline_before_write`, `record_document_change`, `validate_cell_updates`, `collect_files_recursive`, `ask_question`, `read_messaging_config`, `write_messaging_config`).
 - **`LlmHostContext`**: Host services required by `arunika-llm-runtime` (`event_sink`, `active_knowledge`, `workspace_documents_block`, `run_native_ocr`, `open_loopback_ports`, `collect_files_recursive`, `active_workspace_root`, and `SessionStoreData` persistence).
+
+---
+
+## 5. UI Migration Plan (React/Tauri → GPUI)
+
+Each step is one small batch (implement → test → commit & push).
+
+1. **Docs:** Update `ARCHITECTURE.md`, `DESIGN.md`, `AUDIT-GUIDE.md`, `AGENTS.md`, `README.md` for the GPUI target. *(this batch)*
+2. **Scaffold:** Add `core/arunika-ui` (depends on `gpui-kit`, `arunika-engine`), `themes/arunika.json` (light + dark, `shadow: false`, accent from current `#cf6613`), an empty window with `TitleBar` + `DockArea`, and a gate-plan rule `core/arunika-ui/**` → `cargo test -p arunika-ui`.
+3. **Engine in-process API:** Expose the session/chat/files/settings operations the UI needs as plain Rust APIs (plus an event `broadcast::Receiver`) from `arunika-engine`, so the UI never goes through `127.0.0.1:4096`.
+4. **Port screens, one per batch:** shell layout → left explorer → chat panel → center tabs/editor → settings → knowledge → grid → word/deck/pdf viewers → SOP screens.
+5. **Cutover:** Make `arunika-ui` the shipped `arunika.exe`, then delete `apps/`, `src-tauri/`, Node tooling, and the `apps/**` gate rule. Keep the Axum server only if external clients (Local-CLI bridge, messaging) still need it.
+
+Until step 5, `apps/` and `src-tauri/` receive bug fixes only; new UI work goes to `core/arunika-ui`.
