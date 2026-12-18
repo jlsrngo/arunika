@@ -3,6 +3,7 @@ pub mod calc;
 pub mod engine;
 pub mod ir;
 pub mod model;
+pub mod numfmt;
 pub mod selection;
 pub mod store;
 pub mod style;
@@ -13,6 +14,7 @@ pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRe
 pub use engine::{GridEngine, VisibleWindow};
 pub use ir::{apply_ir, GridIrAction, GridIrSummary};
 pub use model::{GridConfig, GridModel};
+pub use numfmt::format_value;
 pub use selection::Selection;
 pub use store::CellStore;
 pub use style::{normalize_hex_rgb, BorderStyle, CellStyle, TextAlign};
@@ -189,5 +191,30 @@ mod tests {
         assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::Number(15.0));
         assert_eq!(eng.get_cell(CellRef::new(0, 1)).as_display_string(), "Alpha");
         assert_eq!(eng.model.to_csv(), "15,Alpha\n20,Mango\n10,Zebra");
+    }
+
+    #[test]
+    fn numfmt_formats_currency_percent_sections_and_dates() {
+        assert_eq!(
+            format_value(&GridValue::Number(1234567.5), "#,##0.00"),
+            "1,234,567.50"
+        );
+        assert_eq!(format_value(&GridValue::Number(0.125), "0.0%"), "12.5%");
+        assert_eq!(
+            format_value(&GridValue::Number(25000.0), "\"Rp \"#,##0"),
+            "Rp 25,000"
+        );
+        assert_eq!(
+            format_value(&GridValue::Number(-500.0), "#,##0;(#,##0);\"-\""),
+            "(500)"
+        );
+        assert_eq!(
+            format_value(&GridValue::Number(0.0), "#,##0;(#,##0);\"-\""),
+            "-"
+        );
+        assert_eq!(
+            format_value(&GridValue::Number(45292.0), "yyyy-mm-dd"),
+            "2024-01-01"
+        );
     }
 }
