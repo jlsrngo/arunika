@@ -1,5 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
+use crate::style::{normalize_hex_rgb, CellStyle, TextAlign};
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +15,14 @@ pub enum GridIrAction {
     RemoveColumn { index: u32 },
     ResizeRow { index: u32, height: f32 },
     ResizeColumn { index: u32, width: f32 },
+    SetStyle {
+        range: String,
+        fill: Option<String>,
+        font_color: Option<String>,
+        bold: Option<bool>,
+        italic: Option<bool>,
+        align: Option<TextAlign>,
+    },
     Select { range: String },
     Undo,
     Redo,
@@ -83,6 +92,41 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                     ));
                 }
                 engine.resize_column(*index, *width);
+            }
+            GridIrAction::SetStyle {
+                range,
+                fill,
+                font_color,
+                bold,
+                italic,
+                align,
+            } => {
+                let r = RangeRef::parse(range)
+                    .ok_or_else(|| format!("[CHECK] action[{idx}] invalid range ref `{range}`"))?;
+                let fill_hex = match fill {
+                    Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                        format!("[CHECK] action[{idx}] invalid hex fill `{raw}` (use #RRGGBB)")
+                    })?),
+                    None => None,
+                };
+                let font_color_hex = match font_color {
+                    Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                        format!(
+                            "[CHECK] action[{idx}] invalid hex font_color `{raw}` (use #RRGGBB)"
+                        )
+                    })?),
+                    None => None,
+                };
+                engine.model.set_style(
+                    r,
+                    CellStyle {
+                        fill_hex,
+                        font_color_hex,
+                        bold: bold.unwrap_or(false),
+                        italic: italic.unwrap_or(false),
+                        align: *align,
+                    },
+                );
             }
             GridIrAction::Select { range } => {
                 let r = RangeRef::parse(range)

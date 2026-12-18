@@ -1,5 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::store::CellStore;
+use crate::style::CellStyle;
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +30,8 @@ pub struct GridModel {
     pub row_count: u32,
     pub col_count: u32,
     pub cells: CellStore,
+    #[serde(default)]
+    pub styles: BTreeMap<CellRef, CellStyle>,
     pub row_heights: BTreeMap<u32, f32>,
     pub col_widths: BTreeMap<u32, f32>,
     pub config: GridConfig,
@@ -41,6 +44,7 @@ impl GridModel {
             row_count: row_count.max(1),
             col_count: col_count.max(1),
             cells: CellStore::new(),
+            styles: BTreeMap::new(),
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
             config: GridConfig::default(),
@@ -188,5 +192,20 @@ impl GridModel {
 
     pub fn col_width(&self, index: u32) -> f32 {
         self.col_widths.get(&index).copied().unwrap_or(self.config.default_col_width)
+    }
+
+    pub fn set_style(&mut self, range: RangeRef, style: CellStyle) {
+        for r in range.start.row..=range.end.row {
+            for c in range.start.col..=range.end.col {
+                let addr = CellRef::new(r, c);
+                if addr.is_valid() {
+                    self.styles.insert(addr, style.clone());
+                }
+            }
+        }
+    }
+
+    pub fn get_style(&self, addr: CellRef) -> Option<&CellStyle> {
+        self.styles.get(&addr)
     }
 }

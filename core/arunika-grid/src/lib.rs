@@ -4,6 +4,7 @@ pub mod ir;
 pub mod model;
 pub mod selection;
 pub mod store;
+pub mod style;
 pub mod value;
 pub mod xlsx;
 
@@ -13,6 +14,7 @@ pub use ir::{apply_ir, GridIrAction, GridIrSummary};
 pub use model::{GridConfig, GridModel};
 pub use selection::Selection;
 pub use store::CellStore;
+pub use style::{normalize_hex_rgb, CellStyle, TextAlign};
 pub use value::GridValue;
 pub use xlsx::export_xlsx_bytes;
 
@@ -93,12 +95,30 @@ mod tests {
         eng.set_cell(CellRef::new(1, 0), GridValue::from_input("Kopi & Teh"));
         eng.set_cell(CellRef::new(1, 1), GridValue::from_input("25000"));
         eng.resize_column(0, 150.0);
+        eng.model.set_style(
+            RangeRef::parse("A1:B1").unwrap(),
+            CellStyle {
+                fill_hex: Some("CF6613".to_string()),
+                font_color_hex: Some("FFFFFF".to_string()),
+                bold: true,
+                italic: false,
+                align: Some(TextAlign::Center),
+            },
+        );
 
         let bytes = export_xlsx_bytes(&eng.model).unwrap();
         let reader = std::io::Cursor::new(bytes);
         let mut archive = zip::ZipArchive::new(reader).unwrap();
         assert!(archive.by_name("[Content_Types].xml").is_ok());
         assert!(archive.by_name("xl/workbook.xml").is_ok());
+        let mut styles_xml = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("xl/styles.xml").unwrap(),
+            &mut styles_xml,
+        )
+        .unwrap();
+        assert!(styles_xml.contains("FFCF6613"));
+        assert!(styles_xml.contains("FFFFFFFF"));
         let mut sheet_xml = String::new();
         std::io::Read::read_to_string(
             &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
@@ -106,6 +126,7 @@ mod tests {
         )
         .unwrap();
         assert!(sheet_xml.contains("Kopi &amp; Teh"));
+        assert!(sheet_xml.contains("s=\"1\""));
         assert!(sheet_xml.contains("<c r=\"B2\"><v>25000</v></c>"));
     }
 }

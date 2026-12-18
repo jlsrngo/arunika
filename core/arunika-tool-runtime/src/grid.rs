@@ -40,6 +40,7 @@ pub fn grid_ir_tool_definition() -> Value {
                                         "remove_column",
                                         "resize_row",
                                         "resize_column",
+                                        "set_style",
                                         "select",
                                         "undo",
                                         "redo"
@@ -56,7 +57,12 @@ pub fn grid_ir_tool_definition() -> Value {
                                 "index": { "type": "integer", "minimum": 0 },
                                 "height": { "type": "number" },
                                 "width": { "type": "number" },
-                                "range": { "type": "string" }
+                                "range": { "type": "string" },
+                                "fill": { "type": "string", "description": "Hex RGB background color e.g. #CF6613" },
+                                "font_color": { "type": "string", "description": "Hex RGB text color e.g. #FFFFFF" },
+                                "bold": { "type": "boolean" },
+                                "italic": { "type": "boolean" },
+                                "align": { "type": "string", "enum": ["left", "center", "right"] }
                             },
                             "required": ["op"]
                         }
@@ -173,6 +179,7 @@ mod tests {
             "actions": [
                 { "op": "set_range", "start": "A1", "values": [["Item", "Qty"], ["Tea", "3"]] },
                 { "op": "set_cell", "cell": "C1", "value": "Total" },
+                { "op": "set_style", "range": "A1:C1", "fill": "#CF6613", "font_color": "#FFFFFF", "bold": true, "align": "center" },
                 { "op": "select", "range": "A1:C2" }
             ],
             "read_range": "A1:C2",

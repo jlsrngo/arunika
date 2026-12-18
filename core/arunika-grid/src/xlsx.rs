@@ -1,7 +1,8 @@
 use crate::addr::CellRef;
 use crate::model::GridModel;
+use crate::style::{CellStyle, TextAlign};
 use crate::value::GridValue;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Write};
 use zip::write::FileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -21,12 +22,143 @@ fn xml_escape(s: &str) -> String {
     out
 }
 
-fn build_sheet_xml(model: &GridModel) -> String {
-    let mut rows_map: BTreeMap<u32, Vec<(u32, &GridValue)>> = BTreeMap::new();
+struct CompiledStyles {
+    styles_xml: String,
+    cell_xf: BTreeMap<CellRef, usize>,
+}
+
+fn compile_styles(model: &GridModel) -> CompiledStyles {
+    let mut fonts: Vec<(bool, bool, Option<String>)> = vec![(false, false, None)];
+    let mut font_map: BTreeMap<(bool, bool, Option<String>), usize> = BTreeMap::new();
+    font_map.insert((false, false, None), 0);
+
+    let mut fills: Vec<Option<String>> = vec![None, Some("__gray125__".to_string())];
+    let mut fill_map: BTreeMap<String, usize> = BTreeMap::new();
+
+    let mut xfs: Vec<(usize, usize, Option<TextAlign>)> = vec![(0, 0, None)];
+    let mut xf_map: BTreeMap<CellStyle, usize> = BTreeMap::new();
+    let mut cell_xf: BTreeMap<CellRef, usize> = BTreeMap::new();
+
+    for (&addr, style) in &model.styles {
+        let xf_idx = if let Some(&idx) = xf_map.get(style) {
+            idx
+        } else {
+            let f_key = (style.bold, style.italic, style.font_color_hex.clone());
+            let font_id = if let Some(&id) = font_map.get(&f_key) {
+                id
+            } else {
+                let id = fonts.len();
+                fonts.push(f_key.clone());
+                font_map.insert(f_key, id);
+                id
+            };
+
+            let fill_id = if let Some(ref hex) = style.fill_hex {
+                if let Some(&id) = fill_map.get(hex) {
+                    id
+                } else {
+                    let id = fills.len();
+                    fills.push(Some(hex.clone()));
+                    fill_map.insert(hex.clone(), id);
+                    id
+                }
+            } else {
+                0
+            };
+
+            let idx = xfs.len();
+            xfs.push((font_id, fill_id, style.align));
+            xf_map.insert(style.clone(), idx);
+            idx
+        };
+        cell_xf.insert(addr, xf_idx);
+    }
+
+    let mut fonts_xml = format!("<fonts count=\"{}\">", fonts.len());
+    for (bold, italic, color) in &fonts {
+        fonts_xml.push_str("<font>");
+        if *bold {
+            fonts_xml.push_str("<b/>");
+        }
+        if *italic {
+            fonts_xml.push_str("<i/>");
+        }
+        fonts_xml.push_str("<sz val=\"11\"/><name val=\"Calibri\"/>");
+        if let Some(hex) = color {
+            fonts_xml.push_str(&format!("<color rgb=\"FF{hex}\"/>"));
+        }
+        fonts_xml.push_str("</font>");
+    }
+    fonts_xml.push_str("</fonts>");
+
+    let mut fills_xml = format!("<fills count=\"{}\">", fills.len());
+    for fill in &fills {
+        match fill.as_deref() {
+            None => fills_xml.push_str("<fill><patternFill patternType=\"none\"/></fill>"),
+            Some("__gray125__") => {
+                fills_xml.push_str("<fill><patternFill patternType=\"gray125\"/></fill>")
+            }
+            Some(hex) => fills_xml.push_str(&format!(
+                "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{hex}\"/></patternFill></fill>"
+            )),
+        }
+    }
+    fills_xml.push_str("</fills>");
+
+    let mut xfs_xml = format!("<cellXfs count=\"{}\">", xfs.len());
+    for (font_id, fill_id, align) in &xfs {
+        let apply_font = if *font_id > 0 { " applyFont=\"1\"" } else { "" };
+        let apply_fill = if *fill_id > 0 { " applyFill=\"1\"" } else { "" };
+        let apply_align = if align.is_some() {
+            " applyAlignment=\"1\""
+        } else {
+            ""
+        };
+        if let Some(al) = align {
+            let h = match al {
+                TextAlign::Left => "left",
+                TextAlign::Center => "center",
+                TextAlign::Right => "right",
+            };
+            xfs_xml.push_str(&format!(
+                "<xf numFmtId=\"0\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_font}{apply_fill}{apply_align}><alignment horizontal=\"{h}\"/></xf>"
+            ));
+        } else {
+            xfs_xml.push_str(&format!(
+                "<xf numFmtId=\"0\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_font}{apply_fill}/>"
+            ));
+        }
+    }
+    xfs_xml.push_str("</cellXfs>");
+
+    let styles_xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+{fonts_xml}{fills_xml}<borders count=\"1\"><border/></borders>\
+<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\
+{xfs_xml}</styleSheet>"
+    );
+
+    CompiledStyles {
+        styles_xml,
+        cell_xf,
+    }
+}
+
+fn build_sheet_xml(model: &GridModel, cell_xf: &BTreeMap<CellRef, usize>) -> String {
+    let mut coords: BTreeSet<CellRef> = BTreeSet::new();
     for (cell, val) in model.cells.iter() {
         if !val.is_empty() {
-            rows_map.entry(cell.row).or_default().push((cell.col, val));
+            coords.insert(cell);
         }
+    }
+    for &cell in cell_xf.keys() {
+        coords.insert(cell);
+    }
+
+    let mut rows_map: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    for cell in coords {
+        rows_map.entry(cell.row).or_default().push(cell.col);
     }
 
     let mut xml = String::from(
@@ -55,21 +187,29 @@ fn build_sheet_xml(model: &GridModel) -> String {
         } else {
             xml.push_str(&format!("<row r=\"{row_num}\">"));
         }
-        for (c, val) in cols {
-            let a1 = CellRef::new(r, c).a1();
+        for c in cols {
+            let addr = CellRef::new(r, c);
+            let a1 = addr.a1();
+            let s_attr = cell_xf
+                .get(&addr)
+                .map(|idx| format!(" s=\"{idx}\""))
+                .unwrap_or_default();
+            let val = model.get_cell(addr);
             match val {
-                GridValue::Empty => {}
+                GridValue::Empty => {
+                    xml.push_str(&format!("<c r=\"{a1}\"{s_attr}/>"));
+                }
                 GridValue::Number(n) => {
-                    xml.push_str(&format!("<c r=\"{a1}\"><v>{n}</v></c>"));
+                    xml.push_str(&format!("<c r=\"{a1}\"{s_attr}><v>{n}</v></c>"));
                 }
                 GridValue::Bool(b) => {
-                    let v = if *b { "1" } else { "0" };
-                    xml.push_str(&format!("<c r=\"{a1}\" t=\"b\"><v>{v}</v></c>"));
+                    let v = if b { "1" } else { "0" };
+                    xml.push_str(&format!("<c r=\"{a1}\"{s_attr} t=\"b\"><v>{v}</v></c>"));
                 }
                 GridValue::Text(t) => {
-                    let esc = xml_escape(t);
+                    let esc = xml_escape(&t);
                     xml.push_str(&format!(
-                        "<c r=\"{a1}\" t=\"inlineStr\"><is><t>{esc}</t></is></c>"
+                        "<c r=\"{a1}\"{s_attr} t=\"inlineStr\"><is><t>{esc}</t></is></c>"
                     ));
                 }
             }
@@ -90,7 +230,7 @@ pub fn export_xlsx_bytes(model: &GridModel) -> Result<Vec<u8>, String> {
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
 <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
-<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
+<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.main+xml\"/>\
 <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\
 <Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>\
 </Types>";
@@ -114,23 +254,15 @@ pub fn export_xlsx_bytes(model: &GridModel) -> Result<Vec<u8>, String> {
 <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\
 </Relationships>";
 
-        let styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>\
-<fills count=\"1\"><fill><patternFill patternType=\"none\"/></fill></fills>\
-<borders count=\"1\"><border/></borders>\
-<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\
-<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>\
-</styleSheet>";
-
-        let sheet_xml = build_sheet_xml(model);
+        let compiled = compile_styles(model);
+        let sheet_xml = build_sheet_xml(model, &compiled.cell_xf);
 
         let entries: [(&str, &str); 6] = [
             ("[Content_Types].xml", content_types),
             ("_rels/.rels", rels),
             ("xl/workbook.xml", &workbook),
             ("xl/_rels/workbook.xml.rels", wb_rels),
-            ("xl/styles.xml", styles),
+            ("xl/styles.xml", &compiled.styles_xml),
             ("xl/worksheets/sheet1.xml", &sheet_xml),
         ];
 
