@@ -190,6 +190,7 @@ pub async fn init_engine_and_bind(
 pub async fn run_axum_server(listener: tokio::net::TcpListener, _actual_port: u16) {
     let rt = EngineRuntime::shared().clone();
     automation::spawn_scheduler_for(rt.clone());
+    snapshot::start_cleanup_task();
     let pending_recoveries = rt.llm.snapshot_inflight_recoveries();
     if !pending_recoveries.is_empty() {
         let rt_rec = rt.clone();

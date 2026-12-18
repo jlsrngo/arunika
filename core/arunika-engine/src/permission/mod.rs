@@ -452,6 +452,23 @@ pub fn evaluate_for_session_with_config(
     )
 }
 
+fn expand_permission_pattern(pattern: &str) -> String {
+    let home = crate::paths::home_dir().to_string_lossy().replace('\\', "/");
+    if pattern == "~" {
+        return home;
+    }
+    if let Some(rest) = pattern.strip_prefix("~/") {
+        return format!("{}/{}", home, rest);
+    }
+    if pattern == "$HOME" {
+        return home;
+    }
+    if let Some(rest) = pattern.strip_prefix("$HOME") {
+        return format!("{}{}", home, rest);
+    }
+    pattern.to_string()
+}
+
 pub fn rules_from_config(permission_val: &Value) -> Vec<PermissionRule> {
     let mut rules = Vec::new();
     if let Some(action) = permission_val.as_str() {
@@ -475,7 +492,7 @@ pub fn rules_from_config(permission_val: &Value) -> Vec<PermissionRule> {
                     if let Some(action) = act_val.as_str() {
                         rules.push(PermissionRule {
                             permission: perm.clone(),
-                            pattern: pat.clone(),
+                            pattern: expand_permission_pattern(pat),
                             action: action.to_string(),
                         });
                     }
@@ -512,7 +529,7 @@ pub fn config_rules_for_workspace(workspace_dir: &str) -> Vec<PermissionRule> {
     ];
     for p in base_candidates {
         if let Ok(raw) = std::fs::read_to_string(&p) {
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+            if let Some(parsed) = crate::provider::config::parse_config_text(&raw, p.parent()) {
                 if parsed.is_object() {
                     merge_permission_json(&mut cfg, &parsed);
                     break;
@@ -530,7 +547,7 @@ pub fn config_rules_for_workspace(workspace_dir: &str) -> Vec<PermissionRule> {
         ];
         for p in overlays {
             if let Ok(raw) = std::fs::read_to_string(&p) {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
+                if let Some(parsed) = crate::provider::config::parse_config_text(&raw, p.parent()) {
                     if parsed.is_object() {
                         merge_permission_json(&mut cfg, &parsed);
                     }
@@ -669,6 +686,34 @@ mod tests {
         assert_eq!(
             evaluate_rulesets(&[&defaults, &cfg_rules], "edit", "src/main.rs"),
             "allow"
+        );
+    }
+
+    #[test]
+    fn test_permission_pattern_expands_home_tilde() {
+        let expanded = expand_permission_pattern("~/secrets/*");
+        let home = crate::paths::home_dir().to_string_lossy().replace('\\', "/");
+        assert_eq!(expanded, format!("{}/secrets/*", home));
+        assert_eq!(expand_permission_pattern("~"), home);
+        assert_eq!(
+            expand_permission_pattern("$HOME/keys/**"),
+            format!("{}/keys/**", home)
+        );
+        assert_eq!(expand_permission_pattern("src/**"), "src/**");
+
+        let rules = rules_from_config(&json!({
+            "read": {
+                "~/private/*": "deny",
+                "$HOME/.ssh/*": "ask"
+            }
+        }));
+        assert_eq!(
+            evaluate_rulesets(&[&rules], "read", &format!("{}/private/a.txt", home)),
+            "deny"
+        );
+        assert_eq!(
+            evaluate_rulesets(&[&rules], "read", &format!("{}/.ssh/id_rsa", home)),
+            "ask"
         );
     }
 
