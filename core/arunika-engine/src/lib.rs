@@ -1,6 +1,7 @@
 pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
 pub mod acp;
 pub mod automation;
+pub mod background;
 pub mod desktop;
 pub mod diff;
 pub mod files;
@@ -29,6 +30,7 @@ pub struct EngineRuntime {
     pub session_state: Arc<session::session::EngineSessionState>,
     pub permissions: Arc<permission::EnginePermissionState>,
     pub questions: Arc<question::EngineQuestionState>,
+    pub background: Arc<background::EngineBackgroundState>,
     pub events: Arc<dyn arunika_contracts::EventSink>,
     pub tools: Arc<arunika_tool_runtime::ToolRuntime>,
     pub llm: Arc<arunika_llm_runtime::LlmRuntime>,
@@ -63,11 +65,13 @@ impl EngineRuntime {
             session_state.clone(),
             permissions.clone(),
         ));
+        let background = Arc::new(background::EngineBackgroundState::new());
         let llm = Arc::new(arunika_llm_runtime::LlmRuntime::new(llm_host, tools.clone()));
         Arc::new(Self {
             session_state,
             permissions,
             questions,
+            background,
             events,
             tools,
             llm,
