@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–6 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 7 (Source Control).
+**Status Saat Ini:** Batch 1–7 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 8 (SOP Playbook & Folder Ingestion).
 
 ---
 
@@ -32,7 +32,7 @@
 | **Batch 4** | Shell layout utama (`TitleBar`, `DockArea`, `ActivityBar`, `StatusBar`) | `UnifiedWorkstationPage.tsx`, `WorkstationActivityBar.tsx`, `CenterStatusBar.tsx` | `core/arunika-ui/src/shell/*` | **Selesai** |
 | **Batch 5** | Panel kiri: File Explorer & Recent Canvases + Connect Folder | `WorkstationLeftExplorer.tsx`, `ExplorerRecentCanvases.tsx`, `ConnectFolderModal.tsx` | `core/arunika-ui/src/panels/explorer/*` | **Selesai** |
 | **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | **Selesai** |
-| **Batch 7** | Panel kiri: Source Control | `SourceControlPanel.tsx`, `ExplorerSourceControl.tsx` | `core/arunika-ui/src/panels/source_control/*` | Belum |
+| **Batch 7** | Panel kiri: Source Control | `SourceControlPanel.tsx`, `ExplorerSourceControl.tsx` | `core/arunika-ui/src/panels/source_control/*` | **Selesai** |
 | **Batch 8** | Panel kiri & view: SOP Playbook + Folder Ingestion | `SopPlaybookPanel.tsx`, `SopPlaybookCenterView.tsx`, `FolderIngestionBanner.tsx` | `core/arunika-ui/src/panels/sop/*` | Belum |
 | **Batch 9** | Panel kanan: Chat Panel, input, mentions/slash commands, question card | `WorkstationRightChat.tsx`, `chat/*`, `QuestionPromptCard.tsx` | `core/arunika-ui/src/panels/chat/*` | Belum |
 | **Batch 10** | Panel tengah: Tab bar, breadcrumbs, editor teks, & split diff viewer | `WorkstationCenterPanel.tsx`, `tabs/*` | `core/arunika-ui/src/panels/center/*` | Belum |
@@ -85,6 +85,11 @@
   - `QuickOpenModal`: overlay flat (`overlay` + `popover` + border hairline tanpa shadow) dengan mode **Files (`Ctrl+P`)** dan **Sessions (`Ctrl+K`)**, ranking file terbaru & prefix match, serta navigasi keyboard `Up`/`Down`/`Enter`/`Escape`.
 - Menambahkan tombol Quick Open di `TitleBar` serta keybinding `ctrl-p`, `ctrl-k`, `ctrl-shift-f`, `escape`, `up`, `down` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
 
+### Batch 7 — Panel Kiri Source Control / Document Changes
+- Membangun [`core/arunika-ui/src/panels/source_control/model.rs`](core/arunika-ui/src/panels/source_control/model.rs) (`count_line_delta` berbasis LCS & `parse_workspace_diffs`) serta [`core/arunika-ui/src/panels/source_control/mod.rs`](core/arunika-ui/src/panels/source_control/mod.rs):
+  - `SourceControlPanel`: membaca perubahan dokumen via `EngineRuntime::compute_workspace_diffs` off-thread, merender daftar item dalam `uniform_list` tervirtualisasi dengan badge `N`/`M` (memakai token `cx.theme().primary` & `secondary`, nol hex literal), delta baris `tnum`, serta aksi **Discard Changes** (`revert_workspace_file`) dan **Accept Baseline** (`accept_workspace_file`).
+- Menghubungkan `SourceControlPanel` ke `LeftSidebarHost`, badge count `ActivityBar`, serta event `file.edited` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -93,8 +98,8 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (8/8)** | Semua test Explorer, Search/QuickOpen, tema, `EngineBridge`, dan shell lulus dalam 0.01s. |
-| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.86s`, 0 error/warning. |
+| `cargo test -p arunika-ui` | **Lulus (10/10)** | Semua test Explorer, Search/QuickOpen, Source Control, tema, `EngineBridge`, dan shell lulus dalam 0.01s. |
+| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `4.70s`, 0 error/warning. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
 | `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk unit test `api::tests::*`. |
@@ -104,4 +109,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 7:** Implementasikan panel kiri Source Control / Document Changes (`compute_workspace_diffs`, badge `N`/`M`, `+added/-deleted` `tnum`, revert & accept per file) di `core/arunika-ui/src/panels/source_control/*`.
+1. **Batch 8:** Implementasikan panel & center view SOP Playbooks (`playbooks`, `generate`, `save`, `delete`, `execute`, `reconcile/audit`, `executive/synthesize`) serta `FolderIngestionBanner` (`/api/desktop/folder-watch`, acknowledge, auto-ingest) via `EngineRuntime::dispatch_local` di `core/arunika-ui/src/panels/sop/*`.

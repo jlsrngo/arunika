@@ -6,6 +6,7 @@ pub mod title_bar;
 use crate::engine_bridge::EngineBridge;
 use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
 use crate::panels::search::{QuickOpenEvent, QuickOpenModal, QuickOpenMode, SearchPanelEvent, WorkspaceSearchPanel};
+use crate::panels::source_control::{SourceControlEvent, SourceControlPanel};
 use crate::theme::toggle_theme_mode;
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
@@ -56,6 +57,7 @@ pub struct WorkstationShell {
     dock_area: Entity<DockArea>,
     explorer: Entity<ExplorerPanel>,
     search_panel: Entity<WorkspaceSearchPanel>,
+    source_control: Entity<SourceControlPanel>,
     quick_open: Entity<QuickOpenModal>,
     left_host: Entity<LeftSidebarHost>,
     center_host: Entity<CenterWorkspaceHost>,
@@ -85,11 +87,16 @@ impl WorkstationShell {
         let explorer = cx.new(|cx| ExplorerPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let search_panel =
             cx.new(|cx| WorkspaceSearchPanel::new(engine.clone(), initial_ws.clone(), window, cx));
+        let source_control =
+            cx.new(|cx| SourceControlPanel::new(engine.clone(), initial_ws.clone(), cx));
         let quick_open =
             cx.new(|cx| QuickOpenModal::new(engine.clone(), initial_ws.clone(), window, cx));
         let explorer_for_host = explorer.clone();
         let search_for_host = search_panel.clone();
-        let left_host = cx.new(|cx| LeftSidebarHost::new(explorer_for_host, search_for_host, cx));
+        let sc_for_host = source_control.clone();
+        let left_host = cx.new(|cx| {
+            LeftSidebarHost::new(explorer_for_host, search_for_host, sc_for_host, cx)
+        });
         let center_host = cx.new(CenterWorkspaceHost::new);
         let right_host = cx.new(RightChatHost::new);
 
@@ -111,6 +118,7 @@ impl WorkstationShell {
                     workspace_short_name(&next_ws)
                 };
                 shell.search_panel.update(cx, |sp, cx| sp.set_workspace(root_opt.clone(), cx));
+                shell.source_control.update(cx, |sc, cx| sc.set_workspace(root_opt.clone(), cx));
                 shell.quick_open.update(cx, |qo, cx| qo.set_workspace(root_opt.clone(), cx));
                 shell.workspace_path = next_ws.into();
                 shell.status.workspace_label = next_label;
@@ -138,6 +146,24 @@ impl WorkstationShell {
             }
             QuickOpenEvent::SelectSession { .. } | QuickOpenEvent::Closed => {
                 cx.notify();
+            }
+        });
+
+        let sc_sub = cx.subscribe(&source_control, |shell, _, event, cx| match event {
+            SourceControlEvent::OpenDiff(item) => {
+                shell.status.lang_mode = format!("Diff: {}", item.file_name).into();
+                cx.notify();
+            }
+            SourceControlEvent::CountChanged(count) => {
+                if shell.status.diff_count != *count {
+                    shell.status.diff_count = *count;
+                    shell.sync_hosts(cx);
+                    cx.notify();
+                }
+            }
+            SourceControlEvent::Reverted { .. } | SourceControlEvent::Accepted { .. } => {
+                shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
+                shell.refresh_metrics_async(cx);
             }
         });
 
@@ -194,6 +220,7 @@ impl WorkstationShell {
             dock_area,
             explorer,
             search_panel,
+            source_control,
             quick_open,
             left_host,
             center_host,
@@ -204,7 +231,7 @@ impl WorkstationShell {
             model_label,
             session_count: 0,
             status,
-            _subscriptions: vec![explorer_sub, search_sub, quick_open_sub],
+            _subscriptions: vec![explorer_sub, search_sub, quick_open_sub, sc_sub],
         };
         shell.sync_hosts(cx);
         shell.refresh_metrics_async(cx);
@@ -281,6 +308,7 @@ impl WorkstationShell {
                                     shell.refresh_metrics_async(cx);
                                     if evt_type == "file.edited" {
                                         shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
+                                        shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
                                     }
                                 })
                                 .is_ok();
