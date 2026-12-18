@@ -197,6 +197,7 @@ name = "arunika-tool-runtime"
 version = "0.1.0"
 dependencies = [
  "arunika-contracts",
+ "arunika-deck",
  "arunika-docs",
  "arunika-grid",
  "arunika-word",
