@@ -1,3 +1,4 @@
 pub mod explorer;
 pub mod search;
+pub mod sop;
 pub mod source_control;

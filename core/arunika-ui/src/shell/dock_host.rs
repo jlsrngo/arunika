@@ -1,5 +1,6 @@
 use crate::panels::explorer::ExplorerPanel;
 use crate::panels::search::WorkspaceSearchPanel;
+use crate::panels::sop::{SopCenterView, SopPlaybookPanel};
 use crate::panels::source_control::SourceControlPanel;
 use crate::shell::activity_bar::SidebarView;
 use gpui_kit::component::ActiveTheme as _;
@@ -16,6 +17,7 @@ pub struct LeftSidebarHost {
     explorer: Entity<ExplorerPanel>,
     search: Entity<WorkspaceSearchPanel>,
     source_control: Entity<SourceControlPanel>,
+    sop: Entity<SopPlaybookPanel>,
     workspace_label: SharedString,
     session_count: usize,
     diff_count: usize,
@@ -26,6 +28,7 @@ impl LeftSidebarHost {
         explorer: Entity<ExplorerPanel>,
         search: Entity<WorkspaceSearchPanel>,
         source_control: Entity<SourceControlPanel>,
+        sop: Entity<SopPlaybookPanel>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -34,6 +37,7 @@ impl LeftSidebarHost {
             explorer,
             search,
             source_control,
+            sop,
             workspace_label: "No Workspace".into(),
             session_count: 0,
             diff_count: 0,
@@ -93,7 +97,7 @@ impl Panel for LeftSidebarHost {
 }
 
 impl Render for LeftSidebarHost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         match self.active_view {
             SidebarView::Explorer => div()
                 .size_full()
@@ -107,51 +111,37 @@ impl Render for LeftSidebarHost {
                 .size_full()
                 .min_h_0()
                 .child(self.search.clone()),
-            _ => div()
-                .v_flex()
+            SidebarView::Sop => div()
                 .size_full()
-                .bg(cx.theme().sidebar)
-                .p_3()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(cx.theme().secondary_foreground)
-                        .child(self.active_view.label()),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().foreground)
-                        .truncate()
-                        .child(self.workspace_label.clone()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "Sessions: {} | Changes: {}",
-                            self.session_count, self.diff_count
-                        )),
-                ),
+                .min_h_0()
+                .child(self.sop.clone()),
         }
     }
 }
 
 pub struct CenterWorkspaceHost {
     focus_handle: FocusHandle,
+    sop_center: Entity<SopCenterView>,
+    show_sop_center: bool,
     workspace_label: SharedString,
     model_label: SharedString,
 }
 
 impl CenterWorkspaceHost {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(sop_center: Entity<SopCenterView>, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
+            sop_center,
+            show_sop_center: false,
             workspace_label: "No Workspace Selected".into(),
             model_label: "default".into(),
+        }
+    }
+
+    pub fn set_show_sop_center(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_sop_center != show {
+            self.show_sop_center = show;
+            cx.notify();
         }
     }
 
@@ -201,6 +191,14 @@ impl Panel for CenterWorkspaceHost {
 
 impl Render for CenterWorkspaceHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.show_sop_center {
+            return div()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+                .child(self.sop_center.clone())
+                .into_any_element();
+        }
         div()
             .v_flex()
             .size_full()
@@ -242,6 +240,7 @@ impl Render for CenterWorkspaceHost {
                     .text_color(cx.theme().muted_foreground)
                     .child("Center tab bar, text editor, split diff, and document viewers connect here in Batches 10 & 14-17."),
             )
+            .into_any_element()
     }
 }
 

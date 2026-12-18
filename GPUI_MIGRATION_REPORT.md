@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–7 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 8 (SOP Playbook & Folder Ingestion).
+**Status Saat Ini:** Batch 1–8 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 9 (Chat Panel kanan).
 
 ---
 
@@ -33,7 +33,7 @@
 | **Batch 5** | Panel kiri: File Explorer & Recent Canvases + Connect Folder | `WorkstationLeftExplorer.tsx`, `ExplorerRecentCanvases.tsx`, `ConnectFolderModal.tsx` | `core/arunika-ui/src/panels/explorer/*` | **Selesai** |
 | **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | **Selesai** |
 | **Batch 7** | Panel kiri: Source Control | `SourceControlPanel.tsx`, `ExplorerSourceControl.tsx` | `core/arunika-ui/src/panels/source_control/*` | **Selesai** |
-| **Batch 8** | Panel kiri & view: SOP Playbook + Folder Ingestion | `SopPlaybookPanel.tsx`, `SopPlaybookCenterView.tsx`, `FolderIngestionBanner.tsx` | `core/arunika-ui/src/panels/sop/*` | Belum |
+| **Batch 8** | Panel kiri & view: SOP Playbook + Folder Ingestion | `SopPlaybookPanel.tsx`, `SopPlaybookCenterView.tsx`, `FolderIngestionBanner.tsx` | `core/arunika-ui/src/panels/sop/*` | **Selesai** |
 | **Batch 9** | Panel kanan: Chat Panel, input, mentions/slash commands, question card | `WorkstationRightChat.tsx`, `chat/*`, `QuestionPromptCard.tsx` | `core/arunika-ui/src/panels/chat/*` | Belum |
 | **Batch 10** | Panel tengah: Tab bar, breadcrumbs, editor teks, & split diff viewer | `WorkstationCenterPanel.tsx`, `tabs/*` | `core/arunika-ui/src/panels/center/*` | Belum |
 | **Batch 11** | Halaman Settings | `SettingsPage.tsx` | `core/arunika-ui/src/pages/settings.rs` | Belum |
@@ -90,6 +90,13 @@
   - `SourceControlPanel`: membaca perubahan dokumen via `EngineRuntime::compute_workspace_diffs` off-thread, merender daftar item dalam `uniform_list` tervirtualisasi dengan badge `N`/`M` (memakai token `cx.theme().primary` & `secondary`, nol hex literal), delta baris `tnum`, serta aksi **Discard Changes** (`revert_workspace_file`) dan **Accept Baseline** (`accept_workspace_file`).
 - Menghubungkan `SourceControlPanel` ke `LeftSidebarHost`, badge count `ActivityBar`, serta event `file.edited` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
 
+### Batch 8 — Panel Kiri & Studio SOP Playbooks + Folder Ingestion
+- Membangun [`core/arunika-ui/src/panels/sop/model.rs`](core/arunika-ui/src/panels/sop/model.rs) (`SopPlaybookDef`, `DetectedDocumentItem`, `ReconcileAuditSummary`, `ExecutiveKpiSummary`, `format_idr`, helper in-process `dispatch_json`) serta [`core/arunika-ui/src/panels/sop/mod.rs`](core/arunika-ui/src/panels/sop/mod.rs):
+  - `SopPlaybookPanel`: daftar SOP workspace + auto-generate dari folder, buat playbook baru, dan pembuka Studio (`3-Way Reconciliation` & `Executive Brief KPI`).
+  - `FolderIngestionBanner`: memantau dokumen baru lewat `/api/desktop/folder-watch` berbasis event (`file.edited` & pergantian workspace), tombol **Ingest via SOP** & **Dismiss**.
+  - `SopCenterView`: studio Playbook (edit/simpan/tambah step/eksekusi), 3-Way Reconciliation (`Cash & Bank` / `Procurement 3-Way`), dan Executive Brief KPI (`format_idr`, `tnum`).
+- Menghubungkan ke `LeftSidebarHost`, `CenterWorkspaceHost`, dan `WorkstationShell` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -98,8 +105,8 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (10/10)** | Semua test Explorer, Search/QuickOpen, Source Control, tema, `EngineBridge`, dan shell lulus dalam 0.01s. |
-| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `4.70s`, 0 error/warning. |
+| `cargo test -p arunika-ui` | **Lulus (12/12)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, tema, `EngineBridge`, dan shell lulus dalam 0.01s. |
+| `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `7.67s`, 0 error/warning. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
 | `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk unit test `api::tests::*`. |
@@ -109,4 +116,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 8:** Implementasikan panel & center view SOP Playbooks (`playbooks`, `generate`, `save`, `delete`, `execute`, `reconcile/audit`, `executive/synthesize`) serta `FolderIngestionBanner` (`/api/desktop/folder-watch`, acknowledge, auto-ingest) via `EngineRuntime::dispatch_local` di `core/arunika-ui/src/panels/sop/*`.
+1. **Batch 9:** Implementasikan panel kanan Chat (`WorkstationRightChat`, bubble pesan user/assistant + thinking toggle, composer multi-line + mentions `@file` + slash commands `/`, queued inbox prompts, selector model, abort turn, & interactive Question/Permission prompt card) di `core/arunika-ui/src/panels/chat/*`.
