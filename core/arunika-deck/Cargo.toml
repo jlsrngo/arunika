@@ -1,0 +1,11 @@
+[package]
+name = "arunika-deck"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Arunika Pure-Rust Presentation Engine — OOXML .pptx, Deck IR, Shapes, Tables, Charts & Speaker Notes"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+zip = { version = "2", default-features = false, features = ["deflate"] }
