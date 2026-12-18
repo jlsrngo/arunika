@@ -1,5 +1,6 @@
 pub mod addr;
 pub mod engine;
+pub mod ir;
 pub mod model;
 pub mod selection;
 pub mod store;
@@ -7,6 +8,7 @@ pub mod value;
 
 pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRef, MAX_COLS, MAX_ROWS};
 pub use engine::{GridEngine, VisibleWindow};
+pub use ir::{apply_ir, GridIrAction, GridIrSummary};
 pub use model::{GridConfig, GridModel};
 pub use selection::Selection;
 pub use store::CellStore;

@@ -9,6 +9,7 @@ pub mod format;
 pub mod glob;
 pub mod governance;
 pub mod grep;
+pub mod grid;
 pub mod image;
 pub mod image_ocr;
 pub mod json_repair;
@@ -261,6 +262,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     defs.extend(governance::governance_tool_definitions());
     defs.extend(telegram::telegram_tool_definitions());
     defs.push(tasks::tasks_tool_definition());
+    defs.push(grid::grid_ir_tool_definition());
     defs.push(invalid_tool_definition());
     defs
 }
@@ -652,6 +654,7 @@ async fn execute_tool_call_inner(
         "excel_com" | "word_com" | "ppt_com" => {
             doc_com::execute_doc_com(host, session_id, name, workspace_dir, arguments).await
         }
+        "grid_ir" => grid::execute_grid_ir(arguments),
         "arunikazen_search_product" | "zen_search_product" | "pos_search_product" => {
             zen::execute_search_product(arguments).await
         }
