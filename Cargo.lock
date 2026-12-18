@@ -140,6 +140,7 @@ name = "arunika-engine"
 version = "0.1.0"
 dependencies = [
  "arunika-contracts",
+ "arunika-deck",
  "arunika-docs",
  "arunika-grid",
  "arunika-llm-runtime",

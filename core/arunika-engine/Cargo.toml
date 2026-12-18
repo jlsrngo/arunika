@@ -18,6 +18,7 @@ arunika-contracts = { path = "../arunika-contracts" }
 arunika-docs = { path = "../arunika-docs" }
 arunika-grid = { path = "../arunika-grid" }
 arunika-word = { path = "../arunika-word" }
+arunika-deck = { path = "../arunika-deck" }
 arunika-llm-runtime = { path = "../arunika-llm-runtime" }
 arunika-tool-runtime = { path = "../arunika-tool-runtime" }
 axum = { version = "0.7", features = ["multipart", "ws"] }

@@ -49,6 +49,8 @@ export function computeChangedPlan(files, { forceFull = false } = {}) {
         crates.add("arunika-tool-runtime");
       } else if (lower.startsWith("core/arunika-word/")) {
         crates.add("arunika-word");
+      } else if (lower.startsWith("core/arunika-deck/")) {
+        crates.add("arunika-deck");
         crates.add("arunika-tool-runtime");
       } else if (lower.startsWith("core/arunika-engine/")) {
         crates.add("arunika-engine");

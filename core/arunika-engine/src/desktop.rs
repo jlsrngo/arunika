@@ -49,6 +49,7 @@ pub fn router() -> Router {
         .route("/api/desktop/open-word", post(handle_open_word))
         .route("/api/desktop/parse-excel", post(handle_parse_excel))
         .route("/api/desktop/parse-word", post(handle_parse_word))
+        .route("/api/desktop/parse-deck", post(handle_parse_deck))
         .route("/api/desktop/open-ppt", post(handle_open_ppt))
         .route("/api/desktop/parse-ppt", post(handle_parse_ppt))
         .route("/api/desktop/parse-pdf", post(handle_parse_pdf))
@@ -684,6 +685,44 @@ async fn handle_parse_word(Json(body): Json<Value>) -> Response {
     }
 }
 
+async fn handle_parse_deck(Json(body): Json<Value>) -> Response {
+    let fp = body
+        .get("filePath")
+        .or_else(|| body.get("path"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let path = match check_allowed_path(Path::new(fp)) {
+        Ok(p) => p,
+        Err(e) => return Json(json!({ "error": e })).into_response(),
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => return Json(json!({ "error": e.to_string() })).into_response(),
+    };
+    match arunika_deck::import_pptx_bytes(&bytes) {
+        Ok(doc) => {
+            let mut val = serde_json::to_value(&doc).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = val.as_object_mut() {
+                let media_b64: serde_json::Map<String, Value> = doc
+                    .media
+                    .iter()
+                    .map(|(k, v)| {
+                        use base64::Engine as _;
+                        (k.clone(), json!(base64::engine::general_purpose::STANDARD.encode(v)))
+                    })
+                    .collect();
+                obj.insert("media_base64".to_string(), Value::Object(media_b64));
+            }
+            Json(json!({
+                "success": true,
+                "data": val
+            }))
+            .into_response()
+        }
+        Err(e) => Json(json!({ "error": e })).into_response(),
+    }
+}
+
 async fn handle_parse_excel(Json(body): Json<Value>) -> Response {
     let fp = body
         .get("filePath")
@@ -1105,6 +1144,7 @@ pub const DESKTOP_INIT_SCRIPT: &str = r#"
     openPptNative: (filePath) => postJson('/api/desktop/open-ppt', { filePath }),
     parseExcel: (filePath) => postJson('/api/desktop/parse-excel', { filePath }),
     parseWord: (filePath) => postJson('/api/desktop/parse-word', { filePath }),
+    parseDeck: (filePath) => postJson('/api/desktop/parse-deck', { filePath }),
     parsePpt: (filePath) => postJson('/api/desktop/parse-ppt', { filePath }),
     parsePdf: (filePath, maxPages) => postJson('/api/desktop/parse-pdf', { filePath, maxPages }),
     writeExcel: (filePath, rows, sheetName) => postJson('/api/desktop/write-excel', { filePath, rows, sheetName }),

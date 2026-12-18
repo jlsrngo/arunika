@@ -13,8 +13,8 @@ const WordViewer = lazy(() =>
   import("../word/WordViewer").then((m) => ({ default: m.WordViewer }))
 );
 
-const DeckCraft = lazy(() =>
-  import("../canvas/DeckCraft").then((m) => ({ default: m.DeckCraft }))
+const DeckViewer = lazy(() =>
+  import("../deck/DeckViewer").then((m) => ({ default: m.DeckViewer }))
 );
 
 const PdfCraft = lazy(() =>
@@ -179,15 +179,11 @@ export const CenterTabRenderer = memo(function CenterTabRenderer({
         </Suspense>
       ) : isTabDeck ? (
         <Suspense fallback={null}>
-          <DeckCraft
+          <DeckViewer
             content={tabContent}
             filePath={tab.path}
             activeFolder={activeFolder}
-            tabId={tab.id}
             title={tab.title}
-            onContentChange={(newContent) => onTextChangeForTab(tab.id, newContent)}
-            onSave={() => onSaveForTab(tab.id)}
-            onDirtyChange={(dirty) => onDirtyChange(tab.id, dirty)}
           />
         </Suspense>
       ) : tab.type === "diff" ? (
