@@ -33,8 +33,6 @@ base64 = "0.22"
 sha2 = "0.10"
 crc32fast = "1.4"
 bytes = "1.6"
-tao = "0.37"
-wry = "0.57"
 mime_guess = "2.0"
 tower = { version = "0.5", features = ["util"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -174,11 +174,9 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
- "tao",
  "tokio",
  "tokio-stream",
  "tower",
- "wry",
 ]
 
 [[package]]
@@ -267,6 +265,17 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "arunika-webview"
+version = "0.1.0"
+dependencies = [
+ "arunika-engine",
+ "reqwest 0.12.28",
+ "tao",
+ "tokio",
+ "wry",
 ]
 
 [[package]]

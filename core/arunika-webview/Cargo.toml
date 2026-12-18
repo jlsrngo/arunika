@@ -1,0 +1,21 @@
+[package]
+name = "arunika-webview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Windows WebView2 (tao/wry) desktop launcher for Arunika"
+
+[lib]
+name = "arunika_webview"
+path = "src/lib.rs"
+
+[[bin]]
+name = "arunika-webview"
+path = "src/main.rs"
+
+[dependencies]
+arunika-engine = { path = "../arunika-engine" }
+tokio = { version = "1.40", features = ["rt-multi-thread", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tao = "0.37"
+wry = "0.57"
