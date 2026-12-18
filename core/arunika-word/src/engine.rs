@@ -734,6 +734,14 @@ impl WordEngine {
         self.doc.blocks.len() - 1
     }
 
+    pub fn add_dictionary_word(&mut self, word: impl Into<String>) {
+        let w = word.into().trim().to_string();
+        if !w.is_empty() && !self.doc.custom_dictionary.iter().any(|x| x.eq_ignore_ascii_case(&w)) {
+            self.snapshot();
+            self.doc.custom_dictionary.push(w);
+        }
+    }
+
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {
         let mut table_rows = Vec::with_capacity(rows.len());
         let max_cols = rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);

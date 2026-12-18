@@ -2,6 +2,7 @@ pub mod docx;
 pub mod engine;
 pub mod ir;
 pub mod model;
+pub mod odt;
 
 pub use docx::{export_docx_bytes, import_docx_bytes};
 pub use engine::WordEngine;
@@ -10,9 +11,10 @@ pub use model::{
     eval_table_formula, transform_case, Align, Block, CharProps, CitationSource, Comment,
     ContentControlKind, CustomStyle, DocumentProtection, DocumentStats, Endnote, FieldKind,
     Footnote, ListKind, PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run,
-    SectionBreakType, SectionProps, ShapeKind, SmartArtLayout, Table, TableCell, TableRow,
-    TextCase, VMerge, WordChartKind, WordChartSeries, WordDocument,
+    SectionBreakType, SectionProps, ShapeKind, SmartArtLayout, SpellingIssue, Table, TableCell,
+    TableRow, TextCase, VMerge, WordChartKind, WordChartSeries, WordDocument,
 };
+pub use odt::export_odt_bytes;
 
 #[cfg(test)]
 mod tests {

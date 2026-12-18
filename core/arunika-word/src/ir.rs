@@ -369,6 +369,9 @@ pub enum WordIrAction {
         #[serde(default)]
         items: Vec<String>,
     },
+    AddDictionaryWord {
+        word: String,
+    },
     Undo,
     Redo,
 }
@@ -864,6 +867,9 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
             }
             WordIrAction::AddSmartArt { layout, items } => {
                 engine.add_smart_art(*layout, items.clone());
+            }
+            WordIrAction::AddDictionaryWord { word } => {
+                engine.add_dictionary_word(word);
             }
             WordIrAction::Undo => {
                 engine.undo();

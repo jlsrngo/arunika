@@ -1007,3 +1007,43 @@ fn oracle_fields_charts_and_smartart_e2e() {
             if items == &vec!["Draft".to_string(), "Review".to_string(), "Publish".to_string()]
     ));
 }
+
+#[test]
+fn oracle_odt_export_and_spellcheck_e2e() {
+    let mut eng = WordEngine::new("ODT & Spellcheck");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddParagraph {
+                text: Some("Arunika executive report xyztypo".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::AddDictionaryWord {
+                word: "Arunika".to_string(),
+            },
+        ],
+    )
+    .unwrap();
+
+    let issues = eng.doc.check_spelling(&[]);
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].word, "xyztypo");
+
+    let odt_bytes = arunika_word::export_odt_bytes(&eng.doc).unwrap();
+    let content_xml = read_zip_part(&odt_bytes, "content.xml");
+    assert!(content_xml.contains("Arunika executive report xyztypo"));
+    let mimetype = read_zip_part(&odt_bytes, "mimetype");
+    assert_eq!(mimetype, "application/vnd.oasis.opendocument.text");
+}

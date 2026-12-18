@@ -56,6 +56,7 @@ pub fn word_ir_tool_definition() -> Value {
                 "add_field",
                 "add_chart",
                 "add_smart_art",
+                "add_dictionary_word",
                 "undo",
                 "redo"
             ]
@@ -323,6 +324,9 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
             std::fs::write(&target, eng.doc.to_latex().as_bytes()).map_err(|e| e.to_string())?;
         } else if lower.ends_with(".txt") {
             std::fs::write(&target, eng.doc.plain_text().as_bytes()).map_err(|e| e.to_string())?;
+        } else if lower.ends_with(".odt") {
+            let bytes = arunika_word::export_odt_bytes(&eng.doc)?;
+            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
         } else {
             let bytes = export_docx_bytes(&eng.doc)?;
             std::fs::write(&target, bytes).map_err(|e| e.to_string())?;

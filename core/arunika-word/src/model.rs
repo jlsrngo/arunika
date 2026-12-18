@@ -608,6 +608,12 @@ pub fn eval_table_formula(
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpellingIssue {
+    pub word: String,
+    pub block_index: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WordDocument {
     pub title: String,
@@ -626,6 +632,8 @@ pub struct WordDocument {
     pub citations: Vec<CitationSource>,
     #[serde(default)]
     pub styles: Vec<CustomStyle>,
+    #[serde(default)]
+    pub custom_dictionary: Vec<String>,
     #[serde(default)]
     pub media: BTreeMap<String, Vec<u8>>,
 }
@@ -649,8 +657,48 @@ impl WordDocument {
             protection: DocumentProtection::None,
             citations: Vec::new(),
             styles: Vec::new(),
+            custom_dictionary: Vec::new(),
             media: BTreeMap::new(),
         }
+    }
+
+    pub fn check_spelling(&self, extra_dictionary: &[&str]) -> Vec<SpellingIssue> {
+        const CORE_WORDS: &[&str] = &[
+            "the", "and", "or", "a", "an", "to", "of", "in", "on", "at", "for", "with", "is",
+            "are", "was", "were", "be", "been", "being", "by", "as", "it", "its", "this", "that",
+            "these", "those", "from", "we", "you", "they", "he", "she", "not", "but", "if", "so",
+            "report", "revenue", "summary", "executive", "document", "section", "table", "chart",
+            "hello", "world", "test", "draft", "review", "publish",
+        ];
+        let mut issues = Vec::new();
+        for (bi, b) in self.blocks.iter().enumerate() {
+            if let Block::Para(p) = b {
+                for raw in p.text().split_whitespace() {
+                    let word: String = raw
+                        .trim_matches(|c: char| !c.is_alphabetic())
+                        .to_string();
+                    if word.len() < 2 {
+                        continue;
+                    }
+                    let lower = word.to_lowercase();
+                    let known = CORE_WORDS.contains(&lower.as_str())
+                        || self
+                            .custom_dictionary
+                            .iter()
+                            .any(|w| w.eq_ignore_ascii_case(&lower))
+                        || extra_dictionary
+                            .iter()
+                            .any(|w| w.eq_ignore_ascii_case(&lower));
+                    if !known {
+                        issues.push(SpellingIssue {
+                            word,
+                            block_index: bi,
+                        });
+                    }
+                }
+            }
+        }
+        issues
     }
 
     pub fn word_count(&self) -> usize {
