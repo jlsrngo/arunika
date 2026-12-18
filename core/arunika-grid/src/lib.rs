@@ -17,7 +17,9 @@ pub use model::{GridConfig, GridModel};
 pub use numfmt::format_value;
 pub use selection::Selection;
 pub use store::CellStore;
-pub use style::{normalize_hex_rgb, BorderStyle, CellStyle, TextAlign};
+pub use style::{
+    normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
+};
 pub use value::GridValue;
 pub use xlsx::{export_workbook_xlsx_bytes, export_xlsx_bytes, import_xlsx_bytes};
 

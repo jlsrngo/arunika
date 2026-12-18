@@ -14,6 +14,62 @@ fn store() -> &'static Mutex<HashMap<String, GridEngine>> {
 }
 
 pub fn grid_ir_tool_definition() -> Value {
+    let action_props = json!({
+        "op": {
+            "type": "string",
+            "enum": [
+                "set_cell",
+                "set_range",
+                "add_row",
+                "remove_row",
+                "add_column",
+                "remove_column",
+                "resize_row",
+                "resize_column",
+                "set_style",
+                "set_cond_format",
+                "merge_cells",
+                "unmerge_cells",
+                "freeze_panes",
+                "add_sheet",
+                "switch_sheet",
+                "sort_range",
+                "fill_series",
+                "select",
+                "undo",
+                "redo"
+            ]
+        },
+        "cell": { "type": "string" },
+        "value": { "type": "string" },
+        "start": { "type": "string" },
+        "values": {
+            "type": "array",
+            "items": { "type": "array", "items": { "type": "string" } }
+        },
+        "at": { "type": "integer", "minimum": 0 },
+        "index": { "type": "integer", "minimum": 0 },
+        "height": { "type": "number" },
+        "width": { "type": "number" },
+        "range": { "type": "string" },
+        "fill": { "type": "string", "description": "Hex RGB background color e.g. #CF6613" },
+        "font_color": { "type": "string", "description": "Hex RGB text color e.g. #FFFFFF" },
+        "bold": { "type": "boolean" },
+        "italic": { "type": "boolean" },
+        "align": { "type": "string", "enum": ["left", "center", "right"] },
+        "border": { "type": "string", "enum": ["thin", "medium"] },
+        "border_color": { "type": "string", "description": "Hex RGB border color e.g. #222222" },
+        "num_fmt": { "type": "string", "description": "Excel number format code e.g. #,##0 or 0.00%" },
+        "key_col": { "type": "integer", "minimum": 0 },
+        "ascending": { "type": "boolean" },
+        "step": { "type": "number" },
+        "kind": { "type": "string", "enum": ["cell_is", "data_bar", "color_scale"] },
+        "operator": { "type": "string", "enum": ["gt", "lt", "ge", "le", "eq", "ne"] },
+        "color": { "type": "string", "description": "Hex RGB color for data_bar e.g. #638EC6" },
+        "min_color": { "type": "string" },
+        "mid_color": { "type": "string" },
+        "max_color": { "type": "string" }
+    });
     json!({
         "type": "function",
         "function": {
@@ -28,58 +84,10 @@ pub fn grid_ir_tool_definition() -> Value {
                     "col_count": { "type": "integer", "minimum": 1 },
                     "actions": {
                         "type": "array",
-                        "description": "Ordered list of declarative Grid IR actions (set_cell, set_range, add_row, remove_row, add_column, remove_column, resize_row, resize_column, select, undo, redo)",
+                        "description": "Ordered list of declarative Grid IR actions",
                         "items": {
                             "type": "object",
-                            "properties": {
-                                "op": {
-                                    "type": "string",
-                                    "enum": [
-                                        "set_cell",
-                                        "set_range",
-                                        "add_row",
-                                        "remove_row",
-                                        "add_column",
-                                        "remove_column",
-                                        "resize_row",
-                                        "resize_column",
-                                        "set_style",
-                                        "merge_cells",
-                                        "unmerge_cells",
-                                        "freeze_panes",
-                                        "add_sheet",
-                                        "switch_sheet",
-                                        "sort_range",
-                                        "fill_series",
-                                        "select",
-                                        "undo",
-                                        "redo"
-                                    ]
-                                },
-                                "cell": { "type": "string" },
-                                "value": { "type": "string" },
-                                "start": { "type": "string" },
-                                "values": {
-                                    "type": "array",
-                                    "items": { "type": "array", "items": { "type": "string" } }
-                                },
-                                "at": { "type": "integer", "minimum": 0 },
-                                "index": { "type": "integer", "minimum": 0 },
-                                "height": { "type": "number" },
-                                "width": { "type": "number" },
-                                "range": { "type": "string" },
-                                "fill": { "type": "string", "description": "Hex RGB background color e.g. #CF6613" },
-                                "font_color": { "type": "string", "description": "Hex RGB text color e.g. #FFFFFF" },
-                                "bold": { "type": "boolean" },
-                                "italic": { "type": "boolean" },
-                                "align": { "type": "string", "enum": ["left", "center", "right"] },
-                                "border": { "type": "string", "enum": ["thin", "medium"] },
-                                "border_color": { "type": "string", "description": "Hex RGB border color e.g. #222222" },
-                                "num_fmt": { "type": "string", "description": "Excel number format code e.g. #,##0 or 0.00%" },
-                                "key_col": { "type": "integer", "minimum": 0 },
-                                "ascending": { "type": "boolean" },
-                                "step": { "type": "number" }
-                            },
+                            "properties": action_props,
                             "required": ["op"]
                         }
                     },

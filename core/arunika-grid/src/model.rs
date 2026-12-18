@@ -1,7 +1,7 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::calc::eval_formula;
 use crate::store::CellStore;
-use crate::style::CellStyle;
+use crate::style::{CellStyle, CondFormat};
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -36,6 +36,8 @@ pub struct GridModel {
     #[serde(default)]
     pub styles: BTreeMap<CellRef, CellStyle>,
     #[serde(default)]
+    pub cond_formats: Vec<CondFormat>,
+    #[serde(default)]
     pub merges: Vec<RangeRef>,
     #[serde(default)]
     pub freeze_panes: Option<CellRef>,
@@ -53,6 +55,7 @@ impl GridModel {
             cells: CellStore::new(),
             formulas: BTreeMap::new(),
             styles: BTreeMap::new(),
+            cond_formats: Vec::new(),
             merges: Vec::new(),
             freeze_panes: None,
             row_heights: BTreeMap::new(),
@@ -259,6 +262,10 @@ impl GridModel {
 
     pub fn set_freeze_panes(&mut self, cell: Option<CellRef>) {
         self.freeze_panes = cell;
+    }
+
+    pub fn add_cond_format(&mut self, cf: CondFormat) {
+        self.cond_formats.push(cf);
     }
 
     pub fn sort_range(&mut self, range: RangeRef, key_col: u32, ascending: bool) {

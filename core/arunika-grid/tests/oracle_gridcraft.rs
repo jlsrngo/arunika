@@ -1,7 +1,7 @@
 use arunika_grid::{
     apply_ir, col_to_letters, export_workbook_xlsx_bytes, letters_to_col, parse_a1_prefix,
-    BorderStyle, CellRef, CellStore, GridEngine, GridIrAction, GridValue, RangeRef, Selection,
-    TextAlign, MAX_COLS, MAX_ROWS,
+    BorderStyle, CellRef, CellStore, CondOperator, GridEngine, GridIrAction, GridValue, RangeRef,
+    Selection, TextAlign, MAX_COLS, MAX_ROWS,
 };
 
 #[test]
@@ -390,4 +390,83 @@ fn oracle_lookup_conditional_and_text_functions() {
         "Kopi Hijau atc"
     );
     assert_eq!(eng.get_cell(CellRef::new(8, 4)), GridValue::Bool(true));
+}
+
+#[test]
+fn oracle_conditional_formatting_xlsx_e2e() {
+    let mut eng = GridEngine::new("CondFmt", 10, 4);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetRange {
+                start: "A1".to_string(),
+                values: vec![
+                    vec!["Score".to_string(), "Growth".to_string(), "Heat".to_string()],
+                    vec!["95".to_string(), "0.4".to_string(), "10".to_string()],
+                    vec!["40".to_string(), "0.9".to_string(), "90".to_string()],
+                ],
+            },
+            GridIrAction::SetCondFormat {
+                range: "A2:A3".to_string(),
+                kind: "cell_is".to_string(),
+                operator: Some(CondOperator::Lt),
+                value: Some("50".to_string()),
+                fill: Some("#FFC7CE".to_string()),
+                font_color: Some("#9C0006".to_string()),
+                bold: Some(true),
+                color: None,
+                min_color: None,
+                mid_color: None,
+                max_color: None,
+            },
+            GridIrAction::SetCondFormat {
+                range: "B2:B3".to_string(),
+                kind: "data_bar".to_string(),
+                operator: None,
+                value: None,
+                fill: None,
+                font_color: None,
+                bold: None,
+                color: Some("#638EC6".to_string()),
+                min_color: None,
+                mid_color: None,
+                max_color: None,
+            },
+            GridIrAction::SetCondFormat {
+                range: "C2:C3".to_string(),
+                kind: "color_scale".to_string(),
+                operator: None,
+                value: None,
+                fill: None,
+                font_color: None,
+                bold: None,
+                color: None,
+                min_color: Some("#F8696B".to_string()),
+                mid_color: Some("#FFEB84".to_string()),
+                max_color: Some("#63BE7B".to_string()),
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+
+    let mut styles_xml = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("xl/styles.xml").unwrap(), &mut styles_xml)
+        .unwrap();
+    assert!(styles_xml.contains("<dxfs count=\"1\">"));
+    assert!(styles_xml.contains("FFFFC7CE"));
+    assert!(styles_xml.contains("FF9C0006"));
+
+    let mut sheet1 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+        &mut sheet1,
+    )
+    .unwrap();
+    assert!(sheet1.contains("<conditionalFormatting sqref=\"A2:A3\">"));
+    assert!(sheet1.contains("operator=\"lessThan\""));
+    assert!(sheet1.contains("<dataBar>"));
+    assert!(sheet1.contains("<colorScale>"));
 }

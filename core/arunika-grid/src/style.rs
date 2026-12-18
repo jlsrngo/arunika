@@ -15,6 +15,42 @@ pub enum BorderStyle {
     Medium,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CondOperator {
+    Gt,
+    Lt,
+    Ge,
+    Le,
+    Eq,
+    Ne,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CondFormatRule {
+    CellIs {
+        operator: CondOperator,
+        formula: String,
+        fill_hex: Option<String>,
+        font_color_hex: Option<String>,
+        bold: bool,
+    },
+    DataBar {
+        color_hex: String,
+    },
+    ColorScale {
+        min_hex: String,
+        mid_hex: Option<String>,
+        max_hex: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct CondFormat {
+    pub range: crate::addr::RangeRef,
+    pub rule: CondFormatRule,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CellStyle {
     pub fill_hex: Option<String>,

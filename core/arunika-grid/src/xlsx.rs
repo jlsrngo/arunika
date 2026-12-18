@@ -1,7 +1,7 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
 use crate::model::GridModel;
-use crate::style::{BorderStyle, CellStyle, TextAlign};
+use crate::style::{BorderStyle, CellStyle, CondFormatRule, CondOperator, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write};
@@ -26,6 +26,7 @@ fn xml_escape(s: &str) -> String {
 struct CompiledStyles {
     styles_xml: String,
     cell_xf: BTreeMap<CellRef, usize>,
+    dxf_ids: BTreeMap<usize, usize>,
 }
 
 fn compile_styles(model: &GridModel) -> CompiledStyles {
@@ -198,21 +199,67 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
     }
     xfs_xml.push_str("</cellXfs>");
 
+    let mut dxfs_xml = String::new();
+    let mut dxf_items: Vec<String> = Vec::new();
+    let mut dxf_ids: BTreeMap<usize, usize> = BTreeMap::new();
+    for (cf_idx, cf) in model.cond_formats.iter().enumerate() {
+        if let CondFormatRule::CellIs {
+            fill_hex,
+            font_color_hex,
+            bold,
+            ..
+        } = &cf.rule
+        {
+            let mut dxf = String::from("<dxf>");
+            if *bold || font_color_hex.is_some() {
+                dxf.push_str("<font>");
+                if *bold {
+                    dxf.push_str("<b/>");
+                }
+                if let Some(hex) = font_color_hex {
+                    dxf.push_str(&format!("<color rgb=\"FF{hex}\"/>"));
+                }
+                dxf.push_str("</font>");
+            }
+            if let Some(hex) = fill_hex {
+                dxf.push_str(&format!(
+                    "<fill><patternFill patternType=\"solid\"><bgColor rgb=\"FF{hex}\"/></patternFill></fill>"
+                ));
+            }
+            dxf.push_str("</dxf>");
+            let id = dxf_items.len();
+            dxf_items.push(dxf);
+            dxf_ids.insert(cf_idx, id);
+        }
+    }
+    if !dxf_items.is_empty() {
+        dxfs_xml.push_str(&format!("<dxfs count=\"{}\">", dxf_items.len()));
+        for item in &dxf_items {
+            dxfs_xml.push_str(item);
+        }
+        dxfs_xml.push_str("</dxfs>");
+    }
+
     let styles_xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
 {num_fmts_xml}{fonts_xml}{fills_xml}{borders_xml}\
 <cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\
-{xfs_xml}</styleSheet>"
+{xfs_xml}{dxfs_xml}</styleSheet>"
     );
 
     CompiledStyles {
         styles_xml,
         cell_xf,
+        dxf_ids,
     }
 }
 
-fn build_sheet_xml(model: &GridModel, cell_xf: &BTreeMap<CellRef, usize>) -> String {
+fn build_sheet_xml(
+    model: &GridModel,
+    cell_xf: &BTreeMap<CellRef, usize>,
+    dxf_ids: &BTreeMap<usize, usize>,
+) -> String {
     let mut coords: BTreeSet<CellRef> = BTreeSet::new();
     for (cell, val) in model.cells.iter() {
         if !val.is_empty() {
@@ -336,6 +383,60 @@ fn build_sheet_xml(model: &GridModel, cell_xf: &BTreeMap<CellRef, usize>) -> Str
         xml.push_str("</mergeCells>");
     }
 
+    for (cf_idx, cf) in model.cond_formats.iter().enumerate() {
+        let priority = cf_idx + 1;
+        xml.push_str(&format!(
+            "<conditionalFormatting sqref=\"{}\">",
+            cf.range.a1()
+        ));
+        match &cf.rule {
+            CondFormatRule::CellIs {
+                operator, formula, ..
+            } => {
+                let op_str = match operator {
+                    CondOperator::Gt => "greaterThan",
+                    CondOperator::Lt => "lessThan",
+                    CondOperator::Ge => "greaterThanOrEqual",
+                    CondOperator::Le => "lessThanOrEqual",
+                    CondOperator::Eq => "equal",
+                    CondOperator::Ne => "notEqual",
+                };
+                let dxf_id = dxf_ids.get(&cf_idx).copied().unwrap_or(0);
+                let f_esc = xml_escape(formula);
+                xml.push_str(&format!(
+                    "<cfRule type=\"cellIs\" dxfId=\"{dxf_id}\" priority=\"{priority}\" operator=\"{op_str}\"><formula>{f_esc}</formula></cfRule>"
+                ));
+            }
+            CondFormatRule::DataBar { color_hex } => {
+                xml.push_str(&format!(
+                    "<cfRule type=\"dataBar\" priority=\"{priority}\"><dataBar><cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FF{color_hex}\"/></dataBar></cfRule>"
+                ));
+            }
+            CondFormatRule::ColorScale {
+                min_hex,
+                mid_hex,
+                max_hex,
+            } => {
+                xml.push_str(&format!(
+                    "<cfRule type=\"colorScale\" priority=\"{priority}\"><colorScale><cfvo type=\"min\"/>"
+                ));
+                if mid_hex.is_some() {
+                    xml.push_str("<cfvo type=\"percentile\" val=\"50\"/>");
+                }
+                xml.push_str(&format!(
+                    "<cfvo type=\"max\"/><color rgb=\"FF{min_hex}\"/>"
+                ));
+                if let Some(mid) = mid_hex {
+                    xml.push_str(&format!("<color rgb=\"FF{mid}\"/>"));
+                }
+                xml.push_str(&format!(
+                    "<color rgb=\"FF{max_hex}\"/></colorScale></cfRule>"
+                ));
+            }
+        }
+        xml.push_str("</conditionalFormatting>");
+    }
+
     xml.push_str("</worksheet>");
     xml
 }
@@ -414,10 +515,11 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         for (idx, sheet) in sheets.iter().enumerate() {
             let id = idx + 1;
             let sheet_xml = if idx == 0 {
-                build_sheet_xml(sheet, &compiled.cell_xf)
+                build_sheet_xml(sheet, &compiled.cell_xf, &compiled.dxf_ids)
             } else {
                 let empty_xf = BTreeMap::new();
-                build_sheet_xml(sheet, &empty_xf)
+                let empty_dxf = BTreeMap::new();
+                build_sheet_xml(sheet, &empty_xf, &empty_dxf)
             };
             zip.start_file(format!("xl/worksheets/sheet{id}.xml"), opts)
                 .map_err(|e| e.to_string())?;

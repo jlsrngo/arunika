@@ -1,6 +1,8 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::style::{normalize_hex_rgb, BorderStyle, CellStyle, TextAlign};
+use crate::style::{
+    normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
+};
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,19 @@ pub enum GridIrAction {
         border: Option<BorderStyle>,
         border_color: Option<String>,
         num_fmt: Option<String>,
+    },
+    SetCondFormat {
+        range: String,
+        kind: String,
+        operator: Option<CondOperator>,
+        value: Option<String>,
+        fill: Option<String>,
+        font_color: Option<String>,
+        bold: Option<bool>,
+        color: Option<String>,
+        min_color: Option<String>,
+        mid_color: Option<String>,
+        max_color: Option<String>,
     },
     MergeCells { range: String },
     UnmergeCells { range: String },
@@ -163,6 +178,89 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                         num_fmt: num_fmt.clone(),
                     },
                 );
+            }
+            GridIrAction::SetCondFormat {
+                range,
+                kind,
+                operator,
+                value,
+                fill,
+                font_color,
+                bold,
+                color,
+                min_color,
+                mid_color,
+                max_color,
+            } => {
+                let r = RangeRef::parse(range)
+                    .ok_or_else(|| format!("[CHECK] action[{idx}] invalid range ref `{range}`"))?;
+                let rule = match kind.trim().to_ascii_lowercase().as_str() {
+                    "cell_is" => {
+                        let op = operator.ok_or_else(|| {
+                            format!("[CHECK] action[{idx}] `operator` required for cell_is")
+                        })?;
+                        let formula = value
+                            .as_ref()
+                            .map(|v| v.trim().to_string())
+                            .filter(|v| !v.is_empty())
+                            .ok_or_else(|| {
+                                format!("[CHECK] action[{idx}] `value` required for cell_is")
+                            })?;
+                        let fill_hex = match fill {
+                            Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                                format!("[CHECK] action[{idx}] invalid hex fill `{raw}`")
+                            })?),
+                            None => None,
+                        };
+                        let font_color_hex = match font_color {
+                            Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                                format!("[CHECK] action[{idx}] invalid hex font_color `{raw}`")
+                            })?),
+                            None => None,
+                        };
+                        CondFormatRule::CellIs {
+                            operator: op,
+                            formula,
+                            fill_hex,
+                            font_color_hex,
+                            bold: bold.unwrap_or(false),
+                        }
+                    }
+                    "data_bar" => {
+                        let raw = color.as_deref().unwrap_or("#638EC6");
+                        let color_hex = normalize_hex_rgb(raw).ok_or_else(|| {
+                            format!("[CHECK] action[{idx}] invalid hex color `{raw}`")
+                        })?;
+                        CondFormatRule::DataBar { color_hex }
+                    }
+                    "color_scale" => {
+                        let min_raw = min_color.as_deref().unwrap_or("#F8696B");
+                        let max_raw = max_color.as_deref().unwrap_or("#63BE7B");
+                        let min_hex = normalize_hex_rgb(min_raw).ok_or_else(|| {
+                            format!("[CHECK] action[{idx}] invalid hex min_color `{min_raw}`")
+                        })?;
+                        let max_hex = normalize_hex_rgb(max_raw).ok_or_else(|| {
+                            format!("[CHECK] action[{idx}] invalid hex max_color `{max_raw}`")
+                        })?;
+                        let mid_hex = match mid_color {
+                            Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                                format!("[CHECK] action[{idx}] invalid hex mid_color `{raw}`")
+                            })?),
+                            None => None,
+                        };
+                        CondFormatRule::ColorScale {
+                            min_hex,
+                            mid_hex,
+                            max_hex,
+                        }
+                    }
+                    other => {
+                        return Err(format!(
+                            "[CHECK] action[{idx}] unsupported cond_format kind `{other}` (use cell_is, data_bar, color_scale)"
+                        ));
+                    }
+                };
+                engine.model.add_cond_format(CondFormat { range: r, rule });
             }
             GridIrAction::MergeCells { range } => {
                 let r = RangeRef::parse(range)
