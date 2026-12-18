@@ -1,7 +1,7 @@
 use crate::model::{
-    Block, CharProps, Comment, ContentControlKind, DocumentProtection, Endnote, Footnote, ListKind,
-    ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell,
-    TableRow, VMerge, WordDocument,
+    eval_table_formula, transform_case, Block, CharProps, Comment, ContentControlKind,
+    DocumentProtection, Endnote, Footnote, ListKind, ParaProps, Paragraph, RevisionInfo,
+    RevisionKind, Run, SectionProps, Table, TableCell, TableRow, TextCase, VMerge, WordDocument,
 };
 use std::collections::HashMap;
 
@@ -477,6 +477,137 @@ impl WordEngine {
             }
             _ => Err(format!("[CHECK] block {index} is not a paragraph")),
         }
+    }
+
+    pub fn transform_paragraph_case(&mut self, index: usize, case: TextCase) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        self.snapshot();
+        match &mut self.doc.blocks[index] {
+            Block::Para(p) => {
+                for r in &mut p.runs {
+                    r.text = transform_case(&r.text, case);
+                }
+                Ok(())
+            }
+            _ => Err(format!("[CHECK] block {index} is not a paragraph")),
+        }
+    }
+
+    pub fn eval_table_formula(
+        &mut self,
+        index: usize,
+        row: usize,
+        col: usize,
+        formula: &str,
+    ) -> Result<f64, String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        let val = match &self.doc.blocks[index] {
+            Block::Table(t) => eval_table_formula(t, row, col, formula)?,
+            _ => return Err(format!("[CHECK] block {index} is not a table")),
+        };
+        self.snapshot();
+        if let Block::Table(t) = &mut self.doc.blocks[index] {
+            if let Some(tr) = t.rows.get_mut(row) {
+                if let Some(cell) = tr.cells.get_mut(col) {
+                    let formatted = if (val - val.round()).abs() < 1e-9 {
+                        format!("{}", val.round() as i64)
+                    } else {
+                        format!("{val:.2}")
+                    };
+                    cell.blocks = vec![Block::Para(Paragraph::with_text(formatted))];
+                    return Ok(val);
+                }
+            }
+        }
+        Err(format!("[CHECK] cell ({row},{col}) out of bounds"))
+    }
+
+    pub fn sort_table(&mut self, index: usize, col: usize, ascending: bool) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        if !matches!(self.doc.blocks[index], Block::Table(_)) {
+            return Err(format!("[CHECK] block {index} is not a table"));
+        }
+        self.snapshot();
+        if let Block::Table(t) = &mut self.doc.blocks[index] {
+            let start = usize::from(t.rows.first().is_some_and(|r| r.is_header));
+            if start < t.rows.len() {
+                t.rows[start..].sort_by(|a, b| {
+                    let sa = a.cells.get(col).map(|c| c.text()).unwrap_or_default();
+                    let sb = b.cells.get(col).map(|c| c.text()).unwrap_or_default();
+                    let ord = match (sa.trim().parse::<f64>(), sb.trim().parse::<f64>()) {
+                        (Ok(na), Ok(nb)) => na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal),
+                        _ => sa.cmp(&sb),
+                    };
+                    if ascending { ord } else { ord.reverse() }
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn convert_text_to_table(
+        &mut self,
+        index: usize,
+        delimiter: &str,
+        has_header: bool,
+    ) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        let text = match &self.doc.blocks[index] {
+            Block::Para(p) => p.text(),
+            _ => return Err(format!("[CHECK] block {index} is not a paragraph")),
+        };
+        let sep = if delimiter.is_empty() { "\t" } else { delimiter };
+        let rows: Vec<TableRow> = text
+            .lines()
+            .enumerate()
+            .map(|(ri, line)| TableRow {
+                cells: line.split(sep).map(TableCell::with_text).collect(),
+                is_header: has_header && ri == 0,
+                cant_split: false,
+            })
+            .collect();
+        self.snapshot();
+        self.doc.blocks[index] = Block::Table(Table {
+            col_widths_pt: Vec::new(),
+            rows,
+            style_name: None,
+            banded_rows: true,
+            border_color: None,
+        });
+        Ok(())
+    }
+
+    pub fn convert_table_to_text(&mut self, index: usize, delimiter: &str) -> Result<(), String> {
+        if index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {index} out of bounds"));
+        }
+        let sep = if delimiter.is_empty() { "\t" } else { delimiter };
+        let text = match &self.doc.blocks[index] {
+            Block::Table(t) => t
+                .rows
+                .iter()
+                .map(|r| {
+                    r.cells
+                        .iter()
+                        .map(|c| c.text())
+                        .collect::<Vec<_>>()
+                        .join(sep)
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => return Err(format!("[CHECK] block {index} is not a table")),
+        };
+        self.snapshot();
+        self.doc.blocks[index] = Block::Para(Paragraph::with_text(text));
+        Ok(())
     }
 
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {

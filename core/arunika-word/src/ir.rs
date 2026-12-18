@@ -1,7 +1,7 @@
 use crate::engine::WordEngine;
 use crate::model::{
     Align, Block, CharProps, ContentControlKind, DocumentProtection, ListKind, PageOrientation,
-    ParaProps, RevisionKind, Run, SectionBreakType, SectionProps,
+    ParaProps, RevisionKind, Run, SectionBreakType, SectionProps, TextCase,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -251,6 +251,34 @@ pub enum WordIrAction {
         bidi: Option<bool>,
         #[serde(default)]
         drop_cap: Option<bool>,
+    },
+    TransformCase {
+        index: usize,
+        case: TextCase,
+    },
+    EvalTableFormula {
+        index: usize,
+        row: usize,
+        col: usize,
+        formula: String,
+    },
+    SortTable {
+        index: usize,
+        col: usize,
+        #[serde(default = "default_true")]
+        ascending: bool,
+    },
+    ConvertTextToTable {
+        index: usize,
+        #[serde(default)]
+        delimiter: String,
+        #[serde(default)]
+        has_header: bool,
+    },
+    ConvertTableToText {
+        index: usize,
+        #[serde(default)]
+        delimiter: String,
     },
     Undo,
     Redo,
@@ -589,6 +617,34 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                 drop_cap,
             } => {
                 engine.set_paragraph_layout(*index, *bidi, *drop_cap)?;
+            }
+            WordIrAction::TransformCase { index, case } => {
+                engine.transform_paragraph_case(*index, *case)?;
+            }
+            WordIrAction::EvalTableFormula {
+                index,
+                row,
+                col,
+                formula,
+            } => {
+                engine.eval_table_formula(*index, *row, *col, formula)?;
+            }
+            WordIrAction::SortTable {
+                index,
+                col,
+                ascending,
+            } => {
+                engine.sort_table(*index, *col, *ascending)?;
+            }
+            WordIrAction::ConvertTextToTable {
+                index,
+                delimiter,
+                has_header,
+            } => {
+                engine.convert_text_to_table(*index, delimiter, *has_header)?;
+            }
+            WordIrAction::ConvertTableToText { index, delimiter } => {
+                engine.convert_table_to_text(*index, delimiter)?;
             }
             WordIrAction::Undo => {
                 engine.undo();

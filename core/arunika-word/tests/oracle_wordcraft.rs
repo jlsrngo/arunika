@@ -726,3 +726,99 @@ fn oracle_section_layout_protection_bidi_dropcap_and_compare_e2e() {
         panic!("expected diff paragraph");
     }
 }
+
+#[test]
+fn oracle_stats_case_table_formulas_sort_and_convert_e2e() {
+    let mut eng = WordEngine::new("Analytics");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddParagraph {
+                text: Some("hello world. this is a clean test!".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::TransformCase {
+                index: 0,
+                case: arunika_word::TextCase::Title,
+            },
+            WordIrAction::AddTable {
+                rows: vec![
+                    vec!["Item".to_string(), "Score".to_string()],
+                    vec!["Beta".to_string(), "10".to_string()],
+                    vec!["Alpha".to_string(), "30".to_string()],
+                    vec!["Total".to_string(), "".to_string()],
+                ],
+                has_header: true,
+            },
+            WordIrAction::EvalTableFormula {
+                index: 1,
+                row: 3,
+                col: 1,
+                formula: "=SUM(ABOVE)".to_string(),
+            },
+            WordIrAction::AddParagraph {
+                text: Some("A,B\n1,2".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::ConvertTextToTable {
+                index: 2,
+                delimiter: ",".to_string(),
+                has_header: true,
+            },
+            WordIrAction::SortTable {
+                index: 2,
+                col: 0,
+                ascending: false,
+            },
+            WordIrAction::ConvertTableToText {
+                index: 2,
+                delimiter: "|".to_string(),
+            },
+        ],
+    )
+    .unwrap();
+
+    if let Block::Para(p) = &eng.doc.blocks[0] {
+        assert_eq!(p.text(), "Hello World. This Is A Clean Test!");
+    } else {
+        panic!("expected paragraph");
+    }
+    if let Block::Table(t) = &eng.doc.blocks[1] {
+        assert_eq!(t.rows[3].cells[1].text(), "40");
+    } else {
+        panic!("expected table");
+    }
+    if let Block::Para(p) = &eng.doc.blocks[2] {
+        assert_eq!(p.text(), "A|B\n1|2");
+    } else {
+        panic!("expected converted paragraph");
+    }
+    let st = eng.doc.stats();
+    assert!(st.word_count >= 10);
+    assert!(st.sentence_count >= 2);
+    assert!(st.reading_time_minutes > 0.0);
+}

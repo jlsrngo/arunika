@@ -366,6 +366,112 @@ pub struct Endnote {
     pub text: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextCase {
+    Upper,
+    Lower,
+    Title,
+    Sentence,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DocumentStats {
+    pub word_count: usize,
+    pub char_count: usize,
+    pub char_count_no_spaces: usize,
+    pub sentence_count: usize,
+    pub paragraph_count: usize,
+    pub table_count: usize,
+    pub reading_time_minutes: f32,
+    pub flesch_kincaid_grade: f32,
+}
+
+pub fn transform_case(text: &str, case: TextCase) -> String {
+    match case {
+        TextCase::Upper => text.to_uppercase(),
+        TextCase::Lower => text.to_lowercase(),
+        TextCase::Title => text
+            .split_inclusive(char::is_whitespace)
+            .map(|tok| {
+                let mut chars = tok.chars();
+                match chars.next() {
+                    Some(first) => {
+                        format!("{}{}", first.to_uppercase(), chars.as_str().to_lowercase())
+                    }
+                    None => String::new(),
+                }
+            })
+            .collect(),
+        TextCase::Sentence => {
+            let mut out = String::with_capacity(text.len());
+            let mut cap_next = true;
+            for ch in text.chars() {
+                if cap_next && ch.is_alphabetic() {
+                    out.extend(ch.to_uppercase());
+                    cap_next = false;
+                } else {
+                    out.extend(ch.to_lowercase());
+                    if matches!(ch, '.' | '!' | '?') {
+                        cap_next = true;
+                    }
+                }
+            }
+            out
+        }
+    }
+}
+
+pub fn eval_table_formula(
+    table: &Table,
+    row: usize,
+    col: usize,
+    formula: &str,
+) -> Result<f64, String> {
+    let f = formula.trim().trim_start_matches('=').trim().to_uppercase();
+    let (fn_name, dir) = if let Some(inner) = f.strip_suffix(')').and_then(|s| s.split_once('(')) {
+        (inner.0.trim(), inner.1.trim())
+    } else {
+        return Err(format!("[CHECK] invalid table formula: {formula}"));
+    };
+    let mut vals: Vec<f64> = Vec::new();
+    match dir {
+        "ABOVE" => {
+            for r in 0..row.min(table.rows.len()) {
+                if let Some(c) = table.rows[r].cells.get(col) {
+                    if let Ok(v) = c.text().trim().replace(',', "").parse::<f64>() {
+                        vals.push(v);
+                    }
+                }
+            }
+        }
+        "LEFT" => {
+            if let Some(tr) = table.rows.get(row) {
+                for c in 0..col.min(tr.cells.len()) {
+                    if let Ok(v) = tr.cells[c].text().trim().replace(',', "").parse::<f64>() {
+                        vals.push(v);
+                    }
+                }
+            }
+        }
+        _ => return Err(format!("[CHECK] unsupported formula range: {dir}")),
+    }
+    match fn_name {
+        "SUM" => Ok(vals.iter().sum()),
+        "AVERAGE" | "AVG" => {
+            if vals.is_empty() {
+                Ok(0.0)
+            } else {
+                Ok(vals.iter().sum::<f64>() / vals.len() as f64)
+            }
+        }
+        "COUNT" => Ok(vals.len() as f64),
+        "MIN" => Ok(vals.iter().copied().fold(f64::INFINITY, f64::min).min(if vals.is_empty() { 0.0 } else { f64::INFINITY })),
+        "MAX" => Ok(if vals.is_empty() { 0.0 } else { vals.iter().copied().fold(f64::NEG_INFINITY, f64::max) }),
+        _ => Err(format!("[CHECK] unsupported table formula function: {fn_name}")),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WordDocument {
     pub title: String,
@@ -956,6 +1062,51 @@ impl WordDocument {
             }
         }
         out
+    }
+
+    pub fn stats(&self) -> DocumentStats {
+        let txt = self.plain_text();
+        let word_count = txt.split_whitespace().count();
+        let char_count = txt.chars().count();
+        let char_count_no_spaces = txt.chars().filter(|c| !c.is_whitespace()).count();
+        let sentence_count = txt
+            .split(['.', '!', '?'])
+            .filter(|s| !s.trim().is_empty())
+            .count()
+            .max(if word_count > 0 { 1 } else { 0 });
+        let syllables: usize = txt
+            .split_whitespace()
+            .map(|w| {
+                let mut count = 0usize;
+                let mut prev_vowel = false;
+                for ch in w.chars() {
+                    let is_v = matches!(ch.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u' | 'y');
+                    if is_v && !prev_vowel {
+                        count += 1;
+                    }
+                    prev_vowel = is_v;
+                }
+                count.max(1)
+            })
+            .sum();
+        let flesch_kincaid_grade = if word_count == 0 {
+            0.0
+        } else {
+            0.39 * (word_count as f32 / sentence_count.max(1) as f32)
+                + 11.8 * (syllables as f32 / word_count as f32)
+                - 15.59
+        };
+        DocumentStats {
+            word_count,
+            char_count,
+            char_count_no_spaces,
+            sentence_count,
+            paragraph_count: self.paragraph_count(),
+            table_count: self.table_count(),
+            reading_time_minutes: (word_count as f32 / 200.0)
+                .max(if word_count > 0 { 0.1 } else { 0.0 }),
+            flesch_kincaid_grade,
+        }
     }
 }
 

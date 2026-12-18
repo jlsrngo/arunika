@@ -42,6 +42,11 @@ pub fn word_ir_tool_definition() -> Value {
                 "add_content_control",
                 "set_protection",
                 "set_paragraph_layout",
+                "transform_case",
+                "eval_table_formula",
+                "sort_table",
+                "convert_text_to_table",
+                "convert_table_to_text",
                 "undo",
                 "redo"
             ]
@@ -278,6 +283,7 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         "ok": true,
         "id": id,
         "summary": summary,
+        "stats": eng.doc.stats(),
         "blocks": read_blocks,
         "output_path": written_path,
     }))
