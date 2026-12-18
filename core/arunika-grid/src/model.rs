@@ -25,6 +25,24 @@ impl Default for GridConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartType {
+    Column,
+    Bar,
+    Line,
+    Pie,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GridChart {
+    pub title: String,
+    pub chart_type: ChartType,
+    pub categories_range: RangeRef,
+    pub values_range: RangeRef,
+    pub anchor_cell: CellRef,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GridTable {
     pub name: String,
@@ -53,6 +71,8 @@ pub struct GridModel {
     #[serde(default)]
     pub tables: Vec<GridTable>,
     #[serde(default)]
+    pub charts: Vec<GridChart>,
+    #[serde(default)]
     pub freeze_panes: Option<CellRef>,
     pub row_heights: BTreeMap<u32, f32>,
     pub col_widths: BTreeMap<u32, f32>,
@@ -72,6 +92,7 @@ impl GridModel {
             merges: Vec::new(),
             auto_filter: None,
             tables: Vec::new(),
+            charts: Vec::new(),
             freeze_panes: None,
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
@@ -290,6 +311,10 @@ impl GridModel {
     pub fn add_table(&mut self, table: GridTable) {
         self.tables.retain(|t| !t.name.eq_ignore_ascii_case(&table.name));
         self.tables.push(table);
+    }
+
+    pub fn add_chart(&mut self, chart: GridChart) {
+        self.charts.push(chart);
     }
 
     pub fn sort_range(&mut self, range: RangeRef, key_col: u32, ascending: bool) {

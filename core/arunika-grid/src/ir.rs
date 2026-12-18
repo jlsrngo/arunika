@@ -1,6 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::model::GridTable;
+use crate::model::{ChartType, GridChart, GridTable};
 use crate::style::{
     normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
 };
@@ -51,6 +51,13 @@ pub enum GridIrAction {
         style_name: Option<String>,
         banded_rows: Option<bool>,
         totals_row: Option<bool>,
+    },
+    AddChart {
+        title: String,
+        chart_type: ChartType,
+        categories_range: String,
+        values_range: String,
+        anchor_cell: Option<String>,
     },
     FreezePanes { cell: Option<String> },
     AddSheet {
@@ -312,6 +319,33 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                         .to_string(),
                     banded_rows: banded_rows.unwrap_or(true),
                     totals_row: totals_row.unwrap_or(false),
+                });
+            }
+            GridIrAction::AddChart {
+                title,
+                chart_type,
+                categories_range,
+                values_range,
+                anchor_cell,
+            } => {
+                let cat = RangeRef::parse(categories_range).ok_or_else(|| {
+                    format!("[CHECK] action[{idx}] invalid categories_range `{categories_range}`")
+                })?;
+                let val = RangeRef::parse(values_range).ok_or_else(|| {
+                    format!("[CHECK] action[{idx}] invalid values_range `{values_range}`")
+                })?;
+                let anchor = match anchor_cell {
+                    Some(c) => CellRef::parse(c).ok_or_else(|| {
+                        format!("[CHECK] action[{idx}] invalid anchor_cell `{c}`")
+                    })?,
+                    None => CellRef::new(0, 5),
+                };
+                engine.model.add_chart(GridChart {
+                    title: title.trim().to_string(),
+                    chart_type: *chart_type,
+                    categories_range: cat,
+                    values_range: val,
+                    anchor_cell: anchor,
                 });
             }
             GridIrAction::FreezePanes { cell } => {

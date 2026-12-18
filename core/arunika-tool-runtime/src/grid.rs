@@ -32,6 +32,7 @@ pub fn grid_ir_tool_definition() -> Value {
                 "unmerge_cells",
                 "set_autofilter",
                 "add_table",
+                "add_chart",
                 "freeze_panes",
                 "add_sheet",
                 "switch_sheet",
@@ -73,7 +74,12 @@ pub fn grid_ir_tool_definition() -> Value {
         "max_color": { "type": "string" },
         "style_name": { "type": "string", "description": "Excel table style e.g. TableStyleMedium2" },
         "banded_rows": { "type": "boolean" },
-        "totals_row": { "type": "boolean" }
+        "totals_row": { "type": "boolean" },
+        "title": { "type": "string" },
+        "chart_type": { "type": "string", "enum": ["column", "bar", "line", "pie"] },
+        "categories_range": { "type": "string" },
+        "values_range": { "type": "string" },
+        "anchor_cell": { "type": "string" }
     });
     json!({
         "type": "function",

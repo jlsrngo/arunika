@@ -1,6 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::model::GridModel;
+use crate::model::{ChartType, GridChart, GridModel};
 use crate::style::{BorderStyle, CellStyle, CondFormatRule, CondOperator, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -441,6 +441,11 @@ fn build_sheet_xml(
         xml.push_str("</conditionalFormatting>");
     }
 
+    if !model.charts.is_empty() {
+        let drawing_rid = model.tables.len() + 1;
+        xml.push_str(&format!("<drawing r:id=\"rId{drawing_rid}\"/>"));
+    }
+
     if !model.tables.is_empty() {
         xml.push_str(&format!("<tableParts count=\"{}\">", model.tables.len()));
         for idx in 0..model.tables.len() {
@@ -452,6 +457,57 @@ fn build_sheet_xml(
 
     xml.push_str("</worksheet>");
     xml
+}
+
+fn build_chart_xml(sheet_name: &str, chart: &GridChart) -> String {
+    let title_esc = xml_escape(&chart.title);
+    let safe_sheet = sheet_name.replace('\'', "''");
+    let cat_ref = format!("'{safe_sheet}'!{}", chart.categories_range.a1());
+    let val_ref = format!("'{safe_sheet}'!{}", chart.values_range.a1());
+
+    let plot_body = match chart.chart_type {
+        ChartType::Column | ChartType::Bar => {
+            let dir = if matches!(chart.chart_type, ChartType::Bar) {
+                "bar"
+            } else {
+                "col"
+            };
+            format!(
+                "<c:barChart><c:barDir val=\"{dir}\"/><c:grouping val=\"clustered\"/>\
+<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>\
+<c:cat><c:strRef><c:f>{cat_ref}</c:f></c:strRef></c:cat>\
+<c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser>\
+<c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+            )
+        }
+        ChartType::Line => format!(
+            "<c:lineChart><c:grouping val=\"standard\"/>\
+<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>\
+<c:cat><c:strRef><c:f>{cat_ref}</c:f></c:strRef></c:cat>\
+<c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser>\
+<c:axId val=\"1\"/><c:axId val=\"2\"/></c:lineChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        ChartType::Pie => format!(
+            "<c:pieChart><c:varyColors val=\"1\"/>\
+<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/>\
+<c:cat><c:strRef><c:f>{cat_ref}</c:f></c:strRef></c:cat>\
+<c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser></c:pieChart>"
+        ),
+    };
+
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+<c:chart>\
+<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{title_esc}</a:t></a:r></a:p></c:rich></c:tx></c:title>\
+<c:plotArea><c:layout/>{plot_body}</c:plotArea>\
+<c:legend><c:legendPos val=\"b\"/></c:legend>\
+</c:chart></c:chartSpace>"
+    )
 }
 
 pub fn export_xlsx_bytes(model: &GridModel) -> Result<Vec<u8>, String> {
@@ -484,6 +540,18 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         for t_id in 1..=total_tables {
             content_types.push_str(&format!(
                 "<Override PartName=\"/xl/tables/table{t_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/>"
+            ));
+        }
+        let total_drawings = sheets.iter().filter(|s| !s.charts.is_empty()).count();
+        for d_id in 1..=total_drawings {
+            content_types.push_str(&format!(
+                "<Override PartName=\"/xl/drawings/drawing{d_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>"
+            ));
+        }
+        let total_charts: usize = sheets.iter().map(|s| s.charts.len()).sum();
+        for c_id in 1..=total_charts {
+            content_types.push_str(&format!(
+                "<Override PartName=\"/xl/charts/chart{c_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>"
             ));
         }
         content_types.push_str("</Types>");
@@ -532,6 +600,8 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         zip.write_all(compiled.styles_xml.as_bytes()).map_err(|e| e.to_string())?;
 
         let mut next_table_id = 1usize;
+        let mut next_drawing_id = 1usize;
+        let mut next_chart_id = 1usize;
         for (idx, sheet) in sheets.iter().enumerate() {
             let id = idx + 1;
             let sheet_xml = if idx == 0 {
@@ -545,7 +615,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 .map_err(|e| e.to_string())?;
             zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
 
-            if !sheet.tables.is_empty() {
+            if !sheet.tables.is_empty() || !sheet.charts.is_empty() {
                 let mut sheet_rels = String::from(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
@@ -599,6 +669,63 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                         .map_err(|e| e.to_string())?;
                     zip.write_all(table_xml.as_bytes()).map_err(|e| e.to_string())?;
                 }
+
+                if !sheet.charts.is_empty() {
+                    let did = next_drawing_id;
+                    next_drawing_id += 1;
+                    let drawing_rid = sheet.tables.len() + 1;
+                    sheet_rels.push_str(&format!(
+                        "<Relationship Id=\"rId{drawing_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing{did}.xml\"/>"
+                    ));
+
+                    let mut drawing_xml = String::from(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">",
+                    );
+                    let mut drawing_rels = String::from(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+                    );
+
+                    for (c_idx, chart) in sheet.charts.iter().enumerate() {
+                        let cid = next_chart_id;
+                        next_chart_id += 1;
+                        let crid = c_idx + 1;
+                        drawing_rels.push_str(&format!(
+                            "<Relationship Id=\"rId{crid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart{cid}.xml\"/>"
+                        ));
+
+                        let fc = chart.anchor_cell.col;
+                        let fr = chart.anchor_cell.row;
+                        let tc = fc + 8;
+                        let tr = fr + 15;
+                        drawing_xml.push_str(&format!(
+                            "<xdr:twoCellAnchor>\
+<xdr:from><xdr:col>{fc}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{fr}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+<xdr:to><xdr:col>{tc}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{tr}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"{cid}\" name=\"Chart {cid}\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+<xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm>\
+<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+<c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId{crid}\"/>\
+</a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"
+                        ));
+
+                        let chart_xml = build_chart_xml(&sheet.name, chart);
+                        zip.start_file(format!("xl/charts/chart{cid}.xml"), opts)
+                            .map_err(|e| e.to_string())?;
+                        zip.write_all(chart_xml.as_bytes()).map_err(|e| e.to_string())?;
+                    }
+                    drawing_xml.push_str("</xdr:wsDr>");
+                    drawing_rels.push_str("</Relationships>");
+
+                    zip.start_file(format!("xl/drawings/drawing{did}.xml"), opts)
+                        .map_err(|e| e.to_string())?;
+                    zip.write_all(drawing_xml.as_bytes()).map_err(|e| e.to_string())?;
+                    zip.start_file(format!("xl/drawings/_rels/drawing{did}.xml.rels"), opts)
+                        .map_err(|e| e.to_string())?;
+                    zip.write_all(drawing_rels.as_bytes()).map_err(|e| e.to_string())?;
+                }
+
                 sheet_rels.push_str("</Relationships>");
                 zip.start_file(format!("xl/worksheets/_rels/sheet{id}.xml.rels"), opts)
                     .map_err(|e| e.to_string())?;

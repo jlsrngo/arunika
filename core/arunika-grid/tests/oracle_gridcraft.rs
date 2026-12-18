@@ -1,7 +1,7 @@
 use arunika_grid::{
     apply_ir, col_to_letters, export_workbook_xlsx_bytes, letters_to_col, parse_a1_prefix,
-    BorderStyle, CellRef, CellStore, CondOperator, GridEngine, GridIrAction, GridValue, RangeRef,
-    Selection, TextAlign, MAX_COLS, MAX_ROWS,
+    BorderStyle, CellRef, CellStore, ChartType, CondOperator, GridEngine, GridIrAction, GridValue,
+    RangeRef, Selection, TextAlign, MAX_COLS, MAX_ROWS,
 };
 
 #[test]
@@ -520,4 +520,68 @@ fn oracle_autofilter_and_table_xlsx_e2e() {
     assert!(table1.contains("name=\"SalesTable\""));
     assert!(table1.contains("name=\"TableStyleMedium9\""));
     assert!(table1.contains("name=\"Produk\""));
+}
+
+#[test]
+fn oracle_chart_ooxml_xlsx_e2e() {
+    let mut eng = GridEngine::new("Dashboard", 12, 8);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetRange {
+                start: "A1".to_string(),
+                values: vec![
+                    vec!["Month".to_string(), "Revenue".to_string()],
+                    vec!["Jan".to_string(), "1200".to_string()],
+                    vec!["Feb".to_string(), "1850".to_string()],
+                    vec!["Mar".to_string(), "2400".to_string()],
+                ],
+            },
+            GridIrAction::AddChart {
+                title: "Monthly Revenue".to_string(),
+                chart_type: ChartType::Column,
+                categories_range: "A2:A4".to_string(),
+                values_range: "B2:B4".to_string(),
+                anchor_cell: Some("D1".to_string()),
+            },
+            GridIrAction::AddChart {
+                title: "Revenue Share".to_string(),
+                chart_type: ChartType::Pie,
+                categories_range: "A2:A4".to_string(),
+                values_range: "B2:B4".to_string(),
+                anchor_cell: Some("D17".to_string()),
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+
+    let mut drawing1 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/drawings/drawing1.xml").unwrap(),
+        &mut drawing1,
+    )
+    .unwrap();
+    assert!(drawing1.contains("<xdr:col>3</xdr:col>"));
+
+    let mut chart1 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/charts/chart1.xml").unwrap(),
+        &mut chart1,
+    )
+    .unwrap();
+    assert!(chart1.contains("<c:barChart>"));
+    assert!(chart1.contains("Monthly Revenue"));
+    assert!(chart1.contains("'Dashboard'!A2:A4"));
+
+    let mut chart2 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/charts/chart2.xml").unwrap(),
+        &mut chart2,
+    )
+    .unwrap();
+    assert!(chart2.contains("<c:pieChart>"));
+    assert!(chart2.contains("Revenue Share"));
 }
