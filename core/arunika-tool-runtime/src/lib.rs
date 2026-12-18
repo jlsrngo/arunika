@@ -28,6 +28,7 @@ pub mod synthesize;
 pub mod task;
 pub mod telegram;
 pub mod tasks;
+pub mod word;
 pub mod todo;
 pub mod truncator;
 pub mod webfetch;
@@ -263,6 +264,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     defs.extend(telegram::telegram_tool_definitions());
     defs.push(tasks::tasks_tool_definition());
     defs.push(grid::grid_ir_tool_definition());
+    defs.push(word::word_ir_tool_definition());
     defs.push(invalid_tool_definition());
     defs
 }
@@ -655,6 +657,7 @@ async fn execute_tool_call_inner(
             doc_com::execute_doc_com(host, session_id, name, workspace_dir, arguments).await
         }
         "grid_ir" => grid::execute_grid_ir(workspace_dir, arguments),
+        "word_ir" => word::execute_word_ir(workspace_dir, arguments),
         "arunikazen_search_product" | "zen_search_product" | "pos_search_product" => {
             zen::execute_search_product(arguments).await
         }

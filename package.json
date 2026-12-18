@@ -16,6 +16,7 @@
     "test:unit": "cargo test --workspace",
     "test:changed": "node scripts/fast-gate.mjs --changed",
     "test:oracle:grid": "powershell -ExecutionPolicy Bypass -File test/oracle/grid/run.ps1",
+    "test:oracle:word": "powershell -ExecutionPolicy Bypass -File test/oracle/word/run.ps1",
     "test:smoke": "bun run test/smoke-local-cli.ts",
     "test:pos": "bun run test/test-pos-integration.ts",
     "test:knowledge": "bun run test/test-knowledge-e2e.ts",
