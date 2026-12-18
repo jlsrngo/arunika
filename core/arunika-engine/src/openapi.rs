@@ -6,6 +6,84 @@ use axum::{
 use serde_json::{json, Value};
 
 pub fn openapi_document() -> Value {
+    let mut paths = serde_json::Map::new();
+    let part_a = json!({
+        "/api/health": { "get": { "summary": "Health check" } },
+        "/api/event": { "get": { "summary": "Server-Sent Events stream" } },
+        "/api/installation": { "get": { "summary": "Installation version, channel, and user-agent" } },
+        "/api/session": {
+            "get": { "summary": "List sessions" },
+            "post": { "summary": "Create session" }
+        },
+        "/api/session/{id}": {
+            "get": { "summary": "Get session" },
+            "patch": { "summary": "Update session" },
+            "delete": { "summary": "Delete session" }
+        },
+        "/api/session/{id}/prompt": { "post": { "summary": "Send prompt to session" } },
+        "/api/session/{id}/abort": { "post": { "summary": "Abort running session" } },
+        "/api/command": { "get": { "summary": "List slash commands including MCP prompts" } },
+        "/api/mcp": { "get": { "summary": "List MCP server status and tools" } },
+        "/api/mcp/resources": { "get": { "summary": "List MCP resources" } },
+        "/api/mcp/resources/read": { "post": { "summary": "Read an MCP resource" } },
+        "/api/mcp/{name}/auth": {
+            "get": { "summary": "Get MCP OAuth status" },
+            "delete": { "summary": "Remove MCP OAuth credentials" }
+        },
+        "/api/mcp/{name}/auth/start": { "post": { "summary": "Start MCP OAuth PKCE flow" } },
+        "/api/mcp/{name}/auth/callback": { "post": { "summary": "Complete MCP OAuth callback" } },
+        "/api/formatter": { "get": { "summary": "List formatter status" } },
+        "/api/formatter/file": { "post": { "summary": "Format a file" } }
+    });
+    let part_b = json!({
+        "/api/ide": { "get": { "summary": "List detected and installed IDEs" } },
+        "/api/ide/install": { "post": { "summary": "Install IDE extension" } },
+        "/api/pty": {
+            "get": { "summary": "List PTY sessions" },
+            "post": { "summary": "Create PTY session" }
+        },
+        "/api/pty/{id}": {
+            "get": { "summary": "Get PTY session" },
+            "put": { "summary": "Update PTY session" },
+            "delete": { "summary": "Remove PTY session" }
+        },
+        "/api/pty/{id}/connect-token": { "post": { "summary": "Issue single-use PTY WebSocket ticket" } },
+        "/api/pty/{id}/connect": { "get": { "summary": "Connect to PTY over WebSocket" } },
+        "/api/worktree": {
+            "get": { "summary": "List git worktrees" },
+            "post": { "summary": "Create git worktree" },
+            "delete": { "summary": "Remove git worktree" }
+        },
+        "/api/permission": { "get": { "summary": "List pending permissions" } },
+        "/api/question": { "get": { "summary": "List pending questions" } },
+        "/api/automation": {
+            "get": { "summary": "List automation jobs" },
+            "post": { "summary": "Create automation job" }
+        },
+        "/api/acp": { "post": { "summary": "Execute ACP JSON-RPC request" } },
+        "/api/acp/events": { "get": { "summary": "Stream ACP session/update and permission notifications (SSE)" } },
+        "/api/session/{id}/share": {
+            "post": { "summary": "Share session (discontinued: returns 410)" },
+            "delete": { "summary": "Unshare session locally" }
+        },
+        "/api/sync/events": { "get": { "summary": "List SyncEvent log entries since sequence number" } },
+        "/api/account": { "get": { "summary": "List logged-in accounts and active organization" } },
+        "/api/account/login": { "post": { "summary": "Start OAuth device-code login" } },
+        "/api/account/poll": { "post": { "summary": "Poll OAuth device-code token" } },
+        "/api/account/active": { "post": { "summary": "Set active account and organization" } },
+        "/api/account/{id}": { "delete": { "summary": "Remove stored account" } },
+        "/doc": { "get": { "summary": "OpenAPI 3.1 specification" } }
+    });
+    if let Some(obj) = part_a.as_object() {
+        for (k, v) in obj {
+            paths.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(obj) = part_b.as_object() {
+        for (k, v) in obj {
+            paths.insert(k.clone(), v.clone());
+        }
+    }
     json!({
         "openapi": "3.1.0",
         "info": {
@@ -13,66 +91,7 @@ pub fn openapi_document() -> Value {
             "version": crate::ENGINE_VERSION,
             "description": "Local HTTP and WebSocket API for Arunika Engine."
         },
-        "paths": {
-            "/api/health": { "get": { "summary": "Health check" } },
-            "/api/event": { "get": { "summary": "Server-Sent Events stream" } },
-            "/api/installation": { "get": { "summary": "Installation version, channel, and user-agent" } },
-            "/api/session": {
-                "get": { "summary": "List sessions" },
-                "post": { "summary": "Create session" }
-            },
-            "/api/session/{id}": {
-                "get": { "summary": "Get session" },
-                "patch": { "summary": "Update session" },
-                "delete": { "summary": "Delete session" }
-            },
-            "/api/session/{id}/prompt": { "post": { "summary": "Send prompt to session" } },
-            "/api/session/{id}/abort": { "post": { "summary": "Abort running session" } },
-            "/api/command": { "get": { "summary": "List slash commands including MCP prompts" } },
-            "/api/mcp": { "get": { "summary": "List MCP server status and tools" } },
-            "/api/mcp/resources": { "get": { "summary": "List MCP resources" } },
-            "/api/mcp/resources/read": { "post": { "summary": "Read an MCP resource" } },
-            "/api/mcp/{name}/auth": {
-                "get": { "summary": "Get MCP OAuth status" },
-                "delete": { "summary": "Remove MCP OAuth credentials" }
-            },
-            "/api/mcp/{name}/auth/start": { "post": { "summary": "Start MCP OAuth PKCE flow" } },
-            "/api/mcp/{name}/auth/callback": { "post": { "summary": "Complete MCP OAuth callback" } },
-            "/api/formatter": { "get": { "summary": "List formatter status" } },
-            "/api/formatter/file": { "post": { "summary": "Format a file" } },
-            "/api/ide": { "get": { "summary": "List detected and installed IDEs" } },
-            "/api/ide/install": { "post": { "summary": "Install IDE extension" } },
-            "/api/pty": {
-                "get": { "summary": "List PTY sessions" },
-                "post": { "summary": "Create PTY session" }
-            },
-            "/api/pty/{id}": {
-                "get": { "summary": "Get PTY session" },
-                "put": { "summary": "Update PTY session" },
-                "delete": { "summary": "Remove PTY session" }
-            },
-            "/api/pty/{id}/connect-token": { "post": { "summary": "Issue single-use PTY WebSocket ticket" } },
-            "/api/pty/{id}/connect": { "get": { "summary": "Connect to PTY over WebSocket" } },
-            "/api/worktree": {
-                "get": { "summary": "List git worktrees" },
-                "post": { "summary": "Create git worktree" },
-                "delete": { "summary": "Remove git worktree" }
-            },
-            "/api/permission": { "get": { "summary": "List pending permissions" } },
-            "/api/question": { "get": { "summary": "List pending questions" } },
-            "/api/automation": {
-                "get": { "summary": "List automation jobs" },
-                "post": { "summary": "Create automation job" }
-            },
-            "/api/acp": { "post": { "summary": "Execute ACP JSON-RPC request" } },
-            "/api/acp/events": { "get": { "summary": "Stream ACP session/update and permission notifications (SSE)" } },
-            "/api/session/{id}/share": {
-                "post": { "summary": "Share session (discontinued: returns 410)" },
-                "delete": { "summary": "Unshare session locally" }
-            },
-            "/api/sync/events": { "get": { "summary": "List SyncEvent log entries since sequence number" } },
-            "/doc": { "get": { "summary": "OpenAPI 3.1 specification" } }
-        }
+        "paths": Value::Object(paths)
     })
 }
 

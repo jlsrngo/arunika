@@ -1,4 +1,5 @@
 pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
+pub mod account;
 pub mod acp;
 pub mod automation;
 pub mod background;
@@ -271,6 +272,7 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(remote_access::router())
         .merge(share::router())
         .merge(sync::router())
+        .merge(account::router())
         .fallback(handle_fallback)
         .layer(axum::Extension(rt.llm.clone()))
         .layer(axum::Extension(rt))

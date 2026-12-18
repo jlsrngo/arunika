@@ -437,6 +437,59 @@ pub fn read_project_config(workspace_dir: &str) -> Value {
     cfg
 }
 
+pub async fn fetch_remote_well_known_config(base_url: &str, token: Option<&str>) -> Option<Value> {
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let url = format!("{}/.well-known/opencode", trimmed);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .ok()?;
+    let mut req = client.get(&url);
+    if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+        req = req.header("Authorization", format!("Bearer {}", tok));
+    }
+    let resp = req.send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().await.ok()?;
+    let parsed = parse_config_text(&text, None)?;
+    if let Some(inner) = parsed.get("config").filter(|v| v.is_object()) {
+        Some(inner.clone())
+    } else if parsed.is_object() {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+pub async fn read_project_config_with_remote(
+    workspace_dir: &str,
+    remote_urls: &[(&str, Option<&str>)],
+) -> Value {
+    let mut cfg = json!({});
+    for (url, tok) in remote_urls {
+        if let Some(remote_cfg) = fetch_remote_well_known_config(url, *tok).await {
+            merge_json_value(&mut cfg, &remote_cfg);
+        }
+    }
+    if let Ok(env_urls) = std::env::var("ARUNIKA_WELL_KNOWN_URLS")
+        .or_else(|_| std::env::var("OPENCODE_WELL_KNOWN_URLS"))
+    {
+        for url in env_urls.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            if let Some(remote_cfg) = fetch_remote_well_known_config(url, None).await {
+                merge_json_value(&mut cfg, &remote_cfg);
+            }
+        }
+    }
+    let local = read_project_config(workspace_dir);
+    merge_json_value(&mut cfg, &local);
+    cfg
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -627,6 +680,48 @@ mod tests {
             let bad = handle_vcs_apply(Json(json!({ "patch": "not a patch", "worktree": d }))).await;
             assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn test_remote_well_known_config_merges_under_local() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"config":{"model":"remote/model","theme":"ocean"}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "arunika_wk_test_{}",
+            arunika_contracts::paths::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("arunika.json"), r#"{"model":"local/override"}"#).unwrap();
+
+        let base_url = format!("http://{}", addr);
+        let merged = read_project_config_with_remote(
+            dir.to_str().unwrap(),
+            &[(base_url.as_str(), Some("tok_123"))],
+        )
+        .await;
+        assert_eq!(merged["theme"], "ocean");
+        assert_eq!(merged["model"], "local/override");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
