@@ -184,6 +184,91 @@ pub fn urlencoding_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+fn glob_match_chars(pat: &[char], tgt: &[char]) -> bool {
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star_p, mut star_t) = (None, 0usize);
+    while ti < tgt.len() {
+        if pi < pat.len() && (pat[pi] == '?' || pat[pi] == tgt[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < pat.len() && pat[pi] == '*' {
+            star_p = Some(pi);
+            star_t = ti;
+            pi += 1;
+        } else if let Some(sp) = star_p {
+            pi = sp + 1;
+            star_t += 1;
+            ti = star_t;
+        } else {
+            return false;
+        }
+    }
+    while pi < pat.len() && pat[pi] == '*' {
+        pi += 1;
+    }
+    pi == pat.len()
+}
+
+pub fn wildcard_match(pattern: &str, target: &str) -> bool {
+    if pattern == "*" || pattern.is_empty() {
+        return true;
+    }
+    let norm_pattern = if cfg!(windows) {
+        pattern.replace('\\', "/").to_lowercase()
+    } else {
+        pattern.replace('\\', "/")
+    };
+    let norm_target = if cfg!(windows) {
+        target.replace('\\', "/").to_lowercase()
+    } else {
+        target.replace('\\', "/")
+    };
+    let pat_chars: Vec<char> = norm_pattern.chars().collect();
+    let tgt_chars: Vec<char> = norm_target.chars().collect();
+    if glob_match_chars(&pat_chars, &tgt_chars) {
+        return true;
+    }
+    if let Some(prefix) = norm_pattern.strip_suffix(" *") {
+        let pref_chars: Vec<char> = prefix.chars().collect();
+        return glob_match_chars(&pref_chars, &tgt_chars);
+    }
+    false
+}
+
+pub fn normalize_workspace_relative_path(workspace_dir: Option<&str>, raw: &str) -> String {
+    let mut norm = raw.trim().replace('\\', "/");
+    if let Some(ws) = workspace_dir {
+        let ws_norm = ws.trim().replace('\\', "/");
+        let ws_clean = ws_norm.trim_end_matches('/');
+        if !ws_clean.is_empty() {
+            let matched = if cfg!(windows) {
+                let lower_norm = norm.to_lowercase();
+                let lower_ws = ws_clean.to_lowercase();
+                if lower_norm == lower_ws {
+                    Some(String::new())
+                } else if lower_norm.starts_with(&format!("{}/", lower_ws)) {
+                    Some(norm[ws_clean.len() + 1..].to_string())
+                } else {
+                    None
+                }
+            } else if norm == ws_clean {
+                Some(String::new())
+            } else if let Some(rest) = norm.strip_prefix(&format!("{}/", ws_clean)) {
+                Some(rest.to_string())
+            } else {
+                None
+            };
+            if let Some(rel) = matched {
+                norm = rel;
+            }
+        }
+    }
+    while let Some(rest) = norm.strip_prefix("./") {
+        norm = rest.to_string();
+    }
+    norm.trim_start_matches('/').to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

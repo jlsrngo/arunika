@@ -375,38 +375,7 @@ pub fn router() -> Router {
 }
 
 pub fn wildcard_match(pattern: &str, target: &str) -> bool {
-    if pattern == "*" || pattern.is_empty() {
-        return true;
-    }
-
-    let norm_pattern = pattern.replace('\\', "/");
-    let norm_target = target.replace('\\', "/");
-
-    let mut regex_body = String::with_capacity(norm_pattern.len() * 2);
-    for ch in norm_pattern.chars() {
-        match ch {
-            '*' => regex_body.push_str(".*"),
-            '?' => regex_body.push('.'),
-            '.' | '+' | '^' | '$' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\\' => {
-                regex_body.push('\\');
-                regex_body.push(ch);
-            }
-            _ => regex_body.push(ch),
-        }
-    }
-
-    let full_regex = if let Some(prefix) = regex_body.strip_suffix(" .*") {
-        format!("^{}(?: .*)?$", prefix)
-    } else {
-        format!("^{}$", regex_body)
-    };
-
-    regex::RegexBuilder::new(&full_regex)
-        .case_insensitive(cfg!(windows))
-        .dot_matches_new_line(true)
-        .build()
-        .map(|re| re.is_match(&norm_target))
-        .unwrap_or(false)
+    arunika_contracts::paths::wildcard_match(pattern, target)
 }
 
 pub fn evaluate_rulesets(

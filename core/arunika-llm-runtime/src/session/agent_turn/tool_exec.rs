@@ -165,7 +165,7 @@ pub(super) async fn execute_step_tool_calls(
             });
 
             let loop_warning = doom_loop_detector.check_and_record(&fn_name, &args_str);
-            let perm_check = agent.check_tool_permission(&fn_name, &args_val);
+            let perm_check = agent.check_tool_permission_in(Some(workspace_dir), &fn_name, &args_val);
             let mut tool_aborted = false;
             let (tool_out, is_blocked) = if let Err(perm_err) = perm_check {
                 (json!({ "error": perm_err, "blocked": true }), true)

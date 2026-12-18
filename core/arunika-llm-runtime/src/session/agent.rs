@@ -24,16 +24,89 @@ pub struct AgentInfo {
 }
 
 impl AgentInfo {
-    pub fn permission_category(tool_name: &str) -> &str {
+    pub fn permission_category_for_args<'a>(tool_name: &'a str, args: &Value) -> &'a str {
         match tool_name {
             "write" | "write_file" | "create_file" | "edit" | "edit_file" | "apply_patch" => "edit",
-            "read" | "read_file" => "read",
+            "excel_com" | "word_com" | "ppt_com" => {
+                let action = args
+                    .get("action")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("open");
+                if matches!(action, "open" | "summary" | "read") {
+                    "read"
+                } else {
+                    "edit"
+                }
+            }
+            "arunikazen_create_sale_order"
+            | "zen_create_order"
+            | "pos_create_order"
+            | "arunikazen_edit_sale_order"
+            | "zen_edit_order"
+            | "pos_edit_order"
+            | "edit_sale_order"
+            | "arunikazen_print_receipt"
+            | "zen_print_receipt"
+            | "pos_print_receipt"
+            | "arunikazen_open_drawer"
+            | "zen_open_drawer"
+            | "pos_open_drawer"
+            | "arunikazen_adjust_stock"
+            | "zen_adjust_stock"
+            | "pos_adjust_stock"
+            | "arunikazen_void_sale_order"
+            | "zen_void_order"
+            | "pos_void_order"
+            | "void_sale_order"
+            | "arunikazen_cancel_sale_order"
+            | "dispatch_telegram_report"
+            | "send_telegram_report"
+            | "send_telegram_alert"
+            | "telegram_alert"
+            | "execute_sop_playbook"
+            | "run_sop"
+            | "run_sop_playbook"
+            | "manage_document_governance"
+            | "document_governance"
+            | "stamp_document"
+            | "manage_operational_tasks"
+            | "manage_tasks"
+            | "update_task_status"
+            | "complete_subtask"
+            | "audit_reconciliation"
+            | "three_way_match"
+            | "reconcile_audit"
+            | "generate_executive_summary"
+            | "executive_summary"
+            | "synthesize_executive" => "edit",
+            "read"
+            | "read_file"
+            | "excel_read"
+            | "word_read"
+            | "ppt_read"
+            | "pdf_read"
+            | "image_ocr"
+            | "ocr"
+            | "ocr_image"
+            | "arunikazen_search_product"
+            | "zen_search_product"
+            | "pos_search_product"
+            | "arunikazen_get_shift_summary"
+            | "zen_shift_summary"
+            | "pos_shift_summary"
+            | "list_sop_playbooks"
+            | "get_sop_playbooks"
+            | "sop_list" => "read",
             "glob" | "list_files" | "list_directory" => "glob",
             "grep" | "search" | "search_files" => "grep",
             "todowrite" | "todo" => "todowrite",
             "bash" | "shell" | "terminal" => "bash",
             other => other,
         }
+    }
+
+    pub fn permission_category(tool_name: &str) -> &str {
+        Self::permission_category_for_args(tool_name, &Value::Null)
     }
 
     pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
@@ -57,30 +130,22 @@ impl AgentInfo {
     }
 
     pub fn check_tool_permission(&self, tool_name: &str, args: &Value) -> Result<(), String> {
-        let cat = Self::permission_category(tool_name);
-        let pattern = if cat == "task" {
-            args.get("subagent_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("*")
-        } else {
-            args.get("filePath")
-                .or_else(|| args.get("file_path"))
-                .or_else(|| args.get("path"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("*")
-        };
-        let norm_pat = pattern.replace('\\', "/");
+        self.check_tool_permission_in(None, tool_name, args)
+    }
+
+    pub fn check_tool_permission_in(
+        &self,
+        workspace_dir: Option<&str>,
+        tool_name: &str,
+        args: &Value,
+    ) -> Result<(), String> {
+        let cat = Self::permission_category_for_args(tool_name, args);
+        let (pattern, norm_pat) = extract_permission_target(cat, args, workspace_dir);
 
         let mut decision = "allow";
         for rule in self.permission_rules {
             let perm_match = rule.permission == "*" || rule.permission == cat;
-            let pat_match = if rule.pattern == "*" {
-                true
-            } else if let Some(prefix) = rule.pattern.strip_suffix('*') {
-                norm_pat.starts_with(prefix)
-            } else {
-                norm_pat == rule.pattern
-            };
+            let pat_match = arunika_contracts::paths::wildcard_match(rule.pattern, &norm_pat);
             if perm_match && pat_match {
                 decision = rule.action;
             }
@@ -95,6 +160,33 @@ impl AgentInfo {
             Ok(())
         }
     }
+}
+
+fn extract_permission_target(
+    cat: &str,
+    args: &Value,
+    workspace_dir: Option<&str>,
+) -> (String, String) {
+    if cat == "task" {
+        let p = args
+            .get("subagent_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("*")
+            .to_string();
+        let norm = p.replace('\\', "/");
+        return (p, norm);
+    }
+    if let Some(raw) = args
+        .get("filePath")
+        .or_else(|| args.get("file_path"))
+        .or_else(|| args.get("path"))
+        .or_else(|| args.get("file"))
+        .and_then(|v| v.as_str())
+    {
+        let norm = arunika_contracts::paths::normalize_workspace_relative_path(workspace_dir, raw);
+        return (raw.to_string(), norm);
+    }
+    ("*".to_string(), "*".to_string())
 }
 
 const BUILD_RULES: &[AgentRule] = &[];
@@ -314,30 +406,22 @@ impl ResolvedAgent {
     }
 
     pub fn check_tool_permission(&self, tool_name: &str, args: &Value) -> Result<(), String> {
-        let cat = AgentInfo::permission_category(tool_name);
-        let pattern = if cat == "task" {
-            args.get("subagent_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("*")
-        } else {
-            args.get("filePath")
-                .or_else(|| args.get("file_path"))
-                .or_else(|| args.get("path"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("*")
-        };
-        let norm_pat = pattern.replace('\\', "/");
+        self.check_tool_permission_in(None, tool_name, args)
+    }
+
+    pub fn check_tool_permission_in(
+        &self,
+        workspace_dir: Option<&str>,
+        tool_name: &str,
+        args: &Value,
+    ) -> Result<(), String> {
+        let cat = AgentInfo::permission_category_for_args(tool_name, args);
+        let (pattern, norm_pat) = extract_permission_target(cat, args, workspace_dir);
 
         let mut decision = "allow";
         for rule in &self.permission_rules {
             let perm_match = rule.permission == "*" || rule.permission == cat;
-            let pat_match = if rule.pattern == "*" {
-                true
-            } else if let Some(prefix) = rule.pattern.strip_suffix('*') {
-                norm_pat.starts_with(prefix)
-            } else {
-                norm_pat == rule.pattern
-            };
+            let pat_match = arunika_contracts::paths::wildcard_match(&rule.pattern, &norm_pat);
             if perm_match && pat_match {
                 decision = rule.action.as_str();
             }
