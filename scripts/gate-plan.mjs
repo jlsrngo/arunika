@@ -66,6 +66,8 @@ export function computeChangedPlan(files, { forceFull = false } = {}) {
         runIntegration = true;
       } else if (lower.startsWith("core/arunika-webview/")) {
         crates.add("arunika-webview");
+      } else if (lower.startsWith("core/arunika-ui/")) {
+        crates.add("arunika-ui");
       } else if (
         lower.startsWith("core/arunika-contracts/") ||
         lower.startsWith("src-tauri/") ||

@@ -13,6 +13,7 @@ members = [
   "core/arunika-tool-runtime",
   "core/arunika-engine",
   "core/arunika-webview",
+  "core/arunika-ui",
   "src-tauri",
 ]
 
