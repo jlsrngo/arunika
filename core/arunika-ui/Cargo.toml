@@ -1,0 +1,15 @@
+[package]
+name = "arunika-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "arunika-ui"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = { version = "1", default-features = false, features = ["gpui-fast", "component", "assets"] }
+
+[dev-dependencies]
+serde_json = "1.0"
