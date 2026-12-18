@@ -9,6 +9,7 @@ pub mod format;
 pub mod glob;
 pub mod governance;
 pub mod grep;
+pub mod image;
 pub mod image_ocr;
 pub mod json_repair;
 pub mod lsp;
@@ -196,6 +197,10 @@ impl ToolExecutor for ToolRuntime {
 
     fn run_native_ocr(&self, image_path: &Path) -> Result<String, String> {
         image_ocr::run_native_ocr(image_path)
+    }
+
+    fn normalize_image_data_url(&self, data_url: &str) -> Result<String, String> {
+        image::normalize_data_url(data_url, &image::ImageLimits::default())
     }
 
     fn execute<'a>(

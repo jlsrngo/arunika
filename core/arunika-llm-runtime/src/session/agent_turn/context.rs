@@ -177,9 +177,13 @@ pub(super) fn prepare_turn_context(
                 .unwrap_or("");
 
             if uri.starts_with("data:image/") {
-                image_urls.push(uri.to_string());
-                if let Some(comma_pos) = uri.find(',') {
-                    let b64_raw = &uri[comma_pos + 1..];
+                let normalized_uri = rt
+                    .tools()
+                    .normalize_image_data_url(uri)
+                    .unwrap_or_else(|_| uri.to_string());
+                image_urls.push(normalized_uri.clone());
+                if let Some(comma_pos) = normalized_uri.find(',') {
+                    let b64_raw = &normalized_uri[comma_pos + 1..];
                     let clean_b64: String = b64_raw.chars().filter(|c| !c.is_whitespace()).collect();
                     use base64::prelude::*;
                     if let Ok(bytes) = BASE64_STANDARD.decode(&clean_b64) {

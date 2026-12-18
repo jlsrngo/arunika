@@ -80,6 +80,9 @@ pub trait ToolExecutor: Send + Sync {
     fn run_native_ocr(&self, _image_path: &Path) -> Result<String, String> {
         Err("Native OCR not available".to_string())
     }
+    fn normalize_image_data_url(&self, data_url: &str) -> Result<String, String> {
+        Ok(data_url.to_string())
+    }
     fn execute<'a>(
         &'a self,
         ctx: ToolExecutionContext,
