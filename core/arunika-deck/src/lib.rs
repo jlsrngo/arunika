@@ -11,7 +11,10 @@ pub use model::{
     DeckDocument, DeckStats, DeckTheme, MediaKind, ShapeKind, Slide, SlideAnimation, SlideAspect,
     SlideChart, SlideElement, SlideLayout, SlideTransition, SmartArtKind, TextAlign, TextRun,
 };
-pub use pdf::{export_pdf_bytes, PageLayout, PdfOptions, PAPERS};
+pub use pdf::{
+    export_pdf_bytes, paper_size, parse_page_layout, parse_slides_range, PageLayout, PdfOptions,
+    PAPERS,
+};
 pub use pptx::{export_pptx_bytes, import_pptx_bytes};
 
 #[cfg(test)]

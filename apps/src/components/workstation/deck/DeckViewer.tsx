@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  FileDown,
   Presentation,
   RefreshCw,
   StickyNote,
@@ -29,22 +30,26 @@ export const DeckViewer = memo(function DeckViewer({
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [showNotes, setShowNotes] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [parsedDoc, setParsedDoc] = useState<DeckDocumentView | null>(null);
 
+  const resolvedFilePath = useMemo(() => {
+    if (!filePath) return undefined;
+    return activeFolder && !/^[a-zA-Z]:[\\/]/.test(filePath) && !filePath.startsWith("/")
+      ? `${activeFolder.replace(/[\\/]+$/, "")}/${filePath}`
+      : filePath;
+  }, [activeFolder, filePath]);
+
   const loadFromDisk = useCallback(async () => {
-    if (!filePath || !filePath.toLowerCase().endsWith(".pptx")) return;
+    if (!resolvedFilePath || !resolvedFilePath.toLowerCase().endsWith(".pptx")) return;
     setIsLoading(true);
     setError(null);
     try {
-      const resolvedPath =
-        activeFolder && !/^[a-zA-Z]:[\\/]/.test(filePath) && !filePath.startsWith("/")
-          ? `${activeFolder.replace(/[\\/]+$/, "")}/${filePath}`
-          : filePath;
       const res = await apiFetch("/api/desktop/parse-deck", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filePath: resolvedPath }),
+        body: JSON.stringify({ filePath: resolvedFilePath }),
       });
       const json = await res.json();
       if (!res.ok || json.error) {
@@ -58,15 +63,47 @@ export const DeckViewer = memo(function DeckViewer({
     } finally {
       setIsLoading(false);
     }
-  }, [activeFolder, filePath, title]);
+  }, [resolvedFilePath, title]);
 
   useEffect(() => {
-    if (filePath && filePath.toLowerCase().endsWith(".pptx")) {
+    if (resolvedFilePath && resolvedFilePath.toLowerCase().endsWith(".pptx")) {
       loadFromDisk();
     } else {
       setParsedDoc(null);
     }
-  }, [filePath, loadFromDisk]);
+  }, [resolvedFilePath, loadFromDisk]);
+
+  const handleExportPdf = useCallback(async () => {
+    if (!resolvedFilePath || !resolvedFilePath.toLowerCase().endsWith(".pptx") || isExportingPdf) return;
+    setIsExportingPdf(true);
+    setError(null);
+    try {
+      const res = await apiFetch("/api/desktop/export-deck-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filePath: resolvedFilePath, layout: "slides" }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        setError(String(json?.error || "Failed to export presentation to PDF"));
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      const baseName = (title || "presentation").replace(/\.(pptx|ppt|odp)$/i, "");
+      link.download = `${baseName}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to export presentation to PDF");
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }, [resolvedFilePath, isExportingPdf, title]);
 
   const doc = useMemo(
     () => parsedDoc || parseDeckFromText(content, title),
@@ -145,6 +182,18 @@ export const DeckViewer = memo(function DeckViewer({
           >
             <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} strokeWidth={1.75} />
           </button>
+          {filePath && filePath.toLowerCase().endsWith(".pptx") && (
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf}
+              className="h-7 px-2 flex items-center gap-1 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] disabled:opacity-40"
+              title="Export slides to PDF"
+            >
+              <FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>PDF</span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -50,6 +50,7 @@ pub fn router() -> Router {
         .route("/api/desktop/parse-excel", post(handle_parse_excel))
         .route("/api/desktop/parse-word", post(handle_parse_word))
         .route("/api/desktop/parse-deck", post(handle_parse_deck))
+        .route("/api/desktop/export-deck-pdf", post(handle_export_deck_pdf))
         .route("/api/desktop/open-ppt", post(handle_open_ppt))
         .route("/api/desktop/parse-ppt", post(handle_parse_ppt))
         .route("/api/desktop/parse-pdf", post(handle_parse_pdf))
@@ -722,6 +723,71 @@ async fn handle_parse_deck(Json(body): Json<Value>) -> Response {
             .into_response()
         }
         Err(e) => Json(json!({ "error": e })).into_response(),
+    }
+}
+
+async fn handle_export_deck_pdf(Json(body): Json<Value>) -> Response {
+    let fp = body
+        .get("filePath")
+        .or_else(|| body.get("path"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let path = match check_allowed_path(Path::new(fp)) {
+        Ok(p) => p,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => return (StatusCode::NOT_FOUND, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
+    let doc = match arunika_deck::import_pptx_bytes(&bytes) {
+        Ok(d) => d,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    };
+
+    let mut opts = arunika_deck::PdfOptions::default();
+    if let Some(layout_str) = body.get("layout").and_then(|v| v.as_str()) {
+        if let Some(parsed) = arunika_deck::parse_page_layout(layout_str, None) {
+            opts.layout = parsed;
+        }
+    }
+    if let Some(paper_id) = body.get("paper").and_then(|v| v.as_str()) {
+        let landscape = body.get("landscape").and_then(|v| v.as_bool()).unwrap_or(false);
+        if let Some(sz) = arunika_deck::paper_size(paper_id, landscape) {
+            opts.paper = sz;
+        }
+    }
+    if let Some(include_hidden) = body.get("includeHidden").and_then(|v| v.as_bool()) {
+        opts.include_hidden = include_hidden;
+    }
+    if let Some(range) = body.get("slidesRange").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+        match arunika_deck::parse_slides_range(range, doc.slides.len()) {
+            Ok(indices) => opts.slides = Some(indices),
+            Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        }
+    }
+
+    match arunika_deck::export_pdf_bytes(&doc, &opts) {
+        Ok(pdf_bytes) => {
+            let file_stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("presentation");
+            let safe_name: String = file_stem
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' })
+                .collect();
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "application/pdf".to_string()),
+                    (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe_name}.pdf\"")),
+                ],
+                Body::from(pdf_bytes),
+            )
+                .into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),
     }
 }
 
