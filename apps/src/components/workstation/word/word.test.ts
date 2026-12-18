@@ -66,4 +66,58 @@ describe("wordModel viewer parser", () => {
     expect(doc.blocks[0]).toMatchObject({ kind: "toc", title: "Contents" });
     expect(doc.blocks[2]).toMatchObject({ kind: "image", mediaId: "logo.png" });
   });
+
+  test("parses table cell span, v_merge, shading, and paragraph styling", () => {
+    const doc = parseWordMapJson(
+      {
+        title: "Styled",
+        blocks: [
+          {
+            kind: "para",
+            props: {
+              style_id: "Normal",
+              align: "center",
+              shading: "#F1F5F9",
+              border_bottom: true,
+              indent_left_pt: 18,
+            },
+            runs: [{ text: "Notice", props: {} }],
+          },
+          {
+            kind: "table",
+            rows: [
+              {
+                is_header: true,
+                cells: [
+                  { blocks: [{ runs: [{ text: "Merged" }] }], span: 2, shading: "#1E293B" },
+                ],
+              },
+              {
+                is_header: false,
+                cells: [
+                  { blocks: [{ runs: [{ text: "North" }] }], span: 1, v_merge: "restart" },
+                  { blocks: [{ runs: [{ text: "100" }] }], span: 1 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      "Styled"
+    );
+    expect(doc.blocks[0]).toMatchObject({
+      kind: "paragraph",
+      shading: "#F1F5F9",
+      borderBottom: true,
+      indentLeftPt: 18,
+    });
+    expect(doc.blocks[1]).toMatchObject({
+      kind: "table",
+      hasHeader: true,
+    });
+    if (doc.blocks[1].kind === "table") {
+      expect(doc.blocks[1].cellGrid?.[0]?.[0]).toMatchObject({ span: 2, shading: "#1E293B" });
+      expect(doc.blocks[1].cellGrid?.[1]?.[0]).toMatchObject({ vMerge: "restart" });
+    }
+  });
 });

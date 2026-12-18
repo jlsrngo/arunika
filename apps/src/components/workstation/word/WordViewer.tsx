@@ -117,53 +117,53 @@ export const WordViewer = memo(function WordViewer({
   const scale = zoom / 100;
 
   return (
-    <div className="flex flex-col h-full w-full bg-zinc-100 dark:bg-zinc-900 select-text">
-      <div className="flex items-center justify-between px-3 py-1.5 bg-white dark:bg-zinc-950 border-b border-zinc-200 dark:border-zinc-800 text-xs">
-        <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-200 font-medium truncate">
-          <FileText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+    <div className="flex flex-col h-full w-full bg-[var(--bg-app)] select-text">
+      <div className="flex items-center justify-between px-3 h-10 bg-[var(--bg-header)] border-b border-[var(--border)] text-xs">
+        <div className="flex items-center gap-2 text-[var(--text-primary)] font-medium min-w-0 truncate">
+          <FileText className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.75} />
           <span className="truncate">{doc.title || title}</span>
-          <span className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-[10px] text-zinc-500">
+          <span className="px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border)] text-[11px] text-[var(--text-muted)] shrink-0">
             Viewer
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           {(doc.comments.length > 0 || doc.footnotes.length > 0) && (
             <button
               type="button"
               onClick={() => setShowNotes((v) => !v)}
-              className="flex items-center gap-1 px-2 py-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+              className="flex items-center gap-1 h-7 px-2 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>{doc.comments.length + doc.footnotes.length}</span>
+              <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span className="tabular-nums">{doc.comments.length + doc.footnotes.length}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(60, z - 10))}
-            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             title="Zoom out"
           >
-            <ZoomOut className="w-3.5 h-3.5" />
+            <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
-          <span className="w-10 text-center tabular-nums text-zinc-600 dark:text-zinc-300">
+          <span className="w-10 text-center tabular-nums text-[var(--text-secondary)]">
             {zoom}%
           </span>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(160, z + 10))}
-            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             title="Zoom in"
           >
-            <ZoomIn className="w-3.5 h-3.5" />
+            <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
           <button
             type="button"
             onClick={loadFromDisk}
             disabled={isLoading}
-            className="p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             title="Reload document"
           >
-            <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />
+            <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} strokeWidth={1.75} />
           </button>
         </div>
       </div>
@@ -263,14 +263,37 @@ export const WordViewer = memo(function WordViewer({
                                   : "bg-white"
                               )}
                             >
-                              {row.map((cell, ci) => (
-                                <td
-                                  key={ci}
-                                  className="border border-zinc-300 px-3 py-1.5 align-top"
-                                >
-                                  {cell}
-                                </td>
-                              ))}
+                              {row.map((cell, ci) => {
+                                const meta = block.cellGrid?.[ri]?.[ci];
+                                if (meta?.vMerge === "continue") return null;
+                                let rowSpan = 1;
+                                if (meta?.vMerge === "restart" && block.cellGrid) {
+                                  for (let rj = ri + 1; rj < block.cellGrid.length; rj++) {
+                                    if (block.cellGrid[rj]?.[ci]?.vMerge === "continue") {
+                                      rowSpan += 1;
+                                    } else {
+                                      break;
+                                    }
+                                  }
+                                }
+                                const cellStyle: React.CSSProperties = {};
+                                if (meta?.shading) {
+                                  cellStyle.backgroundColor = meta.shading.startsWith("#")
+                                    ? meta.shading
+                                    : `#${meta.shading}`;
+                                }
+                                return (
+                                  <td
+                                    key={ci}
+                                    colSpan={meta?.span}
+                                    rowSpan={rowSpan > 1 ? rowSpan : undefined}
+                                    style={cellStyle}
+                                    className="border border-zinc-300 px-3 py-1.5 align-top tabular-nums"
+                                  >
+                                    {cell}
+                                  </td>
+                                );
+                              })}
                             </tr>
                           ))}
                         </tbody>
@@ -286,12 +309,24 @@ export const WordViewer = memo(function WordViewer({
                     : block.align === "justify"
                     ? "text-justify"
                     : "text-left";
+                const paraStyle: React.CSSProperties = {};
+                if (block.shading) {
+                  paraStyle.backgroundColor = block.shading.startsWith("#")
+                    ? block.shading
+                    : `#${block.shading}`;
+                  paraStyle.padding = "4px 8px";
+                }
+                if (block.indentLeftPt) paraStyle.marginLeft = `${block.indentLeftPt}pt`;
+                if (block.indentFirstPt) paraStyle.textIndent = `${block.indentFirstPt}pt`;
+                if (block.spaceBeforePt) paraStyle.marginTop = `${block.spaceBeforePt}pt`;
+                if (block.spaceAfterPt) paraStyle.marginBottom = `${block.spaceAfterPt}pt`;
+                if (block.lineSpacing) paraStyle.lineHeight = block.lineSpacing;
                 if (block.listKind) {
                   return (
                     <div
                       key={idx}
-                      className={cn("text-sm leading-relaxed flex gap-2", alignCls)}
-                      style={{ paddingLeft: `${(block.listLevel || 0) * 16 + 12}px` }}
+                      className={cn("text-sm leading-relaxed flex gap-2", alignCls, block.borderBottom && "border-b border-zinc-300 pb-1")}
+                      style={{ ...paraStyle, paddingLeft: `${(block.listLevel || 0) * 16 + 12}px` }}
                     >
                       <span className="text-zinc-500 select-none">
                         {block.listKind === "bullet" ? "•" : "▪"}
@@ -301,7 +336,11 @@ export const WordViewer = memo(function WordViewer({
                   );
                 }
                 return (
-                  <p key={idx} className={cn("text-sm leading-relaxed text-zinc-800", alignCls)}>
+                  <p
+                    key={idx}
+                    style={paraStyle}
+                    className={cn("text-sm leading-relaxed text-zinc-800", alignCls, block.borderBottom && "border-b border-zinc-300 pb-1")}
+                  >
                     {renderRuns(block.runs, block.text)}
                   </p>
                 );
@@ -334,8 +373,8 @@ export const WordViewer = memo(function WordViewer({
         </div>
       </div>
 
-      <div className="flex items-center justify-between px-3 py-1 bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 text-[11px] text-zinc-500">
-        <span>
+      <div className="flex items-center justify-between px-3 h-7 bg-[var(--bg-header)] border-t border-[var(--border)] text-[11px] text-[var(--text-muted)]">
+        <span className="tabular-nums">
           {doc.blocks.length} blocks · {doc.wordCount} words · {doc.charCount} chars
         </span>
         <span>A4 Viewer</span>

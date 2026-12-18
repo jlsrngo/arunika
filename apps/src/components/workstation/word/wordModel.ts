@@ -10,6 +10,13 @@ export interface WordRunView {
   revisionKind?: "insert" | "delete";
 }
 
+export interface WordTableCellView {
+  text: string;
+  span?: number;
+  vMerge?: "restart" | "continue";
+  shading?: string;
+}
+
 export type WordBlockView =
   | {
       kind: "heading";
@@ -23,11 +30,19 @@ export type WordBlockView =
       align?: "left" | "center" | "right" | "justify";
       listKind?: "bullet" | "numbered";
       listLevel?: number;
+      shading?: string;
+      borderBottom?: boolean;
+      indentLeftPt?: number;
+      indentFirstPt?: number;
+      spaceBeforePt?: number;
+      spaceAfterPt?: number;
+      lineSpacing?: number;
       runs?: WordRunView[];
     }
   | {
       kind: "table";
       rows: string[][];
+      cellGrid?: WordTableCellView[][];
       hasHeader?: boolean;
     }
   | {
@@ -144,33 +159,57 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
                 ? props.list_kind
                 : undefined,
             listLevel: typeof props.list_level === "number" ? props.list_level : 0,
+            shading: typeof props.shading === "string" ? props.shading : undefined,
+            borderBottom: Boolean(props.border_bottom),
+            indentLeftPt: typeof props.indent_left_pt === "number" ? props.indent_left_pt : undefined,
+            indentFirstPt: typeof props.indent_first_pt === "number" ? props.indent_first_pt : undefined,
+            spaceBeforePt: typeof props.space_before_pt === "number" ? props.space_before_pt : undefined,
+            spaceAfterPt: typeof props.space_after_pt === "number" ? props.space_after_pt : undefined,
+            lineSpacing: typeof props.line_spacing === "number" ? props.line_spacing : undefined,
             runs,
           });
         }
       } else if (b.kind === "table" && Array.isArray(b.rows)) {
         const rows: string[][] = [];
+        const cellGrid: WordTableCellView[][] = [];
         let hasHeader = false;
         b.rows.forEach((r, ri) => {
           if (!r || typeof r !== "object") return;
           const rowObj = r as Record<string, unknown>;
           if (ri === 0 && rowObj.is_header) hasHeader = true;
           const cells = Array.isArray(rowObj.cells) ? rowObj.cells : [];
-          rows.push(
-            cells.map((c) => {
-              if (!c || typeof c !== "object") return "";
-              const cObj = c as Record<string, unknown>;
-              const cBlocks = Array.isArray(cObj.blocks) ? cObj.blocks : [];
-              return cBlocks
-                .map((cb) => {
-                  const cbObj = cb as Record<string, unknown>;
-                  const cRuns = Array.isArray(cbObj.runs) ? cbObj.runs : [];
-                  return cRuns.map((cr) => String((cr as Record<string, unknown>).text || "")).join("");
-                })
-                .join("\n");
-            })
-          );
+          const rowTexts: string[] = [];
+          const rowCells: WordTableCellView[] = [];
+          cells.forEach((c) => {
+            if (!c || typeof c !== "object") {
+              rowTexts.push("");
+              rowCells.push({ text: "" });
+              return;
+            }
+            const cObj = c as Record<string, unknown>;
+            const cBlocks = Array.isArray(cObj.blocks) ? cObj.blocks : [];
+            const txt = cBlocks
+              .map((cb) => {
+                const cbObj = cb as Record<string, unknown>;
+                const cRuns = Array.isArray(cbObj.runs) ? cbObj.runs : [];
+                return cRuns.map((cr) => String((cr as Record<string, unknown>).text || "")).join("");
+              })
+              .join("\n");
+            rowTexts.push(txt);
+            rowCells.push({
+              text: txt,
+              span: typeof cObj.span === "number" && cObj.span > 1 ? cObj.span : undefined,
+              vMerge:
+                cObj.v_merge === "restart" || cObj.v_merge === "continue"
+                  ? cObj.v_merge
+                  : undefined,
+              shading: typeof cObj.shading === "string" ? cObj.shading : undefined,
+            });
+          });
+          rows.push(rowTexts);
+          cellGrid.push(rowCells);
         });
-        blocks.push({ kind: "table", rows, hasHeader });
+        blocks.push({ kind: "table", rows, cellGrid, hasHeader });
       } else if (b.kind === "page_break") {
         blocks.push({ kind: "page_break" });
       } else if (b.kind === "toc") {
