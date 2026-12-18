@@ -1,6 +1,7 @@
 pub mod engine;
 pub mod ir;
 pub mod model;
+pub mod pdf;
 pub mod pptx;
 
 pub use engine::DeckEngine;
@@ -10,6 +11,7 @@ pub use model::{
     DeckDocument, DeckStats, DeckTheme, MediaKind, ShapeKind, Slide, SlideAnimation, SlideAspect,
     SlideChart, SlideElement, SlideLayout, SlideTransition, SmartArtKind, TextAlign, TextRun,
 };
+pub use pdf::{export_pdf_bytes, PageLayout, PdfOptions, PAPERS};
 pub use pptx::{export_pptx_bytes, import_pptx_bytes};
 
 #[cfg(test)]
