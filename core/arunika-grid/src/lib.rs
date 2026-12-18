@@ -232,6 +232,27 @@ mod tests {
         eng.set_cell(CellRef::new(1, 1), GridValue::from_input("25000"));
         eng.set_cell(CellRef::new(2, 1), GridValue::from_input("=B2*2"));
         eng.model.merge_cells(RangeRef::parse("A4:B4").unwrap());
+        eng.model.freeze_panes = Some(CellRef::new(1, 1));
+        eng.model.resize_row(0, 36.0);
+        eng.model.resize_column(1, 160.0);
+        eng.model.set_style(
+            RangeRef::new(CellRef::new(0, 0), CellRef::new(0, 0)),
+            CellStyle {
+                bold: true,
+                fill_hex: Some("FEF3C7".to_string()),
+                font_color_hex: Some("1E293B".to_string()),
+                align: Some(TextAlign::Center),
+                ..Default::default()
+            },
+        );
+        eng.model.set_style(
+            RangeRef::new(CellRef::new(1, 1), CellRef::new(1, 1)),
+            CellStyle {
+                num_fmt: Some("#,##0".to_string()),
+                align: Some(TextAlign::Right),
+                ..Default::default()
+            },
+        );
 
         let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
         let imported = import_xlsx_bytes(&bytes).unwrap();
@@ -239,6 +260,12 @@ mod tests {
         assert_eq!(imported.get_cell(CellRef::new(1, 0)).as_display_string(), "Kopi");
         assert_eq!(imported.get_cell(CellRef::new(2, 1)), GridValue::Number(50000.0));
         assert_eq!(imported.model.merges, vec![RangeRef::parse("A4:B4").unwrap()]);
+        assert_eq!(imported.model.freeze_panes, Some(CellRef::new(1, 1)));
+        assert_eq!(imported.model.display_cell(CellRef::new(1, 1)), "25,000");
+        let a1_style = imported.model.styles.get(&CellRef::new(0, 0)).unwrap();
+        assert!(a1_style.bold);
+        assert_eq!(a1_style.fill_hex.as_deref(), Some("FEF3C7"));
+        assert_eq!(a1_style.align, Some(TextAlign::Center));
 
         let mut csv_eng = GridEngine::new("CSV", 5, 3);
         csv_eng.model.from_csv("Name,Qty\n\"Kopi, Tubruk\",3");

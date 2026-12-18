@@ -1,5 +1,3 @@
-import * as XLSX from "xlsx";
-
 export type GridSourceFormat = "xlsx" | "csv" | "tsv" | "pipe";
 export type GridCellType = "empty" | "number" | "boolean" | "text";
 
@@ -11,6 +9,15 @@ export interface CellAddress {
 export interface GridRange {
   start: CellAddress;
   end: CellAddress;
+}
+
+export interface GridCellStyle {
+  fillHex?: string;
+  fontColorHex?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: "left" | "center" | "right";
+  numFmt?: string;
 }
 
 export interface GridConfig {
@@ -32,6 +39,10 @@ export interface GridSheet {
   rows: string[][];
   rowHeights: number[];
   colWidths: number[];
+  styles?: Record<string, GridCellStyle>;
+  formulas?: Record<string, string>;
+  merges?: GridRange[];
+  freezePanes?: CellAddress | null;
 }
 
 export interface GridModel {
@@ -131,44 +142,188 @@ export function createSheet(
   };
 }
 
-function workbookToModel(wb: XLSX.WorkBook, sourceFormat: GridSourceFormat): GridModel {
-  const sheets: GridSheet[] = wb.SheetNames.map((name) => {
-    const ws = wb.Sheets[name];
-    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: false, defval: "" });
-    return createSheet(name, aoa.length > 0 ? normalizeRows(aoa) : [[""]]);
-  });
+function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && text[i + 1] === "\n") {
+        i++;
+      }
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.length > 0 ? normalizeRows(rows) : [[""]];
+}
+
+function serializeCsvRows(rows: string[][]): string {
+  return rows
+    .map((r) =>
+      r
+        .map((cell) => {
+          const val = cell ?? "";
+          if (val.includes(",") || val.includes('"') || val.includes("\n") || val.includes("\r")) {
+            return `"${val.replace(/"/g, '""')}"`;
+          }
+          return val;
+        })
+        .join(",")
+    )
+    .join("\n");
+}
+
+function parseStylesRecord(raw: unknown): Record<string, GridCellStyle> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, GridCellStyle> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!v || typeof v !== "object") continue;
+    const obj = v as Record<string, unknown>;
+    const style: GridCellStyle = {};
+    if (typeof obj.fillHex === "string" && obj.fillHex) style.fillHex = obj.fillHex;
+    if (typeof obj.fontColorHex === "string" && obj.fontColorHex) style.fontColorHex = obj.fontColorHex;
+    if (typeof obj.bold === "boolean" && obj.bold) style.bold = true;
+    if (typeof obj.italic === "boolean" && obj.italic) style.italic = true;
+    if (obj.align === "left" || obj.align === "center" || obj.align === "right") style.align = obj.align;
+    if (typeof obj.numFmt === "string" && obj.numFmt) style.numFmt = obj.numFmt;
+    out[k] = style;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function parseGridMapJson(data: unknown, fileName = ""): GridModel {
+  const lower = fileName.toLowerCase();
+  const sourceFormat: GridSourceFormat = lower.endsWith(".csv")
+    ? "csv"
+    : lower.endsWith(".tsv")
+    ? "tsv"
+    : "xlsx";
+  const obj = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+
+  if (Array.isArray(obj.richSheets) && obj.richSheets.length > 0) {
+    const sheets: GridSheet[] = obj.richSheets.map((item, idx) => {
+      const s = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const rawRows = Array.isArray(s.rows) ? (s.rows as unknown[][]) : [[""]];
+      const base = createSheet(
+        typeof s.name === "string" && s.name ? s.name : `Sheet${idx + 1}`,
+        normalizeRows(rawRows)
+      );
+      const rowCount = base.rows.length;
+      const colCount = base.rows[0]?.length || 1;
+      const rowHeights = Array.isArray(s.rowHeights)
+        ? Array.from({ length: rowCount }, (_, r) => {
+            const h = Number((s.rowHeights as unknown[])[r]);
+            return Number.isFinite(h) && h > 0 ? h : DEFAULT_GRID_CONFIG.defaultRowHeight;
+          })
+        : base.rowHeights;
+      const colWidths = Array.isArray(s.colWidths)
+        ? Array.from({ length: colCount }, (_, c) => {
+            const w = Number((s.colWidths as unknown[])[c]);
+            return Number.isFinite(w) && w > 0 ? w : DEFAULT_GRID_CONFIG.defaultColWidth;
+          })
+        : base.colWidths;
+      const merges: GridRange[] | undefined = Array.isArray(s.merges)
+        ? (s.merges as Array<{ start?: { row?: number; col?: number }; end?: { row?: number; col?: number } }>)
+            .filter((m) => m?.start && m?.end)
+            .map((m) =>
+              normalizeRange({
+                start: { row: Number(m.start?.row) || 0, col: Number(m.start?.col) || 0 },
+                end: { row: Number(m.end?.row) || 0, col: Number(m.end?.col) || 0 },
+              })
+            )
+        : undefined;
+      const rawFreeze = s.freezePanes as { row?: number; col?: number } | null | undefined;
+      const freezePanes =
+        rawFreeze && typeof rawFreeze === "object"
+          ? { row: Number(rawFreeze.row) || 0, col: Number(rawFreeze.col) || 0 }
+          : null;
+      const formulas =
+        s.formulas && typeof s.formulas === "object"
+          ? Object.fromEntries(
+              Object.entries(s.formulas as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")])
+            )
+          : undefined;
+      return {
+        ...base,
+        rowHeights,
+        colWidths,
+        styles: parseStylesRecord(s.styles),
+        formulas: formulas && Object.keys(formulas).length > 0 ? formulas : undefined,
+        merges: merges && merges.length > 0 ? merges : undefined,
+        freezePanes,
+      };
+    });
+
+    return {
+      sheets,
+      activeSheet: 0,
+      sourceFormat,
+      config: { ...DEFAULT_GRID_CONFIG },
+    };
+  }
+
+  if (obj.sheets && typeof obj.sheets === "object" && !Array.isArray(obj.sheets)) {
+    const entries = Object.entries(obj.sheets as Record<string, unknown>);
+    const sheets = entries.map(([name, rows]) =>
+      createSheet(name, Array.isArray(rows) ? normalizeRows(rows as unknown[][]) : [[""]])
+    );
+    if (sheets.length > 0) {
+      return {
+        sheets,
+        activeSheet: 0,
+        sourceFormat,
+        config: { ...DEFAULT_GRID_CONFIG },
+      };
+    }
+  }
+
+  if (Array.isArray(obj.rows)) {
+    const name = typeof obj.sheetName === "string" && obj.sheetName ? obj.sheetName : "Sheet1";
+    return {
+      sheets: [createSheet(name, normalizeRows(obj.rows as unknown[][]))],
+      activeSheet: 0,
+      sourceFormat,
+      config: { ...DEFAULT_GRID_CONFIG },
+    };
+  }
+
   return {
-    sheets: sheets.length > 0 ? sheets : [createSheet("Sheet1", [[""]])],
+    sheets: [createSheet("Sheet1", [[""]])],
     activeSheet: 0,
     sourceFormat,
     config: { ...DEFAULT_GRID_CONFIG },
   };
 }
 
-export function parseGridFromBytes(bytes: Uint8Array, fileName = ""): GridModel {
-  const lower = fileName.toLowerCase();
-  const fmt: GridSourceFormat = lower.endsWith(".csv")
-    ? "csv"
-    : lower.endsWith(".tsv")
-    ? "tsv"
-    : "xlsx";
-  const wb = XLSX.read(bytes, { type: "array" });
-  return workbookToModel(wb, fmt);
-}
-
 export function parseGridFromText(text: string, fileName = ""): GridModel {
   const trimmed = text.trim();
   const lower = fileName.toLowerCase();
-
-  if (trimmed.startsWith("UEsDB") || trimmed.includes(";base64,")) {
-    const rawB64 = trimmed.includes(";base64,") ? trimmed.split(";base64,")[1] : trimmed;
-    const binaryStr = atob(rawB64.trim());
-    const bytes = new Uint8Array(binaryStr.length);
-    for (let i = 0; i < binaryStr.length; i++) {
-      bytes[i] = binaryStr.charCodeAt(i);
-    }
-    return parseGridFromBytes(bytes, fileName);
-  }
 
   if (trimmed.includes("|")) {
     const normalized = trimmed.replace(/\|\|/g, "|\n|");
@@ -213,17 +368,12 @@ export function parseGridFromText(text: string, fileName = ""): GridModel {
     };
   }
 
-  const wb = XLSX.read(trimmed, { type: "string" });
-  return workbookToModel(wb, lower.endsWith(".csv") ? "csv" : "xlsx");
-}
-
-export function serializeGridToXlsxBase64(model: GridModel): string {
-  const wb = XLSX.utils.book_new();
-  for (const sheet of model.sheets) {
-    const ws = XLSX.utils.aoa_to_sheet(sheet.rows);
-    XLSX.utils.book_append_sheet(wb, ws, sheet.name || "Sheet1");
-  }
-  return XLSX.write(wb, { type: "base64", bookType: "xlsx" }) as string;
+  return {
+    sheets: [createSheet("Sheet1", parseCsvRows(trimmed))],
+    activeSheet: 0,
+    sourceFormat: lower.endsWith(".csv") ? "csv" : "xlsx",
+    config: { ...DEFAULT_GRID_CONFIG },
+  };
 }
 
 export function serializeGridToText(model: GridModel): string {
@@ -232,6 +382,5 @@ export function serializeGridToText(model: GridModel): string {
   if (model.sourceFormat === "tsv") {
     return sheet.rows.map((r) => r.join("\t")).join("\n");
   }
-  const ws = XLSX.utils.aoa_to_sheet(sheet.rows);
-  return XLSX.utils.sheet_to_csv(ws);
+  return serializeCsvRows(sheet.rows);
 }

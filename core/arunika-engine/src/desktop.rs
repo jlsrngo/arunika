@@ -791,6 +791,76 @@ async fn handle_export_deck_pdf(Json(body): Json<Value>) -> Response {
     }
 }
 
+fn serialize_grid_model_sheet(sheet: &arunika_grid::GridModel) -> Value {
+    let row_count = (sheet.row_count as usize).clamp(1, 2000);
+    let col_count = (sheet.col_count as usize).clamp(1, 200);
+    let mut rows = Vec::with_capacity(row_count);
+    for r in 0..row_count {
+        let mut row_cells = Vec::with_capacity(col_count);
+        for c in 0..col_count {
+            row_cells.push(sheet.display_cell(arunika_grid::CellRef::new(r as u32, c as u32)));
+        }
+        rows.push(row_cells);
+    }
+
+    let mut styles_map = serde_json::Map::new();
+    for (addr, style) in &sheet.styles {
+        if (addr.row as usize) < row_count && (addr.col as usize) < col_count {
+            styles_map.insert(
+                format!("{},{}", addr.row, addr.col),
+                json!({
+                    "fillHex": style.fill_hex,
+                    "fontColorHex": style.font_color_hex,
+                    "bold": style.bold,
+                    "italic": style.italic,
+                    "align": style.align,
+                    "numFmt": style.num_fmt,
+                }),
+            );
+        }
+    }
+
+    let mut formulas_map = serde_json::Map::new();
+    for (addr, expr) in &sheet.formulas {
+        if (addr.row as usize) < row_count && (addr.col as usize) < col_count {
+            formulas_map.insert(format!("{},{}", addr.row, addr.col), json!(format!("={expr}")));
+        }
+    }
+
+    let merges: Vec<Value> = sheet
+        .merges
+        .iter()
+        .map(|m| {
+            json!({
+                "start": { "row": m.start.row, "col": m.start.col },
+                "end": { "row": m.end.row, "col": m.end.col },
+            })
+        })
+        .collect();
+
+    let freeze_panes = sheet
+        .freeze_panes
+        .map(|p| json!({ "row": p.row, "col": p.col }));
+
+    let row_heights: Vec<f32> = (0..row_count)
+        .map(|r| sheet.row_height(r as u32))
+        .collect();
+    let col_widths: Vec<f32> = (0..col_count)
+        .map(|c| sheet.col_width(c as u32))
+        .collect();
+
+    json!({
+        "name": sheet.name,
+        "rows": rows,
+        "styles": styles_map,
+        "formulas": formulas_map,
+        "merges": merges,
+        "freezePanes": freeze_panes,
+        "rowHeights": row_heights,
+        "colWidths": col_widths,
+    })
+}
+
 async fn handle_parse_excel(Json(body): Json<Value>) -> Response {
     let fp = body
         .get("filePath")
@@ -801,6 +871,86 @@ async fn handle_parse_excel(Json(body): Json<Value>) -> Response {
         Ok(p) => p,
         Err(e) => return Json(json!({ "error": e })).into_response(),
     };
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if ext == "xlsx" || ext == "xlsm" {
+        match std::fs::read(&path).and_then(|bytes| {
+            arunika_grid::import_xlsx_bytes(&bytes)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        }) {
+            Ok(eng) => {
+                let mut sheets = serde_json::Map::new();
+                let mut rich_sheets = Vec::new();
+                let mut first_sheet_name = String::new();
+                let mut first_rows: Vec<Vec<String>> = Vec::new();
+
+                for (idx, sh) in eng.all_sheets().into_iter().enumerate() {
+                    let rich = serialize_grid_model_sheet(sh);
+                    let row_grid = rich.get("rows").cloned().unwrap_or_else(|| json!([[""]]));
+                    if idx == 0 {
+                        first_sheet_name = sh.name.clone();
+                        first_rows = serde_json::from_value(row_grid.clone()).unwrap_or_default();
+                    }
+                    sheets.insert(sh.name.clone(), row_grid);
+                    rich_sheets.push(rich);
+                }
+
+                return Json(json!({
+                    "success": true,
+                    "sheetName": first_sheet_name,
+                    "sheets": sheets,
+                    "richSheets": rich_sheets,
+                    "rows": first_rows
+                }))
+                .into_response();
+            }
+            Err(_) => {}
+        }
+    } else if ext == "csv" || ext == "tsv" {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let mut model = arunika_grid::GridModel::new("Sheet1", 1, 1);
+            if ext == "tsv" {
+                let normalized: String = text
+                    .lines()
+                    .map(|line| {
+                        line.split('\t')
+                            .map(|cell| {
+                                if cell.contains(',') || cell.contains('"') {
+                                    format!("\"{}\"", cell.replace('"', "\"\""))
+                                } else {
+                                    cell.to_string()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                model.from_csv(&normalized);
+            } else {
+                model.from_csv(&text);
+            }
+            let rich = serialize_grid_model_sheet(&model);
+            let rows_val = rich.get("rows").cloned().unwrap_or_else(|| json!([[""]]));
+            let first_rows: Vec<Vec<String>> =
+                serde_json::from_value(rows_val.clone()).unwrap_or_default();
+            let mut sheets = serde_json::Map::new();
+            sheets.insert("Sheet1".to_string(), rows_val);
+            return Json(json!({
+                "success": true,
+                "sheetName": "Sheet1",
+                "sheets": sheets,
+                "richSheets": [rich],
+                "rows": first_rows
+            }))
+            .into_response();
+        }
+    }
+
     match arunika_docs::build_excel_map(&path.to_string_lossy()) {
         Ok(json_str) => {
             let parsed: Value = serde_json::from_str(&json_str).unwrap_or_else(|_| json!({}));

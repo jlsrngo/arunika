@@ -6,6 +6,7 @@ import {
   normalizeRange,
   parseCellAddress,
   parseGridFromText,
+  parseGridMapJson,
   rangeContainsCell,
   serializeGridToText,
 } from "./gridModel";
@@ -158,5 +159,42 @@ describe("gridModel & gridBuilder", () => {
 
     const csv = serializeGridToText(model);
     expect(csv).toContain("Cake,1");
+  });
+
+  test("maps Rust parse-excel richSheets with styles, formulas, merges, and freeze panes", () => {
+    const model = parseGridMapJson(
+      {
+        success: true,
+        sheetName: "Budget",
+        richSheets: [
+          {
+            name: "Budget",
+            rows: [
+              ["Category", "Total"],
+              ["Ops", "25,000"],
+            ],
+            styles: {
+              "0,0": { bold: true, fillHex: "FEF3C7", align: "center" },
+            },
+            formulas: {
+              "1,1": "=SUM(B2:B5)",
+            },
+            merges: [
+              { start: { row: 0, col: 0 }, end: { row: 0, col: 1 } },
+            ],
+            freezePanes: { row: 1, col: 0 },
+            rowHeights: [36, 28],
+            colWidths: [160, 112],
+          },
+        ],
+      },
+      "budget.xlsx"
+    );
+    expect(model.sheets.length).toBe(1);
+    expect(model.sheets[0].styles?.["0,0"]?.bold).toBe(true);
+    expect(model.sheets[0].formulas?.["1,1"]).toBe("=SUM(B2:B5)");
+    expect(model.sheets[0].merges?.length).toBe(1);
+    expect(model.sheets[0].freezePanes).toEqual({ row: 1, col: 0 });
+    expect(model.sheets[0].colWidths[0]).toBe(160);
   });
 });

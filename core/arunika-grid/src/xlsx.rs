@@ -961,7 +961,192 @@ fn parse_sheet_names(workbook_xml: &str) -> Vec<String> {
     names
 }
 
-fn populate_sheet_from_xml(model: &mut GridModel, xml: &str, shared: &[String]) {
+fn parse_argb_hex(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches('#');
+    let six = if trimmed.len() == 8 {
+        &trimmed[2..8]
+    } else if trimmed.len() == 6 {
+        trimmed
+    } else {
+        return None;
+    };
+    crate::style::normalize_hex_rgb(six)
+}
+
+fn builtin_num_fmt(id: u32) -> Option<String> {
+    let code = match id {
+        1 => "0",
+        2 => "0.00",
+        3 => "#,##0",
+        4 => "#,##0.00",
+        9 => "0%",
+        10 => "0.00%",
+        11 => "0.00E+00",
+        14 => "yyyy-mm-dd",
+        15 => "d-mmm-yy",
+        44 => "$#,##0.00",
+        _ => return None,
+    };
+    Some(code.to_string())
+}
+
+fn split_top_blocks<'a>(section: &'a str, tag: &str) -> Vec<&'a str> {
+    let open_prefix = format!("<{tag}");
+    let close_tag = format!("</{tag}>");
+    let mut out = Vec::new();
+    let mut rest = section;
+    while let Some(start) = rest.find(&open_prefix) {
+        let after = &rest[start..];
+        let next_char = after.as_bytes().get(open_prefix.len()).copied();
+        if !matches!(next_char, Some(b' ') | Some(b'>') | Some(b'/')) {
+            rest = &after[open_prefix.len()..];
+            continue;
+        }
+        let Some(gt) = after.find('>') else {
+            break;
+        };
+        if after[..gt].ends_with('/') {
+            out.push(&after[..gt + 1]);
+            rest = &after[gt + 1..];
+        } else if let Some(close) = after[gt + 1..].find(&close_tag) {
+            let end = gt + 1 + close + close_tag.len();
+            out.push(&after[..end]);
+            rest = &after[end..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+#[derive(Clone, Default)]
+struct ParsedFont {
+    bold: bool,
+    italic: bool,
+    color_hex: Option<String>,
+}
+
+fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
+    let mut custom_num_fmts: BTreeMap<u32, String> = BTreeMap::new();
+    if let Some(sec) = extract_tag_inner(xml, "numFmts") {
+        for block in split_top_blocks(sec, "numFmt") {
+            if let (Some(id_s), Some(code)) =
+                (extract_attr(block, "numFmtId"), extract_attr(block, "formatCode"))
+            {
+                if let Ok(id) = id_s.parse::<u32>() {
+                    custom_num_fmts.insert(id, xml_unescape(code));
+                }
+            }
+        }
+    }
+
+    let mut fonts: Vec<ParsedFont> = Vec::new();
+    if let Some(sec) = extract_tag_inner(xml, "fonts") {
+        for block in split_top_blocks(sec, "font") {
+            let bold = block.contains("<b/") || block.contains("<b>") || block.contains("<b ");
+            let italic = block.contains("<i/") || block.contains("<i>") || block.contains("<i ");
+            let color_hex = block
+                .find("<color ")
+                .and_then(|pos| {
+                    let tail = &block[pos..];
+                    let end = tail.find('>')?;
+                    extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+                });
+            fonts.push(ParsedFont {
+                bold,
+                italic,
+                color_hex,
+            });
+        }
+    }
+
+    let mut fills: Vec<Option<String>> = Vec::new();
+    if let Some(sec) = extract_tag_inner(xml, "fills") {
+        for block in split_top_blocks(sec, "fill") {
+            let hex = if block.contains("patternType=\"solid\"") || block.contains("patternType='solid'") {
+                block.find("<fgColor ").and_then(|pos| {
+                    let tail = &block[pos..];
+                    let end = tail.find('>')?;
+                    extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+                })
+            } else {
+                None
+            };
+            fills.push(hex);
+        }
+    }
+
+    let mut out = Vec::new();
+    if let Some(sec) = extract_tag_inner(xml, "cellXfs") {
+        for block in split_top_blocks(sec, "xf") {
+            let mut style = CellStyle::default();
+            if let Some(nf_s) = extract_attr(block, "numFmtId") {
+                if let Ok(nf_id) = nf_s.parse::<u32>() {
+                    style.num_fmt = custom_num_fmts
+                        .get(&nf_id)
+                        .cloned()
+                        .or_else(|| builtin_num_fmt(nf_id));
+                }
+            }
+            if let Some(f_s) = extract_attr(block, "fontId") {
+                if let Ok(f_id) = f_s.parse::<usize>() {
+                    if let Some(font) = fonts.get(f_id) {
+                        style.bold = font.bold;
+                        style.italic = font.italic;
+                        style.font_color_hex = font.color_hex.clone();
+                    }
+                }
+            }
+            if let Some(fill_s) = extract_attr(block, "fillId") {
+                if let Ok(fill_id) = fill_s.parse::<usize>() {
+                    if let Some(Some(hex)) = fills.get(fill_id) {
+                        style.fill_hex = Some(hex.clone());
+                    }
+                }
+            }
+            if let Some(pos) = block.find("<alignment ") {
+                let tail = &block[pos..];
+                if let Some(end) = tail.find('>') {
+                    if let Some(h) = extract_attr(&tail[..end], "horizontal") {
+                        style.align = match h {
+                            "center" => Some(TextAlign::Center),
+                            "right" => Some(TextAlign::Right),
+                            "left" => Some(TextAlign::Left),
+                            _ => None,
+                        };
+                    }
+                }
+            }
+            out.push(style);
+        }
+    }
+    out
+}
+
+fn populate_sheet_from_xml(
+    model: &mut GridModel,
+    xml: &str,
+    shared: &[String],
+    styles: &[CellStyle],
+) {
+    if let Some(pane_pos) = xml.find("<pane ") {
+        let after = &xml[pane_pos..];
+        if let Some(end) = after.find('>') {
+            let tag = &after[..end];
+            let x = extract_attr(tag, "xSplit")
+                .and_then(|s| s.parse::<f32>().ok())
+                .map(|v| v.round() as u32)
+                .unwrap_or(0);
+            let y = extract_attr(tag, "ySplit")
+                .and_then(|s| s.parse::<f32>().ok())
+                .map(|v| v.round() as u32)
+                .unwrap_or(0);
+            if x > 0 || y > 0 {
+                model.freeze_panes = Some(CellRef::new(y, x));
+            }
+        }
+    }
+
     let mut merge_rest = xml;
     while let Some(pos) = merge_rest.find("<mergeCell ") {
         let after = &merge_rest[pos..];
@@ -985,15 +1170,39 @@ fn populate_sheet_from_xml(model: &mut GridModel, xml: &str, shared: &[String]) 
         let tag = &after[..end];
         if let (Some(min_s), Some(w_s)) = (extract_attr(tag, "min"), extract_attr(tag, "width")) {
             if let (Ok(min_c), Ok(w)) = (min_s.parse::<u32>(), w_s.parse::<f32>()) {
-                if min_c >= 1 {
-                    model.resize_column(min_c - 1, w * 7.5);
+                let max_c = extract_attr(tag, "max")
+                    .and_then(|s| s.parse::<u32>().ok())
+                    .unwrap_or(min_c)
+                    .min(min_c + 64);
+                for c in min_c..=max_c {
+                    if c >= 1 {
+                        model.resize_column(c - 1, w * 7.5);
+                    }
                 }
             }
         }
         col_rest = &after[end + 1..];
     }
 
+    let mut row_rest = xml;
+    while let Some(pos) = row_rest.find("<row ") {
+        let after = &row_rest[pos..];
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..end];
+        if let (Some(r_s), Some(ht_s)) = (extract_attr(tag, "r"), extract_attr(tag, "ht")) {
+            if let (Ok(r_num), Ok(ht)) = (r_s.parse::<u32>(), ht_s.parse::<f32>()) {
+                if r_num >= 1 {
+                    model.resize_row(r_num - 1, ht * 1.333);
+                }
+            }
+        }
+        row_rest = &after[end + 1..];
+    }
+
     let mut cell_rest = xml;
+    let default_style = CellStyle::default();
     while let Some(pos) = cell_rest.find("<c ") {
         let after = &cell_rest[pos..];
         let Some(gt) = after.find('>') else {
@@ -1011,10 +1220,30 @@ fn populate_sheet_from_xml(model: &mut GridModel, xml: &str, shared: &[String]) 
 
         if let Some(r_str) = extract_attr(open_tag, "r") {
             if let Some(addr) = CellRef::parse(r_str) {
+                if let Some(s_str) = extract_attr(open_tag, "s") {
+                    if let Ok(s_idx) = s_str.parse::<usize>() {
+                        if let Some(style) = styles.get(s_idx) {
+                            if style != &default_style {
+                                model.set_style(RangeRef::new(addr, addr), style.clone());
+                            }
+                        }
+                    }
+                }
                 let cell_type = extract_attr(open_tag, "t").unwrap_or("");
                 if let Some(formula) = extract_tag_inner(cell_body, "f") {
                     let f_unesc = xml_unescape(formula);
                     model.set_cell(addr, GridValue::from_input(&format!("={f_unesc}")));
+                    let cur = model.get_cell(addr);
+                    let failed = matches!(&cur, GridValue::Empty)
+                        || matches!(&cur, GridValue::Text(s) if s.starts_with('#'));
+                    if failed {
+                        if let Some(v_body) = extract_tag_inner(cell_body, "v") {
+                            let v_unesc = xml_unescape(v_body);
+                            if !v_unesc.is_empty() {
+                                model.cells.set(addr, GridValue::from_input(&v_unesc));
+                            }
+                        }
+                    }
                 } else if cell_type == "inlineStr" {
                     if let Some(t_body) = extract_tag_inner(cell_body, "t") {
                         model.set_cell(addr, GridValue::from_input(&xml_unescape(t_body)));
@@ -1045,6 +1274,18 @@ fn populate_sheet_from_xml(model: &mut GridModel, xml: &str, shared: &[String]) 
 
         cell_rest = &after[advance..];
     }
+
+    let keys: Vec<CellRef> = model.formulas.keys().copied().collect();
+    for addr in keys {
+        if let Some(expr) = model.formulas.get(&addr).cloned() {
+            let evaluated = crate::calc::eval_formula(model, &expr);
+            let ok = !matches!(&evaluated, GridValue::Empty)
+                && !matches!(&evaluated, GridValue::Text(s) if s.starts_with('#'));
+            if ok {
+                model.cells.set(addr, evaluated);
+            }
+        }
+    }
 }
 
 pub fn import_xlsx_bytes(bytes: &[u8]) -> Result<GridEngine, String> {
@@ -1059,9 +1300,13 @@ pub fn import_xlsx_bytes(bytes: &[u8]) -> Result<GridEngine, String> {
         .map(|s| parse_shared_strings(&s))
         .unwrap_or_default();
 
+    let styles = read_zip_text(&mut archive, "xl/styles.xml")
+        .map(|s| parse_styles_xml(&s))
+        .unwrap_or_default();
+
     let mut eng = GridEngine::new(&sheet_names[0], 20, 8);
     if let Some(xml) = read_zip_text(&mut archive, "xl/worksheets/sheet1.xml") {
-        populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings);
+        populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings, &styles);
     }
 
     for (idx, name) in sheet_names.iter().enumerate().skip(1) {
@@ -1069,7 +1314,7 @@ pub fn import_xlsx_bytes(bytes: &[u8]) -> Result<GridEngine, String> {
         eng.add_sheet(name, 20, 8);
         if let Some(xml) = read_zip_text(&mut archive, &format!("xl/worksheets/sheet{sheet_num}.xml"))
         {
-            populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings);
+            populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings, &styles);
         }
     }
 
