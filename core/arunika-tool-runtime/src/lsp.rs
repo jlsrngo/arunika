@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command, Stdio};
 
 use super::resolve_isolated_path;
@@ -188,11 +188,164 @@ fn server_command_for_ext(ext: &str) -> Option<(&'static str, &'static [&'static
         if first.is_none() {
             first = Some((spec.bin, spec.args));
         }
-        if binary_on_path(spec.bin) {
+        if binary_on_path(spec.bin) || local_lsp_binary(spec.bin).is_some() {
             return Some((spec.bin, spec.args));
         }
     }
     first
+}
+
+static ATTEMPTED_LSP_INSTALLS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+pub fn lsp_data_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("ARUNIKA_LSP_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir.trim());
+        }
+    }
+    arunika_contracts::paths::arunika_data_dir().join("lsp")
+}
+
+pub fn auto_install_disabled() -> bool {
+    for key in ["ARUNIKA_DISABLE_LSP_DOWNLOAD", "OPENCODE_DISABLE_LSP_DOWNLOAD"] {
+        if let Ok(val) = std::env::var(key) {
+            let v = val.trim().to_ascii_lowercase();
+            if v == "true" || v == "1" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn auto_install_plan(bin: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match bin {
+        "typescript-language-server" => Some(("npm", &["typescript-language-server", "typescript"])),
+        "vue-language-server" => Some(("npm", &["@vue/language-server"])),
+        "vscode-eslint-language-server" => Some(("npm", &["vscode-langservers-extracted"])),
+        "pyright-langserver" => Some(("npm", &["pyright"])),
+        "svelte-language-server" => Some(("npm", &["svelte-language-server"])),
+        "astro-ls" => Some(("npm", &["@astrojs/language-server"])),
+        "yaml-language-server" => Some(("npm", &["yaml-language-server"])),
+        "bash-language-server" => Some(("npm", &["bash-language-server"])),
+        "intelephense" => Some(("npm", &["intelephense"])),
+        "prisma-language-server" => Some(("npm", &["@prisma/language-server"])),
+        "docker-langserver" => Some(("npm", &["dockerfile-language-server-nodejs"])),
+        "gopls" => Some(("go", &["golang.org/x/tools/gopls@latest"])),
+        "rust-analyzer" => Some(("rustup", &["rust-analyzer"])),
+        _ => None,
+    }
+}
+
+fn find_bin_in_dir(dir: &Path, bin: &str) -> Option<PathBuf> {
+    let direct = dir.join(bin);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    #[cfg(windows)]
+    {
+        for ext in [".cmd", ".exe", ".bat"] {
+            let candidate = dir.join(format!("{}{}", bin, ext));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+pub fn local_lsp_binary(bin: &str) -> Option<PathBuf> {
+    let base = lsp_data_dir();
+    if let Some(p) = find_bin_in_dir(&base.join("node_modules").join(".bin"), bin) {
+        return Some(p);
+    }
+    if let Some(p) = find_bin_in_dir(&base.join("bin"), bin) {
+        return Some(p);
+    }
+    None
+}
+
+pub fn ensure_lsp_binary(bin: &str) -> String {
+    if binary_on_path(bin) {
+        return bin.to_string();
+    }
+    if let Some(local) = local_lsp_binary(bin) {
+        return local.to_string_lossy().to_string();
+    }
+    if auto_install_disabled() {
+        return bin.to_string();
+    }
+    let Some((installer, pkgs)) = auto_install_plan(bin) else {
+        return bin.to_string();
+    };
+    let set = ATTEMPTED_LSP_INSTALLS
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    if let Ok(mut g) = set.lock() {
+        if !g.insert(bin.to_string()) {
+            return local_lsp_binary(bin)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| bin.to_string());
+        }
+    }
+
+    let base = lsp_data_dir();
+    let _ = std::fs::create_dir_all(base.join("bin"));
+
+    let ok = match installer {
+        "npm" if binary_on_path("npm") => {
+            let mut cmd = Command::new("npm");
+            cmd.args(["install", "--no-save", "--no-audit", "--no-fund", "--prefix"])
+                .arg(&base)
+                .args(pkgs)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.status().map(|s| s.success()).unwrap_or(false)
+        }
+        "go" if binary_on_path("go") => {
+            let mut cmd = Command::new("go");
+            cmd.arg("install")
+                .args(pkgs)
+                .env("GOBIN", base.join("bin"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.status().map(|s| s.success()).unwrap_or(false)
+        }
+        "rustup" if binary_on_path("rustup") => {
+            let mut cmd = Command::new("rustup");
+            cmd.args(["component", "add"])
+                .args(pkgs)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            cmd.status().map(|s| s.success()).unwrap_or(false)
+        }
+        _ => false,
+    };
+
+    if ok {
+        if let Some(local) = local_lsp_binary(bin) {
+            return local.to_string_lossy().to_string();
+        }
+    }
+    bin.to_string()
 }
 
 fn send_lsp_message(stdin: &mut ChildStdin, msg: &Value) -> Result<(), String> {
@@ -265,8 +418,9 @@ fn run_lsp_sync(
         .to_lowercase();
     let (bin, args) = server_command_for_ext(&ext)
         .ok_or_else(|| "No LSP server available for this file type.".to_string())?;
+    let resolved_bin = ensure_lsp_binary(bin);
 
-    let mut cmd = Command::new(bin);
+    let mut cmd = Command::new(&resolved_bin);
     cmd.args(args)
         .current_dir(workspace_dir)
         .stdin(Stdio::piped())
@@ -595,8 +749,9 @@ pub fn collect_file_diagnostics(workspace_dir: &str, file_path: &Path) -> Vec<Va
     if !file_path.exists() {
         return Vec::new();
     }
+    let resolved_bin = ensure_lsp_binary(bin);
 
-    let mut cmd = Command::new(bin);
+    let mut cmd = Command::new(&resolved_bin);
     cmd.args(args)
         .current_dir(workspace_dir)
         .stdin(Stdio::piped())
@@ -769,5 +924,48 @@ mod tests {
         assert!(!report.contains("type error 20"));
         assert!(report.contains("... and 2 more"));
         assert!(report.ends_with("</diagnostics>"));
+    }
+
+    #[test]
+    fn test_lsp_auto_install_plan_and_local_bin_resolution() {
+        assert_eq!(
+            auto_install_plan("typescript-language-server"),
+            Some(("npm", &["typescript-language-server", "typescript"][..]))
+        );
+        assert_eq!(
+            auto_install_plan("gopls"),
+            Some(("go", &["golang.org/x/tools/gopls@latest"][..]))
+        );
+        assert_eq!(
+            auto_install_plan("rust-analyzer"),
+            Some(("rustup", &["rust-analyzer"][..]))
+        );
+        assert!(auto_install_plan("unknown-lsp").is_none());
+
+        let dir = std::env::temp_dir().join(format!(
+            "arunika_lsp_bin_{}",
+            arunika_contracts::paths::now_ms()
+        ));
+        let nm_bin = dir.join("node_modules").join(".bin");
+        std::fs::create_dir_all(&nm_bin).unwrap();
+        let fake_bin = if cfg!(windows) {
+            nm_bin.join("pyright-langserver.cmd")
+        } else {
+            nm_bin.join("pyright-langserver")
+        };
+        std::fs::write(&fake_bin, "echo ok").unwrap();
+
+        std::env::set_var("ARUNIKA_LSP_DIR", &dir);
+        std::env::set_var("ARUNIKA_DISABLE_LSP_DOWNLOAD", "true");
+        assert!(auto_install_disabled());
+        let found = local_lsp_binary("pyright-langserver");
+        assert_eq!(found, Some(fake_bin.clone()));
+        assert_eq!(
+            ensure_lsp_binary("pyright-langserver"),
+            fake_bin.to_string_lossy().to_string()
+        );
+        std::env::remove_var("ARUNIKA_LSP_DIR");
+        std::env::remove_var("ARUNIKA_DISABLE_LSP_DOWNLOAD");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
