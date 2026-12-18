@@ -124,7 +124,7 @@ pub fn grid_ir_tool_definition() -> Value {
                     },
                     "input_path": { "type": "string", "description": "Optional workspace-relative .xlsx or .csv file path to load before applying actions" },
                     "read_range": { "type": "string", "description": "Optional A1 range to read back after applying IR" },
-                    "output_path": { "type": "string", "description": "Optional workspace-relative .xlsx file path to write directly from the Rust grid engine" }
+                    "output_path": { "type": "string", "description": "Optional workspace-relative .xlsx or .csv file path to write directly from the Rust grid engine" }
                 },
                 "required": ["id"]
             }
@@ -219,9 +219,14 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let sheets = eng.all_sheets();
-        let bytes = export_workbook_xlsx_bytes(&sheets)?;
-        std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+        if out_rel.to_ascii_lowercase().ends_with(".csv") {
+            let csv_str = eng.model.to_csv();
+            std::fs::write(&target, csv_str.as_bytes()).map_err(|e| e.to_string())?;
+        } else {
+            let sheets = eng.all_sheets();
+            let bytes = export_workbook_xlsx_bytes(&sheets)?;
+            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+        }
         Some(target.to_string_lossy().to_string())
     } else {
         None
@@ -293,6 +298,18 @@ mod tests {
         assert_eq!(reimport["ok"], true);
         assert_eq!(reimport["read_range"][1][0], "Tea");
         assert_eq!(reimport["read_range"][1][1], "3");
+
+        let csv_out = execute_grid_ir(
+            &ws,
+            &json!({
+                "id": "ir-test-xlsx",
+                "output_path": "laporan.csv"
+            }),
+        );
+        assert_eq!(csv_out["ok"], true);
+        let csv_text = std::fs::read_to_string(tmp.join("laporan.csv")).unwrap();
+        assert!(csv_text.contains("Item,Qty,Total"));
+        assert!(csv_text.contains("Tea,3,"));
 
         let bad = json!({
             "id": "ir-test-xlsx",
