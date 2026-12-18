@@ -176,4 +176,18 @@ mod tests {
         .unwrap();
         assert!(sheet_xml.contains("<f>SUM(A1:A2)</f><v>30</v>"));
     }
+
+    #[test]
+    fn sort_range_fill_series_and_csv_export() {
+        let mut eng = GridEngine::new("Data", 6, 3);
+        eng.model.fill_series(RangeRef::parse("A1:A3").unwrap(), 10.0, 5.0);
+        eng.set_cell(CellRef::new(0, 1), GridValue::from_input("Zebra"));
+        eng.set_cell(CellRef::new(1, 1), GridValue::from_input("Alpha"));
+        eng.set_cell(CellRef::new(2, 1), GridValue::from_input("Mango"));
+        eng.model
+            .sort_range(RangeRef::parse("A1:B3").unwrap(), 1, true);
+        assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::Number(15.0));
+        assert_eq!(eng.get_cell(CellRef::new(0, 1)).as_display_string(), "Alpha");
+        assert_eq!(eng.model.to_csv(), "15,Alpha\n20,Mango\n10,Zebra");
+    }
 }

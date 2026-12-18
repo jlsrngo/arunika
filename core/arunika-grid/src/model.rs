@@ -251,4 +251,107 @@ impl GridModel {
     pub fn set_freeze_panes(&mut self, cell: Option<CellRef>) {
         self.freeze_panes = cell;
     }
+
+    pub fn sort_range(&mut self, range: RangeRef, key_col: u32, ascending: bool) {
+        if key_col < range.start.col || key_col > range.end.col {
+            return;
+        }
+        let mut rows: Vec<Vec<(GridValue, Option<String>, Option<CellStyle>)>> =
+            Vec::with_capacity(range.height() as usize);
+        for r in range.start.row..=range.end.row {
+            let mut row_cells = Vec::with_capacity(range.width() as usize);
+            for c in range.start.col..=range.end.col {
+                let addr = CellRef::new(r, c);
+                row_cells.push((
+                    self.get_cell(addr),
+                    self.formulas.get(&addr).cloned(),
+                    self.styles.get(&addr).cloned(),
+                ));
+            }
+            rows.push(row_cells);
+        }
+
+        let key_idx = (key_col - range.start.col) as usize;
+        rows.sort_by(|a, b| {
+            let va = &a[key_idx].0;
+            let vb = &b[key_idx].0;
+            let ord = match (va, vb) {
+                (GridValue::Empty, GridValue::Empty) => std::cmp::Ordering::Equal,
+                (GridValue::Empty, _) => std::cmp::Ordering::Greater,
+                (_, GridValue::Empty) => std::cmp::Ordering::Less,
+                (GridValue::Number(na), GridValue::Number(nb)) => {
+                    na.partial_cmp(nb).unwrap_or(std::cmp::Ordering::Equal)
+                }
+                _ => va
+                    .as_display_string()
+                    .to_lowercase()
+                    .cmp(&vb.as_display_string().to_lowercase()),
+            };
+            if ascending {
+                ord
+            } else {
+                ord.reverse()
+            }
+        });
+
+        for (dr, row_cells) in rows.into_iter().enumerate() {
+            let r = range.start.row + dr as u32;
+            for (dc, (val, formula, style)) in row_cells.into_iter().enumerate() {
+                let c = range.start.col + dc as u32;
+                let addr = CellRef::new(r, c);
+                self.cells.set(addr, val);
+                if let Some(f) = formula {
+                    self.formulas.insert(addr, f);
+                } else {
+                    self.formulas.remove(&addr);
+                }
+                if let Some(st) = style {
+                    self.styles.insert(addr, st);
+                } else {
+                    self.styles.remove(&addr);
+                }
+            }
+        }
+    }
+
+    pub fn fill_series(&mut self, range: RangeRef, start: f64, step: f64) {
+        let mut idx = 0usize;
+        for r in range.start.row..=range.end.row {
+            for c in range.start.col..=range.end.col {
+                let addr = CellRef::new(r, c);
+                self.set_cell(addr, GridValue::Number(start + step * idx as f64));
+                idx += 1;
+            }
+        }
+    }
+
+    pub fn to_csv(&self) -> String {
+        let mut max_r = 0u32;
+        let mut max_c = 0u32;
+        let mut has_any = false;
+        for (c, v) in self.cells.iter() {
+            if !v.is_empty() {
+                has_any = true;
+                max_r = max_r.max(c.row);
+                max_c = max_c.max(c.col);
+            }
+        }
+        if !has_any {
+            return String::new();
+        }
+        let mut lines = Vec::with_capacity(max_r as usize + 1);
+        for r in 0..=max_r {
+            let mut fields = Vec::with_capacity(max_c as usize + 1);
+            for c in 0..=max_c {
+                let s = self.get_cell(CellRef::new(r, c)).as_display_string();
+                if s.contains(',') || s.contains('"') || s.contains('\n') {
+                    fields.push(format!("\"{}\"", s.replace('"', "\"\"")));
+                } else {
+                    fields.push(s);
+                }
+            }
+            lines.push(fields.join(","));
+        }
+        lines.join("\n")
+    }
 }

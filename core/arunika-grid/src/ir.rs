@@ -35,6 +35,16 @@ pub enum GridIrAction {
         col_count: Option<u32>,
     },
     SwitchSheet { name: String },
+    SortRange {
+        range: String,
+        key_col: u32,
+        ascending: Option<bool>,
+    },
+    FillSeries {
+        range: String,
+        start: f64,
+        step: Option<f64>,
+    },
     Select { range: String },
     Undo,
     Redo,
@@ -190,6 +200,25 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
             }
             GridIrAction::SwitchSheet { name } => {
                 engine.switch_sheet(name.trim())?;
+            }
+            GridIrAction::SortRange {
+                range,
+                key_col,
+                ascending,
+            } => {
+                let r = RangeRef::parse(range)
+                    .ok_or_else(|| format!("[CHECK] action[{idx}] invalid sort range `{range}`"))?;
+                if *key_col < r.start.col || *key_col > r.end.col {
+                    return Err(format!(
+                        "[CHECK] action[{idx}] key_col {key_col} outside range `{range}`"
+                    ));
+                }
+                engine.model.sort_range(r, *key_col, ascending.unwrap_or(true));
+            }
+            GridIrAction::FillSeries { range, start, step } => {
+                let r = RangeRef::parse(range)
+                    .ok_or_else(|| format!("[CHECK] action[{idx}] invalid fill range `{range}`"))?;
+                engine.model.fill_series(r, *start, step.unwrap_or(1.0));
             }
             GridIrAction::Select { range } => {
                 let r = RangeRef::parse(range)

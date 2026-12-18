@@ -48,6 +48,8 @@ pub fn grid_ir_tool_definition() -> Value {
                                         "freeze_panes",
                                         "add_sheet",
                                         "switch_sheet",
+                                        "sort_range",
+                                        "fill_series",
                                         "select",
                                         "undo",
                                         "redo"
@@ -72,7 +74,10 @@ pub fn grid_ir_tool_definition() -> Value {
                                 "align": { "type": "string", "enum": ["left", "center", "right"] },
                                 "border": { "type": "string", "enum": ["thin", "medium"] },
                                 "border_color": { "type": "string", "description": "Hex RGB border color e.g. #222222" },
-                                "num_fmt": { "type": "string", "description": "Excel number format code e.g. #,##0 or 0.00%" }
+                                "num_fmt": { "type": "string", "description": "Excel number format code e.g. #,##0 or 0.00%" },
+                                "key_col": { "type": "integer", "minimum": 0 },
+                                "ascending": { "type": "boolean" },
+                                "step": { "type": "number" }
                             },
                             "required": ["op"]
                         }
