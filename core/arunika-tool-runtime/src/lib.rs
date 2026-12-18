@@ -16,6 +16,7 @@ pub mod image_ocr;
 pub mod json_repair;
 pub mod lsp;
 pub mod mcp;
+pub mod pdf;
 pub mod zen;
 pub mod open_app;
 pub mod plan;
@@ -267,6 +268,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     defs.push(grid::grid_ir_tool_definition());
     defs.push(word::word_ir_tool_definition());
     defs.push(deck::deck_ir_tool_definition());
+    defs.push(pdf::pdf_ir_tool_definition());
     defs.push(invalid_tool_definition());
     defs
 }
@@ -661,6 +663,7 @@ async fn execute_tool_call_inner(
         "grid_ir" => grid::execute_grid_ir(workspace_dir, arguments),
         "word_ir" => word::execute_word_ir(workspace_dir, arguments),
         "deck_ir" => deck::execute_deck_ir(workspace_dir, arguments),
+        "pdf_ir" => pdf::execute_pdf_ir(workspace_dir, arguments),
         "arunikazen_search_product" | "zen_search_product" | "pos_search_product" => {
             zen::execute_search_product(arguments).await
         }

@@ -144,6 +144,7 @@ dependencies = [
  "arunika-docs",
  "arunika-grid",
  "arunika-llm-runtime",
+ "arunika-pdf",
  "arunika-tool-runtime",
  "arunika-word",
  "axum",
@@ -194,6 +195,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arunika-pdf"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "arunika-tool-runtime"
 version = "0.1.0"
 dependencies = [
@@ -201,6 +211,7 @@ dependencies = [
  "arunika-deck",
  "arunika-docs",
  "arunika-grid",
+ "arunika-pdf",
  "arunika-word",
  "base64 0.22.1",
  "chrono",

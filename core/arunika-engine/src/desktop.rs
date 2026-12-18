@@ -619,13 +619,16 @@ async fn handle_parse_pdf(Json(body): Json<Value>) -> Response {
         Ok(p) => p,
         Err(e) => return Json(json!({ "error": e })).into_response(),
     };
-    let max_pages = body.get("maxPages").and_then(|v| v.as_u64()).map(|n| n as usize);
-    match arunika_docs::build_pdf_map(&path.to_string_lossy(), max_pages) {
-        Ok(json_str) => {
-            let parsed: Value = serde_json::from_str(&json_str).unwrap_or_else(|_| json!({}));
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => return Json(json!({ "error": e.to_string() })).into_response(),
+    };
+    match arunika_pdf::import_pdf_bytes(&bytes) {
+        Ok(doc) => {
+            let val = serde_json::to_value(&doc).unwrap_or_else(|_| json!({}));
             Json(json!({
                 "success": true,
-                "data": parsed
+                "data": val
             }))
             .into_response()
         }
