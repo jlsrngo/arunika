@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–10 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 11 (Halaman Settings).
+**Status Saat Ini:** Batch 1–11 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 12 (Halaman Knowledge).
 
 ---
 
@@ -36,7 +36,7 @@
 | **Batch 8** | Panel kiri & view: SOP Playbook + Folder Ingestion | `SopPlaybookPanel.tsx`, `SopPlaybookCenterView.tsx`, `FolderIngestionBanner.tsx` | `core/arunika-ui/src/panels/sop/*` | **Selesai** |
 | **Batch 9** | Panel kanan: Chat Panel, input, mentions/slash commands, question card | `WorkstationRightChat.tsx`, `chat/*`, `QuestionPromptCard.tsx` | `core/arunika-ui/src/panels/chat/*` | **Selesai** |
 | **Batch 10** | Panel tengah: Tab bar, breadcrumbs, editor teks, & split diff viewer | `WorkstationCenterPanel.tsx`, `tabs/*` | `core/arunika-ui/src/panels/center/*` | **Selesai** |
-| **Batch 11** | Halaman Settings | `SettingsPage.tsx` | `core/arunika-ui/src/pages/settings.rs` | Belum |
+| **Batch 11** | Halaman Settings | `SettingsPage.tsx` | `core/arunika-ui/src/pages/settings/*` | **Selesai** |
 | **Batch 12** | Halaman Knowledge | `KnowledgePage.tsx` | `core/arunika-ui/src/pages/knowledge.rs` | Belum |
 | **Batch 13** | Halaman History & Tasks Board | `HistoryPage.tsx`, `TasksBoardPage.tsx` | `core/arunika-ui/src/pages/{history,tasks}.rs` | Belum |
 | **Batch 14** | Viewer: Spreadsheet / Grid | `SpreadsheetViewer.tsx`, `grid/GridRenderer.tsx` | `core/arunika-ui/src/viewers/grid.rs` | Belum |
@@ -108,6 +108,17 @@
   - Editor teks berbasis `EditorState` + `Editor` (`line_number(true)`, tracking cursor `Ln/Col`), `SplitDiffViewer` berdampingan dengan aksi Discard/Accept baseline, serta slot viewer `Grid`/`Word`/`Deck`/`Pdf` dan `SopCenterView`.
 - Menghubungkan `CenterWorkspaceHost` dan seluruh event tab/file/diff/SOP di [`core/arunika-ui/src/shell/dock_host.rs`](core/arunika-ui/src/shell/dock_host.rs) & [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
 
+### Batch 11 — Halaman Settings (`SettingsPage`) & Shared `EngineBridge::dispatch_json`
+- Menambahkan helper `EngineBridge::dispatch_json` di [`core/arunika-ui/src/engine_bridge.rs`](core/arunika-ui/src/engine_bridge.rs) dan mendelegasikan `panels/sop/model.rs` ke sana agar tidak ada duplikasi dispatch lokal.
+- Membangun [`core/arunika-ui/src/pages/settings/model.rs`](core/arunika-ui/src/pages/settings/model.rs) & [`core/arunika-ui/src/pages/settings/mod.rs`](core/arunika-ui/src/pages/settings/mod.rs) dengan 6 tab penuh secara in-process:
+  - **Model Providers:** CRUD provider, preset cepat (OpenAI/Anthropic/Google/Groq/OpenRouter/Ollama/Custom), fetch models, test koneksi, toggle active/disabled.
+  - **Connection CLI:** Status & kuota `claude`, `codex`, `antigravity`, `opencode`, `kiro`, `groq`, harvest credentials, refresh, connect, ping bridge.
+  - **Connection Apps:** Integrasi ArunikaZen ERP / POS (`pos-config`, `pos-detect`, `pos-test`).
+  - **Office Automation:** 4 toggle preferensi otomasi (`autoOpenOffice`, `autoBackup`, `desktopNotification`, `smartCompaction`) persisten langsung lewat `EngineRuntime::patch_settings`.
+  - **Messaging Apps:** Konfigurasi & verifikasi Telegram Bot Gateway (dengan native folder picker) + status WhatsApp Bridge.
+  - **Account & License:** Profil workstation & account list (`/api/account`, `settings.account`).
+- Menghubungkan `SettingsPage` ke rute `AppRoute::Settings` serta refresh daftar model `ChatPanel` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -116,7 +127,7 @@
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
 | Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (16/16)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, Chat, Center/SplitDiff, tema, `EngineBridge`, dan shell lulus dalam 2.17s. |
+| `cargo test -p arunika-ui` | **Lulus (18/18)** | Semua test Explorer, Search/QuickOpen, Source Control, SOP, Chat, Center/SplitDiff, Settings, tema, `EngineBridge`, dan shell lulus dalam 0.02s. |
 | `cargo check -p arunika-ui --bins` | **Lulus** | Kompilasi `3.77s`, 0 error. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
@@ -127,4 +138,4 @@
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 11:** Implementasikan halaman Settings (`core/arunika-ui/src/pages/settings.rs`: Providers, CLI connections, App connections, Office Automation, Messaging Apps, Account & License).
+1. **Batch 12:** Implementasikan halaman Knowledge (`core/arunika-ui/src/pages/knowledge/*`: graph/list knowledge nodes, node inspector/create/edit/toggle/delete, connections/edges, upload dokumen, & sync Google Sheets/URLs).

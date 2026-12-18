@@ -75,4 +75,37 @@ impl EngineBridge {
         });
         rx
     }
+
+    pub async fn dispatch_json(
+        &self,
+        method: &str,
+        path: &str,
+        payload: Value,
+    ) -> Result<Value, String> {
+        let body = if method.eq_ignore_ascii_case("GET") && payload.is_null() {
+            None
+        } else {
+            Some(serde_json::to_vec(&payload).map_err(|e| e.to_string())?)
+        };
+        let headers = vec![("content-type".to_string(), "application/json".to_string())];
+        let rt = self.runtime.clone();
+        let m = method.to_string();
+        let p = path.to_string();
+        let rx = self.spawn_bg(async move { rt.dispatch_local(&m, &p, headers, body).await });
+        let (status, _, bytes) = rx
+            .await
+            .map_err(|_| "Engine dispatch task dropped".to_string())?;
+        let parsed: Value =
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::json!({}));
+        if (200..300).contains(&status) {
+            Ok(parsed)
+        } else {
+            Err(parsed
+                .get("error")
+                .or_else(|| parsed.get("message"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("Engine status {}", status)))
+        }
+    }
 }

@@ -1,6 +1,6 @@
 use crate::engine_bridge::EngineBridge;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SopStepDef {
@@ -176,23 +176,5 @@ pub async fn dispatch_json(
     path: &str,
     payload: Value,
 ) -> Result<Value, String> {
-    let body = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
-    let headers = vec![("content-type".to_string(), "application/json".to_string())];
-    let rt = engine.engine().clone();
-    let m = method.to_string();
-    let p = path.to_string();
-    let rx = engine.spawn_bg(async move { rt.dispatch_local(&m, &p, headers, Some(body)).await });
-    let (status, _, bytes) = rx
-        .await
-        .map_err(|_| "Engine dispatch task dropped".to_string())?;
-    let parsed: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
-    if (200..300).contains(&status) {
-        Ok(parsed)
-    } else {
-        Err(parsed
-            .get("error")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| format!("Engine status {}", status)))
-    }
+    engine.dispatch_json(method, path, payload).await
 }

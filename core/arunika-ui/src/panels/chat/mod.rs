@@ -118,6 +118,16 @@ impl ChatPanel {
         self.active_session_id.as_deref()
     }
 
+    pub fn refresh_models(&mut self, cx: &mut Context<Self>) {
+        let settings = self.engine.engine().read_settings();
+        let default_model = self.engine.engine().default_model_ref();
+        self.model_choices = load_model_choices_from_settings(&settings, &default_model);
+        if self.model_index >= self.model_choices.len() {
+            self.model_index = 0;
+        }
+        cx.notify();
+    }
+
     pub fn set_workspace(&mut self, root: Option<String>, cx: &mut Context<Self>) {
         if self.workspace_root == root {
             return;

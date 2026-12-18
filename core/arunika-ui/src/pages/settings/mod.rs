@@ -1,0 +1,2197 @@
+pub mod model;
+
+use crate::engine_bridge::EngineBridge;
+use crate::theme::tabular_nums;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
+use model::{
+    AccountProfile, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs, PosStatusInfo,
+    ProviderItem, SettingsTab, automation_prefs_patch, mask_secret, parse_automation_prefs,
+    parse_cli_sources, parse_providers_list, provider_presets,
+};
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone)]
+pub enum SettingsPageEvent {
+    CloseRequested,
+    ProviderUpdated,
+}
+
+impl gpui_kit::EventEmitter<SettingsPageEvent> for SettingsPage {}
+
+pub struct SettingsPage {
+    engine: EngineBridge,
+    workspace_path: SharedString,
+    active_tab: SettingsTab,
+    loading: bool,
+    status_banner: Option<(bool, SharedString)>,
+
+    providers: Vec<ProviderItem>,
+    show_provider_form: bool,
+    editing_provider_id: Option<String>,
+    selected_preset: String,
+    prov_name_input: Entity<InputState>,
+    prov_url_input: Entity<InputState>,
+    prov_key_input: Entity<InputState>,
+    prov_model_input: Entity<InputState>,
+    fetched_models: Vec<String>,
+    provider_test_msg: Option<(bool, SharedString)>,
+
+    cli_sources: Vec<CliSourceItem>,
+    cli_busy: bool,
+
+    pos_host_input: Entity<InputState>,
+    pos_key_input: Entity<InputState>,
+    pos_user_input: Entity<InputState>,
+    pos_pass_input: Entity<InputState>,
+    pos_status: PosStatusInfo,
+
+    automation: OfficeAutomationPrefs,
+
+    msg_enabled: bool,
+    msg_token_input: Entity<InputState>,
+    msg_user_input: Entity<InputState>,
+    msg_folder_input: Entity<InputState>,
+    msg_status: MessagingStatusInfo,
+
+    active_account: Option<AccountProfile>,
+    stored_accounts: Vec<AccountProfile>,
+    acc_name_input: Entity<InputState>,
+    acc_email_input: Entity<InputState>,
+    acc_plan_input: Entity<InputState>,
+}
+
+impl SettingsPage {
+    pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let workspace_path: SharedString = engine
+            .engine()
+            .active_workspace_root()
+            .unwrap_or_default()
+            .into();
+
+        let page = Self {
+            engine,
+            workspace_path,
+            active_tab: SettingsTab::Models,
+            loading: false,
+            status_banner: None,
+
+            providers: Vec::new(),
+            show_provider_form: false,
+            editing_provider_id: None,
+            selected_preset: "openai".to_string(),
+            prov_name_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("e.g. OpenAI Production")),
+            prov_url_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("https://api.openai.com/v1")
+                    .default_value("https://api.openai.com/v1")
+            }),
+            prov_key_input: cx.new(|cx| InputState::new(window, cx).placeholder("sk-...")),
+            prov_model_input: cx.new(|cx| InputState::new(window, cx).placeholder("gpt-4o")),
+            fetched_models: Vec::new(),
+            provider_test_msg: None,
+
+            cli_sources: Vec::new(),
+            cli_busy: false,
+
+            pos_host_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:8080")),
+            pos_key_input: cx.new(|cx| InputState::new(window, cx).placeholder("API Key")),
+            pos_user_input: cx.new(|cx| InputState::new(window, cx).placeholder("Operator username")),
+            pos_pass_input: cx.new(|cx| InputState::new(window, cx).placeholder("Operator password")),
+            pos_status: PosStatusInfo::default(),
+
+            automation: OfficeAutomationPrefs::default(),
+
+            msg_enabled: false,
+            msg_token_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("123456:ABC-DEF...")),
+            msg_user_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Telegram User ID")),
+            msg_folder_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Target workspace folder")),
+            msg_status: MessagingStatusInfo::default(),
+
+            active_account: None,
+            stored_accounts: Vec::new(),
+            acc_name_input: cx.new(|cx| InputState::new(window, cx).placeholder("Display Name")),
+            acc_email_input: cx.new(|cx| InputState::new(window, cx).placeholder("you@company.com")),
+            acc_plan_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Workstation Pro")
+                    .default_value("Workstation Pro")
+            }),
+        };
+        page.refresh_all(window, cx);
+        page
+    }
+
+    pub fn set_workspace_path(&mut self, path: SharedString, cx: &mut Context<Self>) {
+        self.workspace_path = path;
+        cx.notify();
+    }
+
+    pub fn refresh_all(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        let win = window.window_handle();
+        let settings = engine.engine().read_settings();
+        let auto_prefs = parse_automation_prefs(&settings);
+        let saved_account = settings.get("account").cloned().unwrap_or(Value::Null);
+
+        cx.spawn(async move |this, cx| {
+            let prov_res = engine.dispatch_json("GET", "/api/providers", Value::Null).await;
+            let cli_res = engine
+                .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
+                .await;
+            let pos_cfg = engine
+                .dispatch_json("GET", "/api/desktop/pos-config", Value::Null)
+                .await;
+            let pos_st = engine
+                .dispatch_json("GET", "/api/pos/status", Value::Null)
+                .await;
+            let msg_cfg = engine
+                .dispatch_json("GET", "/api/messaging/config", Value::Null)
+                .await;
+            let msg_st = engine
+                .dispatch_json("GET", "/api/messaging/status", Value::Null)
+                .await;
+            let acc_res = engine.dispatch_json("GET", "/api/account", Value::Null).await;
+
+            let _ = cx.update_window(win, |_, window, app| {
+                let _ = this.update(app, |page, cx| {
+                    page.loading = false;
+                    page.automation = auto_prefs;
+
+                    if let Ok(v) = prov_res {
+                        page.providers = parse_providers_list(&v);
+                    }
+                    if let Ok(v) = cli_res {
+                        page.cli_sources = parse_cli_sources(&v);
+                    }
+
+                    if let Ok(v) = pos_cfg {
+                        let d = v.get("data").unwrap_or(&v);
+                        if let Some(h) = d.get("hostUrl").and_then(|s| s.as_str()) {
+                            page.pos_host_input
+                                .update(cx, |st, cx| st.set_value(h.to_string(), window, cx));
+                        }
+                        if let Some(k) = d.get("apiKey").and_then(|s| s.as_str()) {
+                            page.pos_key_input
+                                .update(cx, |st, cx| st.set_value(k.to_string(), window, cx));
+                        }
+                        if let Some(u) = d.get("username").and_then(|s| s.as_str()) {
+                            page.pos_user_input
+                                .update(cx, |st, cx| st.set_value(u.to_string(), window, cx));
+                        }
+                    }
+                    if let Ok(v) = pos_st {
+                        let d = v.get("data").unwrap_or(&v);
+                        page.pos_status = PosStatusInfo {
+                            connected: d.get("connected").and_then(|b| b.as_bool()).unwrap_or(false),
+                            store_name: d
+                                .get("store")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            operator_name: d
+                                .pointer("/operator/nama")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            message: d
+                                .get("message")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        };
+                    }
+
+                    if let Ok(v) = msg_cfg {
+                        let tg = v.get("telegram").unwrap_or(&v);
+                        page.msg_enabled = tg
+                            .get("enabled")
+                            .and_then(|b| b.as_bool())
+                            .unwrap_or(false);
+                        if let Some(t) = tg.get("botToken").and_then(|s| s.as_str()) {
+                            page.msg_token_input
+                                .update(cx, |st, cx| st.set_value(t.to_string(), window, cx));
+                        }
+                        if let Some(u) = tg.get("allowedUserId").and_then(|s| s.as_str()) {
+                            page.msg_user_input
+                                .update(cx, |st, cx| st.set_value(u.to_string(), window, cx));
+                        }
+                        if let Some(f) = tg.get("targetFolder").and_then(|s| s.as_str()) {
+                            page.msg_folder_input
+                                .update(cx, |st, cx| st.set_value(f.to_string(), window, cx));
+                        }
+                    }
+                    if let Ok(v) = msg_st {
+                        let tg = v.get("telegram").unwrap_or(&v);
+                        let wa = v.get("whatsapp").unwrap_or(&Value::Null);
+                        page.msg_status = MessagingStatusInfo {
+                            telegram_connected: tg
+                                .get("connected")
+                                .and_then(|b| b.as_bool())
+                                .unwrap_or(false),
+                            bot_username: tg
+                                .get("botUsername")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            whatsapp_connected: wa
+                                .get("connected")
+                                .and_then(|b| b.as_bool())
+                                .unwrap_or(false),
+                            whatsapp_phone: wa
+                                .get("phoneNumber")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        };
+                    }
+
+                    let mut accounts_list = Vec::new();
+                    let mut active_id = None;
+                    if let Ok(v) = acc_res {
+                        active_id = v
+                            .get("activeAccountId")
+                            .and_then(|s| s.as_str())
+                            .map(|s| s.to_string());
+                        if let Some(arr) = v.get("accounts").and_then(|a| a.as_array()) {
+                            for item in arr {
+                                let id = item
+                                    .get("id")
+                                    .and_then(|s| s.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let email = item
+                                    .get("email")
+                                    .and_then(|s| s.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                if !email.is_empty() {
+                                    accounts_list.push(AccountProfile {
+                                        id,
+                                        email,
+                                        name: String::new(),
+                                        plan: "Connected Account".to_string(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    page.stored_accounts = accounts_list.clone();
+                    if let Some(email) = saved_account.get("email").and_then(|s| s.as_str()) {
+                        if !email.trim().is_empty() {
+                            page.active_account = Some(AccountProfile {
+                                id: "local".to_string(),
+                                email: email.to_string(),
+                                name: saved_account
+                                    .get("name")
+                                    .and_then(|s| s.as_str())
+                                    .unwrap_or("")
+                                    .to_string(),
+                                plan: saved_account
+                                    .get("plan")
+                                    .and_then(|s| s.as_str())
+                                    .unwrap_or("Workstation Pro")
+                                    .to_string(),
+                            });
+                        }
+                    } else if let Some(aid) = active_id {
+                        page.active_account =
+                            accounts_list.into_iter().find(|a| a.id == aid);
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn set_banner(&mut self, ok: bool, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.status_banner = Some((ok, msg.into()));
+        cx.notify();
+    }
+
+    fn open_new_provider_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_provider_id = None;
+        self.selected_preset = "openai".to_string();
+        self.fetched_models.clear();
+        self.provider_test_msg = None;
+        self.prov_name_input
+            .update(cx, |st, cx| st.set_value("OpenAI".to_string(), window, cx));
+        self.prov_url_input.update(cx, |st, cx| {
+            st.set_value("https://api.openai.com/v1".to_string(), window, cx)
+        });
+        self.prov_key_input
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        self.prov_model_input
+            .update(cx, |st, cx| st.set_value("gpt-4o".to_string(), window, cx));
+        self.show_provider_form = true;
+        cx.notify();
+    }
+
+    fn open_edit_provider_form(
+        &mut self,
+        item: &ProviderItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing_provider_id = Some(item.id.clone());
+        self.selected_preset = item.provider_type.clone();
+        self.fetched_models.clear();
+        self.provider_test_msg = None;
+        self.prov_name_input
+            .update(cx, |st, cx| st.set_value(item.name.clone(), window, cx));
+        self.prov_url_input
+            .update(cx, |st, cx| st.set_value(item.base_url.clone(), window, cx));
+        self.prov_key_input
+            .update(cx, |st, cx| st.set_value(item.api_key.clone(), window, cx));
+        self.prov_model_input
+            .update(cx, |st, cx| st.set_value(item.model.clone(), window, cx));
+        self.show_provider_form = true;
+        cx.notify();
+    }
+
+    fn select_preset(
+        &mut self,
+        preset_id: &str,
+        label: &str,
+        default_url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_preset = preset_id.to_string();
+        if self.editing_provider_id.is_none() {
+            self.prov_name_input
+                .update(cx, |st, cx| st.set_value(label.to_string(), window, cx));
+        }
+        self.prov_url_input
+            .update(cx, |st, cx| st.set_value(default_url.to_string(), window, cx));
+        cx.notify();
+    }
+
+    fn save_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.prov_name_input.read(cx).value().trim().to_string();
+        let base_url = self.prov_url_input.read(cx).value().trim().to_string();
+        let api_key = self.prov_key_input.read(cx).value().trim().to_string();
+        let model = self.prov_model_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            self.set_banner(false, "Provider name is required.", cx);
+            return;
+        }
+        let payload = json!({
+            "name": name,
+            "type": self.selected_preset,
+            "baseUrl": base_url,
+            "apiKey": api_key,
+            "model": if model.is_empty() { "gpt-4o".to_string() } else { model },
+        });
+        let engine = self.engine.clone();
+        let editing = self.editing_provider_id.clone();
+        let win = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let res = if let Some(id) = editing {
+                engine
+                    .dispatch_json("PUT", &format!("/api/providers/{}", id), payload)
+                    .await
+            } else {
+                engine
+                    .dispatch_json("POST", "/api/providers", payload)
+                    .await
+            };
+            let refreshed = engine
+                .dispatch_json("GET", "/api/providers", Value::Null)
+                .await;
+            let _ = cx.update_window(win, |_, _, app| {
+                let _ = this.update(app, |page, cx| {
+                    match res {
+                        Ok(_) => {
+                            page.show_provider_form = false;
+                            page.editing_provider_id = None;
+                            page.set_banner(true, "Provider configuration saved.", cx);
+                            cx.emit(SettingsPageEvent::ProviderUpdated);
+                        }
+                        Err(e) => page.set_banner(false, e, cx),
+                    }
+                    if let Ok(v) = refreshed {
+                        page.providers = parse_providers_list(&v);
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_provider_active(&mut self, id: String, active: bool, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let _ = engine
+                .dispatch_json(
+                    "POST",
+                    &format!("/api/providers/{}/state", id),
+                    json!({ "active": active }),
+                )
+                .await;
+            let refreshed = engine
+                .dispatch_json("GET", "/api/providers", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if let Ok(v) = refreshed {
+                    page.providers = parse_providers_list(&v);
+                }
+                cx.emit(SettingsPageEvent::ProviderUpdated);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn delete_provider(&mut self, id: String, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("DELETE", &format!("/api/providers/{}", id), Value::Null)
+                .await;
+            let refreshed = engine
+                .dispatch_json("GET", "/api/providers", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(_) => page.set_banner(true, format!("Removed provider {}.", id), cx),
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                if let Ok(v) = refreshed {
+                    page.providers = parse_providers_list(&v);
+                }
+                cx.emit(SettingsPageEvent::ProviderUpdated);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn fetch_models_for_form(&mut self, cx: &mut Context<Self>) {
+        let payload = json!({
+            "type": self.selected_preset,
+            "baseUrl": self.prov_url_input.read(cx).value().trim().to_string(),
+            "apiKey": self.prov_key_input.read(cx).value().trim().to_string(),
+        });
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/providers/fetch-models", payload)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(v) => {
+                        let list = v
+                            .get("models")
+                            .or_else(|| v.get("data"))
+                            .and_then(|a| a.as_array())
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|x| {
+                                        x.as_str()
+                                            .map(|s| s.to_string())
+                                            .or_else(|| {
+                                                x.get("id")
+                                                    .and_then(|s| s.as_str())
+                                                    .map(|s| s.to_string())
+                                            })
+                                    })
+                                    .take(24)
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default();
+                        let count = list.len();
+                        page.fetched_models = list;
+                        page.set_banner(true, format!("Fetched {} models.", count), cx);
+                    }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn test_provider_form(&mut self, cx: &mut Context<Self>) {
+        let payload = json!({
+            "type": self.selected_preset,
+            "baseUrl": self.prov_url_input.read(cx).value().trim().to_string(),
+            "apiKey": self.prov_key_input.read(cx).value().trim().to_string(),
+            "model": self.prov_model_input.read(cx).value().trim().to_string(),
+        });
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/providers/test", payload)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(v) => {
+                        let ok = v.get("success").and_then(|b| b.as_bool()).unwrap_or(true);
+                        let msg = v
+                            .get("reply")
+                            .or_else(|| v.get("error"))
+                            .and_then(|s| s.as_str())
+                            .unwrap_or(if ok { "Connection verified" } else { "Test failed" })
+                            .to_string();
+                        page.provider_test_msg = Some((ok, msg.into()));
+                    }
+                    Err(e) => {
+                        page.provider_test_msg = Some((false, e.into()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_cli_action(&mut self, path: &'static str, body: Value, cx: &mut Context<Self>) {
+        if self.cli_busy {
+            return;
+        }
+        self.cli_busy = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let action_res = engine.dispatch_json("POST", path, body).await;
+            let status_res = engine
+                .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.cli_busy = false;
+                if let Ok(v) = status_res {
+                    page.cli_sources = parse_cli_sources(&v);
+                }
+                match action_res {
+                    Ok(v) => {
+                        let msg = v
+                            .get("message")
+                            .or_else(|| v.get("detail"))
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("CLI sync completed.")
+                            .to_string();
+                        page.set_banner(true, msg, cx);
+                    }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn save_pos_config(&mut self, cx: &mut Context<Self>) {
+        let payload = json!({
+            "hostUrl": self.pos_host_input.read(cx).value().trim().to_string(),
+            "apiKey": self.pos_key_input.read(cx).value().trim().to_string(),
+            "username": self.pos_user_input.read(cx).value().trim().to_string(),
+            "password": self.pos_pass_input.read(cx).value().trim().to_string(),
+        });
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/desktop/pos-config", payload)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(_) => page.set_banner(true, "ArunikaZen ERP credentials saved.", cx),
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_pos_action(&mut self, path: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let payload = json!({
+            "hostUrl": self.pos_host_input.read(cx).value().trim().to_string(),
+            "apiKey": self.pos_key_input.read(cx).value().trim().to_string(),
+            "username": self.pos_user_input.read(cx).value().trim().to_string(),
+            "password": self.pos_pass_input.read(cx).value().trim().to_string(),
+        });
+        let engine = self.engine.clone();
+        let win = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let res = engine.dispatch_json("POST", path, payload).await;
+            let _ = cx.update_window(win, |_, window, app| {
+                let _ = this.update(app, |page, cx| {
+                    match res {
+                        Ok(v) => {
+                            let d = v.get("data").unwrap_or(&v);
+                            if let Some(h) = d.get("hostUrl").and_then(|s| s.as_str()) {
+                                page.pos_host_input
+                                    .update(cx, |st, cx| st.set_value(h.to_string(), window, cx));
+                            }
+                            let connected = d
+                                .get("connected")
+                                .or_else(|| d.get("success"))
+                                .and_then(|b| b.as_bool())
+                                .unwrap_or(true);
+                            let msg = d
+                                .get("message")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or(if connected { "Connection verified" } else { "Not detected" })
+                                .to_string();
+                            page.pos_status.connected = connected;
+                            page.pos_status.message = msg.clone();
+                            page.set_banner(connected, msg, cx);
+                        }
+                        Err(e) => page.set_banner(false, e, cx),
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_automation_pref(&mut self, field: &'static str, cx: &mut Context<Self>) {
+        match field {
+            "auto_open_office" => self.automation.auto_open_office = !self.automation.auto_open_office,
+            "auto_backup" => self.automation.auto_backup = !self.automation.auto_backup,
+            "desktop_notification" => {
+                self.automation.desktop_notification = !self.automation.desktop_notification
+            }
+            "smart_compaction" => self.automation.smart_compaction = !self.automation.smart_compaction,
+            _ => {}
+        }
+        let _ = self
+            .engine
+            .engine()
+            .patch_settings(&automation_prefs_patch(&self.automation));
+        self.set_banner(true, "Automation preferences updated.", cx);
+    }
+
+    fn save_messaging_config(&mut self, cx: &mut Context<Self>) {
+        let payload = json!({
+            "telegram": {
+                "enabled": self.msg_enabled,
+                "botToken": self.msg_token_input.read(cx).value().trim().to_string(),
+                "allowedUserId": self.msg_user_input.read(cx).value().trim().to_string(),
+                "targetFolder": self.msg_folder_input.read(cx).value().trim().to_string(),
+            }
+        });
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("PUT", "/api/messaging/config", payload)
+                .await;
+            let st_res = engine
+                .dispatch_json("GET", "/api/messaging/status", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if let Ok(v) = st_res {
+                    let tg = v.get("telegram").unwrap_or(&v);
+                    page.msg_status.telegram_connected = tg
+                        .get("connected")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false);
+                    page.msg_status.bot_username = tg
+                        .get("botUsername")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                }
+                match res {
+                    Ok(_) => page.set_banner(true, "Messaging gateway configuration saved.", cx),
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn test_telegram_token(&mut self, cx: &mut Context<Self>) {
+        let payload = json!({
+            "platform": "telegram",
+            "botToken": self.msg_token_input.read(cx).value().trim().to_string(),
+        });
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/messaging/test", payload)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(v) => {
+                        let ok = v.get("ok").or_else(|| v.get("success")).and_then(|b| b.as_bool()).unwrap_or(true);
+                        let msg = v
+                            .get("username")
+                            .and_then(|s| s.as_str())
+                            .map(|u| format!("Verified bot @{}", u))
+                            .or_else(|| v.get("error").and_then(|s| s.as_str()).map(|s| s.to_string()))
+                            .unwrap_or_else(|| "Telegram token check finished.".to_string());
+                        page.set_banner(ok, msg, cx);
+                    }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn browse_messaging_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let win = window.window_handle();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Target Workspace Folder for Telegram Gateway".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(first) = paths.into_iter().next() {
+                    let chosen = first.to_string_lossy().to_string();
+                    let _ = cx.update_window(win, |_, window, app| {
+                        let _ = this.update(app, |page, cx| {
+                            page.msg_folder_input
+                                .update(cx, |st, cx| st.set_value(chosen, window, cx));
+                            cx.notify();
+                        });
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn save_local_account(&mut self, cx: &mut Context<Self>) {
+        let email = self.acc_email_input.read(cx).value().trim().to_string();
+        if email.is_empty() {
+            self.set_banner(false, "Account email is required.", cx);
+            return;
+        }
+        let name = self.acc_name_input.read(cx).value().trim().to_string();
+        let plan = self.acc_plan_input.read(cx).value().trim().to_string();
+        let clean_plan = if plan.is_empty() {
+            "Workstation Pro".to_string()
+        } else {
+            plan
+        };
+        let _ = self.engine.engine().patch_settings(&json!({
+            "account": {
+                "email": email,
+                "name": name,
+                "plan": clean_plan,
+            }
+        }));
+        self.active_account = Some(AccountProfile {
+            id: "local".to_string(),
+            email: email.clone(),
+            name,
+            plan: clean_plan,
+        });
+        self.set_banner(true, format!("Signed in as {}.", email), cx);
+    }
+
+    fn sign_out_account(&mut self, cx: &mut Context<Self>) {
+        let _ = self.engine.engine().patch_settings(&json!({
+            "account": Value::Null
+        }));
+        self.active_account = None;
+        self.set_banner(true, "Signed out. Local offline mode active.", cx);
+    }
+
+    fn render_section_card(cx: &App) -> gpui_kit::Div {
+        div()
+            .v_flex()
+            .gap_3()
+            .p_4()
+            .rounded(px(8.0))
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(cx.theme().border)
+    }
+
+    fn render_models_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut container = div().v_flex().gap_4().w_full();
+
+        container = container.child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Configured LLM Providers"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} provider endpoints configured in workspace.",
+                                    self.providers.len()
+                                ))
+                                .font_features(tabular_nums()),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("settings-refresh-providers")
+                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .label("Refresh")
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.refresh_all(window, cx);
+                                })),
+                        )
+                        .when(!self.show_provider_form, |this| {
+                            this.child(
+                                Button::new("settings-add-provider")
+                                    .icon(Icon::new(IconName::Plus).xsmall())
+                                    .label("Add Provider")
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_new_provider_form(window, cx);
+                                    })),
+                            )
+                        }),
+                ),
+        );
+
+        if self.show_provider_form {
+            let mut form = Self::render_section_card(cx);
+            form = form.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(if self.editing_provider_id.is_some() {
+                                "Edit Provider Endpoint"
+                            } else {
+                                "Add Model Provider"
+                            }),
+                    )
+                    .child(
+                        Button::new("prov-form-close")
+                            .icon(Icon::new(IconName::Close).xsmall())
+                            .ghost()
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_provider_form = false;
+                                this.editing_provider_id = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
+
+            let mut presets_row = div().h_flex().flex_wrap().gap_1();
+            for (pid, label, default_url) in provider_presets() {
+                let selected = self.selected_preset == *pid;
+                let pid_s = (*pid).to_string();
+                let label_s = (*label).to_string();
+                let url_s = (*default_url).to_string();
+                presets_row = presets_row.child(
+                    Button::new(SharedString::from(format!("preset-{}", pid_s)))
+                        .label(*label)
+                        .with_variant(if selected {
+                            gpui_kit::component::button::ButtonVariant::Secondary
+                        } else {
+                            gpui_kit::component::button::ButtonVariant::Ghost
+                        })
+                        .xsmall()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select_preset(&pid_s, &label_s, &url_s, window, cx);
+                        })),
+                );
+            }
+            form = form.child(presets_row);
+
+            form = form.child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Display Name"),
+                                    )
+                                    .child(Input::new(&self.prov_name_input).small()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Default Model"),
+                                    )
+                                    .child(Input::new(&self.prov_model_input).small()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Base URL"),
+                            )
+                            .child(Input::new(&self.prov_url_input).small()),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("API Key"),
+                            )
+                            .child(Input::new(&self.prov_key_input).small()),
+                    ),
+            );
+
+            if !self.fetched_models.is_empty() {
+                let mut chips = div().h_flex().flex_wrap().gap_1();
+                for model_id in &self.fetched_models {
+                    let mid = model_id.clone();
+                    chips = chips.child(
+                        Button::new(SharedString::from(format!("fetched-model-{}", mid)))
+                            .label(mid.clone())
+                            .ghost()
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let m = mid.clone();
+                                this.prov_model_input
+                                    .update(cx, |st, cx| st.set_value(m, window, cx));
+                                cx.notify();
+                            })),
+                    );
+                }
+                form = form.child(chips);
+            }
+
+            if let Some((ok, msg)) = &self.provider_test_msg {
+                form = form.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(6.0))
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(if *ok {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().danger
+                        })
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child(msg.clone()),
+                );
+            }
+
+            form = form.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("prov-fetch-models")
+                                    .label("Fetch Models")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.fetch_models_for_form(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("prov-test-conn")
+                                    .label("Test Connection")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.test_provider_form(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("prov-cancel")
+                                    .label("Cancel")
+                                    .ghost()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_provider_form = false;
+                                        this.editing_provider_id = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("prov-save")
+                                    .icon(Icon::new(IconName::Check).xsmall())
+                                    .label("Save Provider")
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.save_provider(window, cx);
+                                    })),
+                            ),
+                    ),
+            );
+            container = container.child(form);
+        }
+
+        if self.providers.is_empty() {
+            container = container.child(
+                Self::render_section_card(cx).child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("No providers configured yet. Add an API provider or sign in via Connection CLI."),
+                ),
+            );
+        } else {
+            let mut list = div().v_flex().gap_2();
+            for item in &self.providers {
+                let item_for_edit = item.clone();
+                let id_toggle = item.id.clone();
+                let next_active = !item.active;
+                let id_del = item.id.clone();
+
+                list = list.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .p_3()
+                        .rounded(px(8.0))
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(item.name.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded(px(4.0))
+                                                .bg(cx.theme().background)
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .text_xs()
+                                                .text_color(if item.active {
+                                                    cx.theme().primary
+                                                } else {
+                                                    cx.theme().muted_foreground
+                                                })
+                                                .child(if item.active { "Active" } else { "Disabled" }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .truncate()
+                                        .child(format!(
+                                            "{} · {} · Key {}",
+                                            if item.model.is_empty() {
+                                                "auto"
+                                            } else {
+                                                &item.model
+                                            },
+                                            if item.base_url.is_empty() {
+                                                "Local-CLI Bridge"
+                                            } else {
+                                                &item.base_url
+                                            },
+                                            mask_secret(&item.api_key),
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new(SharedString::from(format!("prov-toggle-{}", item.id)))
+                                        .label(if item.active { "Disable" } else { "Enable" })
+                                        .secondary()
+                                        .xsmall()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_provider_active(
+                                                id_toggle.clone(),
+                                                next_active,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .when(!item.is_cli, |this| {
+                                    this.child(
+                                        Button::new(SharedString::from(format!("prov-edit-{}", item.id)))
+                                            .label("Edit")
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_edit_provider_form(
+                                                    &item_for_edit,
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!("prov-del-{}", item.id)))
+                                            .icon(Icon::new(IconName::Delete).xsmall())
+                                            .danger()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.delete_provider(id_del.clone(), cx);
+                                            })),
+                                    )
+                                }),
+                        ),
+                );
+            }
+            container = container.child(list);
+        }
+
+        container
+    }
+
+    fn render_cli_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut container = div().v_flex().gap_4().w_full();
+
+        container = container.child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Local-CLI Bridge Subscriptions"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Harvests existing CLI OAuth credentials and routes local model pools in-process."),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("cli-ping-bridge")
+                                .label("Ping Bridge")
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.refresh_cli_action(
+                                        "/api/providers/local-cli/ping",
+                                        json!({}),
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new("cli-harvest-all")
+                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .label(if self.cli_busy {
+                                    "Syncing..."
+                                } else {
+                                    "Harvest Credentials"
+                                })
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.refresh_cli_action(
+                                        "/api/providers/local-cli/harvest",
+                                        json!({}),
+                                        cx,
+                                    );
+                                })),
+                        ),
+                ),
+        );
+
+        let mut list = div().v_flex().gap_2();
+        for cli in &self.cli_sources {
+            let sid_refresh = cli.id.clone();
+            let sid_connect = cli.id.clone();
+            list = list.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .p_3()
+                    .rounded(px(8.0))
+                    .bg(cx.theme().secondary)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(cli.display_name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(cli.vendor.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded(px(4.0))
+                                            .bg(cx.theme().background)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .text_xs()
+                                            .text_color(if cli.connected && !cli.expired {
+                                                cx.theme().primary
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            })
+                                            .child(if cli.connected {
+                                                if cli.expired {
+                                                    "Expired"
+                                                } else {
+                                                    "Connected"
+                                                }
+                                            } else {
+                                                "Disconnected"
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{}{}{}",
+                                        if cli.account_email.is_empty() {
+                                            format!("CLI: {}", cli.login_command)
+                                        } else {
+                                            cli.account_email.clone()
+                                        },
+                                        if cli.quota_summary.is_empty() { "" } else { " · " },
+                                        cli.quota_summary
+                                    ))
+                                    .font_features(tabular_nums()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new(SharedString::from(format!("cli-refresh-{}", cli.id)))
+                                    .label("Refresh")
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.refresh_cli_action(
+                                            "/api/providers/local-cli/refresh",
+                                            json!({ "source": sid_refresh.clone() }),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("cli-connect-{}", cli.id)))
+                                    .label("Connect")
+                                    .secondary()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.refresh_cli_action(
+                                            "/api/providers/local-cli/connect",
+                                            json!({ "source": sid_connect.clone() }),
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        container.child(list)
+    }
+
+    fn render_apps_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        Self::render_section_card(cx)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("ArunikaZen Business & ERP Integration"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(if self.pos_status.connected {
+                                        format!(
+                                            "Linked to {} · Operator: {}",
+                                            self.pos_status.store_name,
+                                            if self.pos_status.operator_name.is_empty() {
+                                                "Admin"
+                                            } else {
+                                                &self.pos_status.operator_name
+                                            }
+                                        )
+                                    } else {
+                                        "Connect ArunikaZen ERP / POS to query inventory and reconcile invoices."
+                                            .to_string()
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(4.0))
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .text_color(if self.pos_status.connected {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            })
+                            .child(if self.pos_status.connected {
+                                "Active & Linked"
+                            } else {
+                                "Standby / Unlinked"
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("ERP Host URL"),
+                                    )
+                                    .child(Input::new(&self.pos_host_input).small()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("API Key"),
+                                    )
+                                    .child(Input::new(&self.pos_key_input).small()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Operator Username"),
+                                    )
+                                    .child(Input::new(&self.pos_user_input).small()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Operator Password"),
+                                    )
+                                    .child(Input::new(&self.pos_pass_input).small()),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("pos-auto-detect")
+                                    .label("Auto-Detect Local")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.run_pos_action("/api/desktop/pos-detect", window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("pos-test")
+                                    .label("Test Connection")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.run_pos_action("/api/desktop/pos-test", window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        Button::new("pos-save")
+                            .icon(Icon::new(IconName::Check).xsmall())
+                            .label("Save ERP Config")
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_pos_config(cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn render_automation_row(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        desc: &'static str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .h_flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .p_4()
+            .rounded(px(8.0))
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(desc),
+                    ),
+            )
+            .child(
+                Button::new(SharedString::from(format!("auto-toggle-{}", id)))
+                    .label(if enabled { "Enabled" } else { "Off" })
+                    .with_variant(if enabled {
+                        gpui_kit::component::button::ButtonVariant::Secondary
+                    } else {
+                        gpui_kit::component::button::ButtonVariant::Ghost
+                    })
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_automation_pref(id, cx);
+                    })),
+            )
+    }
+
+    fn render_automation_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .v_flex()
+            .gap_3()
+            .w_full()
+            .child(self.render_automation_row(
+                "auto_open_office",
+                "Launch Office Applications in Foreground",
+                "Automatically bring newly generated spreadsheets or reports into view when created.",
+                self.automation.auto_open_office,
+                cx,
+            ))
+            .child(self.render_automation_row(
+                "auto_backup",
+                "Automatic Snapshot Backup Before Agent Edits",
+                "Preserve rollback baselines before file writes so Source Control can diff or revert.",
+                self.automation.auto_backup,
+                cx,
+            ))
+            .child(self.render_automation_row(
+                "desktop_notification",
+                "Workstation Turn Completion Alerts",
+                "Notify when long-running reconciliations, tool batches, or approvals complete.",
+                self.automation.desktop_notification,
+                cx,
+            ))
+            .child(self.render_automation_row(
+                "smart_compaction",
+                "Smart Context Compaction",
+                "Automatically summarize early conversation history when context approaches model limits.",
+                self.automation.smart_compaction,
+                cx,
+            ))
+    }
+
+    fn render_messaging_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut container = div().v_flex().gap_4().w_full();
+
+        container = container.child(
+            Self::render_section_card(cx)
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Telegram Bot Gateway"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(if self.msg_status.telegram_connected {
+                                            format!("Connected as @{}", self.msg_status.bot_username)
+                                        } else {
+                                            "Receive agent updates and trigger remote tasks via Telegram."
+                                                .to_string()
+                                        }),
+                                ),
+                        )
+                        .child(
+                            Button::new("msg-enable-toggle")
+                                .label(if self.msg_enabled {
+                                    "Gateway Active"
+                                } else {
+                                    "Gateway Disabled"
+                                })
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.msg_enabled = !this.msg_enabled;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .v_flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("Bot Token"),
+                                        )
+                                        .child(Input::new(&self.msg_token_input).small()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .v_flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("Allowed Telegram User ID"),
+                                        )
+                                        .child(Input::new(&self.msg_user_input).small()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Target Workspace Folder"),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .gap_2()
+                                        .child(div().flex_1().min_w_0().child(Input::new(&self.msg_folder_input).small()))
+                                        .child(
+                                            Button::new("msg-use-current")
+                                                .label("Current Folder")
+                                                .secondary()
+                                                .small()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    let cur = this.workspace_path.to_string();
+                                                    this.msg_folder_input.update(cx, |st, cx| {
+                                                        st.set_value(cur, window, cx)
+                                                    });
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("msg-browse-folder")
+                                                .icon(Icon::new(IconName::FolderOpen).xsmall())
+                                                .label("Browse")
+                                                .secondary()
+                                                .small()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.browse_messaging_folder(window, cx);
+                                                })),
+                                        ),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            Button::new("msg-test-token")
+                                .label("Verify Bot Token")
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.test_telegram_token(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("msg-save")
+                                .icon(Icon::new(IconName::Check).xsmall())
+                                .label("Save Messaging")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save_messaging_config(cx);
+                                })),
+                        ),
+                ),
+        );
+
+        container = container.child(
+            Self::render_section_card(cx).child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("WhatsApp Sidecar Bridge"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(if self.msg_status.whatsapp_connected {
+                                        format!("Linked number: {}", self.msg_status.whatsapp_phone)
+                                    } else {
+                                        "Disconnected. Enable sidecar pairing from Engine settings."
+                                            .to_string()
+                                    }),
+                            ),
+                    )
+                    .when(self.msg_status.whatsapp_connected, |this| {
+                        this.child(
+                            Button::new("wa-logout")
+                                .label("Disconnect")
+                                .danger()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let engine = this.engine.clone();
+                                    cx.spawn(async move |this, cx| {
+                                        let _ = engine
+                                            .dispatch_json(
+                                                "POST",
+                                                "/api/messaging/whatsapp/logout",
+                                                json!({}),
+                                            )
+                                            .await;
+                                        let _ = this.update(cx, |page, cx| {
+                                            page.msg_status.whatsapp_connected = false;
+                                            page.msg_status.whatsapp_phone.clear();
+                                            page.set_banner(true, "WhatsApp disconnected.", cx);
+                                        });
+                                    })
+                                    .detach();
+                                })),
+                        )
+                    }),
+            ),
+        );
+
+        container
+    }
+
+    fn render_account_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut container = div().v_flex().gap_4().w_full();
+
+        if let Some(acc) = &self.active_account {
+            container = container.child(
+                Self::render_section_card(cx).child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(if acc.name.is_empty() {
+                                            acc.email.clone()
+                                        } else {
+                                            format!("{} ({})", acc.name, acc.email)
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "License: {} · Native GPUI Workstation (Windows)",
+                                            acc.plan
+                                        )),
+                                ),
+                        )
+                        .child(
+                            Button::new("acc-signout")
+                                .label("Sign Out")
+                                .danger()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sign_out_account(cx);
+                                })),
+                        ),
+                ),
+            );
+        } else {
+            container = container.child(
+                Self::render_section_card(cx)
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Workstation Profile & License"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Local offline mode active · Native GPUI Workstation"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Display Name"),
+                                    )
+                                    .child(Input::new(&self.acc_name_input).small()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Email"),
+                                    )
+                                    .child(Input::new(&self.acc_email_input).small()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("License Plan"),
+                                    )
+                                    .child(Input::new(&self.acc_plan_input).small()),
+                            ),
+                    )
+                    .child(
+                        div().h_flex().justify_end().child(
+                            Button::new("acc-signin")
+                                .icon(Icon::new(IconName::Check).xsmall())
+                                .label("Save Profile")
+                                .primary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save_local_account(cx);
+                                })),
+                        ),
+                    ),
+            );
+        }
+
+        if !self.stored_accounts.is_empty() {
+            let mut accounts_box = Self::render_section_card(cx).child(
+                div()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Synced Engine Accounts"),
+            );
+            for acc in &self.stored_accounts {
+                accounts_box = accounts_box.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(6.0))
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(acc.email.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(acc.plan.clone()),
+                        ),
+                );
+            }
+            container = container.child(accounts_box);
+        }
+
+        container
+    }
+}
+
+fn tab_icon(tab: SettingsTab) -> IconName {
+    match tab {
+        SettingsTab::Models => IconName::Bot,
+        SettingsTab::Cli => IconName::Settings2,
+        SettingsTab::Apps => IconName::LayoutDashboard,
+        SettingsTab::Automation => IconName::Settings,
+        SettingsTab::Messaging => IconName::Inbox,
+        SettingsTab::Account => IconName::CircleCheck,
+    }
+}
+
+impl Render for SettingsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut tabs_row = div()
+            .h_flex()
+            .items_center()
+            .gap_2()
+            .pb_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .flex_shrink_0();
+        for tab in SettingsTab::all() {
+            let is_active = self.active_tab == *tab;
+            let target = *tab;
+            tabs_row = tabs_row.child(
+                Button::new(SharedString::from(format!("settings-tab-{}", tab.id())))
+                    .icon(Icon::new(tab_icon(target)).xsmall())
+                    .label(target.label())
+                    .with_variant(if is_active {
+                        gpui_kit::component::button::ButtonVariant::Secondary
+                    } else {
+                        gpui_kit::component::button::ButtonVariant::Ghost
+                    })
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.active_tab = target;
+                        this.status_banner = None;
+                        cx.notify();
+                    })),
+            );
+        }
+
+        div()
+            .v_flex()
+            .flex_1()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .bg(cx.theme().background)
+            .p_6()
+            .overflow_y_scrollbar()
+            .child(
+                div()
+                    .v_flex()
+                    .w_full()
+                    .max_w(px(980.0))
+                    .mx_auto()
+                    .gap_4()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xl()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child("Workstation System Settings"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(
+                                                "Configure model providers, CLI bridges, office automation, messaging, and account profile.",
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                Button::new("settings-back-workstation")
+                                    .label("Back to Workstation")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SettingsPageEvent::CloseRequested);
+                                    })),
+                            ),
+                    )
+                    .child(tabs_row)
+                    .when_some(self.status_banner.clone(), |this, (ok, msg)| {
+                        this.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .px_3()
+                                .py_2()
+                                .rounded(px(6.0))
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(if ok {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().danger
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .child(msg),
+                                )
+                                .child(
+                                    Button::new("settings-banner-close")
+                                        .icon(Icon::new(IconName::Close).xsmall())
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.status_banner = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    })
+                    .child(match self.active_tab {
+                        SettingsTab::Models => self.render_models_tab(cx).into_any_element(),
+                        SettingsTab::Cli => self.render_cli_tab(cx).into_any_element(),
+                        SettingsTab::Apps => self.render_apps_tab(cx).into_any_element(),
+                        SettingsTab::Automation => self.render_automation_tab(cx).into_any_element(),
+                        SettingsTab::Messaging => self.render_messaging_tab(cx).into_any_element(),
+                        SettingsTab::Account => self.render_account_tab(cx).into_any_element(),
+                    }),
+            )
+    }
+}
