@@ -53,6 +53,9 @@ pub trait ToolExecutor: Send + Sync {
     fn mcp_instructions_block(&self, _workspace_dir: &str) -> Option<String> {
         None
     }
+    fn resolve_tool_name(&self, name: &str) -> String {
+        name.to_string()
+    }
     fn run_native_ocr(&self, _image_path: &Path) -> Result<String, String> {
         Err("Native OCR not available".to_string())
     }

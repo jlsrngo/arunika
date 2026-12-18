@@ -108,20 +108,31 @@ pub(super) async fn execute_step_tool_calls(
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| gen_id("call"));
-            let fn_name = tc
-                .pointer("/function/name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("tool")
-                .to_string();
+            let mut fn_name = rt
+                .tools()
+                .resolve_tool_name(
+                    tc.pointer("/function/name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("tool"),
+                );
             let args_str = tc
                 .pointer("/function/arguments")
                 .and_then(|v| v.as_str())
                 .unwrap_or("{}");
 
-            let (args_val, syntax_error) = match rt.tools().repair_tool_args(args_str) {
-                Ok(val) => (val, None),
-                Err(err) => (json!({}), Some(err)),
+            let mut args_val = match rt.tools().repair_tool_args(args_str) {
+                Ok(val) => val,
+                Err(err) => {
+                    let original = fn_name.clone();
+                    arunika_contracts::paths::log_engine(
+                        "tool",
+                        &format!("⚠️ JSON argument syntax error for tool '{}': {}", original, err),
+                    );
+                    fn_name = "invalid".to_string();
+                    json!({ "tool": original, "error": err })
+                }
             };
+            let args_str = serde_json::to_string(&args_val).unwrap_or_else(|_| args_str.to_string());
 
             let tool_start = now_ms();
 
@@ -153,16 +164,10 @@ pub(super) async fn execute_step_tool_calls(
                 rt.save_store(store);
             });
 
-            let loop_warning = doom_loop_detector.check_and_record(&fn_name, args_str);
+            let loop_warning = doom_loop_detector.check_and_record(&fn_name, &args_str);
             let perm_check = agent.check_tool_permission(&fn_name, &args_val);
             let mut tool_aborted = false;
-            let (tool_out, is_blocked) = if let Some(err_msg) = syntax_error {
-                arunika_contracts::paths::log_engine(
-                    "tool",
-                    &format!("⚠️ JSON argument syntax error for tool '{}': {}", fn_name, err_msg),
-                );
-                (json!({ "error": err_msg, "blocked": true }), true)
-            } else if let Err(perm_err) = perm_check {
+            let (tool_out, is_blocked) = if let Err(perm_err) = perm_check {
                 (json!({ "error": perm_err, "blocked": true }), true)
             } else if let Some(warning) = loop_warning {
                 arunika_contracts::paths::log_engine(

@@ -139,6 +139,26 @@ impl ToolExecutor for ToolRuntime {
         mcp::mcp_instructions_block(workspace_dir)
     }
 
+    fn resolve_tool_name(&self, name: &str) -> String {
+        let lower = name.to_lowercase();
+        if lower == name {
+            return name.to_string();
+        }
+        let known = build_tool_definitions_filtered(zen::is_zen_active())
+            .into_iter()
+            .any(|d| {
+                d.pointer("/function/name")
+                    .or_else(|| d.get("name"))
+                    .and_then(|v| v.as_str())
+                    == Some(lower.as_str())
+            });
+        if known {
+            lower
+        } else {
+            name.to_string()
+        }
+    }
+
     fn run_native_ocr(&self, image_path: &Path) -> Result<String, String> {
         image_ocr::run_native_ocr(image_path)
     }
@@ -201,7 +221,26 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     defs.extend(governance::governance_tool_definitions());
     defs.extend(telegram::telegram_tool_definitions());
     defs.push(tasks::tasks_tool_definition());
+    defs.push(invalid_tool_definition());
     defs
+}
+
+pub fn invalid_tool_definition() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "invalid",
+            "description": "Do not use",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tool": { "type": "string" },
+                    "error": { "type": "string" }
+                },
+                "required": ["tool", "error"]
+            }
+        }
+    })
 }
 
 pub fn resolve_isolated_path(workspace_dir: &str, raw_file: &str) -> Result<PathBuf, String> {
@@ -554,6 +593,20 @@ pub async fn execute_tool_call(
                 json!({ "error": format!("Unknown MCP tool: {}", other) })
             }
         }
+        "invalid" => {
+            let tool = arguments
+                .get("tool")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let error = arguments
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Invalid tool arguments");
+            json!({
+                "tool": tool,
+                "error": format!("The arguments provided to the tool are invalid: {}", error)
+            })
+        }
         _ => json!({ "error": format!("Unknown tool: {}", name) }),
     }
 }
@@ -623,5 +676,30 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&ws_a);
         let _ = std::fs::remove_dir_all(&ws_b);
+    }
+
+    #[tokio::test]
+    async fn invalid_tool_fallback_and_case_insensitive_name_resolution() {
+        let rt = ToolRuntime::new(Arc::new(RecordingToolHost::new()));
+        assert_eq!(rt.resolve_tool_name("Read"), "read");
+        assert_eq!(rt.resolve_tool_name("NOT_A_TOOL"), "NOT_A_TOOL");
+        assert!(build_tool_definitions()
+            .iter()
+            .any(|d| d.pointer("/function/name").and_then(|v| v.as_str()) == Some("invalid")));
+        let out = execute_tool_call(
+            rt.host(),
+            "s",
+            "m",
+            "c",
+            "invalid",
+            &json!({ "tool": "read", "error": "bad json" }),
+            ".",
+        )
+        .await;
+        assert_eq!(out["tool"], "read");
+        assert_eq!(
+            out["error"],
+            "The arguments provided to the tool are invalid: bad json"
+        );
     }
 }
