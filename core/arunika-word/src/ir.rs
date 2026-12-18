@@ -1,8 +1,8 @@
 use crate::engine::WordEngine;
 use crate::model::{
     Align, Block, CharProps, CitationSource, ContentControlKind, CustomStyle, DocumentProtection,
-    ListKind, PageOrientation, ParaProps, RevisionKind, Run, SectionBreakType, SectionProps,
-    ShapeKind, TextCase,
+    FieldKind, ListKind, PageOrientation, ParaProps, RevisionKind, Run, SectionBreakType,
+    SectionProps, ShapeKind, SmartArtLayout, TextCase, WordChartKind, WordChartSeries,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -345,6 +345,29 @@ pub enum WordIrAction {
         padding_pt: Option<f32>,
         #[serde(default)]
         border_color: Option<String>,
+    },
+    AddField {
+        #[serde(default)]
+        field_kind: FieldKind,
+        #[serde(default)]
+        target: String,
+        #[serde(default)]
+        label: String,
+    },
+    AddChart {
+        title: String,
+        #[serde(default)]
+        chart_kind: WordChartKind,
+        #[serde(default)]
+        categories: Vec<String>,
+        #[serde(default)]
+        series: Vec<WordChartSeries>,
+    },
+    AddSmartArt {
+        #[serde(default)]
+        layout: SmartArtLayout,
+        #[serde(default)]
+        items: Vec<String>,
     },
     Undo,
     Redo,
@@ -823,6 +846,24 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                 border_color,
             } => {
                 engine.set_table_cell_style(*index, *row, *col, *padding_pt, border_color.clone())?;
+            }
+            WordIrAction::AddField {
+                field_kind,
+                target,
+                label,
+            } => {
+                engine.add_field(*field_kind, target, label);
+            }
+            WordIrAction::AddChart {
+                title,
+                chart_kind,
+                categories,
+                series,
+            } => {
+                engine.add_chart(title, *chart_kind, categories.clone(), series.clone());
+            }
+            WordIrAction::AddSmartArt { layout, items } => {
+                engine.add_smart_art(*layout, items.clone());
             }
             WordIrAction::Undo => {
                 engine.undo();

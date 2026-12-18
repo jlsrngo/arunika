@@ -288,6 +288,42 @@ pub struct CustomStyle {
     pub space_after_pt: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    #[default]
+    Ref,
+    PageRef,
+    Caption,
+    IndexEntry,
+    IndexTable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WordChartKind {
+    #[default]
+    Bar,
+    Line,
+    Pie,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WordChartSeries {
+    pub name: String,
+    pub values: Vec<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SmartArtLayout {
+    #[default]
+    Process,
+    Hierarchy,
+    Cycle,
+    List,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Block {
@@ -336,6 +372,28 @@ pub enum Block {
         style: String,
     },
     SectionBreak(SectionProps),
+    Field {
+        field_kind: FieldKind,
+        #[serde(default)]
+        target: String,
+        #[serde(default)]
+        label: String,
+    },
+    Chart {
+        title: String,
+        #[serde(default)]
+        chart_kind: WordChartKind,
+        #[serde(default)]
+        categories: Vec<String>,
+        #[serde(default)]
+        series: Vec<WordChartSeries>,
+    },
+    SmartArt {
+        #[serde(default)]
+        layout: SmartArtLayout,
+        #[serde(default)]
+        items: Vec<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -629,6 +687,23 @@ impl WordDocument {
                     }
                 }
                 Block::PageBreak | Block::Toc { .. } | Block::Image { .. } | Block::SectionBreak(_) => {}
+                Block::Field { label, target, .. } => {
+                    if !label.is_empty() {
+                        lines.push(label.clone());
+                    } else if !target.is_empty() {
+                        lines.push(target.clone());
+                    }
+                }
+                Block::Chart { title, .. } => {
+                    if !title.is_empty() {
+                        lines.push(title.clone());
+                    }
+                }
+                Block::SmartArt { items, .. } => {
+                    if !items.is_empty() {
+                        lines.push(items.join(" -> "));
+                    }
+                }
                 Block::Equation { latex } => lines.push(latex.clone()),
                 Block::ContentControl {
                     control_kind,
@@ -792,6 +867,18 @@ impl WordDocument {
                     num_counter = 0;
                     out.push("---".to_string());
                 }
+                Block::Field { label, target, .. } => {
+                    num_counter = 0;
+                    out.push(if label.is_empty() { target.clone() } else { label.clone() });
+                }
+                Block::Chart { title, categories, series, .. } => {
+                    num_counter = 0;
+                    out.push(format!("### {title} ({} categories, {} series)", categories.len(), series.len()));
+                }
+                Block::SmartArt { items, .. } => {
+                    num_counter = 0;
+                    out.push(items.join(" -> "));
+                }
             }
         }
         out.join("\n\n")
@@ -915,6 +1002,20 @@ impl WordDocument {
                 Block::SectionBreak(_) => {
                     html.push_str("<hr class=\"section-break\"/>");
                 }
+                Block::Field { label, target, .. } => {
+                    let txt = if label.is_empty() { target } else { label };
+                    html.push_str(&format!("<p class=\"field\">{}</p>", escape_html(txt)));
+                }
+                Block::Chart { title, .. } => {
+                    html.push_str(&format!("<figure><figcaption>{}</figcaption></figure>", escape_html(title)));
+                }
+                Block::SmartArt { items, .. } => {
+                    html.push_str("<ul>");
+                    for it in items {
+                        html.push_str(&format!("<li>{}</li>", escape_html(it)));
+                    }
+                    html.push_str("</ul>");
+                }
             }
         }
         html.push_str("</body></html>");
@@ -1021,6 +1122,16 @@ impl WordDocument {
                 Block::SectionBreak(_) => {
                     rtf.push_str("\\sect\n");
                 }
+                Block::Field { label, target, .. } => {
+                    let txt = if label.is_empty() { target } else { label };
+                    rtf.push_str(&format!("\\pard {}\\par\n", escape_rtf(txt)));
+                }
+                Block::Chart { title, .. } => {
+                    rtf.push_str(&format!("\\pard [Chart: {}]\\par\n", escape_rtf(title)));
+                }
+                Block::SmartArt { items, .. } => {
+                    rtf.push_str(&format!("\\pard [SmartArt: {}]\\par\n", escape_rtf(&items.join(" -> "))));
+                }
             }
         }
         rtf.push('}');
@@ -1108,6 +1219,16 @@ impl WordDocument {
                 }
                 Block::SectionBreak(_) => {
                     tex.push_str("\\clearpage\n");
+                }
+                Block::Field { label, target, .. } => {
+                    let txt = if label.is_empty() { target } else { label };
+                    tex.push_str(&format!("{}\n\n", escape_latex(txt)));
+                }
+                Block::Chart { title, .. } => {
+                    tex.push_str(&format!("% Chart: {}\n\n", escape_latex(title)));
+                }
+                Block::SmartArt { items, .. } => {
+                    tex.push_str(&format!("{}\n\n", escape_latex(&items.join(" -> "))));
                 }
             }
         }
@@ -1322,7 +1443,11 @@ fn replace_in_block(block: &mut Block, find: &str, replace: &str, case_sensitive
                 0
             }
         }
-        Block::Bibliography { .. } | Block::SectionBreak(_) => 0,
+        Block::Bibliography { .. }
+        | Block::SectionBreak(_)
+        | Block::Field { .. }
+        | Block::Chart { .. }
+        | Block::SmartArt { .. } => 0,
     }
 }
 

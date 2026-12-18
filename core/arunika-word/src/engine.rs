@@ -1,8 +1,9 @@
 use crate::model::{
     eval_table_formula, transform_case, Block, CharProps, CitationSource, Comment,
-    ContentControlKind, CustomStyle, DocumentProtection, Endnote, Footnote, ListKind, ParaProps,
-    Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, ShapeKind, Table, TableCell,
-    TableRow, TextCase, VMerge, WordDocument,
+    ContentControlKind, CustomStyle, DocumentProtection, Endnote, FieldKind, Footnote, ListKind,
+    ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionProps, ShapeKind,
+    SmartArtLayout, Table, TableCell, TableRow, TextCase, VMerge, WordChartKind,
+    WordChartSeries, WordDocument,
 };
 use std::collections::HashMap;
 
@@ -693,6 +694,44 @@ impl WordEngine {
             }
             _ => Err(format!("[CHECK] block {index} is not a table")),
         }
+    }
+
+    pub fn add_field(
+        &mut self,
+        field_kind: FieldKind,
+        target: impl Into<String>,
+        label: impl Into<String>,
+    ) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Field {
+            field_kind,
+            target: target.into(),
+            label: label.into(),
+        });
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn add_chart(
+        &mut self,
+        title: impl Into<String>,
+        chart_kind: WordChartKind,
+        categories: Vec<String>,
+        series: Vec<WordChartSeries>,
+    ) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Chart {
+            title: title.into(),
+            chart_kind,
+            categories,
+            series,
+        });
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn add_smart_art(&mut self, layout: SmartArtLayout, items: Vec<String>) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::SmartArt { layout, items });
+        self.doc.blocks.len() - 1
     }
 
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {

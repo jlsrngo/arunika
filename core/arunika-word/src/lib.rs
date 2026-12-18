@@ -8,10 +8,10 @@ pub use engine::WordEngine;
 pub use ir::{apply_word_ir, RunSpec, WordIrAction, WordIrRequest, WordIrSummary};
 pub use model::{
     eval_table_formula, transform_case, Align, Block, CharProps, CitationSource, Comment,
-    ContentControlKind, CustomStyle, DocumentProtection, DocumentStats, Endnote, Footnote,
-    ListKind, PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run,
-    SectionBreakType, SectionProps, ShapeKind, Table, TableCell, TableRow, TextCase, VMerge,
-    WordDocument,
+    ContentControlKind, CustomStyle, DocumentProtection, DocumentStats, Endnote, FieldKind,
+    Footnote, ListKind, PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run,
+    SectionBreakType, SectionProps, ShapeKind, SmartArtLayout, Table, TableCell, TableRow,
+    TextCase, VMerge, WordChartKind, WordChartSeries, WordDocument,
 };
 
 #[cfg(test)]

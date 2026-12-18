@@ -53,6 +53,9 @@ pub fn word_ir_tool_definition() -> Value {
                 "define_style",
                 "add_section_break",
                 "set_table_cell_style",
+                "add_field",
+                "add_chart",
+                "add_smart_art",
                 "undo",
                 "redo"
             ]
@@ -269,6 +272,27 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
                     "orientation": sec.orientation,
                     "columns": sec.columns,
                     "break_type": sec.break_type,
+                }),
+                Block::Field { field_kind, target, label } => json!({
+                    "index": i,
+                    "kind": "field",
+                    "field_kind": field_kind,
+                    "target": target,
+                    "label": label,
+                }),
+                Block::Chart { title, chart_kind, categories, series } => json!({
+                    "index": i,
+                    "kind": "chart",
+                    "title": title,
+                    "chart_kind": chart_kind,
+                    "categories": categories.len(),
+                    "series": series.len(),
+                }),
+                Block::SmartArt { layout, items } => json!({
+                    "index": i,
+                    "kind": "smart_art",
+                    "layout": layout,
+                    "items": items,
                 }),
             })
             .collect();

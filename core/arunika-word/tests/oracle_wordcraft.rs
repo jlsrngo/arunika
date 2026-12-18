@@ -946,3 +946,64 @@ fn oracle_multisection_and_table_cell_borders_padding_e2e() {
         panic!("expected table");
     }
 }
+
+#[test]
+fn oracle_fields_charts_and_smartart_e2e() {
+    let mut eng = WordEngine::new("Charts & Cross-Refs");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddField {
+                field_kind: arunika_word::FieldKind::Ref,
+                target: "sec_intro".to_string(),
+                label: "Section 1".to_string(),
+            },
+            WordIrAction::AddField {
+                field_kind: arunika_word::FieldKind::Caption,
+                target: "Figure".to_string(),
+                label: "Figure 1: Revenue".to_string(),
+            },
+            WordIrAction::AddField {
+                field_kind: arunika_word::FieldKind::IndexEntry,
+                target: "Revenue".to_string(),
+                label: "".to_string(),
+            },
+            WordIrAction::AddChart {
+                title: "Q1-Q4 Revenue".to_string(),
+                chart_kind: arunika_word::WordChartKind::Bar,
+                categories: vec!["Q1".to_string(), "Q2".to_string()],
+                series: vec![arunika_word::WordChartSeries {
+                    name: "Sales".to_string(),
+                    values: vec![120.0, 150.0],
+                }],
+            },
+            WordIrAction::AddSmartArt {
+                layout: arunika_word::SmartArtLayout::Process,
+                items: vec!["Draft".to_string(), "Review".to_string(), "Publish".to_string()],
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let chart_xml = read_zip_part(&bytes, "word/charts/chart1.xml");
+    assert!(chart_xml.contains("Q1-Q4 Revenue"));
+    assert!(chart_xml.contains("150"));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert!(matches!(
+        &imported.blocks[0],
+        Block::Field { field_kind: arunika_word::FieldKind::Ref, target, label }
+            if target == "SEC_INTRO" && label == "Section 1"
+    ));
+    assert!(matches!(
+        &imported.blocks[3],
+        Block::Chart { title, categories, series, .. }
+            if title == "Q1-Q4 Revenue" && categories == &vec!["Q1".to_string(), "Q2".to_string()] && series.len() == 1
+    ));
+    assert!(matches!(
+        &imported.blocks[4],
+        Block::SmartArt { layout: arunika_word::SmartArtLayout::Process, items }
+            if items == &vec!["Draft".to_string(), "Review".to_string(), "Publish".to_string()]
+    ));
+}

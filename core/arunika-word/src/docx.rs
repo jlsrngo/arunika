@@ -1,7 +1,8 @@
 use crate::model::{
-    Align, Block, CharProps, ContentControlKind, CustomStyle, DocumentProtection, ListKind,
-    PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run, SectionBreakType,
-    SectionProps, ShapeKind, Table, TableCell, TableRow, VMerge, WordDocument,
+    Align, Block, CharProps, ContentControlKind, CustomStyle, DocumentProtection, FieldKind,
+    ListKind, PageOrientation, ParaProps, Paragraph, RevisionInfo, RevisionKind, Run,
+    SectionBreakType, SectionProps, ShapeKind, SmartArtLayout, Table, TableCell, TableRow,
+    VMerge, WordChartKind, WordChartSeries, WordDocument,
 };
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
@@ -60,6 +61,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 
     let mut hyperlink_rels: Vec<(String, String)> = Vec::new();
     let mut image_rels: Vec<(String, String)> = Vec::new();
+    let mut chart_parts: Vec<(String, String, String)> = Vec::new();
     let mut rel_id_counter = 2usize;
 
     let mut body_xml = String::new();
@@ -223,6 +225,62 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
                 let spr = build_sect_pr_xml(sec, None, None);
                 body_xml.push_str(&format!("<w:p><w:pPr>{spr}</w:pPr></w:p>"));
             }
+            Block::Field {
+                field_kind,
+                target,
+                label,
+            } => {
+                let instr = match field_kind {
+                    FieldKind::Ref => format!("REF {} \\h", xml_escape(target)),
+                    FieldKind::PageRef => format!("PAGEREF {} \\h", xml_escape(target)),
+                    FieldKind::Caption => format!("SEQ {}", xml_escape(target)),
+                    FieldKind::IndexEntry => format!("XE &quot;{}&quot;", xml_escape(target)),
+                    FieldKind::IndexTable => "INDEX \\c &quot;2&quot;".to_string(),
+                };
+                let display = if label.is_empty() { target } else { label };
+                body_xml.push_str(&format!(
+                    "<w:p><w:fldSimple w:instr=\"{instr}\"><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:fldSimple></w:p>",
+                    xml_escape(display)
+                ));
+            }
+            Block::Chart {
+                title,
+                chart_kind,
+                categories,
+                series,
+            } => {
+                let rid = format!("rId{rel_id_counter}");
+                rel_id_counter += 1;
+                let chart_idx = chart_parts.len() + 1;
+                let chart_path = format!("word/charts/chart{chart_idx}.xml");
+                let chart_xml = build_chart_xml(title, *chart_kind, categories, series);
+                chart_parts.push((rid.clone(), format!("charts/chart{chart_idx}.xml"), chart_xml));
+                body_xml.push_str(&format!(
+                    "<w:p><w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">\
+<wp:extent cx=\"4572000\" cy=\"2743200\"/><wp:docPr id=\"{chart_idx}\" name=\"{}\"/>\
+<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\
+<c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" r:id=\"{rid}\"/>\
+</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>",
+                    xml_escape(title)
+                ));
+                let _ = chart_path;
+            }
+            Block::SmartArt { layout, items } => {
+                let layout_str = match layout {
+                    SmartArtLayout::Process => "process",
+                    SmartArtLayout::Hierarchy => "hierarchy",
+                    SmartArtLayout::Cycle => "cycle",
+                    SmartArtLayout::List => "list",
+                };
+                let items_xml: String = items
+                    .iter()
+                    .map(|it| format!("<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", xml_escape(it)))
+                    .collect();
+                body_xml.push_str(&format!(
+                    "<w:sdt><w:sdtPr><w:tag w:val=\"SMARTART\"/><w:alias w:val=\"{layout_str}\"/></w:sdtPr><w:sdtContent>{items_xml}</w:sdtContent></w:sdt>"
+                ));
+            }
         }
     }
 
@@ -299,6 +357,12 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
             xml_escape(target)
         ));
     }
+    for (rid, target, _) in &chart_parts {
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"{}\"/>",
+            xml_escape(target)
+        ));
+    }
     doc_rels.push_str("</Relationships>");
 
     let sect_pr = build_sect_pr_xml(
@@ -359,6 +423,11 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     content_types.push_str(
         "<Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>",
     );
+    for (_, target, _) in &chart_parts {
+        content_types.push_str(&format!(
+            "<Override PartName=\"/word/{target}\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>"
+        ));
+    }
     content_types.push_str("</Types>");
 
     let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -417,6 +486,9 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
         zip.start_file(format!("word/media/{name}"), opts)
             .map_err(|e| e.to_string())?;
         zip.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    for (_, target, chart_xml) in &chart_parts {
+        zip_write_str(&mut zip, opts, &format!("word/{target}"), chart_xml)?;
     }
     if has_header {
         let mut hdr = String::from(
@@ -919,7 +991,10 @@ fn write_table_xml(
                         | Block::ContentControl { .. }
                         | Block::Shape { .. }
                         | Block::Bibliography { .. }
-                        | Block::SectionBreak(_) => {}
+                        | Block::SectionBreak(_)
+                        | Block::Field { .. }
+                        | Block::Chart { .. }
+                        | Block::SmartArt { .. } => {}
                     }
                 }
             }
@@ -1118,6 +1193,29 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
                         .map(xml_unescape)
                         .unwrap_or_else(|| "References".to_string());
                     doc.blocks.push(Block::Bibliography { title, style });
+                } else if sdt_xml.contains("w:val=\"SMARTART\"") {
+                    let layout_str = extract_tag_attr(sdt_xml, "<w:alias", "w:val").unwrap_or_default();
+                    let layout = match layout_str.as_str() {
+                        "hierarchy" => SmartArtLayout::Hierarchy,
+                        "cycle" => SmartArtLayout::Cycle,
+                        "list" => SmartArtLayout::List,
+                        _ => SmartArtLayout::Process,
+                    };
+                    let mut items = Vec::new();
+                    let mut ipos = 0usize;
+                    while let Some(ioff) = sdt_xml[ipos..].find("<w:p>") {
+                        let iabs = ipos + ioff;
+                        if let Some(iend) = sdt_xml[iabs..].find("</w:p>") {
+                            let txt = extract_plain_text(&sdt_xml[iabs..iabs + iend + 6]);
+                            if !txt.is_empty() {
+                                items.push(txt);
+                            }
+                            ipos = iabs + iend + 6;
+                        } else {
+                            break;
+                        }
+                    }
+                    doc.blocks.push(Block::SmartArt { layout, items });
                 } else if sdt_xml.contains("TOC") {
                     let title = extract_plain_text(sdt_xml);
                     doc.blocks.push(Block::Toc {
@@ -1197,8 +1295,38 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
                         fill_color,
                         border_color,
                     });
+                } else if p_xml.contains("<w:fldSimple") {
+                    let instr = extract_tag_attr(p_xml, "<w:fldSimple", "w:instr").unwrap_or_default();
+                    let label = extract_plain_text(p_xml);
+                    let upper = instr.trim().to_uppercase();
+                    let (field_kind, target) = if let Some(rest) = upper.strip_prefix("PAGEREF ") {
+                        (FieldKind::PageRef, rest.split_whitespace().next().unwrap_or("").to_string())
+                    } else if let Some(rest) = upper.strip_prefix("REF ") {
+                        (FieldKind::Ref, rest.split_whitespace().next().unwrap_or("").to_string())
+                    } else if let Some(rest) = upper.strip_prefix("SEQ ") {
+                        (FieldKind::Caption, rest.trim().to_string())
+                    } else if upper.starts_with("XE ") {
+                        let t = instr.split('"').nth(1).unwrap_or("").to_string();
+                        (FieldKind::IndexEntry, t)
+                    } else {
+                        (FieldKind::IndexTable, String::new())
+                    };
+                    doc.blocks.push(Block::Field {
+                        field_kind,
+                        target,
+                        label,
+                    });
                 } else if p_xml.contains("<w:drawing>") {
-                    if let Some(rid) = extract_tag_attr(p_xml, "<a:blip", "r:embed") {
+                    if let Some(rid) = extract_tag_attr(p_xml, "<c:chart", "r:id") {
+                        let target = rel_targets.get(&rid).cloned().unwrap_or_default();
+                        let entry = if target.starts_with("word/") {
+                            target
+                        } else {
+                            format!("word/{target}")
+                        };
+                        let chart_xml = read_zip_entry(&mut archive, &entry).unwrap_or_default();
+                        doc.blocks.push(parse_chart_xml(&chart_xml));
+                    } else if let Some(rid) = extract_tag_attr(p_xml, "<a:blip", "r:embed") {
                         let target = rel_targets.get(&rid).cloned().unwrap_or_default();
                         let media_id = target.strip_prefix("media/").unwrap_or(&target).to_string();
                         let cx = extract_tag_attr(p_xml, "<wp:extent", "cx")
@@ -1767,4 +1895,108 @@ fn extract_plain_text(xml: &str) -> String {
         pos = content_start + end + 6;
     }
     out
+}
+
+fn build_chart_xml(
+    title: &str,
+    chart_kind: WordChartKind,
+    categories: &[String],
+    series: &[WordChartSeries],
+) -> String {
+    let tag = match chart_kind {
+        WordChartKind::Bar => "c:barChart",
+        WordChartKind::Line => "c:lineChart",
+        WordChartKind::Pie => "c:pieChart",
+    };
+    let cat_pts: String = categories
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", xml_escape(c)))
+        .collect();
+    let mut ser_xml = String::new();
+    for (si, s) in series.iter().enumerate() {
+        let val_pts: String = s
+            .values
+            .iter()
+            .enumerate()
+            .map(|(vi, v)| format!("<c:pt idx=\"{vi}\"><c:v>{v}</c:v></c:pt>"))
+            .collect();
+        ser_xml.push_str(&format!(
+            "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:v>{}</c:v></c:tx>\
+<c:cat><c:strLit><c:ptCount val=\"{}\"/>{cat_pts}</c:strLit></c:cat>\
+<c:val><c:numLit><c:ptCount val=\"{}\"/>{val_pts}</c:numLit></c:val></c:ser>",
+            xml_escape(&s.name),
+            categories.len(),
+            s.values.len()
+        ));
+    }
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>\
+<c:plotArea><{tag}>{ser_xml}</{tag}></c:plotArea></c:chart></c:chartSpace>",
+        xml_escape(title)
+    )
+}
+
+fn parse_chart_xml(xml: &str) -> Block {
+    let title = extract_tag_inner(xml, "<a:t>", "</a:t>")
+        .map(xml_unescape)
+        .unwrap_or_else(|| "Chart".to_string());
+    let chart_kind = if xml.contains("<c:lineChart") {
+        WordChartKind::Line
+    } else if xml.contains("<c:pieChart") {
+        WordChartKind::Pie
+    } else {
+        WordChartKind::Bar
+    };
+    let mut categories = Vec::new();
+    if let Some(cat_block) = extract_tag_inner(xml, "<c:cat>", "</c:cat>") {
+        let mut pos = 0usize;
+        while let Some(off) = cat_block[pos..].find("<c:v>") {
+            let abs = pos + off + 5;
+            if let Some(end) = cat_block[abs..].find("</c:v>") {
+                categories.push(xml_unescape(&cat_block[abs..abs + end]));
+                pos = abs + end + 6;
+            } else {
+                break;
+            }
+        }
+    }
+    let mut series = Vec::new();
+    let mut spos = 0usize;
+    while let Some(off) = xml[spos..].find("<c:ser>") {
+        let abs = spos + off;
+        if let Some(end) = xml[abs..].find("</c:ser>") {
+            let sxml = &xml[abs..abs + end + 8];
+            let name = extract_tag_inner(sxml, "<c:tx><c:v>", "</c:v>")
+                .map(xml_unescape)
+                .unwrap_or_default();
+            let mut values = Vec::new();
+            if let Some(vblock) = extract_tag_inner(sxml, "<c:val>", "</c:val>") {
+                let mut vpos = 0usize;
+                while let Some(voff) = vblock[vpos..].find("<c:v>") {
+                    let vabs = vpos + voff + 5;
+                    if let Some(vend) = vblock[vabs..].find("</c:v>") {
+                        if let Ok(num) = vblock[vabs..vabs + vend].parse::<f64>() {
+                            values.push(num);
+                        }
+                        vpos = vabs + vend + 6;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            series.push(WordChartSeries { name, values });
+            spos = abs + end + 8;
+        } else {
+            break;
+        }
+    }
+    Block::Chart {
+        title,
+        chart_kind,
+        categories,
+        series,
+    }
 }
