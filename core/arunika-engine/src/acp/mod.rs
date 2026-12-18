@@ -1,10 +1,19 @@
 use axum::{
-    response::{IntoResponse, Response},
-    routing::post,
+    extract::Query,
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
+    routing::{get, post},
     Json, Router,
 };
+use futures_util::StreamExt;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::convert::Infallible;
 use std::io::{BufRead, BufReader, Write};
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::BroadcastStream;
 
 use crate::paths::{gen_id, normalize_workspace_path, now_ms};
 
@@ -196,37 +205,448 @@ pub async fn handle_rpc_on(rt: &crate::EngineRuntime, req: &Value) -> Value {
             }
             rpc_ok(id, json!({ "cancelled": true }))
         }
+        "authenticate" => rpc_ok(id, json!({})),
+        "session/set_mode" => {
+            let sid = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let mode_id = params.get("modeId").and_then(|v| v.as_str()).unwrap_or("");
+            if sid.is_empty() || mode_id.is_empty() {
+                return rpc_err(id, -32602, "sessionId and modeId are required");
+            }
+            let updated = rt.session_state.with_store(|store| {
+                let Some(s) = store.sessions.get_mut(sid) else {
+                    return false;
+                };
+                if let Some(obj) = s.as_object_mut() {
+                    obj.insert("acpMode".to_string(), json!(mode_id));
+                }
+                rt.session_state.save_store(store);
+                true
+            });
+            if updated {
+                rpc_ok(id, json!({}))
+            } else {
+                rpc_err(id, -32004, "Session not found")
+            }
+        }
+        "session/set_model" => {
+            let sid = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let model_id = params.get("modelId").and_then(|v| v.as_str()).unwrap_or("");
+            if sid.is_empty() || model_id.is_empty() {
+                return rpc_err(id, -32602, "sessionId and modelId are required");
+            }
+            let updated = rt.session_state.with_store(|store| {
+                let Some(s) = store.sessions.get_mut(sid) else {
+                    return false;
+                };
+                if let Some(obj) = s.as_object_mut() {
+                    obj.insert("acpModel".to_string(), json!(model_id));
+                }
+                rt.session_state.save_store(store);
+                true
+            });
+            if updated {
+                rpc_ok(id, json!({}))
+            } else {
+                rpc_err(id, -32004, "Session not found")
+            }
+        }
+        "session/fork" => {
+            let sid = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if sid.is_empty() {
+                return rpc_err(id, -32602, "sessionId is required");
+            }
+            let new_sid = gen_id("ses_acp");
+            let now = now_ms();
+            let forked = rt.session_state.with_store(|store| {
+                let Some(orig) = store.sessions.get(sid).cloned() else {
+                    return false;
+                };
+                let mut cloned = orig;
+                if let Some(obj) = cloned.as_object_mut() {
+                    obj.insert("id".to_string(), json!(new_sid));
+                    obj.insert("parentID".to_string(), json!(sid));
+                    obj.insert("time".to_string(), json!({ "created": now, "updated": now }));
+                }
+                store.sessions.insert(new_sid.clone(), cloned);
+                if let Some(msgs) = store.messages.get(sid).cloned() {
+                    store.messages.insert(new_sid.clone(), msgs);
+                }
+                rt.session_state.save_store(store);
+                true
+            });
+            if forked {
+                rpc_ok(id, json!({ "sessionId": new_sid }))
+            } else {
+                rpc_err(id, -32004, "Session not found")
+            }
+        }
+        "session/close" => {
+            let sid = params
+                .get("sessionId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if sid.is_empty() {
+                return rpc_err(id, -32602, "sessionId is required");
+            }
+            rt.llm.abort_session(sid);
+            let removed = rt.session_state.with_store(|store| {
+                let existed = store.sessions.remove(sid).is_some();
+                store.messages.remove(sid);
+                if existed {
+                    rt.session_state.save_store(store);
+                }
+                existed
+            });
+            if removed {
+                rpc_ok(id, json!({}))
+            } else {
+                rpc_err(id, -32004, "Session not found")
+            }
+        }
+        "permission/reply" => {
+            let req_id = params
+                .get("requestId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let reply_raw = params.get("reply").and_then(|v| v.as_str()).unwrap_or("");
+            let reply_norm = match reply_raw {
+                "allow-once" | "once" => "once",
+                "allow-always" | "always" => "always",
+                "reject-once" | "reject" | "deny" => "reject",
+                _ => {
+                    return rpc_err(id, -32602, "Invalid permission reply");
+                }
+            };
+            if req_id.is_empty() {
+                return rpc_err(id, -32602, "requestId is required");
+            }
+            let message = params
+                .get("message")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let resolved =
+                rt.permissions
+                    .resolve_reply(rt.events.as_ref(), req_id, reply_norm, message);
+            rpc_ok(id, json!({ "resolved": resolved }))
+        }
         _ => rpc_err(id, -32601, "Method not found"),
+    }
+}
+
+fn tool_kind_for_name(name: &str) -> &'static str {
+    match name {
+        "read" | "list" | "glob" | "grep" => "read",
+        "write" | "edit" | "apply_patch" => "edit",
+        "bash" => "execute",
+        "webfetch" | "websearch" => "fetch",
+        _ => "other",
+    }
+}
+
+pub fn map_engine_event_to_acp_notification(
+    event: &Value,
+    session_filter: Option<&str>,
+) -> Option<Value> {
+    let event_type = event.get("type").and_then(|v| v.as_str())?;
+    let props = event.get("properties").unwrap_or(event);
+    let sid = props
+        .get("sessionID")
+        .or_else(|| props.get("sessionId"))
+        .and_then(|v| v.as_str())?;
+    if let Some(filter) = session_filter.filter(|s| !s.is_empty()) {
+        if sid != filter {
+            return None;
+        }
+    }
+
+    match event_type {
+        "session.next.text.delta" => {
+            let delta = props.get("delta").and_then(|v| v.as_str()).unwrap_or("");
+            if delta.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "messageId": props.get("messageID").cloned().unwrap_or(Value::Null),
+                        "content": { "type": "text", "text": delta }
+                    }
+                }
+            }))
+        }
+        "session.next.reasoning.delta" => {
+            let delta = props.get("delta").and_then(|v| v.as_str()).unwrap_or("");
+            if delta.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "agent_thought_chunk",
+                        "messageId": props.get("id").cloned().unwrap_or(Value::Null),
+                        "content": { "type": "text", "text": delta }
+                    }
+                }
+            }))
+        }
+        "session.next.tool.called" => {
+            let call_id = props.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let name = props.get("name").and_then(|v| v.as_str()).unwrap_or("tool");
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": call_id,
+                        "title": name,
+                        "kind": tool_kind_for_name(name),
+                        "status": "in_progress",
+                        "rawInput": props.get("input").cloned().unwrap_or_else(|| json!({}))
+                    }
+                }
+            }))
+        }
+        "session.next.tool.success" => {
+            let call_id = props.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let content = props
+                .get("content")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(|c| json!({ "type": "content", "content": c }))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": call_id,
+                        "status": "completed",
+                        "content": content,
+                        "rawOutput": props.get("structured").cloned().unwrap_or(Value::Null)
+                    }
+                }
+            }))
+        }
+        "session.next.tool.failed" => {
+            let call_id = props
+                .get("id")
+                .or_else(|| props.get("callID"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let content = props
+                .get("content")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(|c| json!({ "type": "content", "content": c }))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": call_id,
+                        "status": "failed",
+                        "content": content,
+                        "error": props.get("error").cloned().unwrap_or(Value::Null)
+                    }
+                }
+            }))
+        }
+        "session.next.step.ended" => {
+            let tokens = props.get("tokens").cloned().unwrap_or_else(|| json!({}));
+            let used = tokens.get("input").and_then(|v| v.as_u64()).unwrap_or(0)
+                + tokens.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
+            let cost = props.get("cost").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "usage_update",
+                        "used": used,
+                        "cost": { "amount": cost, "currency": "USD" }
+                    }
+                }
+            }))
+        }
+        "permission.asked" => {
+            let req_id = props.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let perm = props
+                .get("permission")
+                .and_then(|v| v.as_str())
+                .unwrap_or("permission");
+            let call_id = props
+                .get("tool")
+                .and_then(|t| t.get("callID"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(req_id);
+            Some(json!({
+                "jsonrpc": "2.0",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": sid,
+                    "requestId": req_id,
+                    "toolCall": {
+                        "toolCallId": call_id,
+                        "title": perm,
+                        "kind": tool_kind_for_name(perm),
+                        "status": "pending",
+                        "rawInput": props.get("metadata").cloned().unwrap_or_else(|| json!({}))
+                    },
+                    "options": [
+                        { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+                        { "optionId": "allow-always", "name": "Always allow", "kind": "allow_always" },
+                        { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" }
+                    ]
+                }
+            }))
+        }
+        _ => None,
     }
 }
 
 pub async fn run_stdio_loop() {
     crate::ensure_runtime_registered();
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-    let reader = BufReader::new(stdin.lock());
-    for line in reader.lines().map_while(Result::ok) {
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer_handle = tokio::spawn(async move {
+        let mut stdout = std::io::stdout();
+        while let Some(msg) = out_rx.recv().await {
+            let _ = writeln!(stdout, "{}", msg);
+            let _ = stdout.flush();
+        }
+    });
+
+    let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let reader = BufReader::new(stdin.lock());
+        for line in reader.lines().map_while(Result::ok) {
+            if in_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    while let Some(line) = in_rx.recv().await {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let resp = match serde_json::from_str::<Value>(trimmed) {
-            Ok(req) => handle_rpc(&req).await,
-            Err(_) => rpc_err(Value::Null, -32700, "Parse error"),
+        let req = match serde_json::from_str::<Value>(trimmed) {
+            Ok(v) => v,
+            Err(_) => {
+                let _ = out_tx.send(rpc_err(Value::Null, -32700, "Parse error"));
+                continue;
+            }
         };
-        let _ = writeln!(stdout, "{}", resp);
-        let _ = stdout.flush();
+        let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+        if method == "session/prompt" {
+            let tx_clone = out_tx.clone();
+            tokio::spawn(async move {
+                let rt = crate::EngineRuntime::shared();
+                let sid = req
+                    .get("params")
+                    .and_then(|p| p.get("sessionId"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let mut rx = rt.session_state.event_sender().subscribe();
+                let stream_tx = tx_clone.clone();
+                let sid_filter = sid.clone();
+                let fwd = tokio::spawn(async move {
+                    while let Ok(evt) = rx.recv().await {
+                        if let Some(notif) =
+                            map_engine_event_to_acp_notification(&evt, Some(&sid_filter))
+                        {
+                            let _ = stream_tx.send(notif);
+                        }
+                    }
+                });
+                let resp = handle_rpc_on(rt, &req).await;
+                fwd.abort();
+                let _ = tx_clone.send(resp);
+            });
+        } else {
+            let resp = handle_rpc(&req).await;
+            let _ = out_tx.send(resp);
+        }
     }
+
+    drop(out_tx);
+    let _ = writer_handle.await;
 }
 
 async fn handle_http_acp(Json(body): Json<Value>) -> Response {
     Json(handle_rpc(&body).await).into_response()
 }
 
+async fn handle_http_acp_events(
+    Query(q): Query<HashMap<String, String>>,
+    rt_opt: Option<axum::Extension<std::sync::Arc<crate::EngineRuntime>>>,
+) -> Response {
+    let session_filter = q
+        .get("sessionId")
+        .or_else(|| q.get("sessionID"))
+        .cloned()
+        .unwrap_or_default();
+    let rx = match rt_opt {
+        Some(axum::Extension(rt)) => rt.session_state.event_sender().subscribe(),
+        None => crate::session::get_event_sender().subscribe(),
+    };
+    let stream = BroadcastStream::new(rx).filter_map(move |res| {
+        let filter = session_filter.clone();
+        async move {
+            let evt = res.ok()?;
+            let filter_opt = if filter.is_empty() {
+                None
+            } else {
+                Some(filter.as_str())
+            };
+            let notif = map_engine_event_to_acp_notification(&evt, filter_opt)?;
+            let data = serde_json::to_string(&notif).ok()?;
+            Some(Ok::<Event, Infallible>(Event::default().data(data)))
+        }
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
 pub fn router() -> Router {
     Router::new()
         .route("/api/acp", post(handle_http_acp))
         .route("/acp", post(handle_http_acp))
+        .route("/api/acp/events", get(handle_http_acp_events))
+        .route("/acp/events", get(handle_http_acp_events))
 }
 
 #[cfg(test)]
@@ -271,5 +691,129 @@ mod tests {
         }))
         .await;
         assert_eq!(err_res["error"]["code"], -32601);
+    }
+
+    #[tokio::test]
+    async fn test_acp_lifecycle_methods_and_event_mapping() {
+        let auth_res = handle_rpc(&json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "authenticate",
+            "params": {}
+        }))
+        .await;
+        assert!(auth_res.get("result").is_some());
+
+        let new_res = handle_rpc(&json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "session/new",
+            "params": { "cwd": "." }
+        }))
+        .await;
+        let sid = new_res["result"]["sessionId"].as_str().unwrap().to_string();
+
+        let mode_res = handle_rpc(&json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "session/set_mode",
+            "params": { "sessionId": sid, "modeId": "plan" }
+        }))
+        .await;
+        assert!(mode_res.get("result").is_some());
+
+        let model_res = handle_rpc(&json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "session/set_model",
+            "params": { "sessionId": sid, "modelId": "anthropic/claude-sonnet" }
+        }))
+        .await;
+        assert!(model_res.get("result").is_some());
+
+        let fork_res = handle_rpc(&json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "session/fork",
+            "params": { "sessionId": sid }
+        }))
+        .await;
+        let forked_sid = fork_res["result"]["sessionId"].as_str().unwrap().to_string();
+        assert_ne!(forked_sid, sid);
+
+        let close_res = handle_rpc(&json!({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "session/close",
+            "params": { "sessionId": forked_sid }
+        }))
+        .await;
+        assert!(close_res.get("result").is_some());
+
+        let load_closed = handle_rpc(&json!({
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "session/load",
+            "params": { "sessionId": forked_sid }
+        }))
+        .await;
+        assert_eq!(load_closed["error"]["code"], -32004);
+
+        let text_notif = map_engine_event_to_acp_notification(
+            &json!({
+                "type": "session.next.text.delta",
+                "properties": { "sessionID": sid, "messageID": "msg_1", "delta": "hi" }
+            }),
+            Some(&sid),
+        )
+        .unwrap();
+        assert_eq!(text_notif["method"], "session/update");
+        assert_eq!(
+            text_notif["params"]["update"]["sessionUpdate"],
+            "agent_message_chunk"
+        );
+        assert_eq!(text_notif["params"]["update"]["content"]["text"], "hi");
+
+        let tool_notif = map_engine_event_to_acp_notification(
+            &json!({
+                "type": "session.next.tool.called",
+                "properties": { "sessionID": sid, "id": "call_1", "name": "bash", "input": { "command": "ls" } }
+            }),
+            Some(&sid),
+        )
+        .unwrap();
+        assert_eq!(tool_notif["params"]["update"]["sessionUpdate"], "tool_call");
+        assert_eq!(tool_notif["params"]["update"]["kind"], "execute");
+
+        let usage_notif = map_engine_event_to_acp_notification(
+            &json!({
+                "type": "session.next.step.ended",
+                "properties": { "sessionID": sid, "cost": 0.012, "tokens": { "input": 100, "output": 50 } }
+            }),
+            Some(&sid),
+        )
+        .unwrap();
+        assert_eq!(
+            usage_notif["params"]["update"]["sessionUpdate"],
+            "usage_update"
+        );
+        assert_eq!(usage_notif["params"]["update"]["used"], 150);
+
+        let perm_notif = map_engine_event_to_acp_notification(
+            &json!({
+                "type": "permission.asked",
+                "properties": {
+                    "id": "perm_1",
+                    "sessionID": sid,
+                    "permission": "bash",
+                    "tool": { "callID": "call_1" },
+                    "metadata": { "command": "rm -rf" }
+                }
+            }),
+            Some(&sid),
+        )
+        .unwrap();
+        assert_eq!(perm_notif["method"], "session/request_permission");
+        assert_eq!(perm_notif["params"]["requestId"], "perm_1");
     }
 }

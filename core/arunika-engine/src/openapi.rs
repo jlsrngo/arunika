@@ -65,6 +65,7 @@ pub fn openapi_document() -> Value {
                 "post": { "summary": "Create automation job" }
             },
             "/api/acp": { "post": { "summary": "Execute ACP JSON-RPC request" } },
+            "/api/acp/events": { "get": { "summary": "Stream ACP session/update and permission notifications (SSE)" } },
             "/doc": { "get": { "summary": "OpenAPI 3.1 specification" } }
         }
     })
