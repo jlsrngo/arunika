@@ -8,7 +8,7 @@ import {
   serializeGridToText,
   serializeGridToXlsxBase64,
 } from "../grid/gridModel";
-import { buildEmptyGrid, updateGridCell } from "../grid/gridBuilder";
+import { buildEmptyGrid, resizeColumn, resizeRow, updateGridCell } from "../grid/gridBuilder";
 import { GridRenderer } from "../grid/GridRenderer";
 
 export interface SpreadsheetViewerProps {
@@ -171,11 +171,21 @@ export const SpreadsheetViewer = memo(function SpreadsheetViewer({
     setModel((prev) => ({ ...prev, activeSheet: sheetIndex }));
   }, []);
 
+  const handleResizeRow = useCallback((sheetIdx: number, rowIdx: number, height: number) => {
+    setModel((prev) => resizeRow(prev, sheetIdx, rowIdx, height));
+  }, []);
+
+  const handleResizeColumn = useCallback((sheetIdx: number, colIdx: number, width: number) => {
+    setModel((prev) => resizeColumn(prev, sheetIdx, colIdx, width));
+  }, []);
+
   return (
     <GridRenderer
       model={model}
       onSelectSheet={handleSelectSheet}
       onCellChange={handleCellChange}
+      onResizeRow={handleResizeRow}
+      onResizeColumn={handleResizeColumn}
     />
   );
 });
