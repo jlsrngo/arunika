@@ -19,7 +19,7 @@ pub use selection::Selection;
 pub use store::CellStore;
 pub use style::{normalize_hex_rgb, BorderStyle, CellStyle, TextAlign};
 pub use value::GridValue;
-pub use xlsx::{export_workbook_xlsx_bytes, export_xlsx_bytes};
+pub use xlsx::{export_workbook_xlsx_bytes, export_xlsx_bytes, import_xlsx_bytes};
 
 #[cfg(test)]
 mod tests {
@@ -216,5 +216,31 @@ mod tests {
             format_value(&GridValue::Number(45292.0), "yyyy-mm-dd"),
             "2024-01-01"
         );
+    }
+
+    #[test]
+    fn import_xlsx_and_csv_roundtrip() {
+        let mut eng = GridEngine::new("Sales", 5, 3);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Item"));
+        eng.set_cell(CellRef::new(0, 1), GridValue::from_input("Price"));
+        eng.set_cell(CellRef::new(1, 0), GridValue::from_input("Kopi"));
+        eng.set_cell(CellRef::new(1, 1), GridValue::from_input("25000"));
+        eng.set_cell(CellRef::new(2, 1), GridValue::from_input("=B2*2"));
+        eng.model.merge_cells(RangeRef::parse("A4:B4").unwrap());
+
+        let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+        let imported = import_xlsx_bytes(&bytes).unwrap();
+        assert_eq!(imported.model.name, "Sales");
+        assert_eq!(imported.get_cell(CellRef::new(1, 0)).as_display_string(), "Kopi");
+        assert_eq!(imported.get_cell(CellRef::new(2, 1)), GridValue::Number(50000.0));
+        assert_eq!(imported.model.merges, vec![RangeRef::parse("A4:B4").unwrap()]);
+
+        let mut csv_eng = GridEngine::new("CSV", 5, 3);
+        csv_eng.model.from_csv("Name,Qty\n\"Kopi, Tubruk\",3");
+        assert_eq!(
+            csv_eng.get_cell(CellRef::new(1, 0)).as_display_string(),
+            "Kopi, Tubruk"
+        );
+        assert_eq!(csv_eng.get_cell(CellRef::new(1, 1)), GridValue::Number(3.0));
     }
 }

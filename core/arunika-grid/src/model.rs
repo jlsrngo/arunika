@@ -363,4 +363,42 @@ impl GridModel {
         }
         lines.join("\n")
     }
+
+    pub fn from_csv(&mut self, csv: &str) {
+        let mut r = 0u32;
+        for line in csv.lines() {
+            let mut c = 0u32;
+            let mut field = String::new();
+            let mut in_quotes = false;
+            let mut chars = line.chars().peekable();
+            while let Some(ch) = chars.next() {
+                if in_quotes {
+                    if ch == '"' {
+                        if chars.peek() == Some(&'"') {
+                            chars.next();
+                            field.push('"');
+                        } else {
+                            in_quotes = false;
+                        }
+                    } else {
+                        field.push(ch);
+                    }
+                } else if ch == '"' && field.is_empty() {
+                    in_quotes = true;
+                } else if ch == ',' {
+                    if !field.is_empty() {
+                        self.set_cell(CellRef::new(r, c), GridValue::from_input(&field));
+                        field.clear();
+                    }
+                    c += 1;
+                } else {
+                    field.push(ch);
+                }
+            }
+            if !field.is_empty() {
+                self.set_cell(CellRef::new(r, c), GridValue::from_input(&field));
+            }
+            r += 1;
+        }
+    }
 }

@@ -1,11 +1,12 @@
-use crate::addr::CellRef;
+use crate::addr::{CellRef, RangeRef};
+use crate::engine::GridEngine;
 use crate::model::GridModel;
 use crate::style::{BorderStyle, CellStyle, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use zip::write::FileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -426,4 +427,214 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         zip.finish().map_err(|e| e.to_string())?;
     }
     Ok(buf.into_inner())
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+fn extract_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let needle_dq = format!("{name}=\"");
+    if let Some(pos) = tag.find(&needle_dq) {
+        let rest = &tag[pos + needle_dq.len()..];
+        if let Some(end) = rest.find('"') {
+            return Some(&rest[..end]);
+        }
+    }
+    let needle_sq = format!("{name}='");
+    if let Some(pos) = tag.find(&needle_sq) {
+        let rest = &tag[pos + needle_sq.len()..];
+        if let Some(end) = rest.find('\'') {
+            return Some(&rest[..end]);
+        }
+    }
+    None
+}
+
+fn extract_tag_inner<'a>(xml: &'a str, tag_name: &str) -> Option<&'a str> {
+    let open_prefix = format!("<{tag_name}");
+    let start_tag = xml.find(&open_prefix)?;
+    let gt = xml[start_tag..].find('>')?;
+    let body_start = start_tag + gt + 1;
+    let close_tag = format!("</{tag_name}>");
+    let body_end = xml[body_start..].find(&close_tag)?;
+    Some(&xml[body_start..body_start + body_end])
+}
+
+fn read_zip_text(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
+    let mut file = archive.by_name(name).ok()?;
+    let mut s = String::new();
+    file.read_to_string(&mut s).ok()?;
+    Some(s)
+}
+
+fn parse_shared_strings(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(si_start) = rest.find("<si") {
+        let after_si = &rest[si_start..];
+        let Some(si_end) = after_si.find("</si>") else {
+            break;
+        };
+        let si_body = &after_si[..si_end];
+        let mut combined = String::new();
+        let mut t_rest = si_body;
+        while let Some(t_start) = t_rest.find("<t") {
+            let after_t = &t_rest[t_start..];
+            let Some(gt) = after_t.find('>') else {
+                break;
+            };
+            let content = &after_t[gt + 1..];
+            let Some(t_end) = content.find("</t>") else {
+                break;
+            };
+            combined.push_str(&xml_unescape(&content[..t_end]));
+            t_rest = &content[t_end + 4..];
+        }
+        out.push(combined);
+        rest = &after_si[si_end + 5..];
+    }
+    out
+}
+
+fn parse_sheet_names(workbook_xml: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut rest = workbook_xml;
+    while let Some(pos) = rest.find("<sheet ") {
+        let after = &rest[pos..];
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..end];
+        if let Some(name) = extract_attr(tag, "name") {
+            names.push(xml_unescape(name));
+        }
+        rest = &after[end + 1..];
+    }
+    if names.is_empty() {
+        names.push("Sheet1".to_string());
+    }
+    names
+}
+
+fn populate_sheet_from_xml(model: &mut GridModel, xml: &str, shared: &[String]) {
+    let mut merge_rest = xml;
+    while let Some(pos) = merge_rest.find("<mergeCell ") {
+        let after = &merge_rest[pos..];
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        if let Some(r_str) = extract_attr(&after[..end], "ref") {
+            if let Some(r) = RangeRef::parse(r_str) {
+                model.merge_cells(r);
+            }
+        }
+        merge_rest = &after[end + 1..];
+    }
+
+    let mut col_rest = xml;
+    while let Some(pos) = col_rest.find("<col ") {
+        let after = &col_rest[pos..];
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..end];
+        if let (Some(min_s), Some(w_s)) = (extract_attr(tag, "min"), extract_attr(tag, "width")) {
+            if let (Ok(min_c), Ok(w)) = (min_s.parse::<u32>(), w_s.parse::<f32>()) {
+                if min_c >= 1 {
+                    model.resize_column(min_c - 1, w * 7.5);
+                }
+            }
+        }
+        col_rest = &after[end + 1..];
+    }
+
+    let mut cell_rest = xml;
+    while let Some(pos) = cell_rest.find("<c ") {
+        let after = &cell_rest[pos..];
+        let Some(gt) = after.find('>') else {
+            break;
+        };
+        let open_tag = &after[..gt + 1];
+        let is_self_closing = open_tag.ends_with("/>");
+        let (cell_body, advance) = if is_self_closing {
+            ("", gt + 1)
+        } else if let Some(close) = after[gt + 1..].find("</c>") {
+            (&after[gt + 1..gt + 1 + close], gt + 1 + close + 4)
+        } else {
+            ("", gt + 1)
+        };
+
+        if let Some(r_str) = extract_attr(open_tag, "r") {
+            if let Some(addr) = CellRef::parse(r_str) {
+                let cell_type = extract_attr(open_tag, "t").unwrap_or("");
+                if let Some(formula) = extract_tag_inner(cell_body, "f") {
+                    let f_unesc = xml_unescape(formula);
+                    model.set_cell(addr, GridValue::from_input(&format!("={f_unesc}")));
+                } else if cell_type == "inlineStr" {
+                    if let Some(t_body) = extract_tag_inner(cell_body, "t") {
+                        model.set_cell(addr, GridValue::from_input(&xml_unescape(t_body)));
+                    }
+                } else if let Some(v_body) = extract_tag_inner(cell_body, "v") {
+                    let v_unesc = xml_unescape(v_body);
+                    match cell_type {
+                        "s" => {
+                            if let Ok(idx) = v_unesc.parse::<usize>() {
+                                if let Some(s) = shared.get(idx) {
+                                    model.set_cell(addr, GridValue::from_input(s));
+                                }
+                            }
+                        }
+                        "b" => {
+                            model.set_cell(addr, GridValue::Bool(v_unesc == "1"));
+                        }
+                        "str" => {
+                            model.set_cell(addr, GridValue::from_input(&v_unesc));
+                        }
+                        _ => {
+                            model.set_cell(addr, GridValue::from_input(&v_unesc));
+                        }
+                    }
+                }
+            }
+        }
+
+        cell_rest = &after[advance..];
+    }
+}
+
+pub fn import_xlsx_bytes(bytes: &[u8]) -> Result<GridEngine, String> {
+    let cursor = Cursor::new(bytes);
+    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("[CHECK] invalid xlsx zip: {e}"))?;
+
+    let workbook_xml = read_zip_text(&mut archive, "xl/workbook.xml")
+        .ok_or_else(|| "[CHECK] missing xl/workbook.xml".to_string())?;
+    let sheet_names = parse_sheet_names(&workbook_xml);
+
+    let shared_strings = read_zip_text(&mut archive, "xl/sharedStrings.xml")
+        .map(|s| parse_shared_strings(&s))
+        .unwrap_or_default();
+
+    let mut eng = GridEngine::new(&sheet_names[0], 20, 8);
+    if let Some(xml) = read_zip_text(&mut archive, "xl/worksheets/sheet1.xml") {
+        populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings);
+    }
+
+    for (idx, name) in sheet_names.iter().enumerate().skip(1) {
+        let sheet_num = idx + 1;
+        eng.add_sheet(name, 20, 8);
+        if let Some(xml) = read_zip_text(&mut archive, &format!("xl/worksheets/sheet{sheet_num}.xml"))
+        {
+            populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings);
+        }
+    }
+
+    if sheet_names.len() > 1 {
+        let _ = eng.switch_sheet(&sheet_names[0]);
+    }
+    Ok(eng)
 }
