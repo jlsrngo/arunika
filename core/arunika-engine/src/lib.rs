@@ -8,6 +8,7 @@ pub mod desktop;
 pub mod diff;
 pub mod files;
 pub mod format;
+pub mod grid;
 pub mod host;
 pub mod ide;
 pub mod installation;
@@ -263,6 +264,7 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(permission::router())
         .merge(worktree::router())
         .merge(format::router())
+        .merge(grid::router())
         .merge(ide::router())
         .merge(installation::router())
         .merge(openapi::router())

@@ -123,6 +123,7 @@ version = "0.1.0"
 dependencies = [
  "arunika-contracts",
  "arunika-docs",
+ "arunika-grid",
  "arunika-llm-runtime",
  "arunika-tool-runtime",
  "axum",
@@ -143,6 +144,14 @@ dependencies = [
  "tokio-stream",
  "tower",
  "wry",
+]
+
+[[package]]
+name = "arunika-grid"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
