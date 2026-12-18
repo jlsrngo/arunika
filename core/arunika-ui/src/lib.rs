@@ -1,4 +1,5 @@
 pub mod engine_bridge;
+pub mod panels;
 pub mod shell;
 pub mod theme;
 

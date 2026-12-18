@@ -2,7 +2,7 @@
 
 **Tanggal:** 2026-12-19  
 **Branch:** `main` (PR `#1` sudah di-merge pada `255942bf`)  
-**Status Saat Ini:** Batch 1–4 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 5 (File Explorer, Recent Canvases, & Connect Folder).
+**Status Saat Ini:** Batch 1–5 selesai & terverifikasi hijau (0 warning, Strict Flat & zero-comment audit lulus). Siap masuk ke Batch 6 (Workspace Search & Quick Open).
 
 ---
 
@@ -30,7 +30,7 @@
 | **Batch 2** | Scaffold crate UI, tema flat, & aturan diff-aware gate | `apps/src/index.css` | `core/arunika-ui/{Cargo.toml,src/main.rs,themes/arunika.json}`, `Cargo.toml`, `scripts/gate-plan.mjs` | **Selesai** (`255942bf`) |
 | **Batch 3** | API in-process `arunika-engine` (session, chat, files, settings, event bus) | HTTP client ke `:4096` | `core/arunika-engine/src/*` | **Selesai** |
 | **Batch 4** | Shell layout utama (`TitleBar`, `DockArea`, `ActivityBar`, `StatusBar`) | `UnifiedWorkstationPage.tsx`, `WorkstationActivityBar.tsx`, `CenterStatusBar.tsx` | `core/arunika-ui/src/shell/*` | **Selesai** |
-| **Batch 5** | Panel kiri: File Explorer & Recent Canvases + Connect Folder | `WorkstationLeftExplorer.tsx`, `ExplorerRecentCanvases.tsx`, `ConnectFolderModal.tsx` | `core/arunika-ui/src/panels/explorer/*` | Belum |
+| **Batch 5** | Panel kiri: File Explorer & Recent Canvases + Connect Folder | `WorkstationLeftExplorer.tsx`, `ExplorerRecentCanvases.tsx`, `ConnectFolderModal.tsx` | `core/arunika-ui/src/panels/explorer/*` | **Selesai** |
 | **Batch 6** | Panel kiri: Workspace Search & Quick Open | `WorkspaceSearchPanel.tsx`, `SearchSectionModal.tsx`, `QuickOpenFileModal.tsx` | `core/arunika-ui/src/panels/search/*` | Belum |
 | **Batch 7** | Panel kiri: Source Control | `SourceControlPanel.tsx`, `ExplorerSourceControl.tsx` | `core/arunika-ui/src/panels/source_control/*` | Belum |
 | **Batch 8** | Panel kiri & view: SOP Playbook + Folder Ingestion | `SopPlaybookPanel.tsx`, `SopPlaybookCenterView.tsx`, `FolderIngestionBanner.tsx` | `core/arunika-ui/src/panels/sop/*` | Belum |
@@ -74,6 +74,11 @@
 - Menambahkan [`core/arunika-ui/src/engine_bridge.rs`](core/arunika-ui/src/engine_bridge.rs) (shared multi-thread Tokio runtime worker agar UI thread GPUI 60/120Hz tidak pernah terblokir I/O) + listener `broadcast::Receiver<Value>` berbasis event tanpa timer polling.
 - Menambahkan [`core/arunika-ui/src/theme.rs`](core/arunika-ui/src/theme.rs) (`apply_arunika_theme`, `toggle_theme_mode`, `tabular_nums` OpenType `tnum`) dan [`core/arunika-ui/src/shell/`](core/arunika-ui/src/shell/mod.rs) (`TitleBar` flat tanpa gradien, `ActivityBar` 48px + badge `tnum`, `DockArea` 3-region via `DockSkin`, `StatusBar`, serta keybinding `ctrl-b`, `ctrl-j`, `ctrl-shift-l`).
 
+### Batch 5 — Panel Kiri File Explorer, Recent Canvases, & Connect Folder
+- Menambahkan helper sandboxed `create_directory`, `rename_workspace_path`, dan `delete_workspace_path` di [`core/arunika-engine/src/api.rs`](core/arunika-engine/src/api.rs) dengan penjagaan `contains_path`.
+- Membangun [`core/arunika-ui/src/panels/explorer/model.rs`](core/arunika-ui/src/panels/explorer/model.rs) (`parse_tree_nodes`, `flatten_visible_rows`, `parse_recent_canvases`, `format_canvas_title`) dan [`core/arunika-ui/src/panels/explorer/mod.rs`](core/arunika-ui/src/panels/explorer/mod.rs) (`ExplorerPanel` berbasis `uniform_list` tervirtualisasi, buat file/folder, rename, konfirmasi hapus inline, refresh, Recent Canvases top 5, serta native OS folder picker via `cx.prompt_for_paths` + input path Connect Folder).
+- Menghubungkan `ExplorerPanel` ke `LeftSidebarHost` & event `file.edited` di [`core/arunika-ui/src/shell/mod.rs`](core/arunika-ui/src/shell/mod.rs).
+
 ---
 
 ## 4. Status Verifikasi
@@ -81,16 +86,16 @@
 | Pemeriksaan | Hasil | Catatan |
 | --- | --- | --- |
 | `node -c scripts/gate-plan.mjs` | Lulus | Sintaks valid. |
-| Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
-| `cargo test -p arunika-ui` | **Lulus (3/3)** | Kompilasi incremental `14.93s`; test tema, `EngineBridge` event bus in-memory, & shell state lulus. |
+| Audit Strict Flat & zero-komentar (`core/arunika-ui/src/**`, `core/arunika-engine/src/api.rs`) | **Lulus** | Nol komentar, nol `shadow*`, nol `linear_gradient`, nol literal hex/rgb. |
+| `cargo test -p arunika-ui` | **Lulus (5/5)** | Test tema, `EngineBridge`, shell, `flatten_visible_rows`, dan `format_canvas_title` lulus. |
 | `cargo check -p arunika-ui --bins` | **Lulus** | Binary `arunika-ui` bersih tanpa error/warning. |
 | `cargo test -p arunika-doc-routes` | **Lulus (2/2)** | `grid_registry_creates_updates_and_reads_range` & `doc_routes_path_guard_and_grid_serializer_work`. |
 | `cargo check -p arunika-engine --no-default-features` | **Lulus** | Kompilasi tanpa fitur HTTP `doc-routes` (7.67s). |
-| `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk 3 unit test baru `api::tests::*`. |
+| `cargo test -p arunika-engine --lib` | **Lulus (83/83)** | Termasuk unit test `api::tests::*` (CRUD workspace sandboxed lulus). |
 | `cargo test -p arunika-engine --test runtime_integration` | **Lulus (6/6)** | Integrasi kontrak antar-runtime lulus dalam 1.27s. |
 
 ---
 
 ## 5. Langkah Lanjut Terdekat
 
-1. **Batch 5:** Implementasikan panel kiri File Explorer (`folder_tree`, buat file/folder, rename/delete konfirmasi, refresh, Recent Canvases top 5, serta native Connect Folder) di `core/arunika-ui/src/panels/explorer/*` dan hubungkan ke `LeftSidebarHost`.
+1. **Batch 6:** Implementasikan panel kiri Workspace Search (`find_files`, `find_text`, Match Case `Aa`, grup match per file yang bisa di-collapse) serta Quick Open modal (`Ctrl+P` / `SearchSection`) di `core/arunika-ui/src/panels/search/*`.

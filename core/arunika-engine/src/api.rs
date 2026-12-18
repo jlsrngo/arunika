@@ -655,6 +655,88 @@ impl EngineRuntime {
         files::write_file_payload(base_dir, path, content).map_err(|(_, msg)| msg)
     }
 
+    pub fn create_directory(&self, base_dir: &Path, path: &str) -> Result<String, String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err("Folder name is required".to_string());
+        }
+        let target = if Path::new(trimmed).is_absolute() {
+            Path::new(trimmed).to_path_buf()
+        } else {
+            base_dir.join(trimmed)
+        };
+        if !crate::paths::contains_path(base_dir, &target) {
+            return Err("Access denied: path outside project folder".to_string());
+        }
+        std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        let rel = target
+            .strip_prefix(base_dir)
+            .unwrap_or(&target)
+            .to_string_lossy()
+            .replace('\\', "/");
+        self.events
+            .emit(&base_dir.to_string_lossy(), "file.edited", json!({ "file": rel }));
+        Ok(rel)
+    }
+
+    pub fn rename_workspace_path(
+        &self,
+        base_dir: &Path,
+        old_path: &str,
+        new_name: &str,
+    ) -> Result<String, String> {
+        let clean_name = new_name.trim();
+        if clean_name.is_empty() || clean_name.contains('/') || clean_name.contains('\\') || clean_name == ".." || clean_name == "." {
+            return Err("Invalid new name".to_string());
+        }
+        let src = if Path::new(old_path).is_absolute() {
+            Path::new(old_path).to_path_buf()
+        } else {
+            base_dir.join(old_path)
+        };
+        if !crate::paths::contains_path(base_dir, &src) {
+            return Err("Access denied: source outside project folder".to_string());
+        }
+        let Some(parent) = src.parent() else {
+            return Err("Cannot rename workspace root".to_string());
+        };
+        let dst = parent.join(clean_name);
+        if !crate::paths::contains_path(base_dir, &dst) {
+            return Err("Access denied: target outside project folder".to_string());
+        }
+        if dst.exists() {
+            return Err("Target already exists".to_string());
+        }
+        std::fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+        let rel = dst
+            .strip_prefix(base_dir)
+            .unwrap_or(&dst)
+            .to_string_lossy()
+            .replace('\\', "/");
+        self.events
+            .emit(&base_dir.to_string_lossy(), "file.edited", json!({ "file": rel }));
+        Ok(rel)
+    }
+
+    pub fn delete_workspace_path(&self, base_dir: &Path, path: &str) -> Result<(), String> {
+        let target = if Path::new(path).is_absolute() {
+            Path::new(path).to_path_buf()
+        } else {
+            base_dir.join(path)
+        };
+        if target == base_dir || !crate::paths::contains_path(base_dir, &target) {
+            return Err("Access denied: invalid delete target".to_string());
+        }
+        if target.is_dir() {
+            std::fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
+        } else if target.exists() {
+            std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+        }
+        self.events
+            .emit(&base_dir.to_string_lossy(), "file.edited", json!({ "file": path, "deleted": true }));
+        Ok(())
+    }
+
     pub fn find_files(&self, base_dir: &Path, query: &str, limit: usize) -> Vec<String> {
         files::find_files_in_dir(base_dir, query, limit)
     }
@@ -813,6 +895,17 @@ mod tests {
         let found_text = rt.find_text(&temp_dir, "gpui", false, 10);
         assert_eq!(found_text.len(), 1);
         assert_eq!(found_text[0].line_number, 1);
+
+        let created_dir = rt.create_directory(&temp_dir, "docs").expect("create dir");
+        assert_eq!(created_dir, "docs");
+        let renamed = rt
+            .rename_workspace_path(&temp_dir, "sub/hello.txt", "renamed.txt")
+            .expect("rename");
+        assert_eq!(renamed, "sub/renamed.txt");
+        assert!(rt.rename_workspace_path(&temp_dir, "sub/renamed.txt", "../bad").is_err());
+        rt.delete_workspace_path(&temp_dir, "sub/renamed.txt")
+            .expect("delete file");
+        assert!(!temp_dir.join("sub/renamed.txt").exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

@@ -1,25 +1,28 @@
+use crate::panels::explorer::ExplorerPanel;
 use crate::shell::activity_bar::SidebarView;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, ParentElement as _,
+    Render, SharedString, Styled as _, Window, div, px,
 };
 
 pub struct LeftSidebarHost {
     focus_handle: FocusHandle,
     active_view: SidebarView,
+    explorer: Entity<ExplorerPanel>,
     workspace_label: SharedString,
     session_count: usize,
     diff_count: usize,
 }
 
 impl LeftSidebarHost {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(explorer: Entity<ExplorerPanel>, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
             active_view: SidebarView::Explorer,
+            explorer,
             workspace_label: "No Workspace".into(),
             session_count: 0,
             diff_count: 0,
@@ -80,35 +83,41 @@ impl Panel for LeftSidebarHost {
 
 impl Render for LeftSidebarHost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .v_flex()
-            .size_full()
-            .bg(cx.theme().sidebar)
-            .p_3()
-            .gap_2()
-            .child(
-                div()
-                    .text_xs()
-                    .font_semibold()
-                    .text_color(cx.theme().secondary_foreground)
-                    .child(self.active_view.label()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().foreground)
-                    .truncate()
-                    .child(self.workspace_label.clone()),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "Sessions: {} | Changes: {}",
-                        self.session_count, self.diff_count
-                    )),
-            )
+        match self.active_view {
+            SidebarView::Explorer => div()
+                .size_full()
+                .min_h_0()
+                .child(self.explorer.clone()),
+            _ => div()
+                .v_flex()
+                .size_full()
+                .bg(cx.theme().sidebar)
+                .p_3()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child(self.active_view.label()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().foreground)
+                        .truncate()
+                        .child(self.workspace_label.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!(
+                            "Sessions: {} | Changes: {}",
+                            self.session_count, self.diff_count
+                        )),
+                ),
+        }
     }
 }
 

@@ -4,6 +4,7 @@ pub mod status_bar;
 pub mod title_bar;
 
 use crate::engine_bridge::EngineBridge;
+use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
 use crate::theme::toggle_theme_mode;
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
@@ -12,8 +13,8 @@ use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin, P
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _, Window,
-    actions, div, prelude::FluentBuilder as _, px,
+    IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _, Subscription,
+    Window, actions, div, prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 use status_bar::{ShellStatusState, render_status_bar};
@@ -36,6 +37,7 @@ pub struct WorkstationShell {
     focus_handle: FocusHandle,
     engine: EngineBridge,
     dock_area: Entity<DockArea>,
+    explorer: Entity<ExplorerPanel>,
     left_host: Entity<LeftSidebarHost>,
     center_host: Entity<CenterWorkspaceHost>,
     right_host: Entity<RightChatHost>,
@@ -45,6 +47,7 @@ pub struct WorkstationShell {
     model_label: SharedString,
     session_count: usize,
     status: ShellStatusState,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl WorkstationShell {
@@ -52,9 +55,43 @@ impl WorkstationShell {
         let (dock_area, dock_skin) = DockSkin::dock_area("arunika-workstation", Some(1), window, cx);
         dock_skin.set_toggle_button_visible(true, cx);
 
-        let left_host = cx.new(LeftSidebarHost::new);
+        let initial_ws = engine
+            .engine()
+            .active_workspace_root()
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string())
+            });
+        let explorer = cx.new(|cx| ExplorerPanel::new(engine.clone(), initial_ws.clone(), window, cx));
+        let explorer_for_host = explorer.clone();
+        let left_host = cx.new(|cx| LeftSidebarHost::new(explorer_for_host, cx));
         let center_host = cx.new(CenterWorkspaceHost::new);
         let right_host = cx.new(RightChatHost::new);
+
+        let explorer_sub = cx.subscribe(&explorer, |shell, _, event, cx| match event {
+            ExplorerEvent::OpenFile { name, .. } => {
+                shell.status.lang_mode = detect_lang_label(name).into();
+                cx.notify();
+            }
+            ExplorerEvent::OpenCanvas(item) => {
+                shell.status.lang_mode = item.title.clone().into();
+                cx.notify();
+            }
+            ExplorerEvent::WorkspaceChanged(root_opt) => {
+                let next_ws = root_opt.clone().unwrap_or_default();
+                let next_label = if next_ws.is_empty() {
+                    "No Folder".into()
+                } else {
+                    workspace_short_name(&next_ws)
+                };
+                shell.workspace_path = next_ws.into();
+                shell.status.workspace_label = next_label;
+                shell.sync_hosts(cx);
+                shell.refresh_metrics_async(cx);
+                cx.notify();
+            }
+        });
 
         let left_handle = Arc::new(PanelHandle::new(left_host.clone()));
         let center_handle = Arc::new(PanelHandle::new(center_host.clone()));
@@ -82,15 +119,7 @@ impl WorkstationShell {
             area.set_dock_size(DockPlacement::Right, px(320.), window, cx);
         });
 
-        let workspace_path = engine
-            .engine()
-            .active_workspace_root()
-            .or_else(|| {
-                std::env::current_dir()
-                    .ok()
-                    .map(|p| p.to_string_lossy().to_string())
-            })
-            .unwrap_or_else(|| "Workspace".to_string());
+        let workspace_path = initial_ws.unwrap_or_else(|| "Workspace".to_string());
         let workspace_name = workspace_short_name(&workspace_path);
         let model_val = engine.engine().default_model_ref();
         let model_label: SharedString = format!(
@@ -115,6 +144,7 @@ impl WorkstationShell {
             focus_handle: cx.focus_handle(),
             engine,
             dock_area,
+            explorer,
             left_host,
             center_host,
             right_host,
@@ -124,6 +154,7 @@ impl WorkstationShell {
             model_label,
             session_count: 0,
             status,
+            _subscriptions: vec![explorer_sub],
         };
         shell.sync_hosts(cx);
         shell.refresh_metrics_async(cx);
@@ -198,6 +229,9 @@ impl WorkstationShell {
                             let ok = this
                                 .update(cx, |shell, cx| {
                                     shell.refresh_metrics_async(cx);
+                                    if evt_type == "file.edited" {
+                                        shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
+                                    }
                                 })
                                 .is_ok();
                             if !ok {
@@ -272,6 +306,27 @@ pub fn workspace_short_name(full: &str) -> SharedString {
         .unwrap_or(full)
         .to_string()
         .into()
+}
+
+pub fn detect_lang_label(name: &str) -> &'static str {
+    let ext = std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "rs" => "Rust",
+        "ts" | "tsx" => "TypeScript",
+        "js" | "jsx" | "mjs" => "JavaScript",
+        "json" => "JSON",
+        "md" | "mdx" => "Markdown",
+        "toml" => "TOML",
+        "xlsx" | "xls" | "csv" => "Spreadsheet",
+        "docx" | "doc" => "Word",
+        "pptx" | "ppt" => "Deck",
+        "pdf" => "PDF",
+        _ => "Plain Text",
+    }
 }
 
 impl Focusable for WorkstationShell {
