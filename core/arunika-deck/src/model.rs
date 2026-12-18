@@ -51,9 +51,53 @@ pub enum SlideTransition {
 #[serde(rename_all = "snake_case")]
 pub enum ChartKind {
     #[default]
+    Column,
+    StackedColumn,
+    PercentColumn,
     Bar,
+    StackedBar,
+    PercentBar,
     Line,
+    LineMarkers,
+    StackedLine,
+    Area,
+    StackedArea,
     Pie,
+    Doughnut,
+    Scatter,
+    Bubble,
+    Radar,
+    FilledRadar,
+    Stock,
+    Surface,
+    Histogram,
+    Pareto,
+    BoxWhisker,
+    Waterfall,
+    Funnel,
+    Treemap,
+    Sunburst,
+    Combo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartLegendPos {
+    None,
+    #[default]
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartTrendline {
+    Linear,
+    Exponential,
+    Polynomial,
+    MovingAverage,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -94,6 +138,18 @@ pub struct SlideChart {
     pub title: String,
     pub categories: Vec<String>,
     pub series: Vec<ChartSeries>,
+    #[serde(default)]
+    pub legend: ChartLegendPos,
+    #[serde(default)]
+    pub show_data_labels: bool,
+    #[serde(default = "default_true")]
+    pub show_gridlines: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_axis_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_axis_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trendline: Option<ChartTrendline>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

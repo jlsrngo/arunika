@@ -343,21 +343,115 @@ export const DeckViewer = memo(function DeckViewer({
                     );
                   }
                   if (el.kind === "chart") {
+                    const palette = ["#2563EB", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444", "#8B5CF6"];
+                    const allVals = el.series.flatMap((s) => s.values);
+                    const maxVal = Math.max(1, ...allVals);
+                    const isPie = el.chartKind === "pie" || el.chartKind === "doughnut" || el.chartKind === "sunburst";
+                    const isLine = el.chartKind === "line" || el.chartKind === "line_markers" || el.chartKind === "stacked_line" || el.chartKind === "area" || el.chartKind === "stacked_area";
+                    const cats = el.categories && el.categories.length > 0 ? el.categories : (el.series[0]?.values.map((_, i) => String(i + 1)) ?? []);
+                    const vw = 320;
+                    const vh = 170;
                     return (
                       <div
                         key={ei}
-                        className="absolute border border-zinc-300 bg-zinc-50 p-3 text-xs"
+                        className="absolute border border-zinc-300 bg-white p-2.5 text-xs flex flex-col"
                         style={{ left: el.xPt, top: el.yPt, width: el.wPt, height: el.hPt }}
                       >
-                        <div className="font-semibold mb-2">
-                          [{el.chartKind.toUpperCase()}] {el.chartTitle}
+                        <div className="font-semibold text-zinc-900 mb-1 truncate">
+                          {el.chartTitle}
                         </div>
-                        <div className="space-y-1">
-                          {el.series.map((sr, si) => (
-                            <div key={si} className="tabular-nums text-zinc-700">
-                              {sr.name}: {sr.values.join(", ")}
-                            </div>
-                          ))}
+                        <div className="flex-1 min-h-0">
+                          <svg viewBox={`0 0 ${vw} ${vh}`} className="w-full h-full">
+                            {isPie ? (
+                              (() => {
+                                const vals = el.series[0]?.values ?? [];
+                                const total = Math.max(1e-6, vals.reduce((a, b) => a + Math.max(0, b), 0));
+                                let acc = 0;
+                                const cx = vw / 2;
+                                const cy = vh / 2;
+                                const r = 64;
+                                return (
+                                  <g>
+                                    {vals.map((v, vi) => {
+                                      const frac = Math.max(0, v) / total;
+                                      const a0 = acc * Math.PI * 2 - Math.PI / 2;
+                                      acc += frac;
+                                      const a1 = acc * Math.PI * 2 - Math.PI / 2;
+                                      const large = frac > 0.5 ? 1 : 0;
+                                      const x0 = cx + r * Math.cos(a0);
+                                      const y0 = cy + r * Math.sin(a0);
+                                      const x1 = cx + r * Math.cos(a1);
+                                      const y1 = cy + r * Math.sin(a1);
+                                      const d = `M ${cx} ${cy} L ${x0} ${y0} A ${r} ${r} 0 ${large} 1 ${x1} ${y1} Z`;
+                                      return <path key={vi} d={d} fill={palette[vi % palette.length]} />;
+                                    })}
+                                    {el.chartKind === "doughnut" && <circle cx={cx} cy={cy} r={30} fill="#FFFFFF" />}
+                                  </g>
+                                );
+                              })()
+                            ) : isLine ? (
+                              <g>
+                                <line x1={28} y1={10} x2={28} y2={140} stroke="#CBD5E1" />
+                                <line x1={28} y1={140} x2={308} y2={140} stroke="#CBD5E1" />
+                                {el.series.map((sr, si) => {
+                                  const pts = sr.values
+                                    .map((v, vi) => {
+                                      const x = 36 + (vi * 260) / Math.max(1, sr.values.length - 1);
+                                      const y = 136 - (v / maxVal) * 116;
+                                      return `${x},${y}`;
+                                    })
+                                    .join(" ");
+                                  return (
+                                    <polyline
+                                      key={si}
+                                      fill="none"
+                                      stroke={palette[si % palette.length]}
+                                      strokeWidth={2}
+                                      points={pts}
+                                    />
+                                  );
+                                })}
+                              </g>
+                            ) : (
+                              <g>
+                                <line x1={28} y1={10} x2={28} y2={140} stroke="#CBD5E1" />
+                                <line x1={28} y1={140} x2={308} y2={140} stroke="#CBD5E1" />
+                                {cats.map((cat, ci) => {
+                                  const groupW = 270 / Math.max(1, cats.length);
+                                  const barW = Math.max(6, (groupW - 8) / Math.max(1, el.series.length));
+                                  return (
+                                    <g key={ci}>
+                                      {el.series.map((sr, si) => {
+                                        const v = sr.values[ci] ?? 0;
+                                        const bh = Math.max(2, (v / maxVal) * 120);
+                                        const bx = 34 + ci * groupW + si * barW;
+                                        const by = 140 - bh;
+                                        return (
+                                          <rect
+                                            key={si}
+                                            x={bx}
+                                            y={by}
+                                            width={barW - 1}
+                                            height={bh}
+                                            fill={palette[si % palette.length]}
+                                          />
+                                        );
+                                      })}
+                                      <text
+                                        x={34 + ci * groupW + groupW / 2 - 4}
+                                        y={156}
+                                        fontSize={9}
+                                        fill="#64748B"
+                                        textAnchor="middle"
+                                      >
+                                        {cat.slice(0, 8)}
+                                      </text>
+                                    </g>
+                                  );
+                                })}
+                              </g>
+                            )}
+                          </svg>
                         </div>
                       </div>
                     );

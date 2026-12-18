@@ -1,6 +1,6 @@
 use crate::model::{
-    ChartKind, ChartSeries, DeckDocument, DeckTheme, ShapeKind, Slide, SlideAspect, SlideChart,
-    SlideElement, SlideTransition, TextAlign, TextRun,
+    ChartKind, ChartLegendPos, ChartSeries, DeckDocument, DeckTheme, ShapeKind, Slide,
+    SlideAspect, SlideChart, SlideElement, SlideTransition, TextAlign, TextRun,
 };
 
 #[derive(Clone, Debug)]
@@ -279,10 +279,40 @@ impl DeckEngine {
         categories: Vec<String>,
         series: Vec<ChartSeries>,
     ) -> Result<usize, String> {
+        self.add_chart_spec(
+            slide_index,
+            x_pt,
+            y_pt,
+            w_pt,
+            h_pt,
+            SlideChart {
+                kind,
+                title,
+                categories,
+                series,
+                legend: ChartLegendPos::Bottom,
+                show_data_labels: false,
+                show_gridlines: true,
+                x_axis_title: None,
+                y_axis_title: None,
+                trendline: None,
+            },
+        )
+    }
+
+    pub fn add_chart_spec(
+        &mut self,
+        slide_index: usize,
+        x_pt: f32,
+        y_pt: f32,
+        w_pt: f32,
+        h_pt: f32,
+        chart: SlideChart,
+    ) -> Result<usize, String> {
         if slide_index >= self.doc.slides.len() {
             return Err(format!("[CHECK] slide index {slide_index} out of bounds"));
         }
-        if categories.is_empty() || series.is_empty() {
+        if chart.categories.is_empty() || chart.series.is_empty() {
             return Err("[CHECK] chart requires non-empty categories and series".to_string());
         }
         self.snapshot();
@@ -292,12 +322,7 @@ impl DeckEngine {
             y_pt,
             w_pt: w_pt.max(120.0),
             h_pt: h_pt.max(90.0),
-            chart: SlideChart {
-                kind,
-                title,
-                categories,
-                series,
-            },
+            chart,
         });
         Ok(slide.elements.len() - 1)
     }

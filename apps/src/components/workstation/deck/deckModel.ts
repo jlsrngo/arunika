@@ -55,7 +55,7 @@ export type DeckElementView =
       wPt: number;
       hPt: number;
       chartTitle: string;
-      chartKind: "bar" | "line" | "pie";
+      chartKind: string;
       categories: string[];
       series: { name: string; values: number[] }[];
     };
@@ -191,7 +191,7 @@ export function parseDeckMapJson(raw: unknown, fallbackTitle: string): DeckDocum
           wPt,
           hPt,
           chartTitle: String(ch.title || "Chart"),
-          chartKind: ch.kind === "line" || ch.kind === "pie" ? ch.kind : "bar",
+          chartKind: typeof ch.kind === "string" ? ch.kind : "column",
           categories: Array.isArray(ch.categories) ? ch.categories.map(String) : [],
           series: Array.isArray(ch.series)
             ? ch.series.map((sr) => {

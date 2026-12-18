@@ -1,5 +1,6 @@
 use crate::model::{
-    DeckDocument, ShapeKind, Slide, SlideAspect, SlideElement, SlideTransition, TextAlign, TextRun,
+    ChartKind, ChartLegendPos, ChartSeries, ChartTrendline, DeckDocument, ShapeKind, Slide,
+    SlideAspect, SlideChart, SlideElement, SlideTransition, TextAlign, TextRun,
 };
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
@@ -126,6 +127,17 @@ pub fn export_pptx_bytes(doc: &DeckDocument) -> Result<Vec<u8>, String> {
             ));
         }
     }
+    let mut chart_count = 0usize;
+    for slide in &doc.slides {
+        for el in &slide.elements {
+            if matches!(el, SlideElement::Chart { .. }) {
+                chart_count += 1;
+                content_types.push_str(&format!(
+                    "<Override PartName=\"/ppt/charts/chart{chart_count}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>\n"
+                ));
+            }
+        }
+    }
     content_types.push_str("</Types>");
     zip_write_str(&mut zip, opts, "[Content_Types].xml", &content_types)?;
 
@@ -216,9 +228,18 @@ pub fn export_pptx_bytes(doc: &DeckDocument) -> Result<Vec<u8>, String> {
     )?;
 
     let mut written_media = Vec::new();
+    let mut chart_counter = 0usize;
     for (idx, slide) in doc.slides.iter().enumerate() {
         let n = idx + 1;
-        let (slide_xml, slide_rels) = build_slide_xml(doc, slide, n, &mut written_media, &mut zip, opts)?;
+        let (slide_xml, slide_rels) = build_slide_xml(
+            doc,
+            slide,
+            n,
+            &mut written_media,
+            &mut chart_counter,
+            &mut zip,
+            opts,
+        )?;
         zip_write_str(&mut zip, opts, &format!("ppt/slides/slide{n}.xml"), &slide_xml)?;
         zip_write_str(
             &mut zip,
@@ -297,6 +318,7 @@ fn build_slide_xml(
     slide: &Slide,
     slide_num: usize,
     written_media: &mut Vec<String>,
+    chart_counter: &mut usize,
     zip: &mut ZipWriter<Cursor<Vec<u8>>>,
     opts: SimpleFileOptions,
 ) -> Result<(String, String), String> {
@@ -549,23 +571,26 @@ fn build_slide_xml(
                 h_pt,
                 chart,
             } => {
-                let summary = chart
-                    .series
-                    .iter()
-                    .map(|s| format!("{}: {:?}", s.name, s.values))
-                    .collect::<Vec<_>>()
-                    .join(" | ");
+                *chart_counter += 1;
+                let cn = *chart_counter;
+                let rid = format!("rId{next_rid}");
+                next_rid += 1;
+                rels.push_str(&format!(
+                    "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart{cn}.xml\"/>\n"
+                ));
+                let chart_xml = build_chart_xml(chart);
+                zip_write_str(zip, opts, &format!("ppt/charts/chart{cn}.xml"), &chart_xml)?;
                 sp_tree.push_str(&format!(
-                    "<p:sp><p:nvSpPr><p:cNvPr id=\"{sid}\" name=\"Chart: {}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\n\
-<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"F8FAFC\"/></a:solidFill><a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"CBD5E1\"/></a:solidFill></a:ln></p:spPr>\n\
-<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1300\" b=\"1\"/><a:t>[Chart] {}</a:t></a:r></a:p><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1000\"/><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>",
+                    "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{sid}\" name=\"Chart: {}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>\n\
+<p:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm>\n\
+<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\">\n\
+<c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"{rid}\"/>\n\
+</a:graphicData></a:graphic></p:graphicFrame>",
                     xml_escape(&chart.title),
                     pt_to_emu(*x_pt),
                     pt_to_emu(*y_pt),
                     pt_to_emu(*w_pt),
-                    pt_to_emu(*h_pt),
-                    xml_escape(&chart.title),
-                    xml_escape(&summary)
+                    pt_to_emu(*h_pt)
                 ));
             }
         }
@@ -809,7 +834,27 @@ pub fn import_pptx_bytes(bytes: &[u8]) -> Result<DeckDocument, String> {
             };
             let gf = &sxml[abs..abs + end_off + 17];
             gpos = abs + end_off + 17;
-            if gf.contains("<a:tbl>") {
+            if gf.contains("drawingml/2006/chart") {
+                let (x_pt, y_pt, w_pt, h_pt) = parse_xfrm(gf);
+                if let Some(rid) = extract_attr(gf, "r:id") {
+                    if let Some(target) = rels_map.get(&*rid) {
+                        let cpath = if target.starts_with("../") {
+                            format!("ppt/{}", target.trim_start_matches("../"))
+                        } else {
+                            format!("ppt/slides/{target}")
+                        };
+                        if let Some(cxml) = read_zip_entry(&mut archive, &cpath) {
+                            slide.elements.push(SlideElement::Chart {
+                                x_pt,
+                                y_pt,
+                                w_pt,
+                                h_pt,
+                                chart: parse_chart_xml(&cxml),
+                            });
+                        }
+                    }
+                }
+            } else if gf.contains("<a:tbl>") {
                 let (x_pt, y_pt, w_pt, h_pt) = parse_xfrm(gf);
                 let mut rows = Vec::new();
                 let mut rpos = 0usize;
@@ -924,4 +969,281 @@ fn parse_xfrm(xml: &str) -> (f32, f32, f32, f32) {
         .map(emu_to_pt)
         .unwrap_or(180.0);
     (x, y, w, h)
+}
+
+fn chart_kind_tag(kind: ChartKind) -> (&'static str, &'static str) {
+    match kind {
+        ChartKind::Column => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>"),
+        ChartKind::StackedColumn => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"stacked\"/>"),
+        ChartKind::PercentColumn => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"percentStacked\"/>"),
+        ChartKind::Bar => ("c:barChart", "<c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>"),
+        ChartKind::StackedBar => ("c:barChart", "<c:barDir val=\"bar\"/><c:grouping val=\"stacked\"/>"),
+        ChartKind::PercentBar => ("c:barChart", "<c:barDir val=\"bar\"/><c:grouping val=\"percentStacked\"/>"),
+        ChartKind::Line | ChartKind::LineMarkers => ("c:lineChart", "<c:grouping val=\"standard\"/>"),
+        ChartKind::StackedLine => ("c:lineChart", "<c:grouping val=\"stacked\"/>"),
+        ChartKind::Area => ("c:areaChart", "<c:grouping val=\"standard\"/>"),
+        ChartKind::StackedArea => ("c:areaChart", "<c:grouping val=\"stacked\"/>"),
+        ChartKind::Pie => ("c:pieChart", ""),
+        ChartKind::Doughnut => ("c:doughnutChart", ""),
+        ChartKind::Scatter => ("c:scatterChart", "<c:scatterStyle val=\"lineMarker\"/>"),
+        ChartKind::Bubble => ("c:bubbleChart", ""),
+        ChartKind::Radar => ("c:radarChart", "<c:radarStyle val=\"standard\"/>"),
+        ChartKind::FilledRadar => ("c:radarChart", "<c:radarStyle val=\"filled\"/>"),
+        ChartKind::Stock => ("c:stockChart", ""),
+        ChartKind::Surface => ("c:surfaceChart", ""),
+        ChartKind::Histogram => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:gapWidth val=\"0\"/>"),
+        ChartKind::Pareto => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>"),
+        ChartKind::BoxWhisker => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>"),
+        ChartKind::Waterfall => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"stacked\"/>"),
+        ChartKind::Funnel => ("c:barChart", "<c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>"),
+        ChartKind::Treemap => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>"),
+        ChartKind::Sunburst => ("c:doughnutChart", ""),
+        ChartKind::Combo => ("c:barChart", "<c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>"),
+    }
+}
+
+fn chart_kind_str(kind: ChartKind) -> &'static str {
+    match kind {
+        ChartKind::Column => "column",
+        ChartKind::StackedColumn => "stacked_column",
+        ChartKind::PercentColumn => "percent_column",
+        ChartKind::Bar => "bar",
+        ChartKind::StackedBar => "stacked_bar",
+        ChartKind::PercentBar => "percent_bar",
+        ChartKind::Line => "line",
+        ChartKind::LineMarkers => "line_markers",
+        ChartKind::StackedLine => "stacked_line",
+        ChartKind::Area => "area",
+        ChartKind::StackedArea => "stacked_area",
+        ChartKind::Pie => "pie",
+        ChartKind::Doughnut => "doughnut",
+        ChartKind::Scatter => "scatter",
+        ChartKind::Bubble => "bubble",
+        ChartKind::Radar => "radar",
+        ChartKind::FilledRadar => "filled_radar",
+        ChartKind::Stock => "stock",
+        ChartKind::Surface => "surface",
+        ChartKind::Histogram => "histogram",
+        ChartKind::Pareto => "pareto",
+        ChartKind::BoxWhisker => "box_whisker",
+        ChartKind::Waterfall => "waterfall",
+        ChartKind::Funnel => "funnel",
+        ChartKind::Treemap => "treemap",
+        ChartKind::Sunburst => "sunburst",
+        ChartKind::Combo => "combo",
+    }
+}
+
+fn parse_chart_kind_str(s: &str) -> Option<ChartKind> {
+    match s {
+        "column" => Some(ChartKind::Column),
+        "stacked_column" => Some(ChartKind::StackedColumn),
+        "percent_column" => Some(ChartKind::PercentColumn),
+        "bar" => Some(ChartKind::Bar),
+        "stacked_bar" => Some(ChartKind::StackedBar),
+        "percent_bar" => Some(ChartKind::PercentBar),
+        "line" => Some(ChartKind::Line),
+        "line_markers" => Some(ChartKind::LineMarkers),
+        "stacked_line" => Some(ChartKind::StackedLine),
+        "area" => Some(ChartKind::Area),
+        "stacked_area" => Some(ChartKind::StackedArea),
+        "pie" => Some(ChartKind::Pie),
+        "doughnut" => Some(ChartKind::Doughnut),
+        "scatter" => Some(ChartKind::Scatter),
+        "bubble" => Some(ChartKind::Bubble),
+        "radar" => Some(ChartKind::Radar),
+        "filled_radar" => Some(ChartKind::FilledRadar),
+        "stock" => Some(ChartKind::Stock),
+        "surface" => Some(ChartKind::Surface),
+        "histogram" => Some(ChartKind::Histogram),
+        "pareto" => Some(ChartKind::Pareto),
+        "box_whisker" => Some(ChartKind::BoxWhisker),
+        "waterfall" => Some(ChartKind::Waterfall),
+        "funnel" => Some(ChartKind::Funnel),
+        "treemap" => Some(ChartKind::Treemap),
+        "sunburst" => Some(ChartKind::Sunburst),
+        "combo" => Some(ChartKind::Combo),
+        _ => None,
+    }
+}
+
+fn build_chart_xml(chart: &SlideChart) -> String {
+    let (tag, inner_opts) = chart_kind_tag(chart.kind);
+    let kind_name = chart_kind_str(chart.kind);
+    let cat_pts: String = chart
+        .categories
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("<c:pt idx=\"{i}\"><c:v>{}</c:v></c:pt>", xml_escape(c)))
+        .collect();
+    let trend_xml = match chart.trendline {
+        Some(ChartTrendline::Linear) => "<c:trendline><c:trendlineType val=\"linear\"/></c:trendline>",
+        Some(ChartTrendline::Exponential) => "<c:trendline><c:trendlineType val=\"exp\"/></c:trendline>",
+        Some(ChartTrendline::Polynomial) => "<c:trendline><c:trendlineType val=\"poly\"/><c:order val=\"2\"/></c:trendline>",
+        Some(ChartTrendline::MovingAverage) => "<c:trendline><c:trendlineType val=\"movingAvg\"/><c:period val=\"2\"/></c:trendline>",
+        None => "",
+    };
+    let mut ser_xml = String::new();
+    for (si, s) in chart.series.iter().enumerate() {
+        let val_pts: String = s
+            .values
+            .iter()
+            .enumerate()
+            .map(|(vi, v)| format!("<c:pt idx=\"{vi}\"><c:v>{v}</c:v></c:pt>"))
+            .collect();
+        ser_xml.push_str(&format!(
+            "<c:ser><c:idx val=\"{si}\"/><c:order val=\"{si}\"/><c:tx><c:v>{}</c:v></c:tx>\
+<c:cat><c:strLit><c:ptCount val=\"{}\"/>{cat_pts}</c:strLit></c:cat>\
+<c:val><c:numLit><c:ptCount val=\"{}\"/>{val_pts}</c:numLit></c:val>{trend_xml}</c:ser>",
+            xml_escape(&s.name),
+            chart.categories.len(),
+            s.values.len()
+        ));
+    }
+    let dlabels = if chart.show_data_labels {
+        "<c:dLbls><c:showVal val=\"1\"/></c:dLbls>"
+    } else {
+        ""
+    };
+    let legend_xml = match chart.legend {
+        ChartLegendPos::None => String::new(),
+        ChartLegendPos::Bottom => "<c:legend><c:legendPos val=\"b\"/></c:legend>".to_string(),
+        ChartLegendPos::Top => "<c:legend><c:legendPos val=\"t\"/></c:legend>".to_string(),
+        ChartLegendPos::Left => "<c:legend><c:legendPos val=\"l\"/></c:legend>".to_string(),
+        ChartLegendPos::Right => "<c:legend><c:legendPos val=\"r\"/></c:legend>".to_string(),
+    };
+    let grid_xml = if chart.show_gridlines {
+        "<c:majorGridlines/>"
+    } else {
+        ""
+    };
+    let x_title = chart
+        .x_axis_title
+        .as_deref()
+        .map(|t| format!("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>", xml_escape(t)))
+        .unwrap_or_default();
+    let y_title = chart
+        .y_axis_title
+        .as_deref()
+        .map(|t| format!("<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>", xml_escape(t)))
+        .unwrap_or_default();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" data-arunika-chart-kind=\"{kind_name}\">\n\
+<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></c:rich></c:tx></c:title>\n\
+<c:plotArea><{tag}>{inner_opts}{ser_xml}{dlabels}</{tag}>\
+<c:catAx><c:axId val=\"1\"/>{x_title}<c:axPos val=\"b\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/>{y_title}{grid_xml}<c:axPos val=\"l\"/></c:valAx>\
+</c:plotArea>{legend_xml}</c:chart></c:chartSpace>",
+        xml_escape(&chart.title)
+    )
+}
+
+fn parse_chart_xml(xml: &str) -> SlideChart {
+    let title = extract_tag_inner(xml, "<a:t>", "</a:t>")
+        .map(xml_unescape)
+        .unwrap_or_else(|| "Chart".to_string());
+    let kind = extract_attr(xml, "data-arunika-chart-kind")
+        .and_then(|s| parse_chart_kind_str(&s))
+        .unwrap_or_else(|| {
+            if xml.contains("<c:pieChart") {
+                ChartKind::Pie
+            } else if xml.contains("<c:doughnutChart") {
+                ChartKind::Doughnut
+            } else if xml.contains("<c:lineChart") {
+                ChartKind::Line
+            } else if xml.contains("<c:areaChart") {
+                ChartKind::Area
+            } else if xml.contains("<c:scatterChart") {
+                ChartKind::Scatter
+            } else if xml.contains("<c:radarChart") {
+                ChartKind::Radar
+            } else if xml.contains("<c:barDir val=\"bar\"") {
+                ChartKind::Bar
+            } else {
+                ChartKind::Column
+            }
+        });
+    let mut categories = Vec::new();
+    if let Some(cat_block) = extract_tag_inner(xml, "<c:cat>", "</c:cat>") {
+        let mut pos = 0usize;
+        while let Some(off) = cat_block[pos..].find("<c:v>") {
+            let abs = pos + off + 5;
+            if let Some(end) = cat_block[abs..].find("</c:v>") {
+                categories.push(xml_unescape(&cat_block[abs..abs + end]));
+                pos = abs + end + 6;
+            } else {
+                break;
+            }
+        }
+    }
+    let mut series = Vec::new();
+    let mut spos = 0usize;
+    while let Some(off) = xml[spos..].find("<c:ser>") {
+        let abs = spos + off;
+        if let Some(end) = xml[abs..].find("</c:ser>") {
+            let sxml = &xml[abs..abs + end + 8];
+            let name = extract_tag_inner(sxml, "<c:tx><c:v>", "</c:v>")
+                .map(xml_unescape)
+                .unwrap_or_default();
+            let mut values = Vec::new();
+            if let Some(vblock) = extract_tag_inner(sxml, "<c:val>", "</c:val>") {
+                let mut vpos = 0usize;
+                while let Some(voff) = vblock[vpos..].find("<c:v>") {
+                    let vabs = vpos + voff + 5;
+                    if let Some(vend) = vblock[vabs..].find("</c:v>") {
+                        if let Ok(num) = vblock[vabs..vabs + vend].parse::<f64>() {
+                            values.push(num);
+                        }
+                        vpos = vabs + vend + 6;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            series.push(ChartSeries { name, values });
+            spos = abs + end + 8;
+        } else {
+            break;
+        }
+    }
+    let legend = if let Some(lp) = extract_tag_inner(xml, "<c:legend>", "</c:legend>") {
+        match extract_attr(lp, "val").as_deref() {
+            Some("t") => ChartLegendPos::Top,
+            Some("l") => ChartLegendPos::Left,
+            Some("r") => ChartLegendPos::Right,
+            _ => ChartLegendPos::Bottom,
+        }
+    } else {
+        ChartLegendPos::None
+    };
+    let trendline = if xml.contains("<c:trendlineType val=\"exp\"") {
+        Some(ChartTrendline::Exponential)
+    } else if xml.contains("<c:trendlineType val=\"poly\"") {
+        Some(ChartTrendline::Polynomial)
+    } else if xml.contains("<c:trendlineType val=\"movingAvg\"") {
+        Some(ChartTrendline::MovingAverage)
+    } else if xml.contains("<c:trendlineType val=\"linear\"") {
+        Some(ChartTrendline::Linear)
+    } else {
+        None
+    };
+    let x_axis_title = extract_tag_inner(xml, "<c:catAx>", "</c:catAx>")
+        .and_then(|ax| extract_tag_inner(ax, "<a:t>", "</a:t>"))
+        .map(xml_unescape);
+    let y_axis_title = extract_tag_inner(xml, "<c:valAx>", "</c:valAx>")
+        .and_then(|ax| extract_tag_inner(ax, "<a:t>", "</a:t>"))
+        .map(xml_unescape);
+    SlideChart {
+        kind,
+        title,
+        categories,
+        series,
+        legend,
+        show_data_labels: xml.contains("<c:showVal val=\"1\""),
+        show_gridlines: xml.contains("<c:majorGridlines"),
+        x_axis_title,
+        y_axis_title,
+        trendline,
+    }
 }

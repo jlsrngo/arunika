@@ -1,6 +1,7 @@
 use crate::engine::DeckEngine;
 use crate::model::{
-    ChartKind, ChartSeries, DeckTheme, ShapeKind, SlideAspect, SlideTransition, TextAlign, TextRun,
+    ChartKind, ChartLegendPos, ChartSeries, ChartTrendline, DeckTheme, ShapeKind, SlideAspect,
+    SlideChart, SlideTransition, TextAlign, TextRun,
 };
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +164,18 @@ pub enum DeckIrAction {
         w_pt: f32,
         #[serde(default = "default_h")]
         h_pt: f32,
+        #[serde(default)]
+        legend: ChartLegendPos,
+        #[serde(default)]
+        show_data_labels: bool,
+        #[serde(default = "default_true")]
+        show_gridlines: bool,
+        #[serde(default)]
+        x_axis_title: Option<String>,
+        #[serde(default)]
+        y_axis_title: Option<String>,
+        #[serde(default)]
+        trendline: Option<ChartTrendline>,
     },
     SetNotes {
         slide_index: usize,
@@ -385,6 +398,12 @@ pub fn apply_deck_ir(
                 y_pt,
                 w_pt,
                 h_pt,
+                legend,
+                show_data_labels,
+                show_gridlines,
+                x_axis_title,
+                y_axis_title,
+                trendline,
             } => {
                 let s = series
                     .iter()
@@ -393,16 +412,24 @@ pub fn apply_deck_ir(
                         values: sr.values.clone(),
                     })
                     .collect();
-                engine.add_chart(
+                engine.add_chart_spec(
                     *slide_index,
                     *x_pt,
                     *y_pt,
                     *w_pt,
                     *h_pt,
-                    *kind,
-                    title.clone(),
-                    categories.clone(),
-                    s,
+                    SlideChart {
+                        kind: *kind,
+                        title: title.clone(),
+                        categories: categories.clone(),
+                        series: s,
+                        legend: *legend,
+                        show_data_labels: *show_data_labels,
+                        show_gridlines: *show_gridlines,
+                        x_axis_title: x_axis_title.clone(),
+                        y_axis_title: y_axis_title.clone(),
+                        trendline: *trendline,
+                    },
                 )?;
             }
             DeckIrAction::SetNotes { slide_index, notes } => {
