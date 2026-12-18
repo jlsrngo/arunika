@@ -1,7 +1,7 @@
 use arunika_grid::{
     apply_ir, col_to_letters, export_workbook_xlsx_bytes, letters_to_col, parse_a1_prefix,
     BorderStyle, CellRef, CellStore, ChartType, CondOperator, DataValidationKind, GridEngine,
-    GridIrAction, GridValue, RangeRef, Selection, TextAlign, MAX_COLS, MAX_ROWS,
+    GridIrAction, GridValue, PageOrientation, RangeRef, Selection, TextAlign, MAX_COLS, MAX_ROWS,
 };
 
 #[test]
@@ -708,4 +708,49 @@ fn oracle_named_ranges_and_cross_sheet_formulas() {
     assert!(wb_xml.contains("<definedNames>"));
     assert!(wb_xml.contains("name=\"DaftarHarga\""));
     assert!(wb_xml.contains("'Data Produk'!B2:B3"));
+}
+
+#[test]
+fn oracle_page_setup_and_comments_xlsx_e2e() {
+    let mut eng = GridEngine::new("PrintSheet", 10, 4);
+    apply_ir(
+        &mut eng,
+        &[
+            GridIrAction::SetCell {
+                cell: "A1".to_string(),
+                value: "Laporan".to_string(),
+            },
+            GridIrAction::SetPageSetup {
+                orientation: PageOrientation::Landscape,
+                fit_to_width: Some(1),
+                fit_to_height: Some(0),
+                paper_size: Some(9),
+            },
+            GridIrAction::SetComment {
+                cell: "A1".to_string(),
+                text: "Periksa angka kuartal ini".to_string(),
+                author: Some("Finance".to_string()),
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+
+    let mut sheet1 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+        &mut sheet1,
+    )
+    .unwrap();
+    assert!(sheet1.contains("<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>"));
+    assert!(sheet1.contains("orientation=\"landscape\""));
+    assert!(sheet1.contains("fitToWidth=\"1\""));
+
+    let mut comments1 = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("xl/comments1.xml").unwrap(), &mut comments1)
+        .unwrap();
+    assert!(comments1.contains("<author>Finance</author>"));
+    assert!(comments1.contains("Periksa angka kuartal ini"));
 }

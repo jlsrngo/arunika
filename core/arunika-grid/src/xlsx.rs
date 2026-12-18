@@ -1,6 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::model::{ChartType, DataValidationKind, GridChart, GridModel};
+use crate::model::{ChartType, DataValidationKind, GridChart, GridModel, PageOrientation};
 use crate::style::{BorderStyle, CellStyle, CondFormatRule, CondOperator, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -288,6 +288,12 @@ fn build_sheet_xml(
 <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">",
     );
 
+    if let Some(ps) = &model.page_setup {
+        if ps.fit_to_width.is_some() || ps.fit_to_height.is_some() {
+            xml.push_str("<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>");
+        }
+    }
+
     if let Some(pane) = model.freeze_panes {
         let mut attrs = String::new();
         if pane.col > 0 {
@@ -485,6 +491,25 @@ fn build_sheet_xml(
         xml.push_str("</dataValidations>");
     }
 
+    if let Some(ps) = &model.page_setup {
+        let orient = match ps.orientation {
+            PageOrientation::Portrait => "portrait",
+            PageOrientation::Landscape => "landscape",
+        };
+        let paper = ps.paper_size.unwrap_or(9);
+        let fw = ps
+            .fit_to_width
+            .map(|v| format!(" fitToWidth=\"{v}\""))
+            .unwrap_or_default();
+        let fh = ps
+            .fit_to_height
+            .map(|v| format!(" fitToHeight=\"{v}\""))
+            .unwrap_or_default();
+        xml.push_str(&format!(
+            "<pageSetup paperSize=\"{paper}\" orientation=\"{orient}\"{fw}{fh}/>"
+        ));
+    }
+
     if !model.charts.is_empty() {
         let drawing_rid = model.tables.len() + 1;
         xml.push_str(&format!("<drawing r:id=\"rId{drawing_rid}\"/>"));
@@ -598,6 +623,12 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 "<Override PartName=\"/xl/charts/chart{c_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>"
             ));
         }
+        let total_comment_sheets = sheets.iter().filter(|s| !s.comments.is_empty()).count();
+        for cm_id in 1..=total_comment_sheets {
+            content_types.push_str(&format!(
+                "<Override PartName=\"/xl/comments{cm_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>"
+            ));
+        }
         content_types.push_str("</Types>");
 
         let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -661,6 +692,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         let mut next_table_id = 1usize;
         let mut next_drawing_id = 1usize;
         let mut next_chart_id = 1usize;
+        let mut next_comment_id = 1usize;
         for (idx, sheet) in sheets.iter().enumerate() {
             let id = idx + 1;
             let sheet_xml = build_sheet_xml(
@@ -672,7 +704,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 .map_err(|e| e.to_string())?;
             zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
 
-            if !sheet.tables.is_empty() || !sheet.charts.is_empty() {
+            if !sheet.tables.is_empty() || !sheet.charts.is_empty() || !sheet.comments.is_empty() {
                 let mut sheet_rels = String::from(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
@@ -781,6 +813,48 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                     zip.start_file(format!("xl/drawings/_rels/drawing{did}.xml.rels"), opts)
                         .map_err(|e| e.to_string())?;
                     zip.write_all(drawing_rels.as_bytes()).map_err(|e| e.to_string())?;
+                }
+
+                if !sheet.comments.is_empty() {
+                    let cm_id = next_comment_id;
+                    next_comment_id += 1;
+                    let cm_rid =
+                        sheet.tables.len() + if sheet.charts.is_empty() { 0 } else { 1 } + 1;
+                    sheet_rels.push_str(&format!(
+                        "<Relationship Id=\"rId{cm_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments{cm_id}.xml\"/>"
+                    ));
+
+                    let mut authors: Vec<String> = Vec::new();
+                    let mut author_idx: BTreeMap<String, usize> = BTreeMap::new();
+                    for cm in sheet.comments.values() {
+                        if !author_idx.contains_key(&cm.author) {
+                            let i = authors.len();
+                            authors.push(cm.author.clone());
+                            author_idx.insert(cm.author.clone(), i);
+                        }
+                    }
+
+                    let mut cm_xml = String::from(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><authors>",
+                    );
+                    for a in &authors {
+                        cm_xml.push_str(&format!("<author>{}</author>", xml_escape(a)));
+                    }
+                    cm_xml.push_str("</authors><commentList>");
+                    for (cell, cm) in &sheet.comments {
+                        let a_id = author_idx.get(&cm.author).copied().unwrap_or(0);
+                        let t_esc = xml_escape(&cm.text);
+                        cm_xml.push_str(&format!(
+                            "<comment ref=\"{}\" authorId=\"{a_id}\"><text><t>{t_esc}</t></text></comment>",
+                            cell.a1()
+                        ));
+                    }
+                    cm_xml.push_str("</commentList></comments>");
+
+                    zip.start_file(format!("xl/comments{cm_id}.xml"), opts)
+                        .map_err(|e| e.to_string())?;
+                    zip.write_all(cm_xml.as_bytes()).map_err(|e| e.to_string())?;
                 }
 
                 sheet_rels.push_str("</Relationships>");

@@ -14,7 +14,7 @@ fn store() -> &'static Mutex<HashMap<String, GridEngine>> {
 }
 
 pub fn grid_ir_tool_definition() -> Value {
-    let action_props = json!({
+    let mut action_props = match json!({
         "op": {
             "type": "string",
             "enum": [
@@ -35,6 +35,8 @@ pub fn grid_ir_tool_definition() -> Value {
                 "add_chart",
                 "set_validation",
                 "define_name",
+                "set_page_setup",
+                "set_comment",
                 "freeze_panes",
                 "add_sheet",
                 "switch_sheet",
@@ -68,7 +70,12 @@ pub fn grid_ir_tool_definition() -> Value {
         "num_fmt": { "type": "string", "description": "Excel number format code e.g. #,##0 or 0.00%" },
         "key_col": { "type": "integer", "minimum": 0 },
         "ascending": { "type": "boolean" },
-        "step": { "type": "number" },
+        "step": { "type": "number" }
+    }) {
+        Value::Object(m) => m,
+        _ => unreachable!(),
+    };
+    if let Value::Object(extra) = json!({
         "kind": { "type": "string", "enum": ["cell_is", "data_bar", "color_scale", "list", "whole", "decimal"] },
         "operator": { "type": "string", "enum": ["gt", "lt", "ge", "le", "eq", "ne"] },
         "color": { "type": "string", "description": "Hex RGB color for data_bar e.g. #638EC6" },
@@ -84,8 +91,16 @@ pub fn grid_ir_tool_definition() -> Value {
         "values_range": { "type": "string" },
         "anchor_cell": { "type": "string" },
         "formula1": { "type": "string", "description": "Validation rule value or list e.g. \"A,B,C\" or 0" },
-        "formula2": { "type": "string", "description": "Optional upper bound for whole/decimal validation" }
-    });
+        "formula2": { "type": "string", "description": "Optional upper bound for whole/decimal validation" },
+        "orientation": { "type": "string", "enum": ["portrait", "landscape"] },
+        "fit_to_width": { "type": "integer", "minimum": 0 },
+        "fit_to_height": { "type": "integer", "minimum": 0 },
+        "paper_size": { "type": "integer", "minimum": 1 },
+        "text": { "type": "string" },
+        "author": { "type": "string" }
+    }) {
+        action_props.extend(extra);
+    }
     json!({
         "type": "function",
         "function": {

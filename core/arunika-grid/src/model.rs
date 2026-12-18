@@ -27,6 +27,27 @@ impl Default for GridConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum PageOrientation {
+    Portrait,
+    Landscape,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageSetup {
+    pub orientation: PageOrientation,
+    pub fit_to_width: Option<u32>,
+    pub fit_to_height: Option<u32>,
+    pub paper_size: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellComment {
+    pub author: String,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DataValidationKind {
     List,
     Whole,
@@ -93,6 +114,10 @@ pub struct GridModel {
     #[serde(default)]
     pub named_ranges: BTreeMap<String, RangeRef>,
     #[serde(default)]
+    pub page_setup: Option<PageSetup>,
+    #[serde(default)]
+    pub comments: BTreeMap<CellRef, CellComment>,
+    #[serde(default)]
     pub freeze_panes: Option<CellRef>,
     pub row_heights: BTreeMap<u32, f32>,
     pub col_widths: BTreeMap<u32, f32>,
@@ -115,6 +140,8 @@ impl GridModel {
             charts: Vec::new(),
             validations: Vec::new(),
             named_ranges: BTreeMap::new(),
+            page_setup: None,
+            comments: BTreeMap::new(),
             freeze_panes: None,
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
@@ -345,6 +372,14 @@ impl GridModel {
 
     pub fn define_name(&mut self, name: &str, range: RangeRef) {
         self.named_ranges.insert(name.trim().to_string(), range);
+    }
+
+    pub fn set_page_setup(&mut self, setup: PageSetup) {
+        self.page_setup = Some(setup);
+    }
+
+    pub fn set_comment(&mut self, cell: CellRef, comment: CellComment) {
+        self.comments.insert(cell, comment);
     }
 
     pub fn sort_range(&mut self, range: RangeRef, key_col: u32, ascending: bool) {

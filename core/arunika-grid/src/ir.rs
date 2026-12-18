@@ -1,6 +1,9 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::model::{ChartType, DataValidation, DataValidationKind, GridChart, GridTable};
+use crate::model::{
+    CellComment, ChartType, DataValidation, DataValidationKind, GridChart, GridTable,
+    PageOrientation, PageSetup,
+};
 use crate::style::{
     normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
 };
@@ -68,6 +71,17 @@ pub enum GridIrAction {
     DefineName {
         name: String,
         range: String,
+    },
+    SetPageSetup {
+        orientation: PageOrientation,
+        fit_to_width: Option<u32>,
+        fit_to_height: Option<u32>,
+        paper_size: Option<u32>,
+    },
+    SetComment {
+        cell: String,
+        text: String,
+        author: Option<String>,
     },
     FreezePanes { cell: Option<String> },
     AddSheet {
@@ -390,6 +404,41 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                     format!("[CHECK] action[{idx}] invalid range `{range}` for define_name")
                 })?;
                 engine.model.define_name(trimmed, r);
+            }
+            GridIrAction::SetPageSetup {
+                orientation,
+                fit_to_width,
+                fit_to_height,
+                paper_size,
+            } => {
+                engine.model.set_page_setup(PageSetup {
+                    orientation: *orientation,
+                    fit_to_width: *fit_to_width,
+                    fit_to_height: *fit_to_height,
+                    paper_size: *paper_size,
+                });
+            }
+            GridIrAction::SetComment { cell, text, author } => {
+                let c = CellRef::parse(cell).ok_or_else(|| {
+                    format!("[CHECK] action[{idx}] invalid comment cell `{cell}`")
+                })?;
+                if text.trim().is_empty() {
+                    return Err(format!(
+                        "[CHECK] action[{idx}] comment text cannot be empty"
+                    ));
+                }
+                engine.model.set_comment(
+                    c,
+                    CellComment {
+                        author: author
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Arunika")
+                            .to_string(),
+                        text: text.trim().to_string(),
+                    },
+                );
             }
             GridIrAction::FreezePanes { cell } => {
                 let parsed = match cell {
