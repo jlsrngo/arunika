@@ -23,13 +23,7 @@ export function formatCanvasTitle(title: string): string {
 }
 
 function getCanvasIcon(_title: string) {
-  return (
-    <img
-      src="/artcraft/canvascraft/canvascraft.svg"
-      alt="CanvasCraft"
-      className="w-3.5 h-3.5 object-contain rounded-xs shrink-0"
-    />
-  );
+  return <PanelsTopLeft className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
 }
 
 interface ExplorerRecentCanvasesProps {

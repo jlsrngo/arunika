@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { FileText, Presentation } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { useI18n } from "../../../lib/i18n";
 import { BaseMenuProps } from "./types";
@@ -43,19 +44,13 @@ export const AppsMenu = memo(function AppsMenu({
           className="absolute top-full left-0 mt-1 min-w-[280px] max-w-[340px] bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl py-1.5 z-50 max-h-[70vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-100"
         >
           <div className="px-3.5 py-1 text-[11px] font-semibold text-[var(--text-muted)] tracking-wider uppercase">
-            ArtCraft Suite
+            Document Viewers
           </div>
 
           <MenuItem
             iconColor="bg-[#FF9F43] border border-[#141413]"
-            icon={
-              <img
-                src="/artcraft/pdfcraft/pdfcraft.png"
-                alt="PdfCraft"
-                className="w-3.5 h-3.5 rounded-xs object-contain shrink-0"
-              />
-            }
-            label="PdfCraft"
+            icon={<FileText className="w-3.5 h-3.5 text-[#141413] shrink-0" />}
+            label="PDF Viewer"
             rightBadge={
               <span className="text-[10px] text-[var(--text-muted)] font-mono">
                 .pdf
@@ -69,14 +64,8 @@ export const AppsMenu = memo(function AppsMenu({
 
           <MenuItem
             iconColor="bg-[#CCFF00] border border-[#141413]"
-            icon={
-              <img
-                src="/artcraft/deckcraft/deckcraft.png"
-                alt="DeckCraft"
-                className="w-3.5 h-3.5 rounded-xs object-contain shrink-0"
-              />
-            }
-            label="DeckCraft"
+            icon={<Presentation className="w-3.5 h-3.5 text-[#141413] shrink-0" />}
+            label="Deck Viewer"
             rightBadge={
               <span className="text-[10px] text-[var(--text-muted)] font-mono">
                 .pptx / slide

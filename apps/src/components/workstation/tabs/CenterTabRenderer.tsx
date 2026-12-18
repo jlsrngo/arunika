@@ -17,8 +17,8 @@ const DeckViewer = lazy(() =>
   import("../deck/DeckViewer").then((m) => ({ default: m.DeckViewer }))
 );
 
-const PdfCraft = lazy(() =>
-  import("../canvas/PdfCraft").then((m) => ({ default: m.PdfCraft }))
+const PdfViewer = lazy(() =>
+  import("../pdf/PdfViewer").then((m) => ({ default: m.PdfViewer }))
 );
 
 const CanvasView = lazy(() =>
@@ -147,12 +147,11 @@ export const CenterTabRenderer = memo(function CenterTabRenderer({
         </Suspense>
       ) : isTabPdf ? (
         <Suspense fallback={null}>
-          <PdfCraft
+          <PdfViewer
             content={tabContent}
             filePath={tab.path}
+            activeFolder={activeFolder}
             title={tab.title}
-            onContentChange={(newContent) => onTextChangeForTab(tab.id, newContent)}
-            onSave={() => onSaveForTab(tab.id)}
           />
         </Suspense>
       ) : isTabSpreadsheet ? (

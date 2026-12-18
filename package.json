@@ -21,7 +21,6 @@
     "test:smoke": "bun run test/smoke-local-cli.ts",
     "test:pos": "bun run test/test-pos-integration.ts",
     "test:knowledge": "bun run test/test-knowledge-e2e.ts",
-    "sync:artcraft": "node scripts/sync-artcraft.cjs",
     "tauri": "npx @tauri-apps/cli",
     "tauri:dev": "npx @tauri-apps/cli dev",
     "tauri:build": "npm run build && npx @tauri-apps/cli build",

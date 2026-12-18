@@ -1,4 +1,4 @@
-import { FileText, FileSpreadsheet, FileImage, File, FileCode, FileArchive } from "lucide-react";
+import { FileText, FileSpreadsheet, FileImage, File, FileCode, FileArchive, Presentation } from "lucide-react";
 
 export interface FileItem {
   id: string;
@@ -91,43 +91,19 @@ export function getFileIcon(name: string) {
   }
 
   if (["txt", "text"].includes(ext)) {
-    return (
-      <img
-        src="/artcraft/textcraft/textcraft.svg"
-        alt="TextCraft"
-        className="w-3.5 h-3.5 object-contain rounded-xs shrink-0"
-      />
-    );
+    return <FileText className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />;
   }
 
   if (["md"].includes(ext)) {
-    return (
-      <img
-        src="/artcraft/markdowncraft/markdowncraft.svg"
-        alt="MarkdownCraft"
-        className="w-3.5 h-3.5 object-contain rounded-xs shrink-0"
-      />
-    );
+    return <FileCode className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />;
   }
 
   if (["pdf"].includes(ext)) {
-    return (
-      <img
-        src="/artcraft/pdfcraft/pdfcraft.png"
-        alt="PdfCraft"
-        className="w-3.5 h-3.5 object-contain rounded-xs shrink-0"
-      />
-    );
+    return <FileText className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400 shrink-0" />;
   }
 
   if (["pptx", "ppt", "key"].includes(ext)) {
-    return (
-      <img
-        src="/artcraft/deckcraft/deckcraft.png"
-        alt="DeckCraft"
-        className="w-3.5 h-3.5 object-contain rounded-xs shrink-0"
-      />
-    );
+    return <Presentation className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />;
   }
 
   if (["jpg", "jpeg", "png", "gif", "svg", "webp", "ico", "bmp", "tiff"].includes(ext)) {
