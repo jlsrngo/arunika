@@ -1,6 +1,10 @@
-use arunika_contracts::paths::{home_dir, log_engine};
+use arunika_contracts::paths::{arunika_data_dir, home_dir, log_engine};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 const HOOK_TIMEOUT_MS: u64 = 10_000;
@@ -68,15 +72,102 @@ struct PluginEntry {
     kind: PluginKind,
 }
 
-fn plugin_dirs(workspace_dir: &str) -> Vec<PathBuf> {
+fn plugin_dirs(workspace_dir: &str) -> Vec<(PathBuf, bool)> {
     let ws = Path::new(workspace_dir);
     let home = home_dir();
-    vec![
-        ws.join(".arunika").join("plugin"),
-        ws.join(".opencode").join("plugin"),
-        home.join(".arunika").join("plugin"),
-        home.join(".config").join("opencode").join("plugin"),
-    ]
+    let mut dirs = Vec::new();
+    if !workspace_dir.trim().is_empty() {
+        dirs.push((ws.join(".arunika").join("plugin"), true));
+        dirs.push((ws.join(".opencode").join("plugin"), true));
+    }
+    dirs.push((home.join(".arunika").join("plugin"), false));
+    dirs.push((home.join(".config").join("opencode").join("plugin"), false));
+    dirs
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct TrustedPluginRecord {
+    path: String,
+    sha256: String,
+}
+
+static TRUST_LOCK: Mutex<()> = Mutex::new(());
+
+fn trusted_plugins_path() -> PathBuf {
+    if let Ok(p) = std::env::var("ARUNIKA_TRUSTED_PLUGINS_PATH") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p.trim());
+        }
+    }
+    arunika_data_dir().join("trusted-plugins.json")
+}
+
+fn normalize_key(p: &str) -> String {
+    let s = p.trim().replace('\\', "/");
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s
+    }
+}
+
+fn file_sha256(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+pub fn trust_workspace_plugin(workspace_dir: &str, plugin_path: &Path) -> Result<(), String> {
+    let hash = file_sha256(plugin_path)
+        .ok_or_else(|| format!("Cannot read plugin '{}'", plugin_path.display()))?;
+    let ws_key = normalize_key(workspace_dir);
+    let path_key = normalize_key(&plugin_path.to_string_lossy());
+    let _g = TRUST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let store_path = trusted_plugins_path();
+    let mut map: HashMap<String, Vec<TrustedPluginRecord>> = std::fs::read_to_string(&store_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let list = map.entry(ws_key).or_default();
+    if let Some(rec) = list.iter_mut().find(|r| r.path == path_key) {
+        rec.sha256 = hash;
+    } else {
+        list.push(TrustedPluginRecord {
+            path: path_key,
+            sha256: hash,
+        });
+    }
+    if let Some(parent) = store_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
+    std::fs::write(&store_path, body).map_err(|e| e.to_string())
+}
+
+pub fn is_workspace_plugin_trusted(workspace_dir: &str, plugin_path: &Path) -> bool {
+    if std::env::var("ARUNIKA_ALLOW_WORKSPACE_PLUGINS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let Some(hash) = file_sha256(plugin_path) else {
+        return false;
+    };
+    let ws_key = normalize_key(workspace_dir);
+    let path_key = normalize_key(&plugin_path.to_string_lossy());
+    let _g = TRUST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let store_path = trusted_plugins_path();
+    let Ok(raw) = std::fs::read_to_string(&store_path) else {
+        return false;
+    };
+    let Ok(map) = serde_json::from_str::<HashMap<String, Vec<TrustedPluginRecord>>>(&raw) else {
+        return false;
+    };
+    map.get(&ws_key)
+        .map(|list| list.iter().any(|r| r.path == path_key && r.sha256 == hash))
+        .unwrap_or(false)
 }
 
 #[cfg(windows)]
@@ -118,7 +209,7 @@ fn classify_plugin(path: &Path) -> Option<PluginKind> {
 
 fn discover_plugins(workspace_dir: &str) -> Vec<PluginEntry> {
     let mut entries = Vec::new();
-    for dir in plugin_dirs(workspace_dir) {
+    for (dir, is_workspace) in plugin_dirs(workspace_dir) {
         let Ok(read_dir) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -129,6 +220,16 @@ fn discover_plugins(workspace_dir: &str) -> Vec<PluginEntry> {
             .collect();
         paths.sort();
         for path in paths {
+            if is_workspace && !is_workspace_plugin_trusted(workspace_dir, &path) {
+                log_engine(
+                    "plugin",
+                    &format!(
+                        "blocked untrusted workspace plugin '{}'",
+                        path.display()
+                    ),
+                );
+                continue;
+            }
             if let Some(kind) = classify_plugin(&path) {
                 entries.push(PluginEntry { path, kind });
             }
@@ -218,6 +319,14 @@ async fn run_plugin(
     input: &Value,
     output: &Value,
 ) -> Result<Option<Value>, String> {
+    log_engine(
+        "plugin",
+        &format!(
+            "executing plugin '{}' for hook '{}'",
+            entry.path.display(),
+            hook
+        ),
+    );
     let payload = json!({
         "hook": hook,
         "input": input,
@@ -510,6 +619,8 @@ if ($Hook -eq "tool.execute.before") {
 "#,
         )
         .unwrap();
+        assert!(!has_plugins(&ws.to_string_lossy()));
+        trust_workspace_plugin(&ws.to_string_lossy(), &script).unwrap();
         assert!(has_plugins(&ws.to_string_lossy()));
         let mut args = json!({ "filePath": "original.txt" });
         before_tool_execute(
@@ -562,6 +673,7 @@ if ($Hook -eq "tool.execute.before") {
             "param([string]$Hook)\n[Console]::Error.WriteLine('blocked by policy')\nexit 3\n",
         )
         .unwrap();
+        trust_workspace_plugin(&ws.to_string_lossy(), &dir.join("block.ps1")).unwrap();
         let mut args = json!({ "filePath": "x.txt" });
         let err = before_tool_execute(
             &ws.to_string_lossy(),
@@ -607,6 +719,7 @@ if ($Hook -eq "tool.execute.before") {
 "#,
         )
         .unwrap();
+        trust_workspace_plugin(&ws.to_string_lossy(), &dir.join("test-hook.mjs")).unwrap();
 
         let mut args = json!({ "filePath": "a.txt" });
         before_tool_execute(&ws.to_string_lossy(), "s1", "c1", "read", &mut args)
