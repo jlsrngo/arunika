@@ -58,12 +58,70 @@ export type WordBlockView =
       widthPt: number;
       heightPt: number;
       alt: string;
+    }
+  | {
+      kind: "equation";
+      latex: string;
+    }
+  | {
+      kind: "content_control";
+      tag: string;
+      alias: string;
+      controlKind: "plain_text" | "rich_text" | "check_box" | "drop_down" | "date";
+      value: string;
+      checked: boolean;
+      options: string[];
+    }
+  | {
+      kind: "shape";
+      shapeKind: "rect" | "round_rect" | "ellipse" | "arrow" | "text_box" | "word_art";
+      text: string;
+      widthPt: number;
+      heightPt: number;
+      fillColor?: string;
+      borderColor?: string;
+    }
+  | {
+      kind: "bibliography";
+      title: string;
+      style: string;
+    }
+  | {
+      kind: "section_break";
+      breakType: string;
+      columns: number;
+    }
+  | {
+      kind: "field";
+      fieldKind: string;
+      target: string;
+      label: string;
+    }
+  | {
+      kind: "chart";
+      title: string;
+      chartKind: "bar" | "line" | "pie";
+      categories: string[];
+      series: { name: string; values: number[] }[];
+    }
+  | {
+      kind: "smart_art";
+      layout: "process" | "hierarchy" | "cycle" | "list";
+      items: string[];
     };
 
 export interface WordCommentView {
   id: number;
   author: string;
   text: string;
+}
+
+export interface WordCitationView {
+  id: string;
+  author: string;
+  title: string;
+  year: string;
+  publisher: string;
 }
 
 export interface WordDocumentView {
@@ -73,9 +131,12 @@ export interface WordDocumentView {
   footerText?: string;
   pageNumbers?: boolean;
   watermark?: string;
+  pageBorderColor?: string;
   mediaBase64?: Record<string, string>;
   comments: WordCommentView[];
   footnotes: { id: number; text: string }[];
+  endnotes: { id: number; text: string }[];
+  citations: WordCitationView[];
   wordCount: number;
   charCount: number;
 }
@@ -92,6 +153,16 @@ export function computeWordStats(blocks: WordBlockView[]): {
       for (const r of b.rows) {
         text += " " + r.join(" ");
       }
+    } else if (b.kind === "shape") {
+      text += " " + b.text;
+    } else if (b.kind === "content_control") {
+      text += " " + (b.value || b.alias);
+    } else if (b.kind === "field") {
+      text += " " + (b.label || b.target);
+    } else if (b.kind === "smart_art") {
+      text += " " + b.items.join(" ");
+    } else if (b.kind === "equation") {
+      text += " " + b.latex;
     }
   }
   const trimmed = text.trim();
@@ -107,6 +178,8 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
       blocks: [],
       comments: [],
       footnotes: [],
+      endnotes: [],
+      citations: [],
       wordCount: 0,
       charCount: 0,
     };
@@ -225,6 +298,86 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
           heightPt: typeof b.height_pt === "number" ? b.height_pt : 72,
           alt: typeof b.alt === "string" ? b.alt : "",
         });
+      } else if (b.kind === "equation") {
+        blocks.push({
+          kind: "equation",
+          latex: String(b.latex || ""),
+        });
+      } else if (b.kind === "content_control") {
+        const ck = b.control_kind;
+        const controlKind =
+          ck === "rich_text" || ck === "check_box" || ck === "drop_down" || ck === "date"
+            ? ck
+            : "plain_text";
+        blocks.push({
+          kind: "content_control",
+          tag: String(b.tag || ""),
+          alias: String(b.alias || ""),
+          controlKind,
+          value: String(b.value || ""),
+          checked: Boolean(b.checked),
+          options: Array.isArray(b.options) ? b.options.map((o) => String(o ?? "")) : [],
+        });
+      } else if (b.kind === "shape") {
+        const sk = b.shape_kind;
+        const shapeKind =
+          sk === "round_rect" ||
+          sk === "ellipse" ||
+          sk === "arrow" ||
+          sk === "text_box" ||
+          sk === "word_art"
+            ? sk
+            : "rect";
+        blocks.push({
+          kind: "shape",
+          shapeKind,
+          text: String(b.text || ""),
+          widthPt: typeof b.width_pt === "number" ? b.width_pt : 180,
+          heightPt: typeof b.height_pt === "number" ? b.height_pt : 60,
+          fillColor: typeof b.fill_color === "string" ? b.fill_color : undefined,
+          borderColor: typeof b.border_color === "string" ? b.border_color : undefined,
+        });
+      } else if (b.kind === "bibliography") {
+        blocks.push({
+          kind: "bibliography",
+          title: typeof b.title === "string" && b.title ? b.title : "Bibliography",
+          style: typeof b.style === "string" ? b.style : "APA",
+        });
+      } else if (b.kind === "section_break") {
+        blocks.push({
+          kind: "section_break",
+          breakType: typeof b.break_type === "string" ? b.break_type : "next_page",
+          columns: typeof b.columns === "number" ? b.columns : 1,
+        });
+      } else if (b.kind === "field") {
+        blocks.push({
+          kind: "field",
+          fieldKind: typeof b.field_kind === "string" ? b.field_kind : "ref",
+          target: String(b.target || ""),
+          label: String(b.label || ""),
+        });
+      } else if (b.kind === "chart") {
+        const ck = b.chart_kind;
+        const chartKind = ck === "line" || ck === "pie" ? ck : "bar";
+        const seriesRaw = Array.isArray(b.series) ? (b.series as Record<string, unknown>[]) : [];
+        blocks.push({
+          kind: "chart",
+          title: String(b.title || "Chart"),
+          chartKind,
+          categories: Array.isArray(b.categories) ? b.categories.map((c) => String(c ?? "")) : [],
+          series: seriesRaw.map((s) => ({
+            name: String(s?.name || "Series"),
+            values: Array.isArray(s?.values) ? s.values.map((v) => Number(v) || 0) : [],
+          })),
+        });
+      } else if (b.kind === "smart_art") {
+        const lk = b.layout;
+        const layout = lk === "hierarchy" || lk === "cycle" || lk === "list" ? lk : "process";
+        blocks.push({
+          kind: "smart_art",
+          layout,
+          items: Array.isArray(b.items) ? b.items.map((it) => String(it ?? "")) : [],
+        });
       }
     }
     const stats = computeWordStats(blocks);
@@ -241,6 +394,8 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
       footerText: typeof section.footer_text === "string" ? section.footer_text : undefined,
       pageNumbers: Boolean(section.page_numbers),
       watermark: typeof section.watermark === "string" ? section.watermark : undefined,
+      pageBorderColor:
+        typeof section.page_border_color === "string" ? section.page_border_color : undefined,
       mediaBase64: Object.keys(mediaBase64).length > 0 ? mediaBase64 : undefined,
       comments: Array.isArray(obj.comments)
         ? obj.comments.map((c, idx) => {
@@ -258,6 +413,27 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
             return {
               id: Number(fn.id ?? idx + 1),
               text: String(fn.text || ""),
+            };
+          })
+        : [],
+      endnotes: Array.isArray(obj.endnotes)
+        ? obj.endnotes.map((e, idx) => {
+            const en = e as Record<string, unknown>;
+            return {
+              id: Number(en.id ?? idx + 1),
+              text: String(en.text || ""),
+            };
+          })
+        : [],
+      citations: Array.isArray(obj.citations)
+        ? obj.citations.map((c, idx) => {
+            const ct = c as Record<string, unknown>;
+            return {
+              id: String(ct.id || idx + 1),
+              author: String(ct.author || ""),
+              title: String(ct.title || ""),
+              year: String(ct.year || ""),
+              publisher: String(ct.publisher || ""),
             };
           })
         : [],
@@ -289,6 +465,8 @@ export function parseWordMapJson(data: unknown, fallbackTitle = "Document"): Wor
     blocks,
     comments: [],
     footnotes: [],
+    endnotes: [],
+    citations: [],
     ...stats,
   };
 }
@@ -377,6 +555,8 @@ export function parseWordFromText(content: string, title = "Document"): WordDocu
     blocks,
     comments: [],
     footnotes: [],
+    endnotes: [],
+    citations: [],
     ...stats,
   };
 }

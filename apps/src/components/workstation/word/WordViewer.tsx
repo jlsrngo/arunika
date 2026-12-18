@@ -127,14 +127,16 @@ export const WordViewer = memo(function WordViewer({
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          {(doc.comments.length > 0 || doc.footnotes.length > 0) && (
+          {(doc.comments.length > 0 || doc.footnotes.length > 0 || doc.endnotes.length > 0) && (
             <button
               type="button"
               onClick={() => setShowNotes((v) => !v)}
               className="flex items-center gap-1 h-7 px-2 rounded-md hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]/60"
             >
               <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span className="tabular-nums">{doc.comments.length + doc.footnotes.length}</span>
+              <span className="tabular-nums">
+                {doc.comments.length + doc.footnotes.length + doc.endnotes.length}
+              </span>
             </button>
           )}
           <button
@@ -171,7 +173,14 @@ export const WordViewer = memo(function WordViewer({
       <div className="flex-1 overflow-auto p-6 flex justify-center">
         <div
           className="relative bg-white text-zinc-900 border border-zinc-200 rounded-sm w-full max-w-[794px] min-h-[1040px] px-14 py-12 origin-top"
-          style={{ transform: `scale(${scale})` }}
+          style={{
+            transform: `scale(${scale})`,
+            borderColor: doc.pageBorderColor
+              ? doc.pageBorderColor.startsWith("#")
+                ? doc.pageBorderColor
+                : `#${doc.pageBorderColor}`
+              : undefined,
+          }}
         >
           {doc.watermark && (
             <div className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-15">
@@ -249,6 +258,194 @@ export const WordViewer = memo(function WordViewer({
                           [Image: {block.alt || block.mediaId}]
                         </div>
                       )}
+                    </div>
+                  );
+                }
+                if (block.kind === "equation") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-2 px-3 py-2 rounded border border-zinc-200 bg-zinc-50 font-mono text-xs text-zinc-800 overflow-x-auto"
+                    >
+                      {block.latex}
+                    </div>
+                  );
+                }
+                if (block.kind === "content_control") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-2 px-3 py-2 rounded border border-zinc-300 bg-zinc-50/70 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <span className="font-medium text-zinc-600">
+                        {block.alias || block.tag || block.controlKind}
+                      </span>
+                      <span className="font-mono text-zinc-900">
+                        {block.controlKind === "check_box"
+                          ? block.checked
+                            ? "[x]"
+                            : "[ ]"
+                          : block.value || (block.options[0] ?? "—")}
+                      </span>
+                    </div>
+                  );
+                }
+                if (block.kind === "shape") {
+                  const fill = block.fillColor
+                    ? block.fillColor.startsWith("#")
+                      ? block.fillColor
+                      : `#${block.fillColor}`
+                    : "#f8fafc";
+                  const border = block.borderColor
+                    ? block.borderColor.startsWith("#")
+                      ? block.borderColor
+                      : `#${block.borderColor}`
+                    : "#94a3b8";
+                  return (
+                    <div key={idx} className="my-3 flex justify-start">
+                      <div
+                        className={cn(
+                          "border px-4 py-2 flex items-center justify-center text-center text-sm max-w-full",
+                          block.shapeKind === "ellipse" && "rounded-full",
+                          block.shapeKind === "round_rect" && "rounded-xl",
+                          (block.shapeKind === "rect" ||
+                            block.shapeKind === "text_box" ||
+                            block.shapeKind === "arrow") &&
+                            "rounded-sm",
+                          block.shapeKind === "word_art" && "font-bold tracking-wide text-lg"
+                        )}
+                        style={{
+                          width: `${Math.max(80, Math.min(640, block.widthPt))}pt`,
+                          minHeight: `${Math.max(28, Math.min(260, block.heightPt))}pt`,
+                          backgroundColor: fill,
+                          borderColor: border,
+                        }}
+                      >
+                        {block.shapeKind === "arrow" ? `→ ${block.text}` : block.text}
+                      </div>
+                    </div>
+                  );
+                }
+                if (block.kind === "bibliography") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-4 border border-zinc-200 bg-zinc-50 rounded px-4 py-3 text-xs space-y-1.5"
+                    >
+                      <div className="font-semibold text-zinc-900">
+                        {block.title} {block.style ? `(${block.style})` : ""}
+                      </div>
+                      {doc.citations.length === 0 ? (
+                        <div className="text-zinc-500">No citations recorded.</div>
+                      ) : (
+                        <ol className="list-decimal list-inside space-y-1 text-zinc-700">
+                          {doc.citations.map((c) => (
+                            <li key={c.id}>
+                              {c.author} ({c.year}). <span className="italic">{c.title}</span>
+                              {c.publisher ? `. ${c.publisher}` : "."}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  );
+                }
+                if (block.kind === "section_break") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-5 border-t border-dashed border-zinc-300 text-center text-[10px] text-zinc-400 pt-1"
+                    >
+                      Section Break ({block.breakType.replace("_", " ")} · {block.columns} col)
+                    </div>
+                  );
+                }
+                if (block.kind === "field") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-zinc-100 border border-zinc-200 text-xs text-zinc-700"
+                    >
+                      <span className="uppercase text-[10px] font-semibold text-zinc-500">
+                        {block.fieldKind.replace("_", " ")}
+                      </span>
+                      <span>{block.label || block.target}</span>
+                    </div>
+                  );
+                }
+                if (block.kind === "chart") {
+                  const maxVal = Math.max(
+                    1,
+                    ...block.series.flatMap((s) => s.values.map((v) => Math.max(0, v)))
+                  );
+                  return (
+                    <div key={idx} className="my-3 border border-zinc-200 bg-zinc-50 rounded p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-zinc-900">{block.title}</span>
+                        <span className="uppercase text-[10px] text-zinc-500">{block.chartKind}</span>
+                      </div>
+                      {block.series.map((ser, si) => (
+                        <div key={si} className="space-y-1">
+                          <div className="text-[11px] font-medium text-zinc-600">{ser.name}</div>
+                          <div className="space-y-1">
+                            {ser.values.map((v, vi) => (
+                              <div key={vi} className="flex items-center gap-2 text-[11px]">
+                                <span className="w-20 truncate text-zinc-500">
+                                  {block.categories[vi] || `Item ${vi + 1}`}
+                                </span>
+                                <div className="flex-1 h-2 bg-zinc-200 rounded-xs overflow-hidden">
+                                  <div
+                                    className="h-full bg-zinc-800"
+                                    style={{ width: `${Math.min(100, (Math.max(0, v) / maxVal) * 100)}%` }}
+                                  />
+                                </div>
+                                <span className="tabular-nums text-zinc-700">{v}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+                if (block.kind === "smart_art") {
+                  return (
+                    <div
+                      key={idx}
+                      className="my-3 border border-zinc-200 bg-zinc-50 rounded p-3 space-y-2 text-xs"
+                    >
+                      <div className="uppercase text-[10px] font-semibold text-zinc-500">
+                        SmartArt · {block.layout}
+                      </div>
+                      <div
+                        className={cn(
+                          "gap-2",
+                          block.layout === "process" || block.layout === "cycle"
+                            ? "flex flex-wrap items-center"
+                            : block.layout === "hierarchy"
+                            ? "flex flex-col"
+                            : "grid grid-cols-2"
+                        )}
+                      >
+                        {block.items.map((item, ii) => (
+                          <div key={ii} className="flex items-center gap-2">
+                            <span
+                              className="px-2.5 py-1 rounded border border-zinc-300 bg-white text-zinc-800 font-medium"
+                              style={
+                                block.layout === "hierarchy" && ii > 0
+                                  ? { marginLeft: "20px" }
+                                  : undefined
+                              }
+                            >
+                              {item}
+                            </span>
+                            {(block.layout === "process" || block.layout === "cycle") &&
+                              ii < block.items.length - 1 && (
+                                <span className="text-zinc-400">→</span>
+                              )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   );
                 }
@@ -374,7 +571,8 @@ export const WordViewer = memo(function WordViewer({
             </div>
           )}
 
-          {showNotes && (doc.comments.length > 0 || doc.footnotes.length > 0) && (
+          {showNotes &&
+            (doc.comments.length > 0 || doc.footnotes.length > 0 || doc.endnotes.length > 0) && (
             <div className="mt-8 pt-4 border-t border-zinc-200 space-y-2 text-xs text-zinc-600">
               {doc.comments.map((c) => (
                 <div key={`c-${c.id}`} className="bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
@@ -383,7 +581,12 @@ export const WordViewer = memo(function WordViewer({
               ))}
               {doc.footnotes.map((f) => (
                 <div key={`f-${f.id}`} className="text-zinc-500">
-                  <span className="font-semibold">[{f.id}]</span> {f.text}
+                  <span className="font-semibold">[Footnote {f.id}]</span> {f.text}
+                </div>
+              ))}
+              {doc.endnotes.map((e) => (
+                <div key={`e-${e.id}`} className="text-zinc-500">
+                  <span className="font-semibold">[Endnote {e.id}]</span> {e.text}
                 </div>
               ))}
             </div>

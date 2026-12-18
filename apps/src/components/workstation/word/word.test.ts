@@ -120,4 +120,64 @@ describe("wordModel viewer parser", () => {
       expect(doc.blocks[1].cellGrid?.[1]?.[0]).toMatchObject({ vMerge: "restart" });
     }
   });
+
+  test("parses Equation, ContentControl, Shape, Bibliography, SectionBreak, Field, Chart, and SmartArt", () => {
+    const doc = parseWordMapJson(
+      {
+        title: "Rich Blocks",
+        blocks: [
+          { kind: "equation", latex: "E = mc^2" },
+          {
+            kind: "content_control",
+            tag: "approved",
+            alias: "Approval",
+            control_kind: "check_box",
+            checked: true,
+          },
+          {
+            kind: "shape",
+            shape_kind: "round_rect",
+            text: "Summary Callout",
+            width_pt: 220,
+            height_pt: 48,
+            fill_color: "#FEF3C7",
+            border_color: "#D97706",
+          },
+          { kind: "bibliography", title: "References", style: "IEEE" },
+          { kind: "section_break", break_type: "continuous", columns: 2 },
+          { kind: "field", field_kind: "ref", target: "fig-1", label: "Figure 1" },
+          {
+            kind: "chart",
+            title: "Sales",
+            chart_kind: "line",
+            categories: ["Q1", "Q2"],
+            series: [{ name: "Actual", values: [12, 18] }],
+          },
+          { kind: "smart_art", layout: "process", items: ["Draft", "Review", "Sign"] },
+        ],
+        citations: [
+          {
+            id: "c1",
+            author: "Arunika Team",
+            title: "Pure Rust Engines",
+            year: "2026",
+            publisher: "Arunika Press",
+          },
+        ],
+        endnotes: [{ id: 1, text: "Primary audit note." }],
+      },
+      "Rich"
+    );
+    expect(doc.blocks.length).toBe(8);
+    expect(doc.blocks[0]).toMatchObject({ kind: "equation", latex: "E = mc^2" });
+    expect(doc.blocks[1]).toMatchObject({ kind: "content_control", checked: true });
+    expect(doc.blocks[2]).toMatchObject({ kind: "shape", shapeKind: "round_rect" });
+    expect(doc.blocks[3]).toMatchObject({ kind: "bibliography", style: "IEEE" });
+    expect(doc.blocks[4]).toMatchObject({ kind: "section_break", columns: 2 });
+    expect(doc.blocks[5]).toMatchObject({ kind: "field", label: "Figure 1" });
+    expect(doc.blocks[6]).toMatchObject({ kind: "chart", chartKind: "line" });
+    expect(doc.blocks[7]).toMatchObject({ kind: "smart_art", layout: "process" });
+    expect(doc.citations.length).toBe(1);
+    expect(doc.endnotes.length).toBe(1);
+  });
 });
