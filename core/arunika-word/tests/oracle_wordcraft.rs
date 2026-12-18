@@ -373,3 +373,68 @@ fn oracle_track_changes_toc_and_watermark_docx_e2e() {
         assert_eq!(p.text(), "Original clause. Amended in 2026.");
     }
 }
+
+#[test]
+fn oracle_mail_merge_and_embedded_image_docx_e2e() {
+    let mut eng = WordEngine::new("Offer Letter");
+    let png_1x1: Vec<u8> = vec![
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+        0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let mut rec1 = std::collections::HashMap::new();
+    rec1.insert("name".to_string(), "Budi".to_string());
+    rec1.insert("role".to_string(), "Engineer".to_string());
+    let mut rec2 = std::collections::HashMap::new();
+    rec2.insert("name".to_string(), "Sari".to_string());
+    rec2.insert("role".to_string(), "Designer".to_string());
+
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddImage {
+                media_id: "logo.png".to_string(),
+                bytes: png_1x1,
+                width_pt: 72.0,
+                height_pt: 72.0,
+                alt: "Company Logo".to_string(),
+            },
+            WordIrAction::AddParagraph {
+                text: Some("Dear {{name}}, welcome as {{role}}.".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::MailMerge {
+                records: vec![rec1, rec2],
+            },
+        ],
+    )
+    .unwrap();
+
+    let text = eng.doc.plain_text();
+    assert!(text.contains("Dear Budi, welcome as Engineer."));
+    assert!(text.contains("Dear Sari, welcome as Designer."));
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let doc_xml = read_zip_part(&bytes, "word/document.xml");
+    assert!(doc_xml.contains("<w:drawing>"));
+    assert!(doc_xml.contains("<a:blip r:embed="));
+    let rels_xml = read_zip_part(&bytes, "word/_rels/document.xml.rels");
+    assert!(rels_xml.contains("media/logo.png"));
+    let zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    assert!(zip.file_names().any(|n| n == "word/media/logo.png"));
+}

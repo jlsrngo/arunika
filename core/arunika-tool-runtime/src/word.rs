@@ -35,6 +35,8 @@ pub fn word_ir_tool_definition() -> Value {
                 "track_change",
                 "accept_revisions",
                 "reject_revisions",
+                "add_image",
+                "mail_merge",
                 "undo",
                 "redo"
             ]
@@ -66,6 +68,14 @@ pub fn word_ir_tool_definition() -> Value {
         "kind": { "type": "string", "enum": ["bullet", "numbered", "insert", "delete"] },
         "watermark": { "type": "string" },
         "title": { "type": "string" },
+        "media_id": { "type": "string" },
+        "width_pt": { "type": "number" },
+        "height_pt": { "type": "number" },
+        "alt": { "type": "string" },
+        "records": {
+            "type": "array",
+            "items": { "type": "object" }
+        },
         "items": { "type": "array", "items": { "type": "string" } },
         "rows": {
             "type": "array",
@@ -198,6 +208,14 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
                     "index": i,
                     "kind": "toc",
                     "title": title,
+                }),
+                Block::Image { media_id, width_pt, height_pt, alt } => json!({
+                    "index": i,
+                    "kind": "image",
+                    "media_id": media_id,
+                    "width_pt": width_pt,
+                    "height_pt": height_pt,
+                    "alt": alt,
                 }),
             })
             .collect();

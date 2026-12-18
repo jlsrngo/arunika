@@ -2,6 +2,7 @@ use crate::model::{
     Block, CharProps, Comment, Footnote, ListKind, ParaProps, Paragraph, RevisionInfo,
     RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge, WordDocument,
 };
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct WordEngine {
@@ -373,6 +374,31 @@ impl WordEngine {
             }
         }
         count
+    }
+
+    pub fn add_image(
+        &mut self,
+        filename: impl Into<String>,
+        bytes: Vec<u8>,
+        width_pt: f32,
+        height_pt: f32,
+        alt: impl Into<String>,
+    ) -> usize {
+        self.snapshot();
+        let media_id = filename.into();
+        self.doc.media.insert(media_id.clone(), bytes);
+        self.doc.blocks.push(Block::Image {
+            media_id,
+            width_pt: width_pt.max(12.0),
+            height_pt: height_pt.max(12.0),
+            alt: alt.into(),
+        });
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn apply_mail_merge(&mut self, records: &[HashMap<String, String>]) {
+        self.snapshot();
+        self.doc = self.doc.mail_merge(records);
     }
 
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {

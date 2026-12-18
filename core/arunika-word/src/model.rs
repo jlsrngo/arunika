@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -231,6 +232,13 @@ pub enum Block {
     Table(Table),
     PageBreak,
     Toc { title: String },
+    Image {
+        media_id: String,
+        width_pt: f32,
+        height_pt: f32,
+        #[serde(default)]
+        alt: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -300,6 +308,8 @@ pub struct WordDocument {
     pub comments: Vec<Comment>,
     #[serde(default)]
     pub footnotes: Vec<Footnote>,
+    #[serde(default)]
+    pub media: BTreeMap<String, Vec<u8>>,
 }
 
 impl Default for WordDocument {
@@ -317,6 +327,7 @@ impl WordDocument {
             section: SectionProps::default(),
             comments: Vec::new(),
             footnotes: Vec::new(),
+            media: BTreeMap::new(),
         }
     }
 
@@ -353,7 +364,7 @@ impl WordDocument {
                         lines.push(cells.join("\t"));
                     }
                 }
-                Block::PageBreak | Block::Toc { .. } => {}
+                Block::PageBreak | Block::Toc { .. } | Block::Image { .. } => {}
             }
         }
         lines.join("\n")
@@ -454,6 +465,10 @@ impl WordDocument {
                     num_counter = 0;
                     out.push(format!("## {title}"));
                 }
+                Block::Image { alt, media_id, .. } => {
+                    num_counter = 0;
+                    out.push(format!("![{alt}]({media_id})"));
+                }
             }
         }
         out.join("\n\n")
@@ -525,6 +540,9 @@ impl WordDocument {
                 Block::Toc { title } => {
                     html.push_str(&format!("<h2>{}</h2>", escape_html(title)));
                 }
+                Block::Image { alt, .. } => {
+                    html.push_str(&format!("<figure><figcaption>{}</figcaption></figure>", escape_html(alt)));
+                }
             }
         }
         html.push_str("</body></html>");
@@ -540,6 +558,29 @@ impl WordDocument {
             count += replace_in_block(block, find, replace, case_sensitive);
         }
         count
+    }
+
+    pub fn mail_merge(&self, records: &[HashMap<String, String>]) -> WordDocument {
+        let mut out = WordDocument::new(self.title.clone());
+        out.author = self.author.clone();
+        out.section = self.section.clone();
+        out.media = self.media.clone();
+        for (ri, rec) in records.iter().enumerate() {
+            if ri > 0 {
+                out.blocks.push(Block::PageBreak);
+            }
+            for b in &self.blocks {
+                let mut cloned = b.clone();
+                for (k, v) in rec {
+                    let token_brace = format!("{{{{{k}}}}}");
+                    let token_chev = format!("«{k}»");
+                    replace_in_block(&mut cloned, &token_brace, v, true);
+                    replace_in_block(&mut cloned, &token_chev, v, true);
+                }
+                out.blocks.push(cloned);
+            }
+        }
+        out
     }
 }
 
@@ -557,7 +598,7 @@ fn replace_in_block(block: &mut Block, find: &str, replace: &str, case_sensitive
             }
             n
         }
-        Block::PageBreak | Block::Toc { .. } => 0,
+        Block::PageBreak | Block::Toc { .. } | Block::Image { .. } => 0,
     }
 }
 

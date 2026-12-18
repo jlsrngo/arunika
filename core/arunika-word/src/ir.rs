@@ -3,6 +3,7 @@ use crate::model::{
     Align, Block, CharProps, ListKind, PageOrientation, ParaProps, RevisionKind, Run, SectionProps,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunSpec {
@@ -203,6 +204,17 @@ pub enum WordIrAction {
     },
     AcceptRevisions,
     RejectRevisions,
+    AddImage {
+        media_id: String,
+        bytes: Vec<u8>,
+        width_pt: f32,
+        height_pt: f32,
+        #[serde(default)]
+        alt: String,
+    },
+    MailMerge {
+        records: Vec<HashMap<String, String>>,
+    },
     Undo,
     Redo,
 }
@@ -470,6 +482,24 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
             }
             WordIrAction::RejectRevisions => {
                 engine.reject_revisions();
+            }
+            WordIrAction::AddImage {
+                media_id,
+                bytes,
+                width_pt,
+                height_pt,
+                alt,
+            } => {
+                if bytes.is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] add_image requires non-empty `bytes`"));
+                }
+                engine.add_image(media_id, bytes.clone(), *width_pt, *height_pt, alt);
+            }
+            WordIrAction::MailMerge { records } => {
+                if records.is_empty() {
+                    return Err(format!("[CHECK] action[{idx}] mail_merge requires non-empty `records`"));
+                }
+                engine.apply_mail_merge(records);
             }
             WordIrAction::Undo => {
                 engine.undo();

@@ -57,6 +57,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     });
 
     let mut hyperlink_rels: Vec<(String, String)> = Vec::new();
+    let mut image_rels: Vec<(String, String)> = Vec::new();
     let mut rel_id_counter = 2usize;
 
     let mut body_xml = String::new();
@@ -93,6 +94,31 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 <w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>\
 <w:p><w:fldSimple w:instr=\"TOC \\o &quot;1-3&quot; \\h \\z \\u\"/></w:p></w:sdtContent></w:sdt>",
                     xml_escape(title)
+                ));
+            }
+            Block::Image {
+                media_id,
+                width_pt,
+                height_pt,
+                alt,
+            } => {
+                let rid = format!("rId{rel_id_counter}");
+                let doc_pr_id = rel_id_counter;
+                rel_id_counter += 1;
+                image_rels.push((rid.clone(), format!("media/{media_id}")));
+                let cx = (*width_pt * 12700.0).round() as i64;
+                let cy = (*height_pt * 12700.0).round() as i64;
+                let esc_alt = xml_escape(alt);
+                body_xml.push_str(&format!(
+                    "<w:p><w:r><w:drawing><wp:inline xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">\
+<wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{doc_pr_id}\" name=\"{esc_alt}\"/>\
+<a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
+<a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
+<pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\">\
+<pic:nvPicPr><pic:cNvPr id=\"{doc_pr_id}\" name=\"{esc_alt}\"/><pic:cNvPicPr/></pic:nvPicPr>\
+<pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
+<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
+</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
                 ));
             }
         }
@@ -151,6 +177,12 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
             xml_escape(url)
         ));
     }
+    for (rid, target) in &image_rels {
+        doc_rels.push_str(&format!(
+            "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"{}\"/>",
+            xml_escape(target)
+        ));
+    }
     doc_rels.push_str("</Relationships>");
 
     let (pg_w, pg_h, orient_attr) = match doc.section.orientation {
@@ -196,6 +228,8 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
 <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+<Default Extension=\"png\" ContentType=\"image/png\"/>\
+<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>\
 <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>\
 <Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>",
     );
@@ -239,6 +273,11 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
 
     if has_lists {
         zip_write_str(&mut zip, opts, "word/numbering.xml", &build_numbering_xml())?;
+    }
+    for (name, bytes) in &doc.media {
+        zip.start_file(format!("word/media/{name}"), opts)
+            .map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
     }
     if has_header {
         let mut hdr = String::from(
@@ -622,7 +661,7 @@ fn write_table_xml(
                         Block::Table(nt) => {
                             write_table_xml(out, nt, hyperlink_rels, rel_counter)
                         }
-                        Block::PageBreak | Block::Toc { .. } => {}
+                        Block::PageBreak | Block::Toc { .. } | Block::Image { .. } => {}
                     }
                 }
             }
