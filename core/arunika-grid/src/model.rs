@@ -1,4 +1,5 @@
 use crate::addr::{CellRef, RangeRef};
+use crate::calc::eval_formula;
 use crate::store::CellStore;
 use crate::style::CellStyle;
 use crate::value::GridValue;
@@ -31,6 +32,8 @@ pub struct GridModel {
     pub col_count: u32,
     pub cells: CellStore,
     #[serde(default)]
+    pub formulas: BTreeMap<CellRef, String>,
+    #[serde(default)]
     pub styles: BTreeMap<CellRef, CellStyle>,
     #[serde(default)]
     pub merges: Vec<RangeRef>,
@@ -48,6 +51,7 @@ impl GridModel {
             row_count: row_count.max(1),
             col_count: col_count.max(1),
             cells: CellStore::new(),
+            formulas: BTreeMap::new(),
             styles: BTreeMap::new(),
             merges: Vec::new(),
             freeze_panes: None,
@@ -75,7 +79,26 @@ impl GridModel {
         if addr.col >= self.col_count {
             self.col_count = addr.col + 1;
         }
+        if let GridValue::Text(ref raw) = value {
+            if let Some(expr) = raw.trim().strip_prefix('=') {
+                self.formulas.insert(addr, expr.trim().to_string());
+                let evaluated = eval_formula(self, expr.trim());
+                self.cells.set(addr, evaluated);
+                return;
+            }
+        }
+        self.formulas.remove(&addr);
         self.cells.set(addr, value);
+    }
+
+    pub fn recalculate(&mut self) {
+        let keys: Vec<CellRef> = self.formulas.keys().copied().collect();
+        for addr in keys {
+            if let Some(expr) = self.formulas.get(&addr).cloned() {
+                let evaluated = eval_formula(self, &expr);
+                self.cells.set(addr, evaluated);
+            }
+        }
     }
 
     pub fn get_range(&self, range: RangeRef) -> Vec<Vec<GridValue>> {

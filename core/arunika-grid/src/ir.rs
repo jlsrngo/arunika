@@ -205,7 +205,9 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
         }
     }
 
-    Ok(GridIrSummary {
+        engine.model.recalculate();
+
+        Ok(GridIrSummary {
         name: engine.model.name.clone(),
         row_count: engine.model.row_count,
         col_count: engine.model.col_count,

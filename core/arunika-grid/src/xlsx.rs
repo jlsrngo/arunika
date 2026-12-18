@@ -281,22 +281,45 @@ fn build_sheet_xml(model: &GridModel, cell_xf: &BTreeMap<CellRef, usize>) -> Str
                 .map(|idx| format!(" s=\"{idx}\""))
                 .unwrap_or_default();
             let val = model.get_cell(addr);
-            match val {
-                GridValue::Empty => {
-                    xml.push_str(&format!("<c r=\"{a1}\"{s_attr}/>"));
+            if let Some(formula) = model.formulas.get(&addr) {
+                let f_esc = xml_escape(formula);
+                match val {
+                    GridValue::Number(n) => {
+                        xml.push_str(&format!(
+                            "<c r=\"{a1}\"{s_attr}><f>{f_esc}</f><v>{n}</v></c>"
+                        ));
+                    }
+                    GridValue::Bool(b) => {
+                        let v = if b { "1" } else { "0" };
+                        xml.push_str(&format!(
+                            "<c r=\"{a1}\"{s_attr} t=\"b\"><f>{f_esc}</f><v>{v}</v></c>"
+                        ));
+                    }
+                    _ => {
+                        let v_esc = xml_escape(&val.as_display_string());
+                        xml.push_str(&format!(
+                            "<c r=\"{a1}\"{s_attr} t=\"str\"><f>{f_esc}</f><v>{v_esc}</v></c>"
+                        ));
+                    }
                 }
-                GridValue::Number(n) => {
-                    xml.push_str(&format!("<c r=\"{a1}\"{s_attr}><v>{n}</v></c>"));
-                }
-                GridValue::Bool(b) => {
-                    let v = if b { "1" } else { "0" };
-                    xml.push_str(&format!("<c r=\"{a1}\"{s_attr} t=\"b\"><v>{v}</v></c>"));
-                }
-                GridValue::Text(t) => {
-                    let esc = xml_escape(&t);
-                    xml.push_str(&format!(
-                        "<c r=\"{a1}\"{s_attr} t=\"inlineStr\"><is><t>{esc}</t></is></c>"
-                    ));
+            } else {
+                match val {
+                    GridValue::Empty => {
+                        xml.push_str(&format!("<c r=\"{a1}\"{s_attr}/>"));
+                    }
+                    GridValue::Number(n) => {
+                        xml.push_str(&format!("<c r=\"{a1}\"{s_attr}><v>{n}</v></c>"));
+                    }
+                    GridValue::Bool(b) => {
+                        let v = if b { "1" } else { "0" };
+                        xml.push_str(&format!("<c r=\"{a1}\"{s_attr} t=\"b\"><v>{v}</v></c>"));
+                    }
+                    GridValue::Text(t) => {
+                        let esc = xml_escape(&t);
+                        xml.push_str(&format!(
+                            "<c r=\"{a1}\"{s_attr} t=\"inlineStr\"><is><t>{esc}</t></is></c>"
+                        ));
+                    }
                 }
             }
         }

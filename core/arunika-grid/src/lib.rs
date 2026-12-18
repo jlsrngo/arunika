@@ -1,4 +1,5 @@
 pub mod addr;
+pub mod calc;
 pub mod engine;
 pub mod ir;
 pub mod model;
@@ -153,5 +154,26 @@ mod tests {
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         assert!(archive.by_name("xl/worksheets/sheet1.xml").is_ok());
         assert!(archive.by_name("xl/worksheets/sheet2.xml").is_ok());
+    }
+
+    #[test]
+    fn formula_engine_evaluates_and_writes_xlsx_formula_tags() {
+        let mut eng = GridEngine::new("Calc", 5, 3);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("10"));
+        eng.set_cell(CellRef::new(1, 0), GridValue::from_input("20"));
+        eng.set_cell(CellRef::new(2, 0), GridValue::from_input("=SUM(A1:A2)"));
+        eng.set_cell(CellRef::new(2, 1), GridValue::from_input("=IF(A3>=30, \"OK\", \"LOW\")"));
+        assert_eq!(eng.get_cell(CellRef::new(2, 0)), GridValue::Number(30.0));
+        assert_eq!(eng.get_cell(CellRef::new(2, 1)).as_display_string(), "OK");
+
+        let bytes = export_xlsx_bytes(&eng.model).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut sheet_xml = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut sheet_xml,
+        )
+        .unwrap();
+        assert!(sheet_xml.contains("<f>SUM(A1:A2)</f><v>30</v>"));
     }
 }
