@@ -1,4 +1,5 @@
-use arunika_grid::{apply_ir, GridEngine, GridIrAction, RangeRef};
+use super::resolve_isolated_path;
+use arunika_grid::{apply_ir, export_xlsx_bytes, GridEngine, GridIrAction, RangeRef};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -14,7 +15,7 @@ pub fn grid_ir_tool_definition() -> Value {
         "type": "function",
         "function": {
             "name": "grid_ir",
-            "description": "Execute declarative JSON Grid IR actions on the Rust arunika-grid engine. LLM sends only structured JSON IR actions; the engine handles all cell storage, selection, sizing, and undo/redo.",
+            "description": "Execute declarative JSON Grid IR actions on the Rust arunika-grid engine and optionally export directly to an .xlsx file in the workspace. LLM sends only structured JSON IR; no Python scripts needed.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -60,7 +61,8 @@ pub fn grid_ir_tool_definition() -> Value {
                             "required": ["op"]
                         }
                     },
-                    "read_range": { "type": "string", "description": "Optional A1 range to read back after applying IR" }
+                    "read_range": { "type": "string", "description": "Optional A1 range to read back after applying IR" },
+                    "output_path": { "type": "string", "description": "Optional workspace-relative .xlsx file path to write directly from the Rust grid engine" }
                 },
                 "required": ["id"]
             }
@@ -68,7 +70,7 @@ pub fn grid_ir_tool_definition() -> Value {
     })
 }
 
-fn execute_grid_ir_inner(arguments: &Value) -> Result<Value, String> {
+fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value, String> {
     let id = arguments
         .get("id")
         .and_then(|v| v.as_str())
@@ -113,16 +115,35 @@ fn execute_grid_ir_inner(arguments: &Value) -> Result<Value, String> {
         None
     };
 
+    let written_path = if let Some(out_rel) = arguments
+        .get("output_path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let target = resolve_isolated_path(workspace_dir, out_rel)
+            .map_err(|e| format!("[CHECK] invalid `output_path` `{out_rel}`: {e}"))?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = export_xlsx_bytes(&eng.model)?;
+        std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+        Some(target.to_string_lossy().to_string())
+    } else {
+        None
+    };
+
     Ok(json!({
         "ok": true,
         "id": id,
         "summary": summary,
         "read_range": read_back,
+        "output_path": written_path,
     }))
 }
 
-pub fn execute_grid_ir(arguments: &Value) -> Value {
-    match execute_grid_ir_inner(arguments) {
+pub fn execute_grid_ir(workspace_dir: &str, arguments: &Value) -> Value {
+    match execute_grid_ir_inner(workspace_dir, arguments) {
         Ok(v) => v,
         Err(err) => json!({ "ok": false, "error": err }),
     }
@@ -133,9 +154,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn grid_ir_executes_declarative_json_and_reads_range() {
+    fn grid_ir_executes_declarative_json_and_exports_xlsx() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arunika_grid_ir_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let ws = tmp.to_string_lossy().to_string();
+
         let req = json!({
-            "id": "ir-test-1",
+            "id": "ir-test-xlsx",
             "name": "Sales",
             "row_count": 5,
             "col_count": 3,
@@ -144,20 +175,26 @@ mod tests {
                 { "op": "set_cell", "cell": "C1", "value": "Total" },
                 { "op": "select", "range": "A1:C2" }
             ],
-            "read_range": "A1:C2"
+            "read_range": "A1:C2",
+            "output_path": "laporan.xlsx"
         });
-        let parsed = execute_grid_ir(&req);
+        let parsed = execute_grid_ir(&ws, &req);
         assert_eq!(parsed["ok"], true);
         assert_eq!(parsed["summary"]["selection"], "A1:C2");
         assert_eq!(parsed["summary"]["non_empty_cells"], 5);
         assert_eq!(parsed["read_range"][1][1], "3");
+        let out_file = tmp.join("laporan.xlsx");
+        assert!(out_file.exists());
+        assert!(std::fs::read(&out_file).unwrap().starts_with(b"PK"));
 
         let bad = json!({
-            "id": "ir-test-1",
+            "id": "ir-test-xlsx",
             "actions": [{ "op": "set_cell", "cell": "BAD!", "value": "1" }]
         });
-        let err = execute_grid_ir(&bad);
+        let err = execute_grid_ir(&ws, &bad);
         assert_eq!(err["ok"], false);
         assert!(err["error"].as_str().unwrap_or("").starts_with("[CHECK]"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

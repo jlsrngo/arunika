@@ -654,7 +654,7 @@ async fn execute_tool_call_inner(
         "excel_com" | "word_com" | "ppt_com" => {
             doc_com::execute_doc_com(host, session_id, name, workspace_dir, arguments).await
         }
-        "grid_ir" => grid::execute_grid_ir(arguments),
+        "grid_ir" => grid::execute_grid_ir(workspace_dir, arguments),
         "arunikazen_search_product" | "zen_search_product" | "pos_search_product" => {
             zen::execute_search_product(arguments).await
         }

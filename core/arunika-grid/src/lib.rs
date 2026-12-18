@@ -5,6 +5,7 @@ pub mod model;
 pub mod selection;
 pub mod store;
 pub mod value;
+pub mod xlsx;
 
 pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRef, MAX_COLS, MAX_ROWS};
 pub use engine::{GridEngine, VisibleWindow};
@@ -13,6 +14,7 @@ pub use model::{GridConfig, GridModel};
 pub use selection::Selection;
 pub use store::CellStore;
 pub use value::GridValue;
+pub use xlsx::export_xlsx_bytes;
 
 #[cfg(test)]
 mod tests {
@@ -81,5 +83,29 @@ mod tests {
         assert_eq!(vis.start_row, 8);
         assert_eq!(vis.start_col, 0);
         assert!(vis.end_row >= 19);
+    }
+
+    #[test]
+    fn export_xlsx_bytes_builds_valid_ooxml_zip() {
+        let mut eng = GridEngine::new("Laporan", 3, 2);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Produk"));
+        eng.set_cell(CellRef::new(0, 1), GridValue::from_input("Total"));
+        eng.set_cell(CellRef::new(1, 0), GridValue::from_input("Kopi & Teh"));
+        eng.set_cell(CellRef::new(1, 1), GridValue::from_input("25000"));
+        eng.resize_column(0, 150.0);
+
+        let bytes = export_xlsx_bytes(&eng.model).unwrap();
+        let reader = std::io::Cursor::new(bytes);
+        let mut archive = zip::ZipArchive::new(reader).unwrap();
+        assert!(archive.by_name("[Content_Types].xml").is_ok());
+        assert!(archive.by_name("xl/workbook.xml").is_ok());
+        let mut sheet_xml = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("xl/worksheets/sheet1.xml").unwrap(),
+            &mut sheet_xml,
+        )
+        .unwrap();
+        assert!(sheet_xml.contains("Kopi &amp; Teh"));
+        assert!(sheet_xml.contains("<c r=\"B2\"><v>25000</v></c>"));
     }
 }

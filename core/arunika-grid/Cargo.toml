@@ -8,3 +8,4 @@ description = "Internal grid data model, sparse cell store, and selection engine
 [dependencies]
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
