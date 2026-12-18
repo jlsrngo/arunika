@@ -1,6 +1,7 @@
 
 pub mod apply_patch;
 pub mod bash;
+pub mod code_mode;
 pub mod doc_com;
 pub mod doc_read;
 pub mod edit;
@@ -114,11 +115,15 @@ impl ToolExecutor for ToolRuntime {
     ) -> BoxFuture<'a, Vec<Value>> {
         Box::pin(async move {
             let mut defs = build_tool_definitions_filtered(zen::is_zen_active());
-            if !mcp::load_mcp_servers(workspace_dir).is_empty() {
+            let has_mcp = !mcp::load_mcp_servers(workspace_dir).is_empty();
+            if has_mcp {
                 let (_, mcp_tools) = mcp::discover_mcp_tools(workspace_dir).await;
                 for spec in mcp_tools {
                     defs.push(mcp::mcp_tool_to_openai_definition(&spec));
                 }
+            }
+            if has_mcp && code_mode::code_mode_enabled() {
+                defs.push(code_mode::execute_tool_definition());
             }
             plugin::apply_tool_definition_hooks(workspace_dir, &mut defs).await;
             defs
@@ -156,14 +161,15 @@ impl ToolExecutor for ToolRuntime {
         if lower == name {
             return name.to_string();
         }
-        let known = build_tool_definitions_filtered(zen::is_zen_active())
-            .into_iter()
-            .any(|d| {
-                d.pointer("/function/name")
-                    .or_else(|| d.get("name"))
-                    .and_then(|v| v.as_str())
-                    == Some(lower.as_str())
-            });
+        let known = (lower == "execute" && code_mode::code_mode_enabled())
+            || build_tool_definitions_filtered(zen::is_zen_active())
+                .into_iter()
+                .any(|d| {
+                    d.pointer("/function/name")
+                        .or_else(|| d.get("name"))
+                        .and_then(|v| v.as_str())
+                        == Some(lower.as_str())
+                });
         if known {
             lower
         } else {
@@ -619,6 +625,27 @@ async fn execute_tool_call_inner(
         }
         "bash" | "shell" | "terminal" => {
             bash::execute_bash(host, session_id, call_id, workspace_dir, arguments).await
+        }
+        "execute" => {
+            if !code_mode::code_mode_enabled() {
+                json!({
+                    "error": "Code mode is disabled. Enable experimentalCodeMode in arunika.json or set ARUNIKA_CODE_MODE=1."
+                })
+            } else {
+                if let Err(e) = host
+                    .ask_permission(
+                        session_id,
+                        "execute",
+                        vec!["*".to_string()],
+                        json!({ "code": arguments.get("code") }),
+                        workspace_dir,
+                    )
+                    .await
+                {
+                    return json!({ "error": format!("Permission denied: {}", e) });
+                }
+                code_mode::execute_code_mode(workspace_dir, arguments).await
+            }
         }
         other if other.starts_with("mcp_") => {
             let (_, mcp_tools) = mcp::discover_mcp_tools(workspace_dir).await;
