@@ -8,7 +8,8 @@ pub use engine::WordEngine;
 pub use ir::{apply_word_ir, RunSpec, WordIrAction, WordIrRequest, WordIrSummary};
 pub use model::{
     Align, Block, CharProps, Comment, Footnote, ListKind, PageOrientation, ParaProps, Paragraph,
-    Run, SectionProps, Table, TableCell, TableRow, VMerge, WordDocument,
+    RevisionInfo, RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge,
+    WordDocument,
 };
 
 #[cfg(test)]
@@ -45,6 +46,7 @@ mod tests {
                         ..Default::default()
                     },
                     hyperlink: None,
+                    revision: None,
                 },
                 Run::plain("$120,000"),
             ],

@@ -87,6 +87,20 @@ pub struct ParaProps {
     pub border_bottom: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevisionKind {
+    Insert,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RevisionInfo {
+    pub kind: RevisionKind,
+    pub author: String,
+    pub date: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Run {
     pub text: String,
@@ -94,6 +108,8 @@ pub struct Run {
     pub props: CharProps,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hyperlink: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<RevisionInfo>,
 }
 
 impl Run {
@@ -102,6 +118,7 @@ impl Run {
             text: text.into(),
             props: CharProps::default(),
             hyperlink: None,
+            revision: None,
         }
     }
 }
@@ -213,6 +230,7 @@ pub enum Block {
     Para(Paragraph),
     Table(Table),
     PageBreak,
+    Toc { title: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -335,7 +353,7 @@ impl WordDocument {
                         lines.push(cells.join("\t"));
                     }
                 }
-                Block::PageBreak => {}
+                Block::PageBreak | Block::Toc { .. } => {}
             }
         }
         lines.join("\n")
@@ -432,6 +450,10 @@ impl WordDocument {
                     num_counter = 0;
                     out.push("---".to_string());
                 }
+                Block::Toc { title } => {
+                    num_counter = 0;
+                    out.push(format!("## {title}"));
+                }
             }
         }
         out.join("\n\n")
@@ -500,6 +522,9 @@ impl WordDocument {
                 Block::PageBreak => {
                     html.push_str("<hr style=\"page-break-after:always\"/>");
                 }
+                Block::Toc { title } => {
+                    html.push_str(&format!("<h2>{}</h2>", escape_html(title)));
+                }
             }
         }
         html.push_str("</body></html>");
@@ -532,7 +557,7 @@ fn replace_in_block(block: &mut Block, find: &str, replace: &str, case_sensitive
             }
             n
         }
-        Block::PageBreak => 0,
+        Block::PageBreak | Block::Toc { .. } => 0,
     }
 }
 

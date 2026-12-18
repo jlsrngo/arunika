@@ -31,6 +31,10 @@ pub fn word_ir_tool_definition() -> Value {
                 "add_comment",
                 "add_footnote",
                 "find_replace",
+                "add_toc",
+                "track_change",
+                "accept_revisions",
+                "reject_revisions",
                 "undo",
                 "redo"
             ]
@@ -59,7 +63,9 @@ pub fn word_ir_tool_definition() -> Value {
         "style_id": { "type": "string", "description": "Normal, Title, Heading1..Heading6, Quote" },
         "align": { "type": "string", "enum": ["left", "center", "right", "justify"] },
         "level": { "type": "integer", "minimum": 0, "maximum": 6 },
-        "kind": { "type": "string", "enum": ["bullet", "numbered"] },
+        "kind": { "type": "string", "enum": ["bullet", "numbered", "insert", "delete"] },
+        "watermark": { "type": "string" },
+        "title": { "type": "string" },
         "items": { "type": "array", "items": { "type": "string" } },
         "rows": {
             "type": "array",
@@ -187,6 +193,11 @@ fn execute_word_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
                 Block::PageBreak => json!({
                     "index": i,
                     "kind": "page_break",
+                }),
+                Block::Toc { title } => json!({
+                    "index": i,
+                    "kind": "toc",
+                    "title": title,
                 }),
             })
             .collect();

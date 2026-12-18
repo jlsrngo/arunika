@@ -1,6 +1,6 @@
 use crate::model::{
-    Block, CharProps, Comment, Footnote, ListKind, ParaProps, Paragraph, Run, SectionProps, Table,
-    TableCell, TableRow, VMerge, WordDocument,
+    Block, CharProps, Comment, Footnote, ListKind, ParaProps, Paragraph, RevisionInfo,
+    RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge, WordDocument,
 };
 
 #[derive(Clone, Debug)]
@@ -292,6 +292,87 @@ impl WordEngine {
     pub fn find_replace(&mut self, find: &str, replace: &str, case_sensitive: bool) -> usize {
         self.snapshot();
         self.doc.find_replace(find, replace, case_sensitive)
+    }
+
+    pub fn add_toc(&mut self, title: impl Into<String>) -> usize {
+        self.snapshot();
+        self.doc.blocks.push(Block::Toc {
+            title: title.into(),
+        });
+        self.doc.blocks.len() - 1
+    }
+
+    pub fn track_change(
+        &mut self,
+        block_index: usize,
+        kind: RevisionKind,
+        author: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Result<(), String> {
+        if block_index >= self.doc.blocks.len() {
+            return Err(format!("[CHECK] block index {block_index} out of bounds"));
+        }
+        if !matches!(self.doc.blocks[block_index], Block::Para(_)) {
+            return Err(format!("[CHECK] block {block_index} is not a paragraph"));
+        }
+        self.snapshot();
+        if let Block::Para(p) = &mut self.doc.blocks[block_index] {
+            p.runs.push(Run {
+                text: text.into(),
+                props: CharProps::default(),
+                hyperlink: None,
+                revision: Some(RevisionInfo {
+                    kind,
+                    author: author.into(),
+                    date: "2026-01-01T00:00:00Z".to_string(),
+                }),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn accept_revisions(&mut self) -> usize {
+        self.snapshot();
+        let mut count = 0usize;
+        for b in &mut self.doc.blocks {
+            if let Block::Para(p) = b {
+                let mut next_runs = Vec::with_capacity(p.runs.len());
+                for mut r in p.runs.drain(..) {
+                    if let Some(rev) = r.revision.take() {
+                        count += 1;
+                        if rev.kind == RevisionKind::Insert {
+                            next_runs.push(r);
+                        }
+                    } else {
+                        next_runs.push(r);
+                    }
+                }
+                p.runs = next_runs;
+            }
+        }
+        count
+    }
+
+    pub fn reject_revisions(&mut self) -> usize {
+        self.snapshot();
+        let mut count = 0usize;
+        for b in &mut self.doc.blocks {
+            if let Block::Para(p) = b {
+                let mut next_runs = Vec::with_capacity(p.runs.len());
+                for mut r in p.runs.drain(..) {
+                    if let Some(rev) = r.revision.take() {
+                        count += 1;
+                        if rev.kind == RevisionKind::Delete {
+                            next_runs.push(r);
+                        }
+                    } else {
+                        next_runs.push(r);
+                    }
+                }
+                p.runs = next_runs;
+            }
+        }
+        count
     }
 
     pub fn append_table_from_strings(&mut self, rows: Vec<Vec<String>>, has_header: bool) -> usize {

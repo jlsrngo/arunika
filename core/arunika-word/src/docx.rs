@@ -1,6 +1,6 @@
 use crate::model::{
-    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, Paragraph, Run, SectionProps,
-    Table, TableCell, TableRow, VMerge, WordDocument,
+    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, Paragraph, RevisionInfo,
+    RevisionKind, Run, SectionProps, Table, TableCell, TableRow, VMerge, WordDocument,
 };
 use std::collections::HashMap;
 use std::io::{Cursor, Read, Write};
@@ -47,7 +47,7 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     let mut zip = ZipWriter::new(buf);
     let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    let has_header = doc.section.header_text.is_some();
+    let has_header = doc.section.header_text.is_some() || doc.section.watermark.is_some();
     let has_footer = doc.section.footer_text.is_some() || doc.section.page_numbers;
     let has_comments = !doc.comments.is_empty();
     let has_footnotes = !doc.footnotes.is_empty();
@@ -86,6 +86,14 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
             }
             Block::PageBreak => {
                 body_xml.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
+            }
+            Block::Toc { title } => {
+                body_xml.push_str(&format!(
+                    "<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val=\"Table of Contents\"/><w:docPartUnique/></w:docPartObj></w:sdtPr>\
+<w:sdtContent><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>{}</w:t></w:r></w:p>\
+<w:p><w:fldSimple w:instr=\"TOC \\o &quot;1-3&quot; \\h \\z \\u\"/></w:p></w:sdtContent></w:sdt>",
+                    xml_escape(title)
+                ));
             }
         }
     }
@@ -232,13 +240,24 @@ pub fn export_docx_bytes(doc: &WordDocument) -> Result<Vec<u8>, String> {
     if has_lists {
         zip_write_str(&mut zip, opts, "word/numbering.xml", &build_numbering_xml())?;
     }
-    if let Some(htext) = &doc.section.header_text {
-        let hdr = format!(
+    if has_header {
+        let mut hdr = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-<w:p><w:pPr><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:color w:val=\"64748B\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:hdr>",
-            xml_escape(htext)
+<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\">",
         );
+        if let Some(wm) = &doc.section.watermark {
+            hdr.push_str(&format!(
+                "<w:p><w:r><w:pict><v:shape id=\"PowerPlusWaterMarkObject1\" style=\"position:absolute;margin-left:0;margin-top:0;width:468pt;height:117pt;rotation:315;z-index:-251657216;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin\" fillcolor=\"#CBD5E1\" stroked=\"f\"><v:textpath style=\"font-family:&quot;Calibri&quot;;font-size:1pt\" string=\"{}\"/></v:shape></w:pict></w:r></w:p>",
+                xml_escape(wm)
+            ));
+        }
+        if let Some(htext) = &doc.section.header_text {
+            hdr.push_str(&format!(
+                "<w:p><w:pPr><w:jc w:val=\"right\"/></w:pPr><w:r><w:rPr><w:sz w:val=\"18\"/><w:color w:val=\"64748B\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                xml_escape(htext)
+            ));
+        }
+        hdr.push_str("</w:hdr>");
         zip_write_str(&mut zip, opts, "word/header1.xml", &hdr)?;
     }
     if has_footer {
@@ -409,8 +428,29 @@ fn write_paragraph_xml(
         out.push_str(&format!("<w:commentRangeStart w:id=\"{cid}\"/>"));
     }
 
+    let mut rev_id = 1usize;
     for r in &p.runs {
-        if let Some(url) = &r.hyperlink {
+        if let Some(rev) = &r.revision {
+            let tag = match rev.kind {
+                RevisionKind::Insert => "w:ins",
+                RevisionKind::Delete => "w:del",
+            };
+            out.push_str(&format!(
+                "<{tag} w:id=\"{rev_id}\" w:author=\"{}\" w:date=\"{}\">",
+                xml_escape(&rev.author),
+                xml_escape(&rev.date)
+            ));
+            rev_id += 1;
+            if rev.kind == RevisionKind::Delete {
+                out.push_str(&format!(
+                    "<w:r><w:delText xml:space=\"preserve\">{}</w:delText></w:r></{tag}>",
+                    xml_escape(&r.text)
+                ));
+            } else {
+                write_run_xml(out, r);
+                out.push_str(&format!("</{tag}>"));
+            }
+        } else if let Some(url) = &r.hyperlink {
             let rid = format!("rId{}", *rel_counter);
             *rel_counter += 1;
             hyperlink_rels.push((rid.clone(), url.clone()));
@@ -582,7 +622,7 @@ fn write_table_xml(
                         Block::Table(nt) => {
                             write_table_xml(out, nt, hyperlink_rels, rel_counter)
                         }
-                        Block::PageBreak => {}
+                        Block::PageBreak | Block::Toc { .. } => {}
                     }
                 }
             }
@@ -644,9 +684,10 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
             let after = body[pos + i + 6..].chars().next();
             matches!(after, Some('>') | Some(' '))
         });
+        let next_sdt = body[pos..].find("<w:sdt");
         let next_s = body[pos..].find("<w:sectPr");
 
-        let min_off = [next_p, next_t, next_s].into_iter().flatten().min();
+        let min_off = [next_p, next_t, next_sdt, next_s].into_iter().flatten().min();
         let Some(off) = min_off else {
             break;
         };
@@ -655,6 +696,20 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
             if let Some(end) = body[abs..].find("</w:sectPr>") {
                 doc.section = parse_sect_pr(&body[abs..abs + end + 11]);
                 pos = abs + end + 11;
+            } else {
+                break;
+            }
+        } else if Some(off) == next_sdt {
+            if let Some((end, sdt_xml)) = find_balanced_tag(&body[abs..], "<w:sdt", "</w:sdt>") {
+                let title = extract_plain_text(sdt_xml);
+                doc.blocks.push(Block::Toc {
+                    title: if title.is_empty() {
+                        "Table of Contents".to_string()
+                    } else {
+                        title
+                    },
+                });
+                pos = abs + end;
             } else {
                 break;
             }
@@ -678,6 +733,11 @@ pub fn import_docx_bytes(bytes: &[u8]) -> Result<WordDocument, String> {
     }
 
     if let Some(hxml) = header_xml {
+        if let Some(wm) = extract_tag_attr(&hxml, "<v:textpath", "string") {
+            if !wm.is_empty() {
+                doc.section.watermark = Some(wm);
+            }
+        }
         let ht = extract_plain_text(&hxml).trim().to_string();
         if !ht.is_empty() {
             doc.section.header_text = Some(ht);
@@ -834,48 +894,99 @@ fn parse_paragraph(xml: &str, rels: &HashMap<String, String>) -> Paragraph {
     let mut runs = Vec::new();
     let mut pos = 0usize;
     while pos < xml.len() {
+        let next_ins = xml[pos..].find("<w:ins");
+        let next_del = xml[pos..].find("<w:del").filter(|&i| {
+            let after = xml[pos + i + 6..].chars().next();
+            matches!(after, Some('>') | Some(' '))
+        });
         let next_hl = xml[pos..].find("<w:hyperlink");
         let next_r = xml[pos..].find("<w:r").filter(|&i| {
             let after = xml[pos + i + 4..].chars().next();
             matches!(after, Some('>') | Some(' '))
         });
-        match (next_hl, next_r) {
-            (Some(hl_off), r_opt) if r_opt.map(|ro| hl_off < ro).unwrap_or(true) => {
-                let abs = pos + hl_off;
-                if let Some((end, hl_xml)) = find_balanced_tag(&xml[abs..], "<w:hyperlink", "</w:hyperlink>") {
-                    let url = extract_attr(hl_xml, "r:id").and_then(|id| rels.get(&id).cloned());
-                    let mut rpos = 0usize;
-                    while let Some(roff) = hl_xml[rpos..].find("<w:r") {
-                        let rabs = rpos + roff;
-                        if let Some((rend, rxml)) = find_balanced_tag(&hl_xml[rabs..], "<w:r", "</w:r>") {
-                            let mut run = parse_run(rxml);
-                            run.hyperlink = url.clone();
-                            if !run.text.is_empty() {
-                                runs.push(run);
-                            }
-                            rpos = rabs + rend;
-                        } else {
-                            break;
+        let min_off = [next_ins, next_del, next_hl, next_r].into_iter().flatten().min();
+        let Some(off) = min_off else {
+            break;
+        };
+        let abs = pos + off;
+        if Some(off) == next_ins {
+            if let Some((end, ins_xml)) = find_balanced_tag(&xml[abs..], "<w:ins", "</w:ins>") {
+                let author = extract_attr(ins_xml, "w:author").unwrap_or_else(|| "Author".to_string());
+                let date = extract_attr(ins_xml, "w:date").unwrap_or_default();
+                let mut rpos = 0usize;
+                while let Some(roff) = ins_xml[rpos..].find("<w:r") {
+                    let rabs = rpos + roff;
+                    if let Some((rend, rxml)) = find_balanced_tag(&ins_xml[rabs..], "<w:r", "</w:r>") {
+                        let mut run = parse_run(rxml);
+                        run.revision = Some(RevisionInfo {
+                            kind: RevisionKind::Insert,
+                            author: author.clone(),
+                            date: date.clone(),
+                        });
+                        if !run.text.is_empty() {
+                            runs.push(run);
                         }
+                        rpos = rabs + rend;
+                    } else {
+                        break;
                     }
-                    pos = abs + end;
-                } else {
-                    break;
                 }
+                pos = abs + end;
+            } else {
+                break;
             }
-            (_, Some(r_off)) => {
-                let abs = pos + r_off;
-                if let Some((end, rxml)) = find_balanced_tag(&xml[abs..], "<w:r", "</w:r>") {
-                    let run = parse_run(rxml);
-                    if !run.text.is_empty() {
-                        runs.push(run);
+        } else if Some(off) == next_del {
+            if let Some((end, del_xml)) = find_balanced_tag(&xml[abs..], "<w:del", "</w:del>") {
+                let author = extract_attr(del_xml, "w:author").unwrap_or_else(|| "Author".to_string());
+                let date = extract_attr(del_xml, "w:date").unwrap_or_default();
+                let text = extract_tag_inner(del_xml, "<w:delText", "</w:delText>")
+                    .map(xml_unescape)
+                    .unwrap_or_default();
+                if !text.is_empty() {
+                    runs.push(Run {
+                        text,
+                        props: CharProps::default(),
+                        hyperlink: None,
+                        revision: Some(RevisionInfo {
+                            kind: RevisionKind::Delete,
+                            author,
+                            date,
+                        }),
+                    });
+                }
+                pos = abs + end;
+            } else {
+                break;
+            }
+        } else if Some(off) == next_hl {
+            if let Some((end, hl_xml)) = find_balanced_tag(&xml[abs..], "<w:hyperlink", "</w:hyperlink>") {
+                let url = extract_attr(hl_xml, "r:id").and_then(|id| rels.get(&id).cloned());
+                let mut rpos = 0usize;
+                while let Some(roff) = hl_xml[rpos..].find("<w:r") {
+                    let rabs = rpos + roff;
+                    if let Some((rend, rxml)) = find_balanced_tag(&hl_xml[rabs..], "<w:r", "</w:r>") {
+                        let mut run = parse_run(rxml);
+                        run.hyperlink = url.clone();
+                        if !run.text.is_empty() {
+                            runs.push(run);
+                        }
+                        rpos = rabs + rend;
+                    } else {
+                        break;
                     }
-                    pos = abs + end;
-                } else {
-                    break;
                 }
+                pos = abs + end;
+            } else {
+                break;
             }
-            _ => break,
+        } else if let Some((end, rxml)) = find_balanced_tag(&xml[abs..], "<w:r", "</w:r>") {
+            let run = parse_run(rxml);
+            if !run.text.is_empty() {
+                runs.push(run);
+            }
+            pos = abs + end;
+        } else {
+            break;
         }
     }
     if runs.is_empty() {
@@ -912,6 +1023,7 @@ fn parse_run(xml: &str) -> Run {
         text,
         props: cp,
         hyperlink: None,
+        revision: None,
     }
 }
 

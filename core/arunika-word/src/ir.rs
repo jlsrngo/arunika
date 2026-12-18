@@ -1,6 +1,6 @@
 use crate::engine::WordEngine;
 use crate::model::{
-    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, Run, SectionProps,
+    Align, Block, CharProps, ListKind, PageOrientation, ParaProps, RevisionKind, Run, SectionProps,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,7 @@ impl From<RunSpec> for Run {
                 highlight: r.highlight,
             },
             hyperlink: r.hyperlink,
+            revision: None,
         }
     }
 }
@@ -190,8 +191,24 @@ pub enum WordIrAction {
         #[serde(default)]
         case_sensitive: bool,
     },
+    AddToc {
+        #[serde(default = "default_toc_title")]
+        title: String,
+    },
+    TrackChange {
+        index: usize,
+        kind: RevisionKind,
+        author: String,
+        text: String,
+    },
+    AcceptRevisions,
+    RejectRevisions,
     Undo,
     Redo,
+}
+
+fn default_toc_title() -> String {
+    "Table of Contents".to_string()
 }
 
 fn default_true() -> bool {
@@ -436,6 +453,23 @@ pub fn apply_word_ir(engine: &mut WordEngine, actions: &[WordIrAction]) -> Resul
                     return Err(format!("[CHECK] action[{idx}] find_replace requires non-empty `find`"));
                 }
                 engine.find_replace(find, replace, *case_sensitive);
+            }
+            WordIrAction::AddToc { title } => {
+                engine.add_toc(title);
+            }
+            WordIrAction::TrackChange {
+                index,
+                kind,
+                author,
+                text,
+            } => {
+                engine.track_change(*index, *kind, author, text)?;
+            }
+            WordIrAction::AcceptRevisions => {
+                engine.accept_revisions();
+            }
+            WordIrAction::RejectRevisions => {
+                engine.reject_revisions();
             }
             WordIrAction::Undo => {
                 engine.undo();

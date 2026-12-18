@@ -283,3 +283,93 @@ fn oracle_markdown_html_and_undo_redo_e2e() {
     assert!(html.contains("<h1>Overview</h1>"));
     assert!(html.contains("<p>First paragraph.</p>"));
 }
+
+#[test]
+fn oracle_track_changes_toc_and_watermark_docx_e2e() {
+    let mut eng = WordEngine::new("Tracked Policy");
+    apply_word_ir(
+        &mut eng,
+        &[
+            WordIrAction::AddToc {
+                title: "Contents".to_string(),
+            },
+            WordIrAction::AddParagraph {
+                text: Some("Original clause.".to_string()),
+                runs: None,
+                style_id: None,
+                align: None,
+                space_before_pt: None,
+                space_after_pt: None,
+                line_spacing: None,
+                indent_left_pt: None,
+                indent_first_pt: None,
+                page_break_before: false,
+                keep_with_next: false,
+                shading: None,
+                border_bottom: false,
+                bookmark: None,
+            },
+            WordIrAction::TrackChange {
+                index: 1,
+                kind: arunika_word::RevisionKind::Insert,
+                author: "Legal".to_string(),
+                text: " Amended in 2026.".to_string(),
+            },
+            WordIrAction::TrackChange {
+                index: 1,
+                kind: arunika_word::RevisionKind::Delete,
+                author: "Legal".to_string(),
+                text: " Draft.".to_string(),
+            },
+            WordIrAction::SetSection {
+                orientation: None,
+                page_width_pt: None,
+                page_height_pt: None,
+                margin_top_pt: None,
+                margin_bottom_pt: None,
+                margin_left_pt: None,
+                margin_right_pt: None,
+                columns: None,
+                header_text: None,
+                footer_text: None,
+                page_numbers: None,
+                watermark: Some("DRAFT".to_string()),
+            },
+        ],
+    )
+    .unwrap();
+
+    let bytes = export_docx_bytes(&eng.doc).unwrap();
+    let doc_xml = read_zip_part(&bytes, "word/document.xml");
+    assert!(doc_xml.contains("<w:fldSimple w:instr=\"TOC"));
+    assert!(doc_xml.contains("<w:ins "));
+    assert!(doc_xml.contains("<w:del "));
+    assert!(doc_xml.contains("<w:delText"));
+
+    let hdr_xml = read_zip_part(&bytes, "word/header1.xml");
+    assert!(hdr_xml.contains("string=\"DRAFT\""));
+
+    let imported = import_docx_bytes(&bytes).unwrap();
+    assert_eq!(imported.section.watermark.as_deref(), Some("DRAFT"));
+    assert!(matches!(imported.blocks[0], Block::Toc { .. }));
+    if let Block::Para(p) = &imported.blocks[1] {
+        assert_eq!(p.runs.len(), 3);
+        assert_eq!(
+            p.runs[1].revision.as_ref().map(|r| r.kind),
+            Some(arunika_word::RevisionKind::Insert)
+        );
+        assert_eq!(
+            p.runs[2].revision.as_ref().map(|r| r.kind),
+            Some(arunika_word::RevisionKind::Delete)
+        );
+    } else {
+        panic!("expected paragraph");
+    }
+
+    let mut accept_eng = WordEngine::from_doc(imported);
+    let accepted = accept_eng.accept_revisions();
+    assert_eq!(accepted, 2);
+    if let Block::Para(p) = &accept_eng.doc.blocks[1] {
+        assert_eq!(p.text(), "Original clause. Amended in 2026.");
+    }
+}
