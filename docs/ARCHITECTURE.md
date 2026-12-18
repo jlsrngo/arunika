@@ -5,6 +5,11 @@
 1. **TypeScript is UI-Only (`apps/`):** There is no TypeScript/Node.js engine, backend, or sidecar. The React + Vite frontend only renders UI, manages view state, and communicates with the Rust backend (`127.0.0.1:4096` or Tauri IPC).
 2. **Pure-Rust Core & Separated Runtimes:** LLM orchestration and tool execution are separated into two independent library crates (`arunika-llm-runtime` and `arunika-tool-runtime`) within the same Cargo workspace.
 3. **No Terminal Sandbox / Restrictions:** Shell execution via the `bash` tool runs directly without artificial terminal sandboxing or command restrictions, enabling full system and script execution.
+4. **Anti-Embed & In-Repo Source Ownership:**
+   - **Forbidden (`anti-embed`):** Do not embed third-party prebuilt web apps, opaque iframe/WASM bundles (e.g., prebuilt third-party bundles under `apps/public/`), external engine binaries, or opaque runtime sidecars to supply core product capabilities.
+   - **Own the Source in `core/`:** Document, spreadsheet, word-processing, presentation, and PDF capabilities—including upstream Rust engines/renderers such as Krilla or DeckCraft-derived pipelines—must be taken in as editable, auditable Pure-Rust source code inside `core/` workspace crates rather than kept as black-box embeds or untouchable opaque wrappers.
+   - **Attribution & Compatibility:** When taking MIT/Apache Rust source into this `GPL-3.0-or-later` workspace, retain required upstream `LICENSE` / attribution notices in the ported crate and isolate ported code cleanly behind workspace crate boundaries.
+   - **Transitional Dependency Note:** `arunika-deck` currently references `krilla` (`crates.io`) as a temporary step; do not add embedded viewers/binaries around it—port/own the needed Pure-Rust PDF rendering source directly inside the workspace when upgrading PDF parity.
 
 ---
 
@@ -14,7 +19,10 @@
 | --- | --- | --- |
 | `arunika-contracts` | `core/arunika-contracts` | Public trait contracts (`EventSink`, `ToolExecutor`, `ToolHost`, `LlmHostContext`), `SessionStoreData`, and `paths` (`contains_path`, `gen_id`, `now_ms`, `urlencoding_decode`). Zero Axum/Reqwest/Tauri. |
 | `arunika-docs` | `core/arunika-docs` | Native document parser (`.xlsx`, `.docx`, `.pptx`, `.pdf`) & Win32 Office COM automation. |
-| `arunika-grid` | `core/arunika-grid` | Pure-Rust grid data model (`CellRef`, `RangeRef`, `GridValue`), 64-row CoW `CellStore`, `Selection`, `GridEngine` (undo/redo, `visible_window`), and declarative `GridIr` (`apply_ir`). Zero workspace dependencies. |
+| `arunika-grid` | `core/arunika-grid` | Pure-Rust grid data model (`CellRef`, `RangeRef`, `GridValue`), 64-row CoW `CellStore`, `Selection`, `GridEngine` (undo/redo, `visible_window`), OOXML `.xlsx`/`.csv`, and declarative `GridIr` (`apply_ir`). Zero workspace dependencies. |
+| `arunika-word` | `core/arunika-word` | Pure-Rust Word document engine, OOXML `.docx`/ODT/RTF/LaTeX I/O, and declarative `WordIr`. Zero workspace dependencies. |
+| `arunika-deck` | `core/arunika-deck` | Pure-Rust presentation engine, OOXML `.pptx` I/O, charts, SmartArt, PDF export, and declarative `DeckIr`. Zero workspace dependencies. |
+| `arunika-pdf` | `core/arunika-pdf` | Pure-Rust PDF parser/writer and declarative `PdfIr`. Zero workspace dependencies. |
 | `arunika-tool-runtime` | `core/arunika-tool-runtime` | Tool registry (`build_tool_definitions`), dispatch (`execute_tool_call`), `ToolRuntime` (`ToolExecutor`), `json_repair`, `truncator`, and all domain tool implementations (`read`, `write`, `edit`, `glob`, `grep`, `bash`, `doc_read`, `doc_com`, `grid`, `image_ocr`, `open_app`, `sop`, `reconcile`, `synthesize`, `governance`, `tasks`, `telegram`, `todo`, `question`, `websearch`, `zen`). |
 | `arunika-llm-runtime` | `core/arunika-llm-runtime` | `agent_turn` loop, `compaction`, `doom_loop`, `title`, `prompt`, `memory`, `provider` adapters & catalog, `bridge` (Local-CLI HTTP Bridge `:20188`), and `cred_store`. |
 | `arunika-engine` | `core/arunika-engine` | Application Host: Axum HTTP/SSE server (`:4096`), session persistence (`sessions-store.json`), `files`, `grid`, `knowledge`, `desktop`, `messaging`, `network`, `permission`, `question`, `tasks`, `watcher`, and `EngineToolHost` / `EngineLlmHost` adapters. |
@@ -34,6 +42,9 @@ core/arunika-engine (Host & Adapters)
   ├── core/arunika-tool-runtime
   ├── core/arunika-docs
   ├── core/arunika-grid
+  ├── core/arunika-word
+  ├── core/arunika-deck
+  ├── core/arunika-pdf
   └── core/arunika-contracts
 
 core/arunika-llm-runtime
@@ -42,13 +53,16 @@ core/arunika-llm-runtime
 core/arunika-tool-runtime
   ├── core/arunika-contracts
   ├── core/arunika-docs
-  └── core/arunika-grid
+  ├── core/arunika-grid
+  ├── core/arunika-word
+  ├── core/arunika-deck
+  └── core/arunika-pdf
 ```
 
 **Hard Invariants:**
-- `arunika-llm-runtime` **must never** depend on `arunika-tool-runtime`, `arunika-engine`, `arunika-docs`, or `arunika-grid`.
+- `arunika-llm-runtime` **must never** depend on `arunika-tool-runtime`, `arunika-engine`, `arunika-docs`, or document crates (`arunika-grid`, `arunika-word`, `arunika-deck`, `arunika-pdf`).
 - `arunika-tool-runtime` **must never** depend on `arunika-llm-runtime` or `arunika-engine`.
-- `arunika-grid` **must never** depend on any other workspace crate.
+- `arunika-grid`, `arunika-word`, `arunika-deck`, and `arunika-pdf` **must never** depend on any other workspace crate.
 - Cross-runtime communication occurs exclusively through `arunika-contracts` traits wired by `arunika-engine/src/host.rs`.
 
 ---

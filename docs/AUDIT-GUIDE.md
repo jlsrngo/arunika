@@ -1,10 +1,13 @@
 # Audit & Verification Guide
 
-## 1. Crate Boundary Checklist
+## 1. Crate Boundary & Anti-Embed Checklist
 
-- [ ] `core/arunika-llm-runtime/Cargo.toml` has zero dependencies on `arunika-tool-runtime`, `arunika-engine`, or `arunika-docs`.
+- [ ] `core/arunika-llm-runtime/Cargo.toml` has zero dependencies on `arunika-tool-runtime`, `arunika-engine`, `arunika-docs`, or document crates (`arunika-grid`, `arunika-word`, `arunika-deck`, `arunika-pdf`).
 - [ ] `core/arunika-tool-runtime/Cargo.toml` has zero dependencies on `arunika-llm-runtime` or `arunika-engine`.
+- [ ] Document crates (`arunika-grid`, `arunika-word`, `arunika-deck`, `arunika-pdf`) have zero internal workspace crate dependencies.
 - [ ] Zero backend/engine code in `apps/` (TypeScript is UI-only).
+- [ ] **Anti-Embed:** Zero prebuilt third-party web/WASM/iframe embeds under `apps/public/` or `apps/src/`, and zero opaque external binary sidecars for document/PDF rendering.
+- [ ] **In-Repo Source Ownership:** Document and PDF rendering engines (including ported/adapted Rust code such as Krilla or PDF/Word/Deck/Grid renderers) must be maintained as inspectable Pure-Rust source inside `core/` with upstream license notices preserved, rather than wrapped as black-box embeds.
 - [ ] Cross-crate communication uses only `core/arunika-contracts` traits.
 - [ ] Cross-runtime integration tests live in `core/arunika-engine/tests/runtime_integration.rs`.
 
