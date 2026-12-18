@@ -269,6 +269,30 @@ fn oracle_multisheet_workbook_add_switch_and_xlsx() {
                 cell: "A1".to_string(),
                 value: "Sub".to_string(),
             },
+            GridIrAction::SetStyle {
+                range: "A1:A1".to_string(),
+                fill: Some("#112233".to_string()),
+                font_color: Some("#FFFFFF".to_string()),
+                bold: Some(true),
+                italic: None,
+                align: None,
+                border: None,
+                border_color: None,
+                num_fmt: None,
+            },
+            GridIrAction::SetCondFormat {
+                range: "A2:A2".to_string(),
+                kind: "cell_is".to_string(),
+                operator: Some(CondOperator::Gt),
+                value: Some("10".to_string()),
+                fill: Some("#00FF00".to_string()),
+                font_color: None,
+                bold: Some(true),
+                color: None,
+                min_color: None,
+                mid_color: None,
+                max_color: None,
+            },
             GridIrAction::SwitchSheet {
                 name: "Summary".to_string(),
             },
@@ -282,7 +306,21 @@ fn oracle_multisheet_workbook_add_switch_and_xlsx() {
     let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
     assert!(archive.by_name("xl/worksheets/sheet1.xml").is_ok());
-    assert!(archive.by_name("xl/worksheets/sheet2.xml").is_ok());
+
+    let mut sheet2 = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("xl/worksheets/sheet2.xml").unwrap(),
+        &mut sheet2,
+    )
+    .unwrap();
+    assert!(sheet2.contains("s=\"1\""));
+    assert!(sheet2.contains("dxfId=\"0\""));
+
+    let mut styles_xml = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("xl/styles.xml").unwrap(), &mut styles_xml)
+        .unwrap();
+    assert!(styles_xml.contains("FF112233"));
+    assert!(styles_xml.contains("FF00FF00"));
 }
 
 #[test]

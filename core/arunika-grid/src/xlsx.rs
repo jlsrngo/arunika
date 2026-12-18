@@ -25,11 +25,11 @@ fn xml_escape(s: &str) -> String {
 
 struct CompiledStyles {
     styles_xml: String,
-    cell_xf: BTreeMap<CellRef, usize>,
-    dxf_ids: BTreeMap<usize, usize>,
+    cell_xf_per_sheet: Vec<BTreeMap<CellRef, usize>>,
+    dxf_ids_per_sheet: Vec<BTreeMap<usize, usize>>,
 }
 
-fn compile_styles(model: &GridModel) -> CompiledStyles {
+fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     let mut num_fmts: Vec<(u32, String)> = Vec::new();
     let mut num_fmt_map: BTreeMap<String, u32> = BTreeMap::new();
 
@@ -45,68 +45,72 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
 
     let mut xfs: Vec<(u32, usize, usize, usize, Option<TextAlign>)> = vec![(0, 0, 0, 0, None)];
     let mut xf_map: BTreeMap<CellStyle, usize> = BTreeMap::new();
-    let mut cell_xf: BTreeMap<CellRef, usize> = BTreeMap::new();
+    let mut cell_xf_per_sheet: Vec<BTreeMap<CellRef, usize>> = Vec::with_capacity(sheets.len());
 
-    for (&addr, style) in &model.styles {
-        let xf_idx = if let Some(&idx) = xf_map.get(style) {
-            idx
-        } else {
-            let num_fmt_id = if let Some(ref code) = style.num_fmt {
-                if let Some(&id) = num_fmt_map.get(code) {
+    for model in sheets {
+        let mut cell_xf: BTreeMap<CellRef, usize> = BTreeMap::new();
+        for (&addr, style) in &model.styles {
+            let xf_idx = if let Some(&idx) = xf_map.get(style) {
+                idx
+            } else {
+                let num_fmt_id = if let Some(ref code) = style.num_fmt {
+                    if let Some(&id) = num_fmt_map.get(code) {
+                        id
+                    } else {
+                        let id = 164 + num_fmts.len() as u32;
+                        num_fmts.push((id, code.clone()));
+                        num_fmt_map.insert(code.clone(), id);
+                        id
+                    }
+                } else {
+                    0
+                };
+
+                let f_key = (style.bold, style.italic, style.font_color_hex.clone());
+                let font_id = if let Some(&id) = font_map.get(&f_key) {
                     id
                 } else {
-                    let id = 164 + num_fmts.len() as u32;
-                    num_fmts.push((id, code.clone()));
-                    num_fmt_map.insert(code.clone(), id);
+                    let id = fonts.len();
+                    fonts.push(f_key.clone());
+                    font_map.insert(f_key, id);
                     id
-                }
-            } else {
-                0
-            };
+                };
 
-            let f_key = (style.bold, style.italic, style.font_color_hex.clone());
-            let font_id = if let Some(&id) = font_map.get(&f_key) {
-                id
-            } else {
-                let id = fonts.len();
-                fonts.push(f_key.clone());
-                font_map.insert(f_key, id);
-                id
-            };
-
-            let fill_id = if let Some(ref hex) = style.fill_hex {
-                if let Some(&id) = fill_map.get(hex) {
-                    id
+                let fill_id = if let Some(ref hex) = style.fill_hex {
+                    if let Some(&id) = fill_map.get(hex) {
+                        id
+                    } else {
+                        let id = fills.len();
+                        fills.push(Some(hex.clone()));
+                        fill_map.insert(hex.clone(), id);
+                        id
+                    }
                 } else {
-                    let id = fills.len();
-                    fills.push(Some(hex.clone()));
-                    fill_map.insert(hex.clone(), id);
-                    id
-                }
-            } else {
-                0
-            };
+                    0
+                };
 
-            let border_id = if let Some(bs) = style.border {
-                let b_key = (bs, style.border_color_hex.clone());
-                if let Some(&id) = border_map.get(&b_key) {
-                    id
+                let border_id = if let Some(bs) = style.border {
+                    let b_key = (bs, style.border_color_hex.clone());
+                    if let Some(&id) = border_map.get(&b_key) {
+                        id
+                    } else {
+                        let id = borders.len();
+                        borders.push(Some(b_key.clone()));
+                        border_map.insert(b_key, id);
+                        id
+                    }
                 } else {
-                    let id = borders.len();
-                    borders.push(Some(b_key.clone()));
-                    border_map.insert(b_key, id);
-                    id
-                }
-            } else {
-                0
-            };
+                    0
+                };
 
-            let idx = xfs.len();
-            xfs.push((num_fmt_id, font_id, fill_id, border_id, style.align));
-            xf_map.insert(style.clone(), idx);
-            idx
-        };
-        cell_xf.insert(addr, xf_idx);
+                let idx = xfs.len();
+                xfs.push((num_fmt_id, font_id, fill_id, border_id, style.align));
+                xf_map.insert(style.clone(), idx);
+                idx
+            };
+            cell_xf.insert(addr, xf_idx);
+        }
+        cell_xf_per_sheet.push(cell_xf);
     }
 
     let num_fmts_xml = if num_fmts.is_empty() {
@@ -201,36 +205,40 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
 
     let mut dxfs_xml = String::new();
     let mut dxf_items: Vec<String> = Vec::new();
-    let mut dxf_ids: BTreeMap<usize, usize> = BTreeMap::new();
-    for (cf_idx, cf) in model.cond_formats.iter().enumerate() {
-        if let CondFormatRule::CellIs {
-            fill_hex,
-            font_color_hex,
-            bold,
-            ..
-        } = &cf.rule
-        {
-            let mut dxf = String::from("<dxf>");
-            if *bold || font_color_hex.is_some() {
-                dxf.push_str("<font>");
-                if *bold {
-                    dxf.push_str("<b/>");
+    let mut dxf_ids_per_sheet: Vec<BTreeMap<usize, usize>> = Vec::with_capacity(sheets.len());
+    for model in sheets {
+        let mut dxf_ids: BTreeMap<usize, usize> = BTreeMap::new();
+        for (cf_idx, cf) in model.cond_formats.iter().enumerate() {
+            if let CondFormatRule::CellIs {
+                fill_hex,
+                font_color_hex,
+                bold,
+                ..
+            } = &cf.rule
+            {
+                let mut dxf = String::from("<dxf>");
+                if *bold || font_color_hex.is_some() {
+                    dxf.push_str("<font>");
+                    if *bold {
+                        dxf.push_str("<b/>");
+                    }
+                    if let Some(hex) = font_color_hex {
+                        dxf.push_str(&format!("<color rgb=\"FF{hex}\"/>"));
+                    }
+                    dxf.push_str("</font>");
                 }
-                if let Some(hex) = font_color_hex {
-                    dxf.push_str(&format!("<color rgb=\"FF{hex}\"/>"));
+                if let Some(hex) = fill_hex {
+                    dxf.push_str(&format!(
+                        "<fill><patternFill patternType=\"solid\"><bgColor rgb=\"FF{hex}\"/></patternFill></fill>"
+                    ));
                 }
-                dxf.push_str("</font>");
+                dxf.push_str("</dxf>");
+                let id = dxf_items.len();
+                dxf_items.push(dxf);
+                dxf_ids.insert(cf_idx, id);
             }
-            if let Some(hex) = fill_hex {
-                dxf.push_str(&format!(
-                    "<fill><patternFill patternType=\"solid\"><bgColor rgb=\"FF{hex}\"/></patternFill></fill>"
-                ));
-            }
-            dxf.push_str("</dxf>");
-            let id = dxf_items.len();
-            dxf_items.push(dxf);
-            dxf_ids.insert(cf_idx, id);
         }
+        dxf_ids_per_sheet.push(dxf_ids);
     }
     if !dxf_items.is_empty() {
         dxfs_xml.push_str(&format!("<dxfs count=\"{}\">", dxf_items.len()));
@@ -250,8 +258,8 @@ fn compile_styles(model: &GridModel) -> CompiledStyles {
 
     CompiledStyles {
         styles_xml,
-        cell_xf,
-        dxf_ids,
+        cell_xf_per_sheet,
+        dxf_ids_per_sheet,
     }
 }
 
@@ -622,7 +630,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
             "<Relationship Id=\"rId{styles_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"
         ));
 
-        let compiled = compile_styles(sheets[0]);
+        let compiled = compile_styles(sheets);
 
         zip.start_file("[Content_Types].xml", opts).map_err(|e| e.to_string())?;
         zip.write_all(content_types.as_bytes()).map_err(|e| e.to_string())?;
@@ -640,13 +648,11 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         let mut next_chart_id = 1usize;
         for (idx, sheet) in sheets.iter().enumerate() {
             let id = idx + 1;
-            let sheet_xml = if idx == 0 {
-                build_sheet_xml(sheet, &compiled.cell_xf, &compiled.dxf_ids)
-            } else {
-                let empty_xf = BTreeMap::new();
-                let empty_dxf = BTreeMap::new();
-                build_sheet_xml(sheet, &empty_xf, &empty_dxf)
-            };
+            let sheet_xml = build_sheet_xml(
+                sheet,
+                &compiled.cell_xf_per_sheet[idx],
+                &compiled.dxf_ids_per_sheet[idx],
+            );
             zip.start_file(format!("xl/worksheets/sheet{id}.xml"), opts)
                 .map_err(|e| e.to_string())?;
             zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
