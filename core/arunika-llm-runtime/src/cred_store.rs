@@ -1046,6 +1046,7 @@ pub fn register_local_cli_to_config(bridge_port: u16) {
                 &config_path,
                 serde_json::to_string_pretty(&cfg).unwrap_or_default(),
             );
+            crate::provider::config::invalidate_arunika_config_cache();
         }
     }
 }

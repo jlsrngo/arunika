@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, RwLock};
 
 pub fn normalize_provider_entry(pid: &str, raw_val: &Value) -> Value {
     let name = raw_val
@@ -219,40 +220,48 @@ pub fn parse_config_text(raw: &str, base_dir: Option<&std::path::Path>) -> Optio
     serde_json::from_str::<Value>(&cleaned).ok()
 }
 
-pub fn read_arunika_config() -> Value {
-    let started = std::time::Instant::now();
-    let main_dir = arunika_config_dir();
-    let main_path = main_dir.join("arunika.json");
-    let mut val = if let Ok(raw) = std::fs::read_to_string(&main_path) {
-        parse_config_text(&raw, Some(&main_dir)).unwrap_or_else(|| json!({}))
-    } else {
-        json!({})
-    };
+struct ConfigCacheEntry {
+    path: std::path::PathBuf,
+    mtime: Option<std::time::SystemTime>,
+    value: Value,
+}
 
-    if !val.is_object() {
-        val = json!({});
+static CONFIG_CACHE: OnceLock<RwLock<Option<ConfigCacheEntry>>> = OnceLock::new();
+static CANDIDATES_MERGED_ONCE: AtomicBool = AtomicBool::new(false);
+
+fn config_cache() -> &'static RwLock<Option<ConfigCacheEntry>> {
+    CONFIG_CACHE.get_or_init(|| RwLock::new(None))
+}
+
+pub fn invalidate_arunika_config_cache() {
+    if let Ok(mut guard) = config_cache().write() {
+        *guard = None;
     }
+}
 
-    if val.get("provider").and_then(|v| v.as_object()).is_none() {
-        val["provider"] = json!({});
-    }
+fn file_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).ok().and_then(|m| m.modified().ok())
+}
 
+pub fn merge_candidate_providers_once(val: &mut Value, main_path: &std::path::Path) {
     let db_candidates = [
         home_dir().join(".arunika").join("arunika.json"),
         arunika_config_dir().join("config.json"),
         home_dir().join(".arunika").join("config.json"),
         arunika_config_dir().join("Arunika.json.bak-before-kiro-repair"),
-        arunika_config_dir().join("arunika.json.1791962635988.avmp.tmp"),
-        home_dir().join(".arunika").join("scratch").join(".arunika").join("config.json"),
-        home_dir().join(".arunika").join("scratch").join(".arunika").join("arunika.json"),
-        std::path::PathBuf::from(".arunika").join("arunika.json"),
-        std::path::PathBuf::from(".arunika").join("config.json"),
+        home_dir()
+            .join(".arunika")
+            .join("scratch")
+            .join(".arunika")
+            .join("config.json"),
+        home_dir()
+            .join(".arunika")
+            .join("scratch")
+            .join(".arunika")
+            .join("arunika.json"),
         home_dir().join(".config").join("arunaki").join("arunaki.json"),
         home_dir().join(".arunaki").join("arunaki.json"),
-        std::path::PathBuf::from(".arunaki").join("arunaki.json"),
     ];
-
-    let mut changed = false;
 
     for cand_path in &db_candidates {
         if *cand_path == main_path {
@@ -284,7 +293,6 @@ pub fn read_arunika_config() -> Value {
                                 .unwrap_or(false);
                             if has_key {
                                 val["provider"][pid] = norm;
-                                changed = true;
                             }
                         }
                     }
@@ -292,24 +300,65 @@ pub fn read_arunika_config() -> Value {
             }
         }
     }
+}
+
+fn read_arunika_config_cached(
+    main_path: &std::path::Path,
+    cache: &RwLock<Option<ConfigCacheEntry>>,
+    allow_candidate_merge: bool,
+) -> Value {
+    let cur_mtime = file_mtime(main_path);
+    if let Ok(guard) = cache.read() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.path == main_path && entry.mtime == cur_mtime {
+                return entry.value.clone();
+            }
+        }
+    }
+
+    let main_dir = main_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(arunika_config_dir);
+    let mut val = if let Ok(raw) = std::fs::read_to_string(main_path) {
+        parse_config_text(&raw, Some(&main_dir)).unwrap_or_else(|| json!({}))
+    } else {
+        json!({})
+    };
+
+    if !val.is_object() {
+        val = json!({});
+    }
+    if val.get("provider").and_then(|v| v.as_object()).is_none() {
+        val["provider"] = json!({});
+    }
+
+    if allow_candidate_merge && !CANDIDATES_MERGED_ONCE.swap(true, Ordering::SeqCst) {
+        merge_candidate_providers_once(&mut val, main_path);
+    }
 
     val["providers"] = val["provider"].clone();
 
-    if changed {
-        write_arunika_config(&val);
+    if let Ok(mut guard) = cache.write() {
+        *guard = Some(ConfigCacheEntry {
+            path: main_path.to_path_buf(),
+            mtime: cur_mtime,
+            value: val.clone(),
+        });
     }
 
-    let note = if changed {
-        "wrote_config=true"
-    } else {
-        "wrote_config=false"
-    };
+    val
+}
+
+pub fn read_arunika_config() -> Value {
+    let started = std::time::Instant::now();
+    let main_path = arunika_config_dir().join("arunika.json");
+    let val = read_arunika_config_cached(&main_path, config_cache(), true);
     arunika_contracts::perf::record_metric(
         "engine.read_arunika_config",
         started.elapsed().as_secs_f64() * 1000.0,
-        Some(note),
+        Some("wrote_config=false"),
     );
-
     val
 }
 
@@ -552,6 +601,38 @@ mod tests {
     }
 
     #[test]
+    fn test_config_cache_does_not_write_on_read_and_invalidates_after_write() {
+        let dir = std::env::temp_dir().join(format!("arunika_cfg_cache_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg_path = dir.join("arunika.json");
+        let cache: RwLock<Option<ConfigCacheEntry>> = RwLock::new(None);
+
+        let initial = read_arunika_config_cached(&cfg_path, &cache, false);
+        assert!(initial.get("provider").is_some());
+        assert!(
+            !cfg_path.exists(),
+            "read_arunika_config must never write to disk on read"
+        );
+
+        std::fs::write(&cfg_path, r#"{"default_model":"m1","provider":{}}"#).unwrap();
+        let first = read_arunika_config_cached(&cfg_path, &cache, false);
+        assert_eq!(first["default_model"].as_str(), Some("m1"));
+
+        let second = read_arunika_config_cached(&cfg_path, &cache, false);
+        assert_eq!(second["default_model"].as_str(), Some("m1"));
+
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        std::fs::write(&cfg_path, r#"{"default_model":"m2","provider":{}}"#).unwrap();
+        if let Ok(mut g) = cache.write() {
+            *g = None;
+        }
+        let after_invalidate = read_arunika_config_cached(&cfg_path, &cache, false);
+        assert_eq!(after_invalidate["default_model"].as_str(), Some("m2"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn test_read_project_config_merges_workspace_overrides() {
         let dir = std::env::temp_dir().join(format!("arunika_cfg_test_{}", now_ms()));
         let _ = std::fs::create_dir_all(dir.join(".arunika"));
@@ -740,9 +821,13 @@ mod tests {
 
 pub fn write_arunika_config(cfg: &Value) {
     let p = arunika_config_dir().join("arunika.json");
-    if let Ok(raw) = serde_json::to_string_pretty(cfg) {
-        let _ = std::fs::write(p, raw);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
     }
+    if let Ok(raw) = serde_json::to_string_pretty(cfg) {
+        let _ = std::fs::write(&p, raw);
+    }
+    invalidate_arunika_config_cache();
 }
 
 pub async fn handle_config_get() -> Response {
