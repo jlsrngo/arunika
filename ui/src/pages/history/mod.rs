@@ -67,18 +67,9 @@ impl HistoryPage {
 
     pub fn refresh(&self, cx: &mut Context<Self>) {
         let eng = self.engine.clone();
-        let rx = self.engine.spawn_blocking(move || {
-            let list = eng.engine().list_sessions(None, 500);
-            list.into_iter()
-                .map(|mut s| {
-                    if let Some(id) = s.get("id").and_then(|v| v.as_str()).map(|x| x.to_string()) {
-                        let msgs = eng.engine().list_session_messages(&id, false, false, 500, 0);
-                        s["messageCount"] = serde_json::json!(msgs.data.len());
-                    }
-                    s
-                })
-                .collect::<Vec<_>>()
-        });
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().list_sessions(None, 500));
         cx.spawn(async move |this, cx| {
             if let Ok(raw) = rx.await {
                 let parsed = parse_history_sessions(&raw);

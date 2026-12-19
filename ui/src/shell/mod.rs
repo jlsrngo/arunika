@@ -575,7 +575,9 @@ impl WorkstationShell {
                             let evt_owned = evt_type.to_string();
                             let ok = this
                                 .update(cx, |shell, cx| {
-                                    shell.refresh_metrics_async(cx);
+                                    if !evt_owned.starts_with("message.") {
+                                        shell.refresh_metrics_async(cx);
+                                    }
                                     shell.chat_panel.update(cx, |cp, cx| {
                                         cp.handle_engine_event(&evt_owned, cx);
                                     });

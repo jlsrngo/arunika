@@ -813,7 +813,11 @@ impl EngineRuntime {
         headers: Vec<(String, String)>,
         body: Option<Vec<u8>>,
     ) -> (u16, Vec<(String, String)>, Vec<u8>) {
-        let router = crate::build_router_with_runtime(self.clone());
+        let router = if Arc::ptr_eq(self, Self::shared()) {
+            crate::shared_router().clone()
+        } else {
+            crate::build_router_with_runtime(self.clone())
+        };
         crate::dispatch_router(router, method, path, headers, body).await
     }
 }
