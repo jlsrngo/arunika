@@ -2,7 +2,7 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -814,8 +814,8 @@ impl SettingsPage {
             .v_flex()
             .gap_3()
             .p_4()
-            .rounded(px(8.0))
-            .bg(cx.theme().secondary)
+            .rounded_lg()
+            .bg(cx.theme().sidebar)
             .border_1()
             .border_color(cx.theme().border)
     }
@@ -835,20 +835,23 @@ impl SettingsPage {
                         .gap_1()
                         .child(
                             div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("Configured LLM Providers"),
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(Icon::new(IconName::Cpu).size_4())
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Language Model Routing & Provider Catalogs"),
+                                ),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "{} provider endpoints configured in workspace.",
-                                    self.providers.len()
-                                ))
-                                .font_features(tabular_nums()),
+                                .child("Manage provider credentials, API endpoints, and fallback model priority order."),
                         ),
                 )
                 .child(
@@ -858,9 +861,9 @@ impl SettingsPage {
                         .child(
                             Button::new("settings-refresh-providers")
                                 .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                .label("Refresh")
-                                .secondary()
+                                .ghost()
                                 .small()
+                                .tooltip("Refresh Providers")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.refresh_all(window, cx);
                                 })),
@@ -2057,12 +2060,12 @@ impl SettingsPage {
 
 fn tab_icon(tab: SettingsTab) -> IconName {
     match tab {
-        SettingsTab::Models => IconName::Bot,
-        SettingsTab::Cli => IconName::Settings2,
+        SettingsTab::Models => IconName::Cpu,
+        SettingsTab::Cli => IconName::SquareTerminal,
         SettingsTab::Apps => IconName::LayoutDashboard,
-        SettingsTab::Automation => IconName::Settings,
+        SettingsTab::Automation => IconName::Settings2,
         SettingsTab::Messaging => IconName::Inbox,
-        SettingsTab::Account => IconName::CircleCheck,
+        SettingsTab::Account => IconName::CircleUser,
     }
 }
 
@@ -2071,10 +2074,11 @@ impl Render for SettingsPage {
         let mut tabs_row = div()
             .h_flex()
             .items_center()
+            .flex_wrap()
             .gap_2()
-            .pb_3()
-            .border_b_1()
-            .border_color(cx.theme().border)
+            .p_1()
+            .rounded_full()
+            .bg(cx.theme().sidebar)
             .flex_shrink_0();
         for tab in SettingsTab::all() {
             let is_active = self.active_tab == *tab;
@@ -2083,6 +2087,7 @@ impl Render for SettingsPage {
                 Button::new(SharedString::from(format!("settings-tab-{}", tab.id())))
                     .icon(Icon::new(tab_icon(target)).xsmall())
                     .label(target.label())
+                    .rounded(ButtonRounded::Size(px(999.)))
                     .with_variant(if is_active {
                         gpui_kit::component::button::ButtonVariant::Secondary
                     } else {
@@ -2110,43 +2115,27 @@ impl Render for SettingsPage {
                 div()
                     .v_flex()
                     .w_full()
-                    .max_w(px(980.0))
+                    .max_w(px(960.0))
                     .mx_auto()
                     .gap_4()
                     .child(
                         div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
+                            .v_flex()
+                            .gap_1()
                             .child(
                                 div()
-                                    .v_flex()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xl()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child("Workstation System Settings"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(
-                                                "Configure model providers, CLI bridges, office automation, messaging, and account profile.",
-                                            ),
-                                    ),
+                                    .text_xl()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Workstation System Settings"),
                             )
                             .child(
-                                Button::new("settings-back-workstation")
-                                    .label("Back to Workstation")
-                                    .secondary()
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(SettingsPageEvent::CloseRequested);
-                                    })),
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(
+                                        "Configure model routing, desktop office automation behavior, and user account licensing.",
+                                    ),
                             ),
                     )
                     .child(tabs_row)
