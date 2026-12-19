@@ -67,7 +67,8 @@ impl ChatPanel {
     ) -> Self {
         let composer = cx.new(|cx| {
             let mut st = TextareaState::new(window, cx)
-                .placeholder("Ask anything, @ for files, / for commands...");
+                .placeholder("Ask anything, @ for files, / for commands...")
+                .submit_on_enter(true);
             st.set_auto_grow(2, 6, cx);
             st
         });
@@ -117,6 +118,11 @@ impl ChatPanel {
 
     pub fn active_session_id(&self) -> Option<&str> {
         self.active_session_id.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn composer_entity(&self) -> Entity<TextareaState> {
+        self.composer.clone()
     }
 
     pub fn refresh_models(&mut self, cx: &mut Context<Self>) {
@@ -925,6 +931,7 @@ impl Render for ChatPanel {
                             })
                             .child(
                                 div()
+                                    .debug_selector(|| "chat-composer-input".into())
                                     .w_full()
                                     .min_w_0()
                                     .child(

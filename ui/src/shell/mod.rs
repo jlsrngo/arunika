@@ -634,6 +634,15 @@ impl WorkstationShell {
         .detach();
     }
 
+    pub fn active_route(&self) -> AppRoute {
+        self.active_route
+    }
+
+    #[cfg(test)]
+    pub fn chat_panel(&self) -> Entity<ChatPanel> {
+        self.chat_panel.clone()
+    }
+
     pub fn select_route(&mut self, route: AppRoute, cx: &mut Context<Self>) {
         if self.active_route != route {
             self.active_route = route;

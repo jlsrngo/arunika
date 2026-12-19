@@ -136,6 +136,7 @@ where
                         .gap_1()
                         .child(
                             Button::new("menu-file")
+                                .debug_selector(|| "menu-file".into())
                                 .label("File")
                                 .ghost()
                                 .small()
@@ -154,6 +155,7 @@ where
                         )
                         .child(
                             Button::new("menu-edit")
+                                .debug_selector(|| "menu-edit".into())
                                 .label("Edit")
                                 .ghost()
                                 .small()
@@ -189,6 +191,7 @@ where
                         )
                         .child(
                             Button::new("menu-view")
+                                .debug_selector(|| "menu-view".into())
                                 .label("View")
                                 .ghost()
                                 .small()
@@ -207,6 +210,7 @@ where
                         )
                         .child(
                             Button::new("menu-apps")
+                                .debug_selector(|| "menu-apps".into())
                                 .label("Apps")
                                 .ghost()
                                 .small()
@@ -226,6 +230,7 @@ where
                         )
                         .child(
                             Button::new("menu-help")
+                                .debug_selector(|| "menu-help".into())
                                 .label("Help")
                                 .ghost()
                                 .small()

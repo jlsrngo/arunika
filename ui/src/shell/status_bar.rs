@@ -99,6 +99,7 @@ where
                     let is_active = route == active_route;
                     let on_select = on_select_route.clone();
                     let id_str: SharedString = format!("nav-{}", route.label()).into();
+                    let selector_str = id_str.to_string();
                     let icon_color = if is_active {
                         cx.theme().foreground
                     } else {
@@ -111,6 +112,7 @@ where
                     };
                     div()
                         .id(id_str)
+                        .debug_selector(move || selector_str.clone())
                         .h_flex()
                         .items_center()
                         .gap_2()

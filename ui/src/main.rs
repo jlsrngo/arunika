@@ -4,7 +4,7 @@ use arunika_ui::assets::ArunikaAssets;
 use arunika_ui::engine_bridge::EngineBridge;
 use arunika_ui::shell::{WorkstationShell, register_shell_keybindings};
 use arunika_ui::theme::apply_arunika_theme;
-use gpui_kit::component::{Root, TitleBar};
+use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, TaskExt as _, WindowOptions};
 
 fn main() {
@@ -13,6 +13,7 @@ fn main() {
         .with_assets(ArunikaAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
             apply_arunika_theme(cx);
             register_shell_keybindings(cx);
 
@@ -21,9 +22,9 @@ fn main() {
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, move |window, cx| {
-                let shell = cx.new(|cx| WorkstationShell::new(engine_for_window.clone(), window, cx));
-                cx.new(|cx| Root::new(shell, window, cx))
+                cx.new(|cx| WorkstationShell::new(engine_for_window.clone(), window, cx))
             })
             .detach_and_log_err(cx);
+            cx.activate(true);
         });
 }
