@@ -85,6 +85,7 @@ where
     let help_focus = action_focus;
 
     TitleBar::new()
+        .h(px(40.))
         .bg(cx.theme().title_bar)
         .border_b_1()
         .border_color(cx.theme().title_bar_border)
@@ -94,19 +95,18 @@ where
                 .w_full()
                 .items_center()
                 .justify_between()
-                .pr_2()
+                .pr_3()
                 .child(
                     div()
                         .h_flex()
                         .items_center()
-                        .gap_2()
+                        .gap_3()
                         .min_w_0()
                         .child(
                             div()
                                 .h_flex()
                                 .items_center()
                                 .gap_2()
-                                .pr_1()
                                 .child(arunika_logo(px(16.)).text_color(cx.theme().foreground))
                                 .child(
                                     div()
@@ -219,13 +219,14 @@ where
                     div()
                         .h_flex()
                         .items_center()
-                        .gap_1()
+                        .gap_2()
                         .flex_shrink_0()
                         .child(
                             Button::new("title-toggle-theme")
                                 .icon(theme_icon)
-                                .ghost()
-                                .xsmall()
+                                .secondary()
+                                .w(px(28.))
+                                .h(px(28.))
                                 .rounded(ButtonRounded::Size(px(999.)))
                                 .tooltip("Toggle Theme (Ctrl+Shift+L)")
                                 .on_click(move |_, window, cx| (actions.on_toggle_theme)(window, cx)),
@@ -233,11 +234,19 @@ where
                         .child(
                             Button::new("title-profile")
                                 .icon(IconName::CircleUser)
-                                .ghost()
-                                .xsmall()
+                                .secondary()
+                                .w(px(28.))
+                                .h(px(28.))
                                 .rounded(ButtonRounded::Size(px(999.)))
                                 .tooltip("Settings")
                                 .on_click(move |_, window, cx| (actions.on_open_settings)(window, cx)),
+                        )
+                        .child(
+                            div()
+                                .w(px(1.))
+                                .h(px(16.))
+                                .ml_1()
+                                .bg(cx.theme().border),
                         ),
                 ),
         )
