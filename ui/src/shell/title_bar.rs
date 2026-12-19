@@ -1,9 +1,10 @@
 use crate::assets::arunika_logo;
 use crate::shell::{
     CloseFolder, ExitWindow, NavigateHistory, NavigateKnowledge, NavigateSettings, NavigateTasks,
-    NavigateWorkstation, NewSession, OpenFolder, OpenQuickOpenFiles, OpenQuickOpenSessions,
-    OpenWorkspaceSearch, SaveActiveTab, SetThemeDark, SetThemeLight, ToggleFullscreen,
-    ToggleLeftPanel, ToggleRightPanel, ToggleWordWrap,
+    NavigateWorkstation, NewSession, OpenDeckFile, OpenFolder, OpenGridFile, OpenPdfFile,
+    OpenQuickOpenFiles, OpenQuickOpenSessions, OpenWordFile, OpenWorkspaceSearch, SaveActiveTab,
+    SetThemeDark, SetThemeLight, ToggleFullscreen, ToggleLeftPanel, ToggleRightPanel,
+    ToggleWordWrap,
 };
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -183,10 +184,16 @@ where
                                         .xsmall()
                                         .dropdown_menu(move |menu, _, _| {
                                             menu.action_context(apps_focus.clone())
-                                                .menu("Workstation", Box::new(NavigateWorkstation))
-                                                .menu("Tasks", Box::new(NavigateTasks))
-                                                .menu("Knowledge", Box::new(NavigateKnowledge))
-                                                .menu("History", Box::new(NavigateHistory))
+                                                .label("ARTCRAFT SUITE")
+                                                .menu_with_icon("GridCraft  (.xlsx / .csv)", IconName::LayoutDashboard, Box::new(OpenGridFile))
+                                                .menu_with_icon("WordCraft  (.docx / .md)", IconName::FileText, Box::new(OpenWordFile))
+                                                .menu_with_icon("PdfCraft  (.pdf)", IconName::BookOpen, Box::new(OpenPdfFile))
+                                                .menu_with_icon("DeckCraft  (.pptx)", IconName::Frame, Box::new(OpenDeckFile))
+                                                .separator()
+                                                .menu_with_icon("Workstation", IconName::LayoutDashboard, Box::new(NavigateWorkstation))
+                                                .menu_with_icon("Tasks", IconName::CircleCheck, Box::new(NavigateTasks))
+                                                .menu_with_icon("Knowledge", IconName::BookOpen, Box::new(NavigateKnowledge))
+                                                .menu_with_icon("History", IconName::Inbox, Box::new(NavigateHistory))
                                         }),
                                 )
                                 .child(

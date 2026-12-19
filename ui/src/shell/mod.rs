@@ -54,6 +54,10 @@ actions!(
         NavigateKnowledge,
         NavigateHistory,
         NavigateSettings,
+        OpenGridFile,
+        OpenWordFile,
+        OpenPdfFile,
+        OpenDeckFile,
         DismissOverlay,
         QuickOpenMoveUp,
         QuickOpenMoveDown
@@ -675,6 +679,44 @@ impl WorkstationShell {
         self.center_panel.update(cx, |cp, cx| cp.set_word_wrap(wrap, window, cx));
         cx.notify();
     }
+
+    pub fn prompt_and_open_document(
+        &mut self,
+        prompt: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_route(AppRoute::Workstation, cx);
+        let rx = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let win = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(p) = paths.into_iter().next() {
+                    let path = p.to_string_lossy().to_string();
+                    let name = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("document")
+                        .to_string();
+                    let _ = cx.update_window(win, |_, window, app| {
+                        let _ = this.update(app, |shell, cx| {
+                            shell.center_panel.update(cx, |cp, cx| {
+                                cp.open_file(path.clone(), name.clone(), window, cx);
+                            });
+                            shell.status.lang_mode = detect_lang_label(&name).into();
+                            cx.notify();
+                        });
+                    });
+                }
+            }
+        })
+        .detach();
+    }
 }
 
 pub fn workspace_short_name(full: &str) -> SharedString {
@@ -799,6 +841,18 @@ impl Render for WorkstationShell {
             }))
             .on_action(cx.listener(|shell, _: &NavigateSettings, _, cx| {
                 shell.select_route(AppRoute::Settings, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenGridFile, window, cx| {
+                shell.prompt_and_open_document("Open Spreadsheet (.xlsx / .csv)", window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenWordFile, window, cx| {
+                shell.prompt_and_open_document("Open Word Document (.docx)", window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenPdfFile, window, cx| {
+                shell.prompt_and_open_document("Open PDF Document (.pdf)", window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenDeckFile, window, cx| {
+                shell.prompt_and_open_document("Open Presentation (.pptx)", window, cx);
             }))
             .on_action(cx.listener(|shell, _: &OpenQuickOpenFiles, window, cx| {
                 shell.quick_open.update(cx, |m, cx| {
