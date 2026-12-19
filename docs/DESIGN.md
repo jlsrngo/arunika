@@ -1,6 +1,6 @@
 # DESIGN.md — Desktop UI System (GPUI + gpui-component — Strict Flat Edition)
 
-> **Instruction for AI Agents:** This document is the strict design contract for the **native Rust desktop UI** in `core/arunika-ui`, built with **GPUI** (Zed's GPU UI framework) and **gpui-component** (shadcn-style component layer from [GPUI Kit](https://github.com/longbridge/gpui-kit), Apache-2.0). It is **brand-agnostic** (hex values live only in the theme file) and **strictly flat** (zero shadows, zero gradients). There is no WebView, HTML, CSS, or JavaScript in the target UI.
+> **Instruction for AI Agents:** This document is the strict design contract for the **native Rust desktop UI** in `ui`, built with **GPUI** (Zed's GPU UI framework) and **gpui-component** (shadcn-style component layer from [GPUI Kit](https://github.com/longbridge/gpui-kit), Apache-2.0). It is **brand-agnostic** (hex values live only in the theme file) and **strictly flat** (zero shadows, zero gradients). There is no WebView, HTML, CSS, or JavaScript in the target UI.
 >
 > **Transition:** The legacy React UI in `apps/` is frozen (bug fixes only, no new screens) until each screen is ported. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) §5.
 
@@ -18,7 +18,7 @@
 
 ### A. Single Source of Truth
 
-* All colors, radii, and fonts are defined **only** in `core/arunika-ui/themes/arunika.json` (a GPUI Kit `ThemeSet` with one `light` and one `dark` `ThemeConfig`, validated against GPUI Kit's `.theme-schema.json`).
+* All colors, radii, and fonts are defined **only** in `ui/themes/arunika.json` (a GPUI Kit `ThemeSet` with one `light` and one `dark` `ThemeConfig`, validated against GPUI Kit's `.theme-schema.json`).
 * Views read colors **only** through `cx.theme()`. Light/dark switches globally via `ThemeMode`; views must never branch on the mode.
 * Required theme-level settings:
 
@@ -124,7 +124,7 @@ $$
 
 1. **No Shadows:** Never call `.shadow_sm()`, `.shadow_md()`, `.shadow_lg()`, `.shadow_xl()`, `.shadow_2xl()`, or `.shadow(..)` / `BoxShadow`. Theme `shadow` stays `false`.
 2. **No Gradients:** Never use `linear_gradient(..)` or any gradient `Background`. All fills are solid.
-3. **No Color Literals in Views:** Never use `rgb(0x..)`, `rgba(..)`, `hsla(..)`, `gpui::red()`/`white()`/`black()`, or hex strings in `core/arunika-ui/src/**`. Colors come from `cx.theme()` only; hex lives only in `themes/arunika.json`.
+3. **No Color Literals in Views:** Never use `rgb(0x..)`, `rgba(..)`, `hsla(..)`, `gpui::red()`/`white()`/`black()`, or hex strings in `ui/src/**`. Colors come from `cx.theme()` only; hex lives only in `themes/arunika.json`.
 4. **No Mode Branching:** Never write `if cx.theme().mode.is_dark() { .. }` to pick colors. Put both values in the theme.
 5. **No Thick Borders:** Only `.border_1()` hairlines with `border` / `input.border`. Never `.border_2()` or wider.
 6. **No Card-Inside-Card:** Inside a panel, separate sub-sections with whitespace or hairline dividers, not another bordered box.

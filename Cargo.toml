@@ -12,9 +12,9 @@ members = [
   "core/arunika-llm-runtime",
   "core/arunika-tool-runtime",
   "core/arunika-engine",
-  "core/arunika-ui",
+  "ui",
 ]
-default-members = ["core/arunika-ui"]
+default-members = ["ui"]
 
 [workspace.package]
 version = "0.1.0"

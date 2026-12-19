@@ -2,7 +2,7 @@
 
 ## 1. Core Principles
 
-1. **Pure-Rust Native UI (`core/arunika-ui`):** The target desktop UI is native Rust built on GPUI + gpui-component (no WebView, HTML, CSS, or JavaScript), calling `arunika-engine` in-process. The legacy React + Vite UI (`apps/`) and Tauri shell (`src-tauri`) are frozen (bug fixes only) and are deleted once every screen is ported (see §5). Until then, `apps/` stays UI-only: no TypeScript/Node.js engine, backend, or sidecar.
+1. **Pure-Rust Native UI (`ui`):** The target desktop UI is native Rust built on GPUI + gpui-component (no WebView, HTML, CSS, or JavaScript), calling `arunika-engine` in-process. The legacy React + Vite UI (`apps/`) and Tauri shell (`src-tauri`) are frozen (bug fixes only) and are deleted once every screen is ported (see §5). Until then, `apps/` stays UI-only: no TypeScript/Node.js engine, backend, or sidecar.
 2. **Pure-Rust Core & Separated Runtimes:** LLM orchestration and tool execution are separated into two independent library crates (`arunika-llm-runtime` and `arunika-tool-runtime`) within the same Cargo workspace.
 3. **No Terminal Sandbox / Restrictions:** Shell execution via the `bash` tool runs directly without artificial terminal sandboxing or command restrictions, enabling full system and script execution.
 4. **Anti-Embed & In-Repo Source Ownership:**
@@ -29,7 +29,7 @@
 | `arunika-doc-routes` | `core/arunika-doc-routes` | HTTP document parsing (`/api/desktop/parse-*`), deck PDF export (`/api/desktop/export-deck-pdf`), and grid registry (`/api/grid/*`) endpoints backed by `arunika-grid`, `arunika-word`, `arunika-deck`, `arunika-pdf`, and `arunika-docs`. |
 | `arunika-engine` | `core/arunika-engine` | Application Host: Axum HTTP/SSE server (`:4096`), session persistence (`sessions-store.json`), `files`, `knowledge`, `desktop`, `messaging`, `network`, `permission`, `question`, `tasks`, `watcher`, and `EngineToolHost` / `EngineLlmHost` adapters; mounts `arunika-doc-routes` via default `doc-routes` feature (no GUI/WebView shell or direct document crate coupling). |
 | `arunika-webview` | `core/arunika-webview` | Legacy native Windows WebView2 (`tao`/`wry`) desktop launcher hosting `arunika-engine`. Separated from `arunika-engine` so engine/runtime builds do not compile or link desktop WebView dependencies. |
-| `arunika-ui` *(planned)* | `core/arunika-ui` | Native GPUI + gpui-component desktop app (`arunika.exe`): window, title bar, dock layout, views, theme (`themes/arunika.json`). Calls `arunika-engine` Rust APIs in-process. Follows [`DESIGN.md`](./DESIGN.md). |
+| `arunika-ui` *(planned)* | `ui` | Native GPUI + gpui-component desktop app (`arunika.exe`): window, title bar, dock layout, views, theme (`themes/arunika.json`). Calls `arunika-engine` Rust APIs in-process. Follows [`DESIGN.md`](./DESIGN.md). |
 | `arunika-desktop` *(legacy)* | `src-tauri` | Tauri v2 + WebView2 shell hosting `arunika-engine` and native OS/Office commands. Frozen; replaced by `arunika-ui`. |
 
 ---
@@ -37,7 +37,7 @@
 ## 3. Dependency Graph (Strict Acyclic DAG)
 
 ```text
-core/arunika-ui (planned, replaces src-tauri)
+ui (planned, replaces src-tauri)
   ├── core/arunika-engine
   └── core/arunika-docs
 
@@ -98,9 +98,9 @@ core/arunika-tool-runtime
 Each step is one small batch (implement → test → commit & push).
 
 1. **Docs:** Update `ARCHITECTURE.md`, `DESIGN.md`, `AUDIT-GUIDE.md`, `AGENTS.md`, `README.md` for the GPUI target. *(this batch)*
-2. **Scaffold:** Add `core/arunika-ui` (depends on `gpui-kit`, `arunika-engine`), `themes/arunika.json` (light + dark, `shadow: false`, accent from current `#cf6613`), an empty window with `TitleBar` + `DockArea`, and a gate-plan rule `core/arunika-ui/**` → `cargo test -p arunika-ui`.
+2. **Scaffold:** Add `ui` (depends on `gpui-kit`, `arunika-engine`), `themes/arunika.json` (light + dark, `shadow: false`, accent from current `#cf6613`), an empty window with `TitleBar` + `DockArea`, and a gate-plan rule `ui/**` → `cargo test -p arunika-ui`.
 3. **Engine in-process API:** Expose the session/chat/files/settings operations the UI needs as plain Rust APIs (plus an event `broadcast::Receiver`) from `arunika-engine`, so the UI never goes through `127.0.0.1:4096`.
 4. **Port screens, one per batch:** shell layout → left explorer → chat panel → center tabs/editor → settings → knowledge → grid → word/deck/pdf viewers → SOP screens.
 5. **Cutover:** Make `arunika-ui` the shipped `arunika.exe`, then delete `apps/`, `src-tauri/`, Node tooling, and the `apps/**` gate rule. Keep the Axum server only if external clients (Local-CLI bridge, messaging) still need it.
 
-Until step 5, `apps/` and `src-tauri/` receive bug fixes only; new UI work goes to `core/arunika-ui`.
+Until step 5, `apps/` and `src-tauri/` receive bug fixes only; new UI work goes to `ui`.

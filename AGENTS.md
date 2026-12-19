@@ -3,8 +3,8 @@
 Rules for AI agents and humans working in this repository (**Windows-first: Pure-Rust Engine + native GPUI UI**, migrating from legacy Tauri v2 + React). If any rule conflicts with the codebase, **stop and report**.
 
 ## 1. Core Rules (Mandatory)
-1. **Strictly No Comments in Code:** **FORBIDDEN** to write comments (`//`, `/* ... */`, `///`, `//!`, `{/* ... */}`) in any application code (`apps/src/**`, `core/**`, `src-tauri/src/**`).
-2. **Rust UI, Frozen React:** New UI goes to `core/arunika-ui` (GPUI + gpui-component, per [`docs/DESIGN.md`](docs/DESIGN.md)). `apps/` (React + Vite) is legacy: bug fixes only, and never any engine, backend, or Node/TS server logic.
+1. **Strictly No Comments in Code:** **FORBIDDEN** to write comments (`//`, `/* ... */`, `///`, `//!`, `{/* ... */}`) in any application code (`core/**`, `ui/**`).
+2. **Pure-Rust GPUI UI:** All desktop UI lives in `ui/` (crate `arunika-ui`, GPUI + gpui-component, per [`docs/DESIGN.md`](docs/DESIGN.md)). Keep `ui/` as a leaf crate with zero engine/LLM/tool/document logic.
 3. **No Terminal Sandbox:** Shell execution via `bash` runs directly without artificial terminal sandboxing or command restrictions. Document/file tools remain scoped to the active project folder via `contains_path` & `resolve_isolated_path`.
 4. **Simple, Surgical & Evidence-Backed:** Make minimal changes and verify with real tests without dummy implementations or mocking the modified layer.
 5. **Approval-Gated Docs:** Do not rewrite crate-boundary rules in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) without explicit user approval.
@@ -16,7 +16,7 @@ Rules for AI agents and humans working in this repository (**Windows-first: Pure
   - `core/arunika-llm-runtime/**` → `cargo test -p arunika-llm-runtime`
   - `core/arunika-tool-runtime/**` → `cargo test -p arunika-tool-runtime`
   - `core/arunika-contracts/**` or `core/arunika-engine/**` → `cargo test -p arunika-engine --test runtime_integration` + `cargo test --workspace`
-  - `apps/**` → `npm run build -w apps`
+  - `ui/**` → `cargo test -p arunika-ui`
 - Keep `git status --porcelain` clean after every batch push.
 - Never run two Cargo commands concurrently; use `.cargo/config.toml` (`rust-lld.exe`), avoid `--release` for dev/test.
 

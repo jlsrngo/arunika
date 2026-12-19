@@ -886,7 +886,7 @@ mod tests {
         let recent = vec!["docs/DESIGN.md".to_string()];
         let indexed = vec![
             "docs/README.md".to_string(),
-            "core/arunika-ui/src/lib.rs".to_string(),
+            "ui/src/lib.rs".to_string(),
             "docs/DESIGN.md".to_string(),
         ];
         let ranked = filter_quick_open_entries("de", &recent, &indexed, 10);
