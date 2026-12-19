@@ -4,6 +4,7 @@ pub use desktop::{
     WorkspaceNotSet, clear_active_workspace_root, fallback_current_dir_for_tool,
     require_workspace_root,
 };
+pub use files::WorkspaceDiffReport;
 pub mod account;
 pub mod acp;
 pub mod api;

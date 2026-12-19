@@ -9,7 +9,10 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
-use model::{ChangeStatus, DocumentChangeItem, parse_workspace_diffs};
+use model::{
+    ChangeStatus, DiffTruncationMeta, DocumentChangeItem, format_truncation_banner,
+    parse_workspace_diffs,
+};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
@@ -25,6 +28,7 @@ pub struct SourceControlPanel {
     engine: EngineBridge,
     workspace_root: Option<String>,
     changes: Vec<DocumentChangeItem>,
+    truncation: DiffTruncationMeta,
     is_loading: bool,
     selected_path: Option<String>,
 }
@@ -41,6 +45,7 @@ impl SourceControlPanel {
             engine,
             workspace_root: workspace_root.clone(),
             changes: Vec::new(),
+            truncation: DiffTruncationMeta::default(),
             is_loading: false,
             selected_path: None,
         };
@@ -60,16 +65,35 @@ impl SourceControlPanel {
             self.refresh(cx);
         } else {
             self.changes.clear();
+            self.truncation = DiffTruncationMeta::default();
             cx.emit(SourceControlEvent::CountChanged(0));
             cx.notify();
         }
     }
 
+    pub fn truncation(&self) -> &DiffTruncationMeta {
+        &self.truncation
+    }
+
+    pub fn truncation_banner_text(&self) -> Option<(String, String)> {
+        format_truncation_banner(&self.truncation)
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.is_loading
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.workspace_root.clone() else {
+            self.changes.clear();
+            self.truncation = DiffTruncationMeta::default();
+            self.is_loading = false;
             return;
         };
         if root.trim().is_empty() {
+            self.changes.clear();
+            self.truncation = DiffTruncationMeta::default();
+            self.is_loading = false;
             return;
         }
         self.is_loading = true;
@@ -77,17 +101,28 @@ impl SourceControlPanel {
 
         let eng = self.engine.clone();
         let rx = self.engine.spawn_blocking(move || {
-            let raw = eng
+            let report = eng
                 .engine()
                 .compute_workspace_diffs(std::path::Path::new(&root));
-            parse_workspace_diffs(&raw)
+            let items = parse_workspace_diffs(&report.items);
+            let meta = DiffTruncationMeta {
+                truncated: report.truncated,
+                skipped_large: report.skipped_large,
+                skipped_over_cap: report.skipped_over_cap,
+                scanned_files: report.scanned_files,
+                max_files: report.max_files,
+                max_file_bytes: report.max_file_bytes,
+                reason: report.reason,
+            };
+            (items, meta)
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok(items) = rx.await {
+            if let Ok((items, meta)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
                     let count = items.len();
                     panel.changes = items;
+                    panel.truncation = meta;
                     panel.is_loading = false;
                     cx.emit(SourceControlEvent::CountChanged(count));
                     cx.notify();
@@ -153,6 +188,12 @@ impl Render for SourceControlPanel {
             .unwrap_or(false);
         let count = self.changes.len();
         let count_label: SharedString = count.to_string().into();
+        let banner = if has_ws {
+            format_truncation_banner(&self.truncation)
+        } else {
+            None
+        };
+        let has_banner = banner.is_some();
 
         div()
             .id("source-control-panel")
@@ -239,6 +280,47 @@ impl Render for SourceControlPanel {
                         )
                     }),
             )
+            .when_some(banner, |this, (headline, suggestion)| {
+                let headline_str: SharedString = headline.into();
+                let suggestion_str: SharedString = suggestion.into();
+                this.child(
+                    div()
+                        .id("sc-truncation-banner")
+                        .debug_selector(|| "sc-truncation-banner".into())
+                        .v_flex()
+                        .px_3()
+                        .py_2()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(cx.theme().warning)
+                        .bg(cx.theme().secondary)
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Icon::new(IconName::CircleAlert)
+                                        .size_3()
+                                        .text_color(cx.theme().warning),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .font_features(tabular_nums())
+                                        .child(headline_str),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(suggestion_str),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -247,6 +329,8 @@ impl Render for SourceControlPanel {
                     .when(!has_ws, |this| {
                         this.child(
                             div()
+                                .id("sc-workspace-not-set")
+                                .debug_selector(|| "sc-workspace-not-set".into())
                                 .v_flex()
                                 .size_full()
                                 .items_center()
@@ -283,7 +367,7 @@ impl Render for SourceControlPanel {
                                 ),
                         )
                     })
-                    .when(has_ws && count == 0, |this| {
+                    .when(has_ws && count == 0 && !has_banner, |this| {
                         this.child(
                             div()
                                 .v_flex()
@@ -312,6 +396,35 @@ impl Render for SourceControlPanel {
                                 ),
                         )
                     })
+                    .when(has_ws && count == 0 && has_banner, |this| {
+                        this.child(
+                            div()
+                                .v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .p_4()
+                                .gap_2()
+                                .child(
+                                    Icon::new(IconName::CircleAlert)
+                                        .size_6()
+                                        .text_color(cx.theme().warning),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Tidak ada perubahan dalam batas pemindaian"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Lihat ringkasan batas pemindaian di banner atas."),
+                                ),
+                        )
+                    })
                     .when(has_ws && count > 0, |this| {
                         this.child(
                             uniform_list(
@@ -323,7 +436,25 @@ impl Render for SourceControlPanel {
                                             let item = panel.changes.get(ix)?.clone();
                                             let selected = panel.selected_path.as_deref()
                                                 == Some(item.file_path.as_str());
-                                            let is_new = item.status == ChangeStatus::New;
+                                            let badge_bg = match item.status {
+                                                ChangeStatus::New => cx.theme().secondary,
+                                                ChangeStatus::Modified => cx.theme().primary,
+                                                ChangeStatus::Deleted => cx.theme().danger,
+                                            };
+                                            let badge_fg = match item.status {
+                                                ChangeStatus::New => cx.theme().foreground,
+                                                ChangeStatus::Modified => {
+                                                    cx.theme().primary_foreground
+                                                }
+                                                ChangeStatus::Deleted => {
+                                                    cx.theme().danger_foreground
+                                                }
+                                            };
+                                            let badge_label = match item.status {
+                                                ChangeStatus::New => "N",
+                                                ChangeStatus::Modified => "M",
+                                                ChangeStatus::Deleted => "D",
+                                            };
                                             let delta_text: SharedString = format!(
                                                 "+{} -{}",
                                                 item.added_count, item.deleted_count
@@ -383,22 +514,9 @@ impl Render for SourceControlPanel {
                                                                     .rounded_sm()
                                                                     .text_size(px(11.))
                                                                     .font_semibold()
-                                                                    .bg(if is_new {
-                                                                        cx.theme().secondary
-                                                                    } else {
-                                                                        cx.theme().primary
-                                                                    })
-                                                                    .text_color(if is_new {
-                                                                        cx.theme().foreground
-                                                                    } else {
-                                                                        cx.theme()
-                                                                            .primary_foreground
-                                                                    })
-                                                                    .child(if is_new {
-                                                                        "N"
-                                                                    } else {
-                                                                        "M"
-                                                                    }),
+                                                                    .bg(badge_bg)
+                                                                    .text_color(badge_fg)
+                                                                    .child(badge_label),
                                                             ),
                                                     )
                                                     .child(
@@ -489,13 +607,41 @@ mod tests {
                 "before": "line 1\nline 2",
                 "after": "line 1\nline 2 updated\nline 3"
             }),
+            json!({
+                "path": "docs/old.md",
+                "name": "old.md",
+                "status": "deleted",
+                "before": "removed line",
+                "after": ""
+            }),
         ];
         let parsed = parse_workspace_diffs(&raw);
-        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.len(), 3);
         assert_eq!(parsed[0].status, ChangeStatus::New);
         assert_eq!(parsed[0].added_count, 2);
         assert_eq!(parsed[1].status, ChangeStatus::Modified);
         assert_eq!(parsed[1].added_count, 2);
         assert_eq!(parsed[1].deleted_count, 1);
+        assert_eq!(parsed[2].status, ChangeStatus::Deleted);
+        assert_eq!(parsed[2].deleted_count, 1);
+    }
+
+    #[test]
+    fn format_truncation_banner_renders_counts_and_suggestion() {
+        let meta = DiffTruncationMeta {
+            truncated: true,
+            skipped_large: 2,
+            skipped_over_cap: 200,
+            scanned_files: 500,
+            max_files: 500,
+            max_file_bytes: 10 * 1024 * 1024,
+            reason: Some("max_files_and_file_size_exceeded".to_string()),
+        };
+        let (headline, suggestion) =
+            format_truncation_banner(&meta).expect("truncation banner expected");
+        assert!(headline.contains("500"));
+        assert!(headline.contains("≥700"));
+        assert!(headline.contains("2 file > 10 MB dilewati"));
+        assert!(suggestion.contains("repo git"));
     }
 }

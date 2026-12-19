@@ -355,8 +355,17 @@ async fn handle_diff(
         }))
         .into_response();
     };
-    let diffs = crate::files::compute_workspace_diffs(&dir);
-    Json(Value::Array(diffs)).into_response()
+    let report = crate::files::compute_workspace_diffs(&dir);
+    Json(json!({
+        "data": report.items,
+        "items": report.items,
+        "truncated": report.truncated,
+        "skipped_large": report.skipped_large,
+        "skipped_over_cap": report.skipped_over_cap,
+        "scanned_files": report.scanned_files,
+        "reason": report.reason
+    }))
+    .into_response()
 }
 
 async fn handle_children(

@@ -359,4 +359,99 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp_ws);
     }
+
+    #[gpui::test]
+    fn headless_source_control_shows_truncation_banner_for_700_file_workspace(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::{AppContext as _, px, size};
+
+        cx.executor().allow_parking();
+
+        let temp_ws = std::env::temp_dir().join(format!(
+            "arunika_ui_trunc_700_{}",
+            arunika_engine::paths::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&temp_ws);
+        std::fs::create_dir_all(&temp_ws).expect("create 700-file temp workspace");
+        for i in 0..700usize {
+            std::fs::write(
+                temp_ws.join(format!("doc_{:04}.md", i)),
+                format!("synthetic content {}\n", i),
+            )
+            .expect("write doc");
+        }
+        arunika_engine::files::ensure_workspace_baseline(&temp_ws);
+        std::fs::write(temp_ws.join("doc_0001.md"), "modified content\n").expect("modify doc");
+
+        let ws_str = temp_ws.to_string_lossy().to_string();
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+        });
+
+        let mut panel_slot = None;
+        let window = cx.add_window(|window, cx| {
+            let panel = cx.new(|cx| {
+                crate::panels::source_control::SourceControlPanel::new(
+                    bridge.clone(),
+                    Some(ws_str.clone()),
+                    cx,
+                )
+            });
+            panel_slot = Some(panel.clone());
+            gpui_kit::base::Root::new(panel, window, cx)
+        });
+        let panel = panel_slot.expect("source control panel created");
+
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(size(px(420.), px(720.)));
+
+        for _ in 0..400 {
+            vcx.run_until_parked();
+            let done = vcx.update(|_, cx| !panel.read(cx).is_loading());
+            if done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+
+        let (still_loading, meta, banner) = vcx.update(|_, cx| {
+            let p = panel.read(cx);
+            (p.is_loading(), p.truncation().clone(), p.truncation_banner_text())
+        });
+        assert!(
+            !still_loading,
+            "SourceControlPanel refresh did not finish within timeout"
+        );
+        assert!(
+            meta.truncated,
+            "expected truncated=true for 700-file workspace, got {:?}",
+            meta
+        );
+        assert_eq!(meta.scanned_files, 500);
+        assert_eq!(meta.skipped_over_cap, 200);
+        let (headline, suggestion) = banner.expect("expected visible truncation banner");
+        assert!(
+            headline.contains("500") && headline.contains("≥700"),
+            "unexpected banner headline: {}",
+            headline
+        );
+        assert!(
+            suggestion.contains("repo git"),
+            "unexpected banner suggestion: {}",
+            suggestion
+        );
+
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            vcx.debug_bounds("sc-truncation-banner").is_some(),
+            "expected sc-truncation-banner element to be laid out in SourceControlPanel"
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_ws);
+    }
 }

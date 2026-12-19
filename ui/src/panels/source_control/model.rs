@@ -5,6 +5,57 @@ use serde_json::Value;
 pub enum ChangeStatus {
     New,
     Modified,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiffTruncationMeta {
+    pub truncated: bool,
+    pub skipped_large: usize,
+    pub skipped_over_cap: usize,
+    pub scanned_files: usize,
+    pub max_files: usize,
+    pub max_file_bytes: u64,
+    pub reason: Option<String>,
+}
+
+pub fn format_truncation_banner(meta: &DiffTruncationMeta) -> Option<(String, String)> {
+    if meta.truncated {
+        let cap = if meta.max_files > 0 {
+            meta.max_files
+        } else {
+            meta.scanned_files
+        };
+        let total_seen = meta.scanned_files.saturating_add(meta.skipped_over_cap);
+        let limit_mb = (meta.max_file_bytes / (1024 * 1024)).max(1);
+        let headline = if meta.skipped_over_cap > 0 && meta.skipped_large > 0 {
+            format!(
+                "Workspace besar: menampilkan {} dari ≥{} file; {} file > {} MB dilewati",
+                cap, total_seen, meta.skipped_large, limit_mb
+            )
+        } else if meta.skipped_over_cap > 0 {
+            format!(
+                "Workspace besar: menampilkan {} dari ≥{} file ({} file dilewati)",
+                cap, total_seen, meta.skipped_over_cap
+            )
+        } else {
+            format!(
+                "File besar dilewati: {} file > {} MB tidak di-diff",
+                meta.skipped_large, limit_mb
+            )
+        };
+        let suggestion = "Saran: pakai folder proyek yang lebih kecil atau inisialisasi repo git."
+            .to_string();
+        return Some((headline, suggestion));
+    }
+    if meta.reason.as_deref() == Some("baseline_initializing") {
+        return Some((
+            "Menyiapkan baseline workspace di latar belakang...".to_string(),
+            "Klik Refresh beberapa saat lagi, atau pakai repo git untuk deteksi perubahan instan."
+                .to_string(),
+        ));
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,9 +146,16 @@ pub fn parse_workspace_diffs(raw: &[Value]) -> Vec<DocumentChangeItem> {
                 .unwrap_or("")
                 .to_string();
             let status_str = v.get("status").and_then(|x| x.as_str()).unwrap_or("modified");
-            let is_new = status_str == "new"
+            let status = if status_str == "deleted" {
+                ChangeStatus::Deleted
+            } else if status_str == "new"
                 || status_str == "added"
-                || (before.trim().is_empty() && !after.trim().is_empty());
+                || (before.trim().is_empty() && !after.trim().is_empty())
+            {
+                ChangeStatus::New
+            } else {
+                ChangeStatus::Modified
+            };
             let (added_count, deleted_count) = count_line_delta(&before, &after);
             Some(DocumentChangeItem {
                 file_path,
@@ -106,11 +164,7 @@ pub fn parse_workspace_diffs(raw: &[Value]) -> Vec<DocumentChangeItem> {
                 after_content: after,
                 added_count,
                 deleted_count,
-                status: if is_new {
-                    ChangeStatus::New
-                } else {
-                    ChangeStatus::Modified
-                },
+                status,
             })
         })
         .collect()

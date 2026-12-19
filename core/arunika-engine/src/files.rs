@@ -451,6 +451,48 @@ impl WorkspaceIgnore {
 const MAX_DIFF_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_BASELINE_FILES: usize = 500;
 const MAX_DIFF_FILES: usize = 500;
+const MAX_OVERFLOW_COUNT_CAP: usize = 5_000;
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WorkspaceDiffReport {
+    pub items: Vec<Value>,
+    pub truncated: bool,
+    pub skipped_large: usize,
+    pub skipped_over_cap: usize,
+    pub scanned_files: usize,
+    pub max_files: usize,
+    pub max_file_bytes: u64,
+    pub reason: Option<String>,
+}
+
+impl WorkspaceDiffReport {
+    pub fn empty() -> Self {
+        Self {
+            items: Vec::new(),
+            truncated: false,
+            skipped_large: 0,
+            skipped_over_cap: 0,
+            scanned_files: 0,
+            max_files: MAX_DIFF_FILES,
+            max_file_bytes: MAX_DIFF_FILE_BYTES,
+            reason: None,
+        }
+    }
+}
+
+fn build_truncation_reason(
+    skipped_over_cap: usize,
+    skipped_large: usize,
+    baseline_initializing: bool,
+) -> Option<String> {
+    match (skipped_over_cap > 0, skipped_large > 0, baseline_initializing) {
+        (true, true, _) => Some("max_files_and_file_size_exceeded".to_string()),
+        (true, false, _) => Some("max_files_exceeded".to_string()),
+        (false, true, _) => Some("max_file_size_exceeded".to_string()),
+        (false, false, true) => Some("baseline_initializing".to_string()),
+        (false, false, false) => None,
+    }
+}
 
 fn is_ignored_change_path(rel_path: &str) -> bool {
     let norm = rel_path.replace('\\', "/");
@@ -801,8 +843,19 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
     }
     BASELINE_SPAWN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _ = std::fs::create_dir_all(&baseline_root);
+    let ignore = WorkspaceIgnore::load(base_dir);
     let mut existing_files = Vec::new();
-    collect_files_recursive(base_dir, base_dir, &mut existing_files, MAX_BASELINE_FILES);
+    let mut skipped_over_cap = 0usize;
+    let mut skipped_large = 0usize;
+    collect_files_recursive_counted(
+        base_dir,
+        base_dir,
+        &ignore,
+        &mut existing_files,
+        MAX_BASELINE_FILES,
+        &mut skipped_over_cap,
+    );
+    let scanned_files = existing_files.len();
     for f in existing_files {
         let Ok(rel) = f.strip_prefix(base_dir) else {
             continue;
@@ -813,6 +866,7 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
         }
         let size = f.metadata().map(|m| m.len()).unwrap_or(0);
         if size > MAX_DIFF_FILE_BYTES {
+            skipped_large += 1;
             continue;
         }
         let bf = baseline_root.join(&rel_str);
@@ -823,6 +877,15 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
             }
             let _ = std::fs::copy(&f, &bf);
         }
+    }
+    if skipped_over_cap > 0 || skipped_large > 0 {
+        let meta = json!({
+            "truncated": true,
+            "skipped_over_cap": skipped_over_cap,
+            "skipped_large": skipped_large,
+            "scanned_files": scanned_files
+        });
+        let _ = std::fs::write(baseline_root.join(".meta.json"), meta.to_string());
     }
     let _ = std::fs::write(&init_marker, b"1");
 }
@@ -974,10 +1037,17 @@ pub fn remove_document_change(file: &str) {
     }
 }
 
-pub fn compute_workspace_diffs(base_dir: &Path) -> Vec<Value> {
+pub fn compute_workspace_diffs(base_dir: &Path) -> WorkspaceDiffReport {
     let started = std::time::Instant::now();
     let out = compute_workspace_diffs_inner(base_dir);
-    let note = format!("dir={}, items={}", base_dir.display(), out.len());
+    let note = format!(
+        "dir={}, items={}, truncated={}, over_cap={}, large={}",
+        base_dir.display(),
+        out.items.len(),
+        out.truncated,
+        out.skipped_over_cap,
+        out.skipped_large
+    );
     arunika_contracts::perf::record_metric(
         "engine.compute_workspace_diffs",
         started.elapsed().as_secs_f64() * 1000.0,
@@ -1038,7 +1108,7 @@ fn collect_baseline_files_recursive(
     }
 }
 
-fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
+fn compute_git_workspace_diffs(base_dir: &Path) -> Option<WorkspaceDiffReport> {
     if !base_dir.join(".git").exists() {
         return None;
     }
@@ -1057,7 +1127,10 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
     }
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut items = Vec::new();
-    for line in stdout.lines().take(MAX_DIFF_FILES) {
+    let mut scanned_files = 0usize;
+    let mut skipped_over_cap = 0usize;
+    let mut skipped_large = 0usize;
+    for line in stdout.lines() {
         if line.len() < 4 {
             continue;
         }
@@ -1076,6 +1149,11 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
         if is_ignored_change_path(&rel_str) {
             continue;
         }
+        if scanned_files >= MAX_DIFF_FILES {
+            skipped_over_cap += 1;
+            continue;
+        }
+        scanned_files += 1;
         let full = base_dir.join(&rel_str);
         let file_name = Path::new(&rel_str)
             .file_name()
@@ -1103,6 +1181,7 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
         }
         let size = full.metadata().map(|m| m.len()).unwrap_or(0);
         if size > MAX_DIFF_FILE_BYTES {
+            skipped_large += 1;
             continue;
         }
         let is_untracked = code == "??" || code.contains('A');
@@ -1133,26 +1212,61 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
             "timestamp": crate::paths::now_ms(),
         }));
     }
-    Some(items)
+    let truncated = skipped_over_cap > 0 || skipped_large > 0;
+    let reason = build_truncation_reason(skipped_over_cap, skipped_large, false);
+    Some(WorkspaceDiffReport {
+        items,
+        truncated,
+        skipped_large,
+        skipped_over_cap,
+        scanned_files,
+        max_files: MAX_DIFF_FILES,
+        max_file_bytes: MAX_DIFF_FILE_BYTES,
+        reason,
+    })
 }
 
-fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
+fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
     if base_dir.as_os_str().is_empty() || !base_dir.is_dir() {
-        return Vec::new();
+        return WorkspaceDiffReport::empty();
     }
-    if let Some(git_items) = compute_git_workspace_diffs(base_dir) {
-        return git_items;
+    if let Some(git_report) = compute_git_workspace_diffs(base_dir) {
+        return git_report;
     }
 
     let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
     let mut items = Vec::new();
     let baseline_dir = base_dir.join(".arunika").join("baseline");
     let baseline_ready = baseline_dir.join(".initialized").exists();
+    let ignore = WorkspaceIgnore::load(base_dir);
+    let mut current_files = Vec::new();
+    let mut skipped_over_cap = 0usize;
+    let mut skipped_large = 0usize;
+    collect_files_recursive_counted(
+        base_dir,
+        base_dir,
+        &ignore,
+        &mut current_files,
+        MAX_DIFF_FILES,
+        &mut skipped_over_cap,
+    );
+    let scanned_files = current_files.len();
+
     if !baseline_ready {
+        for current_file in &current_files {
+            if let Ok(rel) = current_file.strip_prefix(base_dir) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if is_ignored_change_path(&rel_str) {
+                    continue;
+                }
+                let size = current_file.metadata().map(|m| m.len()).unwrap_or(0);
+                if size > MAX_DIFF_FILE_BYTES {
+                    skipped_large += 1;
+                }
+            }
+        }
         schedule_workspace_baseline_bg(base_dir.to_path_buf());
     } else {
-        let mut current_files = Vec::new();
-        collect_files_recursive(base_dir, base_dir, &mut current_files, MAX_DIFF_FILES);
         for current_file in current_files {
             let Ok(rel) = current_file.strip_prefix(base_dir) else {
                 continue;
@@ -1163,6 +1277,7 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
             }
             let current_size = current_file.metadata().map(|m| m.len()).unwrap_or(0);
             if current_size > MAX_DIFF_FILE_BYTES {
+                skipped_large += 1;
                 continue;
             }
             let bf = baseline_dir.join(&rel_str);
@@ -1223,7 +1338,6 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
                 }
             }
         }
-        let ignore = WorkspaceIgnore::load(base_dir);
         let mut baseline_files = Vec::new();
         collect_baseline_files_recursive(&baseline_dir, &baseline_dir, &mut baseline_files, MAX_DIFF_FILES);
         for bf in baseline_files {
@@ -1244,6 +1358,7 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
             }
             let bf_size = bf.metadata().map(|m| m.len()).unwrap_or(0);
             if bf_size > MAX_DIFF_FILE_BYTES {
+                skipped_large += 1;
                 continue;
             }
             let before = extract_diffable_text(&bf);
@@ -1257,6 +1372,20 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
                 "after_content": "",
                 "timestamp": crate::paths::now_ms(),
             }));
+        }
+        if let Ok(raw_meta) = std::fs::read_to_string(baseline_dir.join(".meta.json")) {
+            if let Ok(meta_val) = serde_json::from_str::<Value>(&raw_meta) {
+                let meta_cap = meta_val
+                    .get("skipped_over_cap")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let meta_large = meta_val
+                    .get("skipped_large")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                skipped_over_cap = skipped_over_cap.max(meta_cap);
+                skipped_large = skipped_large.max(meta_large);
+            }
         }
     }
 
@@ -1321,7 +1450,18 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
         }
     }
 
-    items
+    let truncated = skipped_over_cap > 0 || skipped_large > 0;
+    let reason = build_truncation_reason(skipped_over_cap, skipped_large, !baseline_ready);
+    WorkspaceDiffReport {
+        items,
+        truncated,
+        skipped_large,
+        skipped_over_cap,
+        scanned_files,
+        max_files: MAX_DIFF_FILES,
+        max_file_bytes: MAX_DIFF_FILE_BYTES,
+        reason,
+    }
 }
 
 async fn handle_status(
@@ -1340,8 +1480,19 @@ async fn handle_status(
         }))
         .into_response();
     };
-    let items = compute_workspace_diffs(&base_dir);
-    Json(json!({ "data": items })).into_response()
+    let report = compute_workspace_diffs(&base_dir);
+    Json(json!({
+        "data": report.items,
+        "items": report.items,
+        "truncated": report.truncated,
+        "skipped_large": report.skipped_large,
+        "skipped_over_cap": report.skipped_over_cap,
+        "scanned_files": report.scanned_files,
+        "max_files": report.max_files,
+        "max_file_bytes": report.max_file_bytes,
+        "reason": report.reason
+    }))
+    .into_response()
 }
 
 pub(crate) fn revert_file_at(
@@ -1532,6 +1683,48 @@ async fn handle_accept(
 pub fn collect_files_recursive(dir: &Path, base: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
     let ignore = WorkspaceIgnore::load(base);
     collect_files_recursive_with_ignore(dir, base, &ignore, out, max_files);
+}
+
+fn collect_files_recursive_counted(
+    dir: &Path,
+    base: &Path,
+    ignore: &WorkspaceIgnore,
+    out: &mut Vec<PathBuf>,
+    max_files: usize,
+    skipped_over_cap: &mut usize,
+) {
+    if out.len() >= max_files && *skipped_over_cap >= MAX_OVERFLOW_COUNT_CAP {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= max_files && *skipped_over_cap >= MAX_OVERFLOW_COUNT_CAP {
+            break;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        let rel = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if ignore.is_ignored(&rel, &name, is_dir) {
+            continue;
+        }
+        if !contains_path(base, &path) {
+            continue;
+        }
+        if is_dir {
+            collect_files_recursive_counted(&path, base, ignore, out, max_files, skipped_over_cap);
+        } else if out.len() < max_files {
+            out.push(path);
+        } else {
+            *skipped_over_cap += 1;
+        }
+    }
 }
 
 fn collect_files_recursive_with_ignore(
@@ -1785,13 +1978,14 @@ mod tests {
 
         ensure_workspace_baseline(&temp_dir);
         assert!(temp_dir.join(".arunika").join("baseline").join(".initialized").exists());
-        assert!(compute_workspace_diffs(&temp_dir).is_empty());
+        assert!(compute_workspace_diffs(&temp_dir).items.is_empty());
 
         std::fs::write(temp_dir.join("added.md"), "brand new file\n").unwrap();
         std::fs::write(temp_dir.join("edit.md"), "after line\n").unwrap();
         std::fs::remove_file(temp_dir.join("remove.md")).unwrap();
 
-        let diffs = compute_workspace_diffs(&temp_dir);
+        let report = compute_workspace_diffs(&temp_dir);
+        let diffs = &report.items;
         let status_of = |name: &str| -> Option<String> {
             diffs
                 .iter()
@@ -1805,6 +1999,7 @@ mod tests {
         assert_eq!(status_of("remove.md").as_deref(), Some("deleted"));
         assert_eq!(status_of("keep.md"), None);
         assert_eq!(diffs.len(), 3);
+        assert!(!report.truncated);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
@@ -1846,7 +2041,8 @@ mod tests {
         std::fs::write(temp_dir.join("edit.md"), "v2\n").unwrap();
         std::fs::remove_file(temp_dir.join("remove.md")).unwrap();
 
-        let diffs = compute_workspace_diffs(&temp_dir);
+        let report = compute_workspace_diffs(&temp_dir);
+        let diffs = &report.items;
         let status_of = |name: &str| -> Option<String> {
             diffs
                 .iter()
@@ -1860,6 +2056,7 @@ mod tests {
         assert_eq!(status_of("remove.md").as_deref(), Some("deleted"));
         assert_eq!(status_of("keep.md"), None);
         assert_eq!(diffs.len(), 3);
+        assert!(!report.truncated);
         assert!(!temp_dir.join(".arunika").join("baseline").exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1885,24 +2082,27 @@ mod tests {
         std::fs::write(temp_dir.join("target").join("debug").join("artifact.txt"), "build\n").unwrap();
         std::fs::write(temp_dir.join("node_modules").join("pkg").join("index.js"), "module\n").unwrap();
 
-        let diffs = compute_workspace_diffs(&temp_dir);
-        let paths: Vec<&str> = diffs
+        let report = compute_workspace_diffs(&temp_dir);
+        let paths: Vec<&str> = report
+            .items
             .iter()
             .filter_map(|v| v.get("path").and_then(|x| x.as_str()))
             .collect();
 
         assert_eq!(paths, vec!["visible.md"]);
+        assert!(!report.truncated);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 
     #[test]
     fn regression_unset_workspace_performs_no_baseline_and_no_scan() {
-        let diffs = compute_workspace_diffs(Path::new(""));
-        assert!(diffs.is_empty());
+        let report = compute_workspace_diffs(Path::new(""));
+        assert!(report.items.is_empty());
+        assert!(!report.truncated);
         let missing = std::env::temp_dir().join(format!("arunika_nonexistent_{}", crate::paths::now_ms()));
-        let diffs_missing = compute_workspace_diffs(&missing);
-        assert!(diffs_missing.is_empty());
+        let report_missing = compute_workspace_diffs(&missing);
+        assert!(report_missing.items.is_empty());
         assert!(!missing.join(".arunika").join("baseline").exists());
     }
 
@@ -1968,5 +2168,48 @@ mod tests {
         if !had_cwd_baseline {
             assert!(!cwd_baseline.exists());
         }
+    }
+
+    #[tokio::test]
+    async fn diff_report_exposes_truncation_metadata_for_700_files_and_large_file() {
+        let _guard = baseline_test_guard();
+        let temp_dir = std::env::temp_dir().join(format!("arunika_trunc_700_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let big_payload = vec![b'A'; (MAX_DIFF_FILE_BYTES as usize) + 1024];
+        std::fs::write(temp_dir.join("000_large.txt"), &big_payload).unwrap();
+        for i in 0..700usize {
+            let name = format!("doc_{:04}.md", i);
+            std::fs::write(temp_dir.join(name), format!("initial content {}\n", i)).unwrap();
+        }
+
+        ensure_workspace_baseline(&temp_dir);
+        std::fs::write(temp_dir.join("doc_0001.md"), "modified content 1\n").unwrap();
+
+        let report = compute_workspace_diffs(&temp_dir);
+        assert!(report.truncated);
+        assert_eq!(report.scanned_files, MAX_DIFF_FILES);
+        assert_eq!(report.skipped_over_cap, 201);
+        assert!(report.skipped_large >= 1);
+        assert_eq!(
+            report.reason.as_deref(),
+            Some("max_files_and_file_size_exceeded")
+        );
+
+        let rt = crate::EngineRuntime::in_memory();
+        let dir_q = temp_dir.to_string_lossy().replace('\\', "/");
+        let (st, _, body) = rt
+            .dispatch_local("GET", &format!("/file/status?directory={}", dir_q), vec![], None)
+            .await;
+        assert_eq!(st, 200);
+        let payload: Value = serde_json::from_slice(&body).expect("status json");
+        assert_eq!(payload["truncated"], true);
+        assert_eq!(payload["skipped_over_cap"], 201);
+        assert!(payload["skipped_large"].as_u64().unwrap_or(0) >= 1);
+        assert_eq!(payload["reason"], "max_files_and_file_size_exceeded");
+
+        crate::desktop::clear_active_workspace_root();
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

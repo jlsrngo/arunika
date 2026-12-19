@@ -482,7 +482,7 @@ impl EngineRuntime {
         if dir.trim().is_empty() {
             return Vec::new();
         }
-        files::compute_workspace_diffs(Path::new(&dir))
+        files::compute_workspace_diffs(Path::new(&dir)).items
     }
 
     pub fn active_run_ids(&self) -> Vec<String> {
@@ -782,7 +782,7 @@ impl EngineRuntime {
             .collect()
     }
 
-    pub fn compute_workspace_diffs(&self, base_dir: &Path) -> Vec<Value> {
+    pub fn compute_workspace_diffs(&self, base_dir: &Path) -> files::WorkspaceDiffReport {
         files::compute_workspace_diffs(base_dir)
     }
 
