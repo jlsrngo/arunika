@@ -876,6 +876,120 @@ impl SopCenterView {
         .detach();
     }
 
+    fn delete_playbook(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.workspace_root.clone() else {
+            self.status_message = Some("Select a workspace folder first.".into());
+            cx.notify();
+            return;
+        };
+        let Some(pb_id) = self.playbook.as_ref().map(|p| p.id.clone()) else {
+            return;
+        };
+        let eng = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = dispatch_json(
+                &eng,
+                "POST",
+                "/api/sop/delete",
+                json!({ "workspace_dir": root, "playbook_id": pb_id }),
+            )
+            .await;
+            _ = this.update(cx, |view, cx| {
+                match res {
+                    Ok(_) => {
+                        view.playbook = None;
+                        view.status_message = Some("Playbook deleted.".into());
+                        cx.emit(SopCenterEvent::PlaybooksChanged);
+                        cx.emit(SopCenterEvent::CloseCenter);
+                    }
+                    Err(e) => {
+                        view.status_message = Some(format!("Delete failed: {}", e).into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_governance_check(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.workspace_root.clone() else {
+            self.status_message = Some("Select a workspace folder first.".into());
+            cx.notify();
+            return;
+        };
+        let eng = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = dispatch_json(
+                &eng,
+                "POST",
+                "/api/governance/manage",
+                json!({
+                    "workspace_dir": root,
+                    "action": "status",
+                    "session_id": "gpui_governance"
+                }),
+            )
+            .await;
+            _ = this.update(cx, |view, cx| {
+                view.status_message = Some(match res {
+                    Ok(v) => v
+                        .get("message")
+                        .or_else(|| v.get("summary"))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("Governance status checked.")
+                        .to_string()
+                        .into(),
+                    Err(e) => format!("Governance error: {}", e).into(),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn send_telegram_summary(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.workspace_root.clone() else {
+            self.status_message = Some("Select a workspace folder first.".into());
+            cx.notify();
+            return;
+        };
+        let title = self
+            .playbook
+            .as_ref()
+            .map(|p| p.title.clone())
+            .unwrap_or_else(|| "SOP Studio Update".to_string());
+        let eng = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = dispatch_json(
+                &eng,
+                "POST",
+                "/api/telegram/dispatch",
+                json!({
+                    "workspace_dir": root,
+                    "kind": "alert",
+                    "title": title,
+                    "message": format!("Report dispatched from Arunika Studio: {}", title),
+                    "session_id": "gpui_telegram"
+                }),
+            )
+            .await;
+            _ = this.update(cx, |view, cx| {
+                view.status_message = Some(match res {
+                    Ok(v) => v
+                        .get("message")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("Telegram dispatch completed.")
+                        .to_string()
+                        .into(),
+                    Err(e) => format!("Telegram error: {}", e).into(),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn run_executive(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.workspace_root.clone() else {
             return;
@@ -941,13 +1055,51 @@ impl Render for SopCenterView {
                             }),
                     )
                     .child(
-                        Button::new("sop-center-close")
-                            .label("Close Studio")
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.emit(SopCenterEvent::CloseCenter);
-                            })),
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("sop-center-governance")
+                                    .label("Governance")
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|v, _, _, cx| {
+                                        v.run_governance_check(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("sop-center-telegram")
+                                    .label("Send Telegram")
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|v, _, _, cx| {
+                                        v.send_telegram_summary(cx);
+                                    })),
+                            )
+                            .when(
+                                self.mode == SopCenterMode::Playbook && self.playbook.is_some(),
+                                |bar| {
+                                    bar.child(
+                                        Button::new("sop-center-delete")
+                                            .label("Delete")
+                                            .danger()
+                                            .xsmall()
+                                            .on_click(cx.listener(|v, _, _, cx| {
+                                                v.delete_playbook(cx);
+                                            })),
+                                    )
+                                },
+                            )
+                            .child(
+                                Button::new("sop-center-close")
+                                    .label("Close Studio")
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SopCenterEvent::CloseCenter);
+                                    })),
+                            ),
                     ),
             )
             .when_some(self.status_message.clone(), |this, msg| {
