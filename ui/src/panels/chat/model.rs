@@ -228,10 +228,201 @@ pub fn detect_slash_query(text: &str) -> Option<String> {
     Some(rest.to_lowercase())
 }
 
+fn is_cli_provider_key(pid: &str, entry: &Value) -> bool {
+    let id = pid.trim().to_ascii_lowercase();
+    if matches!(
+        id.as_str(),
+        "local-cli"
+            | "claude-cli"
+            | "claude-code"
+            | "claude"
+            | "opencode"
+            | "opencode-zen"
+            | "codex"
+            | "codex-cli"
+            | "9router"
+            | "gemini-cli"
+            | "antigravity"
+            | "antigravity-local"
+            | "kiro"
+            | "kiro-cli"
+    ) || id.ends_with("-cli")
+        || id.contains("local-cli")
+    {
+        return true;
+    }
+    let url = entry
+        .pointer("/options/baseURL")
+        .or_else(|| entry.pointer("/api/url"))
+        .or_else(|| entry.get("api").filter(|v| v.is_string()))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    url.contains(":20188") || url.contains(":20189")
+}
+
+fn normalize_cli_target(raw: &str) -> &str {
+    match raw.trim() {
+        "claude-cli" | "claude-code" | "claude" => "claude",
+        "opencode-zen" | "opencode" => "opencode",
+        "antigravity-local" | "antigravity" | "gemini-cli" => "antigravity",
+        "codex-cli" | "codex" => "codex",
+        "kiro-cli" | "kiro" => "kiro",
+        "9router" => "9router",
+        other => other,
+    }
+}
+
+fn model_belongs_to_cli_target(mid: &str, target: &str) -> bool {
+    match target {
+        "kiro" => mid.starts_with("kiro/"),
+        "opencode" => mid.starts_with("opencode/"),
+        "antigravity" => {
+            mid.starts_with("gemini-")
+                || mid.ends_with("-agy")
+                || mid == "claude-opus-4-6-thinking"
+                || mid.starts_with("gpt-oss-")
+        }
+        "claude" => {
+            mid.starts_with("claude-")
+                && !mid.ends_with("-agy")
+                && mid != "claude-opus-4-6-thinking"
+        }
+        "codex" => mid.starts_with("gpt-5"),
+        _ => true,
+    }
+}
+
+fn infer_cli_target_from_model_id(mid: &str) -> Option<&'static str> {
+    if mid.starts_with("kiro/") {
+        Some("kiro")
+    } else if mid.starts_with("opencode/") {
+        Some("opencode")
+    } else if mid.starts_with("gemini-")
+        || mid.ends_with("-agy")
+        || mid == "claude-opus-4-6-thinking"
+        || mid.starts_with("gpt-oss-")
+    {
+        Some("antigravity")
+    } else if mid.starts_with("claude-") {
+        Some("claude")
+    } else if mid.starts_with("gpt-5") {
+        Some("codex")
+    } else {
+        None
+    }
+}
+
+fn detect_active_cli_target_from_cfg(cfg: &Value, default_ref: &Value) -> Option<String> {
+    if cfg
+        .pointer("/provider/local-cli/active")
+        .and_then(|v| v.as_bool())
+        == Some(false)
+        || cfg
+            .pointer("/provider/local-cli/disabled")
+            .and_then(|v| v.as_bool())
+            == Some(true)
+    {
+        return None;
+    }
+    if let Some(raw) = cfg.get("activeCli").and_then(|v| v.as_str()) {
+        let norm = normalize_cli_target(raw);
+        if !norm.is_empty() {
+            return Some(norm.to_string());
+        }
+    }
+    let def_pid = default_ref
+        .get("providerID")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let def_mid = default_ref.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let norm_def_pid = normalize_cli_target(def_pid);
+    if matches!(
+        norm_def_pid,
+        "codex" | "claude" | "kiro" | "antigravity" | "opencode" | "9router"
+    ) {
+        return Some(norm_def_pid.to_string());
+    }
+    if let Some(target) = infer_cli_target_from_model_id(def_mid) {
+        return Some(target.to_string());
+    }
+    if let Some(model_str) = cfg.get("model").and_then(|v| v.as_str()) {
+        let (pid, mid) = model_str.split_once('/').unwrap_or(("", model_str));
+        let norm_pid = normalize_cli_target(pid);
+        if matches!(
+            norm_pid,
+            "codex" | "claude" | "kiro" | "antigravity" | "opencode" | "9router"
+        ) {
+            return Some(norm_pid.to_string());
+        }
+        if let Some(target) = infer_cli_target_from_model_id(mid) {
+            return Some(target.to_string());
+        }
+    }
+    None
+}
+
 pub fn load_model_choices_from_settings(cfg: &Value, default_ref: &Value) -> Vec<ModelChoice> {
     let mut choices = Vec::new();
     if let Some(providers) = cfg.get("provider").and_then(|v| v.as_object()) {
+        if let Some(local_cli) = providers.get("local-cli") {
+            let local_disabled = local_cli
+                .get("active")
+                .and_then(|v| v.as_bool())
+                == Some(false)
+                || local_cli
+                    .get("disabled")
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+            if !local_disabled {
+                if let Some(target) = detect_active_cli_target_from_cfg(cfg, default_ref) {
+                    if let Some(models) = local_cli.get("models").and_then(|v| v.as_object()) {
+                        let before = choices.len();
+                        for (mid, mval) in models {
+                            if !model_belongs_to_cli_target(mid, &target) {
+                                continue;
+                            }
+                            let name = mval
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or(mid);
+                            choices.push(ModelChoice {
+                                provider_id: "local-cli".to_string(),
+                                id: mid.clone(),
+                                label: format!("local-cli/{}", name).into(),
+                            });
+                        }
+                        if choices.len() == before {
+                            let def_mid =
+                                default_ref.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                            if !def_mid.is_empty() && models.contains_key(def_mid) {
+                                let name = models[def_mid]
+                                    .get("name")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or(def_mid);
+                                choices.push(ModelChoice {
+                                    provider_id: "local-cli".to_string(),
+                                    id: def_mid.to_string(),
+                                    label: format!("local-cli/{}", name).into(),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         for (pid, entry) in providers {
+            if is_cli_provider_key(pid, entry) {
+                continue;
+            }
+            if entry.get("active").and_then(|v| v.as_bool()) == Some(false)
+                || entry.get("disabled").and_then(|v| v.as_bool()) == Some(true)
+            {
+                continue;
+            }
             if let Some(models) = entry.get("models").and_then(|v| v.as_object()) {
                 for (mid, mval) in models {
                     let name = mval
@@ -285,5 +476,58 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert!(parsed[0].content.starts_with("Error from AI provider:"));
         assert!(parsed[0].content.contains("Codex CLI credentials not found."));
+    }
+
+    #[test]
+    fn load_model_choices_only_includes_active_cli_and_active_api_providers() {
+        let cfg = json!({
+            "activeCli": "codex",
+            "model": "local-cli/gpt-5.6-terra",
+            "provider": {
+                "local-cli": {
+                    "active": true,
+                    "models": {
+                        "gpt-5.6-terra": { "name": "GPT-5.6 Terra" },
+                        "gpt-5.4": { "name": "GPT-5.4" },
+                        "kiro/auto": { "name": "Auto (Kiro)" },
+                        "gemini-3.8-pro-high": { "name": "Gemini 3.8 Pro" }
+                    }
+                },
+                "codex-cli": {
+                    "active": true,
+                    "models": { "gpt-5.6-terra": { "name": "Dup Codex" } }
+                },
+                "kiro": {
+                    "active": false,
+                    "models": { "kiro/auto": { "name": "Disabled Kiro" } }
+                },
+                "kiro-cli": {
+                    "active": true,
+                    "models": { "kiro/auto": { "name": "Dup Kiro" } }
+                },
+                "openrouter": {
+                    "active": true,
+                    "options": { "baseURL": "https://openrouter.ai/api/v1" },
+                    "models": { "deepseek/r1": { "name": "DeepSeek R1" } }
+                },
+                "groq": {
+                    "active": false,
+                    "options": { "baseURL": "https://api.groq.com/openai/v1" },
+                    "models": { "llama-3.3-70b": { "name": "Llama 3.3 70B" } }
+                }
+            }
+        });
+        let default_ref = json!({ "providerID": "local-cli", "id": "gpt-5.6-terra" });
+        let choices = load_model_choices_from_settings(&cfg, &default_ref);
+        let ids: Vec<(String, String)> = choices
+            .iter()
+            .map(|c| (c.provider_id.clone(), c.id.clone()))
+            .collect();
+        assert_eq!(ids.len(), 3);
+        assert!(ids.contains(&("local-cli".to_string(), "gpt-5.6-terra".to_string())));
+        assert!(ids.contains(&("local-cli".to_string(), "gpt-5.4".to_string())));
+        assert!(ids.contains(&("openrouter".to_string(), "deepseek/r1".to_string())));
+        assert!(!ids.iter().any(|(p, _)| p == "kiro" || p == "kiro-cli" || p == "codex-cli" || p == "groq"));
+        assert!(!ids.iter().any(|(_, m)| m == "kiro/auto" || m == "gemini-3.8-pro-high"));
     }
 }

@@ -434,8 +434,22 @@ impl ChatPanel {
             if let Ok((choices, default_model)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
                     panel.model_choices = choices;
-                    panel.cached_default_model = default_model;
-                    if panel.model_index >= panel.model_choices.len() {
+                    panel.cached_default_model = default_model.clone();
+                    let def_pid = default_model
+                        .get("providerID")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let def_mid = default_model
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if let Some(pos) = panel
+                        .model_choices
+                        .iter()
+                        .position(|c| c.provider_id == def_pid && c.id == def_mid)
+                    {
+                        panel.model_index = pos;
+                    } else if panel.model_index >= panel.model_choices.len() {
                         panel.model_index = 0;
                     }
                     cx.notify();
