@@ -310,6 +310,7 @@ pub fn mask_secret(secret: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
     use arunika_engine::EngineRuntime;
 
     #[test]
@@ -358,6 +359,7 @@ mod tests {
         assert_eq!(agy.quota_summary, "88% remaining");
     }
 
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
     #[test]
     fn automation_prefs_roundtrip_via_engine_settings() {
         let rt = EngineRuntime::in_memory();

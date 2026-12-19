@@ -852,7 +852,7 @@ impl Render for QuickOpenModal {
 #[cfg(test)]
 mod tests {
     use super::model::*;
-    use arunika_engine::api::TextSearchMatch;
+    use crate::engine_api::api::TextSearchMatch;
     use serde_json::json;
     use std::collections::HashSet;
 

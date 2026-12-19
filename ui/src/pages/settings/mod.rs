@@ -173,7 +173,7 @@ impl SettingsPage {
         let remaining = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(5));
         let mark_done = move |rem: &std::sync::Arc<std::sync::atomic::AtomicUsize>| {
             if rem.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
-                arunika_engine::perf::record_metric(
+                crate::engine_api::perf::record_metric(
                     "ui.settings.refresh_all.async_total",
                     async_started.elapsed().as_secs_f64() * 1000.0,
                     None,
@@ -243,20 +243,43 @@ impl SettingsPage {
                     .spawn_bg({
                         let eng = engine.clone();
                         async move {
-                            tokio::join!(
-                                eng.dispatch_json_timeout(
-                                    "GET",
-                                    "/api/desktop/pos-config",
-                                    Value::Null,
-                                    timeout
-                                ),
-                                eng.dispatch_json_timeout(
-                                    "GET",
-                                    "/api/pos/status",
-                                    Value::Null,
-                                    timeout
+                            #[cfg(all(feature = "engine", not(feature = "no-engine")))]
+                            {
+                                tokio::join!(
+                                    eng.dispatch_json_timeout(
+                                        "GET",
+                                        "/api/desktop/pos-config",
+                                        Value::Null,
+                                        timeout
+                                    ),
+                                    eng.dispatch_json_timeout(
+                                        "GET",
+                                        "/api/pos/status",
+                                        Value::Null,
+                                        timeout
+                                    )
                                 )
-                            )
+                            }
+                            #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
+                            {
+                                let a = eng
+                                    .dispatch_json_timeout(
+                                        "GET",
+                                        "/api/desktop/pos-config",
+                                        Value::Null,
+                                        timeout,
+                                    )
+                                    .await;
+                                let b = eng
+                                    .dispatch_json_timeout(
+                                        "GET",
+                                        "/api/pos/status",
+                                        Value::Null,
+                                        timeout,
+                                    )
+                                    .await;
+                                (a, b)
+                            }
                         }
                     })
                     .await
@@ -341,20 +364,43 @@ impl SettingsPage {
                     .spawn_bg({
                         let eng = engine.clone();
                         async move {
-                            tokio::join!(
-                                eng.dispatch_json_timeout(
-                                    "GET",
-                                    "/api/messaging/config",
-                                    Value::Null,
-                                    timeout
-                                ),
-                                eng.dispatch_json_timeout(
-                                    "GET",
-                                    "/api/messaging/status",
-                                    Value::Null,
-                                    timeout
+                            #[cfg(all(feature = "engine", not(feature = "no-engine")))]
+                            {
+                                tokio::join!(
+                                    eng.dispatch_json_timeout(
+                                        "GET",
+                                        "/api/messaging/config",
+                                        Value::Null,
+                                        timeout
+                                    ),
+                                    eng.dispatch_json_timeout(
+                                        "GET",
+                                        "/api/messaging/status",
+                                        Value::Null,
+                                        timeout
+                                    )
                                 )
-                            )
+                            }
+                            #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
+                            {
+                                let a = eng
+                                    .dispatch_json_timeout(
+                                        "GET",
+                                        "/api/messaging/config",
+                                        Value::Null,
+                                        timeout,
+                                    )
+                                    .await;
+                                let b = eng
+                                    .dispatch_json_timeout(
+                                        "GET",
+                                        "/api/messaging/status",
+                                        Value::Null,
+                                        timeout,
+                                    )
+                                    .await;
+                                (a, b)
+                            }
                         }
                     })
                     .await
@@ -457,7 +503,14 @@ impl SettingsPage {
                                 Value::Null,
                                 timeout,
                             );
-                            tokio::join!(settings_fut, acc_fut)
+                            #[cfg(all(feature = "engine", not(feature = "no-engine")))]
+                            {
+                                tokio::join!(settings_fut, acc_fut)
+                            }
+                            #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
+                            {
+                                (settings_fut.await, acc_fut.await)
+                            }
                         }
                     })
                     .await
@@ -530,7 +583,7 @@ impl SettingsPage {
             .detach();
         }
 
-        arunika_engine::perf::record_metric(
+        crate::engine_api::perf::record_metric(
             "ui.settings.refresh_all.sync",
             sync_started.elapsed().as_secs_f64() * 1000.0,
             None,

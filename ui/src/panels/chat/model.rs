@@ -1,4 +1,4 @@
-use arunika_engine::permission::PermissionRequest;
+use crate::engine_api::permission::PermissionRequest;
 use gpui_kit::SharedString;
 use serde_json::Value;
 

@@ -3,7 +3,7 @@ pub mod model;
 use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use arunika_engine::api::{CreateSessionOptions, SendPromptOptions};
+use crate::engine_api::api::{CreateSessionOptions, SendPromptOptions};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};

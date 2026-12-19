@@ -122,7 +122,7 @@ pub struct WorkstationShell {
 
 impl WorkstationShell {
     pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        arunika_engine::perf::timed("ui.shell.new", || Self::new_inner(engine, window, cx))
+        crate::engine_api::perf::timed("ui.shell.new", || Self::new_inner(engine, window, cx))
     }
 
     fn new_inner(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -561,7 +561,7 @@ impl WorkstationShell {
             1
         };
         let note = format!("source={}, calls_in_sec={}", source, rate);
-        arunika_engine::perf::record_metric("ui.shell.refresh_metrics_async.trigger", 0.0, Some(&note));
+        crate::engine_api::perf::record_metric("ui.shell.refresh_metrics_async.trigger", 0.0, Some(&note));
 
         if self.metrics_in_flight {
             self.metrics_dirty = true;
@@ -579,9 +579,12 @@ impl WorkstationShell {
         let eng = self.engine.clone();
         let include_sessions = matches!(self.active_route, AppRoute::History | AppRoute::Tasks);
         let rx = self.engine.spawn_bg(async move {
+            #[cfg(all(feature = "engine", not(feature = "no-engine")))]
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
+            #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
+            let _ = delay;
             let eng_blocking = eng.clone();
             eng.spawn_blocking(move || {
                 let sessions = if include_sessions {
@@ -625,6 +628,10 @@ impl WorkstationShell {
         .detach();
     }
 
+    #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
+    fn start_event_listener(&self, _cx: &mut Context<Self>) {}
+
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
     fn start_event_listener(&self, cx: &mut Context<Self>) {
         let mut rx = self.engine.subscribe_events();
         cx.spawn(async move |this, cx| {
@@ -796,7 +803,7 @@ impl WorkstationShell {
             cx.notify();
         }
         let note = format!("route={}", route.label());
-        arunika_engine::perf::record_metric(
+        crate::engine_api::perf::record_metric(
             "ui.shell.select_route",
             started.elapsed().as_secs_f64() * 1000.0,
             Some(&note),
@@ -841,14 +848,14 @@ impl WorkstationShell {
             cx.notify();
         }
         let note = format!("route={}", route.label());
-        arunika_engine::perf::record_metric(
+        crate::engine_api::perf::record_metric(
             "ui.shell.select_route_in",
             started.elapsed().as_secs_f64() * 1000.0,
             Some(&note),
         );
         window.refresh();
         window.on_next_frame(move |_, _| {
-            arunika_engine::perf::record_metric(
+            crate::engine_api::perf::record_metric(
                 "ui.shell.select_route_next_frame",
                 started.elapsed().as_secs_f64() * 1000.0,
                 Some(&note),

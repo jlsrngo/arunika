@@ -28,7 +28,7 @@ codegen-units = 16
 incremental = true
 
 [profile.dev.package."*"]
-opt-level = 0
+opt-level = 1
 debug = 0
 
 [profile.dev.package.arunika-krilla]

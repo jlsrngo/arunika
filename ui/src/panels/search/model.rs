@@ -1,4 +1,4 @@
-use arunika_engine::api::TextSearchMatch;
+use crate::engine_api::api::TextSearchMatch;
 use gpui_kit::SharedString;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};

@@ -1,5 +1,5 @@
 use crate::panels::sop::model::{SopCenterMode, SopPlaybookDef};
-use arunika_engine::diff::line_diff::{SideBySideDiffRow, compute_line_diff, compute_side_by_side_diff};
+use crate::engine_api::diff::line_diff::{SideBySideDiffRow, compute_line_diff, compute_side_by_side_diff};
 use gpui_kit::SharedString;
 use std::path::Path;
 

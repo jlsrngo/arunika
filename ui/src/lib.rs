@@ -1,4 +1,10 @@
 pub mod assets;
+#[cfg(all(feature = "engine", not(feature = "no-engine")))]
+pub use arunika_engine as engine_api;
+#[cfg(any(not(feature = "engine"), feature = "no-engine"))]
+pub mod engine_stub;
+#[cfg(any(not(feature = "engine"), feature = "no-engine"))]
+pub use engine_stub as engine_api;
 pub mod engine_bridge;
 pub mod pages;
 pub mod panels;
@@ -13,6 +19,7 @@ mod tests {
     use crate::shell::title_bar::AppRoute;
     use crate::shell::workspace_short_name;
     use crate::theme::{ARUNIKA_THEME_JSON, tabular_nums};
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
     use arunika_engine::api::CreateSessionOptions;
     use gpui_kit::component::{ThemeConfig, ThemeMode, ThemeSet};
 
@@ -40,6 +47,7 @@ mod tests {
         assert!(set.themes.iter().any(|t| t.mode == ThemeMode::Light));
     }
 
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
     #[test]
     fn engine_bridge_in_memory_receives_events_without_http() {
         let bridge = EngineBridge::in_memory();
@@ -66,8 +74,9 @@ mod tests {
         let _ = tabular_nums();
     }
 
-    #[gpui::test]
-    fn headless_shell_top_menu_composer_and_route_interactions(cx: &mut gpui::TestAppContext) {
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
+    #[gpui_kit::test]
+    fn headless_shell_top_menu_composer_and_route_interactions(cx: &mut gpui_kit::TestAppContext) {
         use crate::shell::{WorkstationShell, register_shell_keybindings};
         use crate::theme::apply_arunika_theme;
         use gpui_kit::{AppContext as _, Focusable as _, Modifiers, px, size};
@@ -89,7 +98,7 @@ mod tests {
         });
         let shell = shell_slot.expect("shell created");
 
-        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         vcx.simulate_resize(size(px(1280.), px(800.)));
         vcx.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -180,9 +189,10 @@ mod tests {
         assert_eq!(typed_after_switch, "halo arunika!");
     }
 
-    #[gpui::test]
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
+    #[gpui_kit::test]
     fn headless_20x_menu_clicks_stay_under_50ms_during_large_workspace_and_save_store(
-        cx: &mut gpui::TestAppContext,
+        cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::shell::{WorkstationShell, register_shell_keybindings};
         use crate::theme::apply_arunika_theme;
@@ -274,7 +284,7 @@ mod tests {
         });
         let shell = shell_slot.expect("shell created");
 
-        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         vcx.simulate_resize(size(px(1280.), px(800.)));
         vcx.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -298,8 +308,8 @@ mod tests {
             let (down_ms, up_ms) = vcx.update(|window, cx| {
                 let td = std::time::Instant::now();
                 let _ = window.dispatch_event(
-                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                        button: gpui::MouseButton::Left,
+                    gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                        button: gpui_kit::MouseButton::Left,
                         position: pos,
                         modifiers: Modifiers::default(),
                         click_count: 1,
@@ -310,8 +320,8 @@ mod tests {
                 let dm = td.elapsed().as_secs_f64() * 1000.0;
                 let tu = std::time::Instant::now();
                 let _ = window.dispatch_event(
-                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                        button: gpui::MouseButton::Left,
+                    gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                        button: gpui_kit::MouseButton::Left,
                         position: pos,
                         modifiers: Modifiers::default(),
                         click_count: 1,
@@ -360,9 +370,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_ws);
     }
 
-    #[gpui::test]
+    #[cfg(all(feature = "engine", not(feature = "no-engine")))]
+    #[gpui_kit::test]
     fn headless_source_control_shows_truncation_banner_for_700_file_workspace(
-        cx: &mut gpui::TestAppContext,
+        cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::theme::apply_arunika_theme;
         use gpui_kit::{AppContext as _, px, size};
@@ -407,7 +418,7 @@ mod tests {
         });
         let panel = panel_slot.expect("source control panel created");
 
-        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         vcx.simulate_resize(size(px(420.), px(720.)));
 
         for _ in 0..400 {
@@ -453,5 +464,111 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&temp_ws);
+    }
+
+    #[gpui_kit::test]
+    async fn no_engine_top_menu_real_click_10x_opens_popover_every_time(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::{WorkstationShell, register_shell_keybindings};
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::test::{TestAppContextExt, TestWindowExt};
+        use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+            register_shell_keybindings(cx);
+        });
+
+        let (handle, _) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open headless window");
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-file", cx);
+            assert!(
+                window.try_find("popup-menu").is_some(),
+                "first click on File must open popup-menu"
+            );
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_secs(1),
+            |window, _| window.try_find("popup-menu").is_none(),
+        )
+        .await;
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.click("menu-file", cx);
+            assert!(
+                window.try_find("popup-menu").is_some(),
+                "second click on File (after escape) must reopen popup-menu"
+            );
+            window.click("menu-file", cx);
+        })
+        .unwrap();
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_secs(1),
+            |window, _| window.try_find("popup-menu").is_none(),
+        )
+        .await;
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.click("menu-file", cx);
+            assert!(
+                window.try_find("popup-menu").is_some(),
+                "third click on File (after trigger toggle-close) must reopen popup-menu"
+            );
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_secs(1),
+            |window, _| window.try_find("popup-menu").is_none(),
+        )
+        .await;
+
+        let sequence = ["menu-file", "menu-edit", "menu-view", "menu-apps", "menu-help"];
+        for i in 0..10usize {
+            let id = sequence[i % sequence.len()];
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.click(id, cx);
+                assert!(
+                    window.try_find("popup-menu").is_some(),
+                    "cycle {i}: clicking {id} must open popup-menu"
+                );
+                window.press("escape", cx);
+            })
+            .unwrap();
+            cx.wait_for(
+                handle.into(),
+                std::time::Duration::from_secs(1),
+                |window, _| window.try_find("popup-menu").is_none(),
+            )
+            .await;
+        }
     }
 }

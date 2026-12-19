@@ -9,13 +9,13 @@ use gpui_kit::{AppContext as _, TaskExt as _, WindowOptions};
 
 fn main() {
     let process_start = std::time::Instant::now();
-    arunika_engine::perf::install_panic_hook();
-    arunika_engine::perf::enable_perf_logging();
-    let engine = arunika_engine::perf::timed("ui.main.engine_shared", EngineBridge::shared);
+    arunika_ui::engine_api::perf::install_panic_hook();
+    arunika_ui::engine_api::perf::enable_perf_logging();
+    let engine = arunika_ui::engine_api::perf::timed("ui.main.engine_shared", EngineBridge::shared);
     gpui_kit::application()
         .with_assets(ArunikaAssets)
         .run(move |cx| {
-            arunika_engine::perf::timed("ui.main.app_init", || {
+            arunika_ui::engine_api::perf::timed("ui.main.app_init", || {
                 gpui_kit::init(cx);
                 gpui_kit::base::set_popups_beyond_window(false, cx);
                 apply_arunika_theme(cx);
@@ -26,13 +26,13 @@ fn main() {
             let options = WindowOptions {
                 ..TitleBar::window_options()
             };
-            arunika_engine::perf::timed("ui.main.open_window", || {
+            arunika_ui::engine_api::perf::timed("ui.main.open_window", || {
                 gpui_kit::open_window(options, cx, move |window, cx| {
                     let shell = cx.new(|cx| {
                         WorkstationShell::new(engine_for_window.clone(), window, cx)
                     });
                     window.on_next_frame(move |_, _| {
-                        arunika_engine::perf::record_metric(
+                        arunika_ui::engine_api::perf::record_metric(
                             "ui.main.first_frame",
                             process_start.elapsed().as_secs_f64() * 1000.0,
                             None,
@@ -43,7 +43,7 @@ fn main() {
                 .detach_and_log_err(cx);
             });
             cx.activate(true);
-            arunika_engine::perf::record_metric(
+            arunika_ui::engine_api::perf::record_metric(
                 "ui.main.startup_ready",
                 process_start.elapsed().as_secs_f64() * 1000.0,
                 None,
