@@ -51,6 +51,7 @@ pub struct ChatPanel {
     is_streaming: bool,
     is_compacting: bool,
     context_tokens: u64,
+    todo_summary: Option<SharedString>,
     workspace_files: Vec<String>,
     slash_commands: Vec<SlashSuggestion>,
     attached_files: Vec<(String, String)>,
@@ -105,6 +106,7 @@ impl ChatPanel {
             is_streaming: false,
             is_compacting: false,
             context_tokens: 0,
+            todo_summary: None,
             workspace_files: Vec::new(),
             slash_commands: Vec::new(),
             attached_files: Vec::new(),
@@ -317,6 +319,7 @@ impl ChatPanel {
         let Some(sid) = self.active_session_id.clone() else {
             self.is_streaming = false;
             self.context_tokens = 0;
+            self.todo_summary = None;
             self.questions.clear();
             self.permissions.clear();
             cx.notify();
@@ -332,7 +335,8 @@ impl ChatPanel {
             let streaming = active_runs.iter().any(|id| id == &sid);
             let qs = parse_pending_questions(&eng.engine().list_pending_questions(Some(&sid)));
             let perms = parse_pending_permissions(&eng.engine().list_pending_permissions());
-            (session, msgs, streaming, qs, perms)
+            let todos = eng.engine().get_session_todos(&sid);
+            (session, msgs, streaming, qs, perms, todos)
         });
         let eng_ctx = self.engine.clone();
         cx.spawn(async move |this, cx| {
@@ -351,7 +355,22 @@ impl ChatPanel {
                         .and_then(|n| n.as_u64())
                 })
                 .unwrap_or(0);
-            if let Ok((session, msgs, streaming, qs, perms)) = rx.await {
+            if let Ok((session, msgs, streaming, qs, perms, todos)) = rx.await {
+                let todo_summary = if todos.is_empty() {
+                    None
+                } else {
+                    let done = todos
+                        .iter()
+                        .filter(|t| {
+                            t.get("status").and_then(|s| s.as_str()) == Some("completed")
+                        })
+                        .count();
+                    Some(SharedString::from(format!(
+                        "Tasks: {}/{} completed",
+                        done,
+                        todos.len()
+                    )))
+                };
                 _ = this.update(cx, |panel, cx| {
                     if let Some(s) = session {
                         panel.active_title = s
@@ -379,6 +398,7 @@ impl ChatPanel {
                     panel.messages = msgs;
                     panel.is_streaming = streaming;
                     panel.context_tokens = tokens;
+                    panel.todo_summary = todo_summary;
                     panel.questions = qs;
                     panel.permissions = perms;
                     cx.emit(ChatPanelEvent::MessagesUpdated);
@@ -724,6 +744,20 @@ impl Render for ChatPanel {
                             ),
                     ),
             )
+            .when_some(self.todo_summary.clone(), |this, summary| {
+                this.child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(cx.theme().sidebar_border)
+                        .bg(cx.theme().background)
+                        .text_size(px(11.))
+                        .font_features(tabular_nums())
+                        .text_color(cx.theme().secondary_foreground)
+                        .child(summary),
+                )
+            })
             .child(
                 div()
                     .id("chat-message-scroll")

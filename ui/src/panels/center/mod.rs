@@ -411,6 +411,34 @@ impl CenterPanel {
         cx.notify();
     }
 
+    pub fn open_active_externally(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab().cloned() else {
+            return;
+        };
+        let Some(path) = tab.path else {
+            return;
+        };
+        let full_path = self.resolve_abs_path(&path);
+        let endpoint = match tab.kind {
+            TabKind::Grid => "/api/desktop/open-excel",
+            TabKind::Word => "/api/desktop/open-word",
+            TabKind::Deck => "/api/desktop/open-ppt",
+            _ => "/api/desktop/open-path",
+        };
+        let engine = self.engine.clone();
+        cx.spawn(async move |_, _| {
+            let _ = engine
+                .dispatch_json(
+                    "POST",
+                    endpoint,
+                    serde_json::json!({ "filePath": full_path }),
+                )
+                .await;
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub fn select_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
         if self.active_tab_id.as_deref() == Some(tab_id.as_str()) {
             return;
@@ -704,6 +732,21 @@ impl Render for CenterPanel {
                                             })),
                                     )
                                 })
+                                .when(
+                                    active_tab.as_ref().and_then(|t| t.path.as_ref()).is_some(),
+                                    |d| {
+                                        d.child(
+                                            Button::new("center-open-external")
+                                                .icon(IconName::ExternalLink)
+                                                .ghost()
+                                                .xsmall()
+                                                .tooltip("Open in Native App / Explorer")
+                                                .on_click(cx.listener(|p, _, _, cx| {
+                                                    p.open_active_externally(cx);
+                                                })),
+                                        )
+                                    },
+                                )
                                 .child(
                                     Button::new("center-copy-tab")
                                         .icon(if self.copied_notice {
