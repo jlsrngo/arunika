@@ -20,12 +20,14 @@ use crate::panels::source_control::{SourceControlEvent, SourceControlPanel};
 use crate::theme::{set_theme_mode, toggle_theme_mode};
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin, PanelHandle};
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Render, SharedString, Styled as _, Subscription,
-    Window, actions, div, prelude::FluentBuilder as _, px,
+    IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions, div,
+    prelude::FluentBuilder as _, px,
 };
 use std::sync::Arc;
 use status_bar::{ShellStatusState, render_status_bar};
@@ -58,6 +60,7 @@ actions!(
         OpenWordFile,
         OpenPdfFile,
         OpenDeckFile,
+        OpenAbout,
         DismissOverlay,
         QuickOpenMoveUp,
         QuickOpenMoveDown
@@ -117,6 +120,7 @@ pub struct WorkstationShell {
     metrics_in_flight: bool,
     metrics_dirty: bool,
     metrics_last_run: Option<std::time::Instant>,
+    about_open: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -473,6 +477,7 @@ impl WorkstationShell {
             metrics_in_flight: false,
             metrics_dirty: false,
             metrics_last_run: None,
+            about_open: false,
             _subscriptions: vec![
                 explorer_sub,
                 search_sub,
@@ -1126,8 +1131,14 @@ impl Render for WorkstationShell {
             .on_action(cx.listener(|shell, _: &SaveActiveTab, _, cx| {
                 shell.center_panel.update(cx, |cp, cx| cp.save_active_tab(cx));
             }))
+            .on_action(cx.listener(|shell, _: &OpenAbout, _, cx| {
+                shell.about_open = true;
+                cx.notify();
+            }))
             .on_action(cx.listener(|shell, _: &DismissOverlay, _, cx| {
+                shell.about_open = false;
                 shell.quick_open.update(cx, |m, cx| m.close(cx));
+                cx.notify();
             }))
             .on_action(cx.listener(|shell, _: &QuickOpenMoveUp, _, cx| {
                 if shell.quick_open.read(cx).is_open() {
@@ -1200,5 +1211,81 @@ impl Render for WorkstationShell {
             )
             .child(render_status_bar(self.active_route, &self.status, on_route, cx))
             .child(self.quick_open.clone())
+            .when(self.about_open, |this| {
+                this.child(
+                    div()
+                        .id("about-modal-backdrop")
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(cx.theme().overlay)
+                        .occlude()
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.about_open = false;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .id("about-modal-card")
+                                .v_flex()
+                                .w(px(360.))
+                                .p_6()
+                                .gap_4()
+                                .rounded_xl()
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(crate::assets::arunika_logo(px(28.)).text_color(cx.theme().foreground))
+                                        .child(
+                                            div()
+                                                .v_flex()
+                                                .gap(px(2.))
+                                                .child(
+                                                    div()
+                                                        .text_lg()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child("Arunika"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child("Autonomous Document OS & Desktop Agent built with a Pure-Rust Engine and native GPUI."),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .justify_end()
+                                        .child(
+                                            gpui_kit::component::button::Button::new("about-close-btn")
+                                                .label("Close")
+                                                .secondary()
+                                                .small()
+                                                .on_click(cx.listener(|shell, _, _, cx| {
+                                                    shell.about_open = false;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        ),
+                )
+            })
     }
 }

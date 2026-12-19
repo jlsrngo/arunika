@@ -1,8 +1,8 @@
 use crate::assets::arunika_logo;
 use crate::shell::{
     CloseFolder, ExitWindow, NavigateHistory, NavigateKnowledge, NavigateSettings, NavigateTasks,
-    NavigateWorkstation, NewSession, OpenDeckFile, OpenFolder, OpenGridFile, OpenPdfFile,
-    OpenQuickOpenFiles, OpenWordFile, SaveActiveTab, SetThemeDark, SetThemeLight,
+    NavigateWorkstation, NewSession, OpenAbout, OpenDeckFile, OpenFolder, OpenGridFile,
+    OpenPdfFile, OpenQuickOpenFiles, OpenWordFile, SaveActiveTab, SetThemeDark, SetThemeLight,
     ToggleFullscreen, ToggleLeftPanel, ToggleRightPanel, ToggleWordWrap,
 };
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -241,7 +241,6 @@ where
                                 .small()
                                 .dropdown_menu(move |menu, _, _| {
                                     menu.action_context(apps_focus.clone())
-                                        .label("ARTCRAFT SUITE")
                                         .menu_with_icon("GridCraft  (.xlsx / .csv)", IconName::LayoutDashboard, Box::new(OpenGridFile))
                                         .menu_with_icon("WordCraft  (.docx / .md)", IconName::FileText, Box::new(OpenWordFile))
                                         .menu_with_icon("PdfCraft  (.pdf)", IconName::BookOpen, Box::new(OpenPdfFile))
@@ -276,7 +275,7 @@ where
                                         .link_with_icon("Report an Issue", IconName::TriangleAlert, "https://github.com/jlsrngo/arunika/issues")
                                         .separator()
                                         .menu_with_icon("Settings", IconName::Settings, Box::new(NavigateSettings))
-                                        .label("About Arunika · Native GPUI")
+                                        .menu_with_icon("About Arunika", IconName::Info, Box::new(OpenAbout))
                                 })
                                 .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=Help,open=true" } else { "menu=Help,open=false" };
