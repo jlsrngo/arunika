@@ -1,10 +1,10 @@
+use crate::assets::{history_icon, kanban_icon, message_square_icon, wifi_icon};
 use crate::shell::title_bar::AppRoute;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::status_bar::StatusBar;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _};
 use gpui_kit::{
-    App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 #[derive(Debug, Clone)]
@@ -47,71 +47,136 @@ where
         "Online".into()
     };
 
-    StatusBar::new()
-        .h(px(44.))
-        .px_3()
-        .py_1()
+    div()
+        .h_flex()
+        .w_full()
+        .h(px(48.))
+        .px_4()
+        .items_center()
+        .justify_between()
+        .flex_shrink_0()
         .bg(cx.theme().tab_bar)
         .border_t_1()
         .border_color(cx.theme().border)
         .text_xs()
-        .text_color(cx.theme().secondary_foreground)
-        .left(
+        .child(
             div()
                 .h_flex()
+                .flex_1()
+                .min_w_0()
                 .items_center()
-                .gap_2()
-                .h(px(28.))
-                .px_3()
-                .rounded_full()
-                .bg(cx.theme().secondary)
-                .border_1()
-                .border_color(cx.theme().border)
-                .text_xs()
-                .text_color(cx.theme().secondary_foreground)
-                .max_w(px(180.))
-                .child(Icon::new(IconName::Folder).size_3())
-                .child(div().truncate().child(status.workspace_label.clone())),
+                .justify_start()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .h(px(30.))
+                        .px_3()
+                        .rounded_full()
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .max_w(px(190.))
+                        .child(Icon::new(IconName::Folder).size_3())
+                        .child(div().truncate().child(status.workspace_label.clone())),
+                ),
         )
         .child(
             div()
                 .h_flex()
-                .items_center()
-                .gap_1()
-                .p_1()
-                .rounded_full()
-                .bg(cx.theme().background)
-                .children(AppRoute::all().into_iter().map(|route| {
-                    let on_select = on_select_route.clone();
-                    let id_str: SharedString = format!("nav-{}", route.label()).into();
-                    let btn = Button::new(id_str)
-                        .icon(route.icon())
-                        .label(route.label())
-                        .small()
-                        .rounded(ButtonRounded::Size(px(999.)))
-                        .on_click(move |_, window, cx| on_select(route, window, cx));
-                    if route == active_route {
-                        btn.secondary()
-                    } else {
-                        btn.ghost()
-                    }
-                })),
-        )
-        .right(
-            div()
-                .h_flex()
+                .flex_shrink_0()
                 .items_center()
                 .gap_2()
-                .h(px(28.))
-                .px_3()
+                .p_1()
                 .rounded_full()
-                .bg(cx.theme().secondary)
+                .bg(cx.theme().sidebar)
                 .border_1()
                 .border_color(cx.theme().border)
-                .text_xs()
-                .text_color(cx.theme().secondary_foreground)
-                .font_features(tabular_nums())
-                .child(Icon::new(IconName::Globe).size_3())
-                .child(run_text),
+                .children(AppRoute::all().into_iter().map(|route| {
+                    let is_active = route == active_route;
+                    let on_select = on_select_route.clone();
+                    let id_str: SharedString = format!("nav-{}", route.label()).into();
+                    let icon_color = if is_active {
+                        cx.theme().foreground
+                    } else {
+                        cx.theme().muted_foreground
+                    };
+                    let text_color = if is_active {
+                        cx.theme().foreground
+                    } else {
+                        cx.theme().secondary_foreground
+                    };
+                    div()
+                        .id(id_str)
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .h(px(28.))
+                        .px_3()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .when(is_active, |d| {
+                            d.bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().input)
+                                .font_semibold()
+                        })
+                        .when(!is_active, |d| {
+                            d.hover(|s| {
+                                s.bg(cx.theme().list_hover)
+                                    .text_color(cx.theme().foreground)
+                            })
+                        })
+                        .text_xs()
+                        .text_color(text_color)
+                        .on_click(move |_, window, cx| on_select(route, window, cx))
+                        .child(match route {
+                            AppRoute::Workstation => message_square_icon(px(14.))
+                                .text_color(icon_color)
+                                .into_any_element(),
+                            AppRoute::Tasks => kanban_icon(px(14.))
+                                .text_color(icon_color)
+                                .into_any_element(),
+                            AppRoute::History => history_icon(px(14.))
+                                .text_color(icon_color)
+                                .into_any_element(),
+                            _ => Icon::new(route.icon())
+                                .size(px(14.))
+                                .text_color(icon_color)
+                                .into_any_element(),
+                        })
+                        .child(route.label())
+                })),
+        )
+        .child(
+            div()
+                .h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .justify_end()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .h(px(30.))
+                        .px_3()
+                        .rounded_full()
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .font_features(tabular_nums())
+                        .child(
+                            wifi_icon(px(14.))
+                                .text_color(cx.theme().secondary_foreground),
+                        )
+                        .child(run_text),
+                ),
         )
 }
