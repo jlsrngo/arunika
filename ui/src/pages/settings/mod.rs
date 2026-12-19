@@ -10,8 +10,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    Anchor, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString,
+    Anchor, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -79,7 +79,8 @@ pub struct SettingsPage {
     pos_key_input: Entity<InputState>,
     pos_user_input: Entity<InputState>,
     pos_pass_input: Entity<InputState>,
-    pos_show_guide: bool,
+    pos_guide_step: Option<usize>,
+    tg_guide_step: Option<usize>,
     pos_status: PosStatusInfo,
 
     automation: OfficeAutomationPrefs,
@@ -166,7 +167,8 @@ impl SettingsPage {
                 st.set_masked(true, window, cx);
                 st
             }),
-            pos_show_guide: false,
+            pos_guide_step: None,
+            tg_guide_step: None,
             pos_status: PosStatusInfo::default(),
 
             automation: OfficeAutomationPrefs::default(),
@@ -1665,8 +1667,8 @@ impl SettingsPage {
                                     .label("Add Provider")
                                     .primary()
                                     .h(px(34.))
-                                    .px_3p5()
-                                    .rounded_lg()
+                                    .px_4()
+                                    .rounded_full()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_provider_form(window, cx);
                                     })),
@@ -2459,8 +2461,11 @@ impl SettingsPage {
                                         .label(if ping_busy { "Pinging..." } else { "Test Ping" })
                                         .secondary()
                                         .h(px(34.))
-                                        .px_3p5()
-                                        .rounded_lg()
+                                        .px_4()
+                                        .rounded_full()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().input)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.ping_provider_card(&item_for_ping, cx);
                                         })),
@@ -2472,8 +2477,11 @@ impl SettingsPage {
                                             .label("Configure")
                                             .secondary()
                                             .h(px(34.))
-                                            .px_3p5()
-                                            .rounded_lg()
+                                            .px_4()
+                                            .rounded_full()
+                                            .bg(cx.theme().background)
+                                            .border_1()
+                                            .border_color(cx.theme().input)
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_edit_provider_form(
                                                     &item_for_edit,
@@ -2488,7 +2496,7 @@ impl SettingsPage {
                                             .ghost()
                                             .w(px(34.))
                                             .h(px(34.))
-                                            .rounded_lg()
+                                            .rounded_full()
                                             .tooltip("Delete Provider")
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.delete_provider(id_del.clone(), cx);
@@ -2587,8 +2595,8 @@ impl SettingsPage {
                                 .label("Ping Bridge")
                                 .ghost()
                                 .h(px(34.))
-                                .px_3p5()
-                                .rounded_lg()
+                                .px_4()
+                                .rounded_full()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_action(
                                         "/api/providers/local-cli/ping",
@@ -2607,8 +2615,11 @@ impl SettingsPage {
                                 })
                                 .secondary()
                                 .h(px(34.))
-                                .px_3p5()
-                                .rounded_lg()
+                                .px_4()
+                                .rounded_full()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().input)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_action(
                                         "/api/providers/local-cli/harvest",
@@ -2732,10 +2743,10 @@ impl SettingsPage {
                                 .dropdown_caret(true)
                                 .secondary()
                                 .h(px(34.))
-                                .px_3p5()
-                                .rounded_lg()
+                                .px_4()
+                                .rounded_full()
                                 .border_1()
-                                .border_color(cx.theme().border)
+                                .border_color(cx.theme().input)
                                 .bg(cx.theme().background)
                                 .text_color(cx.theme().foreground),
                         )
@@ -2811,10 +2822,10 @@ impl SettingsPage {
                         .label(if ping_busy { "Pinging..." } else { "Test Ping" })
                         .secondary()
                         .h(px(34.))
-                        .px_3p5()
-                        .rounded_lg()
+                        .px_4()
+                        .rounded_full()
                         .border_1()
-                        .border_color(cx.theme().border)
+                        .border_color(cx.theme().input)
                         .bg(cx.theme().background)
                         .text_color(cx.theme().foreground)
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2831,10 +2842,10 @@ impl SettingsPage {
                         .label("Docs")
                         .secondary()
                         .h(px(34.))
-                        .px_3p5()
-                        .rounded_lg()
+                        .px_4()
+                        .rounded_full()
                         .border_1()
-                        .border_color(cx.theme().border)
+                        .border_color(cx.theme().input)
                         .bg(cx.theme().background)
                         .text_color(cx.theme().foreground)
                         .on_click(cx.listener(move |_, _, _, cx| {
@@ -2853,7 +2864,7 @@ impl SettingsPage {
                         .ghost()
                         .w(px(34.))
                         .h(px(34.))
-                        .rounded_lg()
+                        .rounded_full()
                         .tooltip(if is_expanded {
                             "Collapse Details"
                         } else {
@@ -2878,7 +2889,7 @@ impl SettingsPage {
                     .gap_2()
                     .h(px(36.))
                     .px_4()
-                    .rounded(px(10.))
+                    .rounded_full()
                     .flex_shrink_0()
                     .cursor_pointer()
                     .bg(cx.theme().primary)
@@ -2902,7 +2913,7 @@ impl SettingsPage {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .font_medium()
+                            .font_semibold()
                             .line_height(gpui_kit::relative(1.0))
                             .whitespace_nowrap()
                             .child("Connected"),
@@ -2916,7 +2927,7 @@ impl SettingsPage {
                     .gap_2()
                     .h(px(36.))
                     .px_4()
-                    .rounded(px(10.))
+                    .rounded_full()
                     .flex_shrink_0()
                     .cursor_pointer()
                     .bg(cx.theme().background)
@@ -2945,7 +2956,7 @@ impl SettingsPage {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .font_medium()
+                            .font_semibold()
                             .line_height(gpui_kit::relative(1.0))
                             .whitespace_nowrap()
                             .child("Connect"),
@@ -3186,8 +3197,11 @@ impl SettingsPage {
                                 .label("Refresh token")
                                 .secondary()
                                 .h(px(34.))
-                                .px_3p5()
-                                .rounded_lg()
+                                .px_4()
+                                .rounded_full()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().input)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.refresh_cli_action(
                                         "/api/providers/local-cli/refresh",
@@ -3203,8 +3217,8 @@ impl SettingsPage {
                                     .label("Sign out")
                                     .ghost()
                                     .h(px(34.))
-                                    .px_3p5()
-                                    .rounded_lg()
+                                    .px_4()
+                                    .rounded_full()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.sign_out_cli(sid_signout.clone(), cx);
                                     })),
@@ -3316,31 +3330,22 @@ impl SettingsPage {
                         )
                         .child(
                             Button::new("pos-setup-guide")
-                                .icon(Icon::new(IconName::BookOpen).xsmall())
+                                .icon(Icon::new(IconName::BookOpen).size_3p5())
                                 .label("Setup Guide")
                                 .secondary()
-                                .small()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().input)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.pos_show_guide = !this.pos_show_guide;
+                                    this.pos_guide_step = Some(0);
                                     cx.notify();
                                 })),
                         ),
                 ),
             )
-            .when(self.pos_show_guide, |this| {
-                this.child(
-                    Self::render_section_card(cx).child(
-                        div()
-                            .v_flex()
-                            .gap_1p5()
-                            .text_xs()
-                            .text_color(cx.theme().secondary_foreground)
-                            .child("1. Launch your ArunikaZen desktop or LAN server instance.")
-                            .child("2. Click Auto-Detect Port or enter the Host URL (e.g. http://127.0.0.1:8000).")
-                            .child("3. Paste your API Key and operator credentials, then click Test Connection and Save Configuration."),
-                    ),
-                )
-            })
             .child(
                 Self::render_section_card(cx)
                     .p_5()
@@ -3371,10 +3376,15 @@ impl SettingsPage {
                             )
                             .child(
                                 Button::new("pos-auto-detect")
-                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                     .label("Auto-Detect Port")
                                     .secondary()
-                                    .small()
+                                    .h(px(34.))
+                                    .px_4()
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().input)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run_pos_action("/api/desktop/pos-detect", window, cx);
                                     })),
@@ -3493,20 +3503,27 @@ impl SettingsPage {
                             .border_color(cx.theme().border)
                             .child(
                                 Button::new("pos-test")
-                                    .icon(Icon::new(AssetIcon::Wifi).xsmall())
+                                    .icon(Icon::new(AssetIcon::Wifi).size_3p5())
                                     .label("Test Connection")
                                     .secondary()
-                                    .small()
+                                    .h(px(34.))
+                                    .px_4()
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().input)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run_pos_action("/api/desktop/pos-test", window, cx);
                                     })),
                             )
                             .child(
                                 Button::new("pos-save")
-                                    .icon(Icon::new(IconName::Check).xsmall())
+                                    .icon(Icon::new(IconName::Check).size_3p5())
                                     .label("Save Configuration")
                                     .primary()
-                                    .small()
+                                    .h(px(34.))
+                                    .px_4()
+                                    .rounded_full()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.save_pos_config(cx);
                                     })),
@@ -3672,30 +3689,42 @@ impl SettingsPage {
                                 .gap_2()
                                 .child(
                                     Button::new("auto-test-notify")
-                                        .icon(Icon::new(IconName::Bell).xsmall())
+                                        .icon(Icon::new(IconName::Bell).size_3p5())
                                         .label("Test Notification")
                                         .secondary()
-                                        .small()
+                                        .h(px(34.))
+                                        .px_4()
+                                        .rounded_full()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().input)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.test_desktop_notification(cx);
                                         })),
                                 )
                                 .child(
                                     Button::new("auto-backup-ws")
-                                        .icon(Icon::new(IconName::Folder).xsmall())
+                                        .icon(Icon::new(IconName::Folder).size_3p5())
                                         .label("Backup Workspace")
                                         .secondary()
-                                        .small()
+                                        .h(px(34.))
+                                        .px_4()
+                                        .rounded_full()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().input)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.backup_active_workspace(cx);
                                         })),
                                 )
                                 .child(
                                     Button::new("auto-check-updates")
-                                        .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                        .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                         .label("Check Updates")
                                         .ghost()
-                                        .small()
+                                        .h(px(34.))
+                                        .px_4()
+                                        .rounded_full()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.check_for_updates(cx);
                                         })),
@@ -3739,14 +3768,35 @@ impl SettingsPage {
                                 ),
                         )
                         .child(
-                            div().flex_shrink_0().child(
-                                Switch::new("msg-enable-toggle")
-                                    .checked(self.msg_enabled)
-                                    .on_change(cx.listener(|this, checked, _, cx| {
-                                        this.msg_enabled = *checked;
-                                        cx.notify();
-                                    })),
-                            ),
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_3()
+                                .flex_shrink_0()
+                                .child(
+                                    Button::new("tg-setup-guide")
+                                        .icon(Icon::new(IconName::BookOpen).size_3p5())
+                                        .label("Setup Guide")
+                                        .secondary()
+                                        .h(px(34.))
+                                        .px_4()
+                                        .rounded_full()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().input)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.tg_guide_step = Some(0);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Switch::new("msg-enable-toggle")
+                                        .checked(self.msg_enabled)
+                                        .on_change(cx.listener(|this, checked, _, cx| {
+                                            this.msg_enabled = *checked;
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
                 )
                 .child(
@@ -3770,12 +3820,15 @@ impl SettingsPage {
                                         .pt_1()
                                         .child(
                                             Button::new("msg-test-token")
-                                                .icon(Icon::new(IconName::CircleCheck).xsmall())
+                                                .icon(Icon::new(IconName::CircleCheck).size_3p5())
                                                 .label("Test Bot Token")
                                                 .secondary()
-                                                .h(px(32.))
-                                                .px_3p5()
-                                                .rounded_lg()
+                                                .h(px(34.))
+                                                .px_4()
+                                                .rounded_full()
+                                                .bg(cx.theme().background)
+                                                .border_1()
+                                                .border_color(cx.theme().input)
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.test_telegram_token(cx);
                                                 })),
@@ -3820,8 +3873,8 @@ impl SettingsPage {
                                                 .label("Use Active Folder")
                                                 .ghost()
                                                 .h(px(28.))
-                                                .px_2p5()
-                                                .rounded_lg()
+                                                .px_3()
+                                                .rounded_full()
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     let cur = this.workspace_path.to_string();
                                                     this.msg_folder_input.update(cx, |st, cx| {
@@ -3842,10 +3895,15 @@ impl SettingsPage {
                                         )
                                         .child(
                                             Button::new("msg-browse-folder")
-                                                .icon(Icon::new(IconName::FolderOpen).xsmall())
+                                                .icon(Icon::new(IconName::FolderOpen).size_3p5())
                                                 .label("Browse...")
                                                 .secondary()
-                                                .small()
+                                                .h(px(38.))
+                                                .px_4()
+                                                .rounded_full()
+                                                .bg(cx.theme().background)
+                                                .border_1()
+                                                .border_color(cx.theme().input)
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.browse_messaging_folder(window, cx);
                                                 })),
@@ -3869,10 +3927,12 @@ impl SettingsPage {
                         .border_color(cx.theme().border)
                         .child(
                             Button::new("msg-save")
-                                .icon(Icon::new(IconName::Check).xsmall())
+                                .icon(Icon::new(IconName::Check).size_3p5())
                                 .label("Save Configuration")
                                 .primary()
-                                .small()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.save_messaging_config(cx);
                                 })),
@@ -3914,7 +3974,12 @@ impl SettingsPage {
                             Button::new("wa-check-qr")
                                 .label("Check QR Status")
                                 .secondary()
-                                .small()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().input)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.check_whatsapp_qr(cx);
                                 })),
@@ -3925,7 +3990,9 @@ impl SettingsPage {
                             Button::new("wa-logout")
                                 .label("Disconnect")
                                 .danger()
-                                .small()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let engine = this.engine.clone();
                                     cx.spawn(async move |this, cx| {
@@ -4144,14 +4211,35 @@ impl SettingsPage {
                             .border_t_1()
                             .border_color(cx.theme().border)
                             .child(
-                                Button::new("acc-signin")
-                                    .icon(Icon::new(IconName::ArrowRight).xsmall())
-                                    .label("Sign In")
-                                    .primary()
-                                    .small()
+                                div()
+                                    .id("acc-signin")
+                                    .h_flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_2()
+                                    .h(px(36.))
+                                    .px_5()
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(cx.theme().primary)
+                                    .text_color(cx.theme().primary_foreground)
+                                    .hover(|d| d.bg(cx.theme().primary_hover))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.save_local_account(cx);
-                                    })),
+                                    }))
+                                    .child(
+                                        Icon::new(IconName::ArrowRight)
+                                            .size_3p5()
+                                            .text_color(cx.theme().primary_foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_semibold()
+                                            .line_height(gpui_kit::relative(1.0))
+                                            .whitespace_nowrap()
+                                            .child("Sign In"),
+                                    ),
                             ),
                     )
                     .child(
@@ -4209,6 +4297,937 @@ impl SettingsPage {
 
         container
     }
+
+    fn render_pos_guide_modal(&self, step: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let host_url = self.pos_host_input.read(cx).value().trim().to_string();
+        let display_host = if host_url.is_empty() {
+            "http://127.0.0.1:5000".to_string()
+        } else {
+            host_url
+        };
+        let display_host_copy = display_host.clone();
+        let step_labels = ["1. Server Host", "2. API Key", "3. Cashier ID", "4. Sync Test"];
+        let mut tabs = div()
+            .h_flex()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded_full()
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().border);
+        for (idx, lbl) in step_labels.iter().enumerate() {
+            let active = step == idx;
+            tabs = tabs.child(
+                div()
+                    .id(SharedString::from(format!("pos-guide-tab-{}", idx)))
+                    .flex_1()
+                    .min_w_0()
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(32.))
+                    .px_3()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_xs()
+                    .when(active, |d| {
+                        d.bg(cx.theme().secondary)
+                            .border_1()
+                            .border_color(cx.theme().input)
+                            .text_color(cx.theme().foreground)
+                            .font_semibold()
+                    })
+                    .when(!active, |d| {
+                        d.text_color(cx.theme().secondary_foreground)
+                            .hover(|s| s.bg(cx.theme().list_hover).text_color(cx.theme().foreground))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pos_guide_step = Some(idx);
+                        cx.notify();
+                    }))
+                    .child(div().truncate().child(*lbl)),
+            );
+        }
+
+        let body = match step {
+            0 => div()
+                .v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .h(px(22.))
+                                .rounded_full()
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().input)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_semibold()
+                                .font_features(tabular_nums())
+                                .child("1"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("ArunikaZen Host URL & Port Detection"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("ArunikaZen runs locally on your machine on port 5000 by default. If multiple services are running, it dynamically falls back between port 5000 and 5100."),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_2()
+                        .p_4()
+                        .rounded_xl()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child("Configured / Detected Host URL:"),
+                                )
+                                .child(
+                                    Button::new("pos-guide-copy-url")
+                                        .icon(Icon::new(AssetIcon::Copy).size_3())
+                                        .label("Copy")
+                                        .ghost()
+                                        .h(px(28.))
+                                        .px_3()
+                                        .rounded_full()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                display_host_copy.clone(),
+                                            ));
+                                            this.set_banner(true, "Copied Host URL.", cx);
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .px_3()
+                                .py_2()
+                                .rounded_lg()
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(display_host),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Tip: Click 'Auto-Detect Port' next to the host input anytime to automatically discover your running ArunikaZen server."),
+                ),
+            1 => div()
+                .v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .h(px(22.))
+                                .rounded_full()
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().input)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_semibold()
+                                .font_features(tabular_nums())
+                                .child("2"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Integration API Key (Bearer Token)"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("Arunika Agent requires an authorized Bearer Token to access atomic sales order execution, stock queries, and drawer audits."),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1p5()
+                        .p_4()
+                        .rounded_xl()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child("1. Open the ArunikaZen desktop app.")
+                        .child("2. Navigate to Settings > Integration & API Key.")
+                        .child("3. Click 'Generate Token' or copy the active integration key.")
+                        .child("4. Paste the key into the 'API Key / Access Token' field."),
+                ),
+            2 => div()
+                .v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .h(px(22.))
+                                .rounded_full()
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().input)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_semibold()
+                                .font_features(tabular_nums())
+                                .child("3"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Cashier Operator Code & Authentication"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("Transactions and inventory deductions in ArunikaZen must be tied to a valid cashier identity for regulatory compliance and audit logs."),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_2()
+                        .p_4()
+                        .rounded_xl()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .child(
+                            div()
+                                .text_color(cx.theme().secondary_foreground)
+                                .child("Operator Code: Your registered cashier username (e.g., OPERATOR or cashier01). Normal uppercase and lowercase are supported."),
+                        )
+                        .child(
+                            div()
+                                .text_color(cx.theme().secondary_foreground)
+                                .child("Operator Password: The cashier shift PIN or password used to authorize register operations."),
+                        ),
+                ),
+            _ => div()
+                .v_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(22.))
+                                .h(px(22.))
+                                .rounded_full()
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().input)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_xs()
+                                .font_semibold()
+                                .font_features(tabular_nums())
+                                .child("4"),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Test Connection & Ready to Work"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("Click 'Test Connection' below the credentials form. Once verified, the Connected Store name and Active Operator badge will light up."),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_start()
+                        .gap_2p5()
+                        .p_4()
+                        .rounded_xl()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            Icon::new(IconName::CircleCheck)
+                                .size_4()
+                                .flex_shrink_0()
+                                .text_color(cx.theme().foreground),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child("Arunika Agent is now ready to query real-time store stock, check prices, and process sales orders directly from your chat prompt."),
+                        ),
+                ),
+        };
+
+        div()
+            .id("pos-guide-scrim")
+            .absolute()
+            .inset_0()
+            .bg(cx.theme().overlay)
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pos_guide_step = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("pos-guide-card")
+                    .v_flex()
+                    .w_full()
+                    .max_w(px(620.))
+                    .p_6()
+                    .gap_5()
+                    .rounded_xl()
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_start()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .w(px(36.))
+                                            .h(px(36.))
+                                            .flex_shrink_0()
+                                            .rounded_lg()
+                                            .bg(cx.theme().secondary)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(Icon::new(IconName::BookOpen).size_4()),
+                                    )
+                                    .child(
+                                        div()
+                                            .v_flex()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_base()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child("ArunikaZen Connection Guide"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child("Connect Arunika Agent to your ArunikaZen retail transaction engine"),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                Button::new("pos-guide-close-x")
+                                    .icon(Icon::new(IconName::Close).size_3p5())
+                                    .ghost()
+                                    .w(px(30.))
+                                    .h(px(30.))
+                                    .rounded_full()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.pos_guide_step = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(tabs)
+                    .child(body)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                Button::new("pos-guide-prev")
+                                    .icon(Icon::new(IconName::ChevronLeft).size_3p5())
+                                    .label("Previous")
+                                    .secondary()
+                                    .h(px(34.))
+                                    .px_4()
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().input)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if step > 0 {
+                                            this.pos_guide_step = Some(step - 1);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!("{} / 4", step + 1)),
+                            )
+                            .child(
+                                Button::new("pos-guide-next")
+                                    .label(if step >= 3 { "Got it, Close" } else { "Next" })
+                                    .primary()
+                                    .h(px(34.))
+                                    .px_5()
+                                    .rounded_full()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if step >= 3 {
+                                            this.pos_guide_step = None;
+                                        } else {
+                                            this.pos_guide_step = Some(step + 1);
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+    }
+
+    fn render_telegram_guide_modal(&self, step: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let step_labels = ["1. Create Bot", "2. Copy Token", "3. Whitelist ID", "4. Ready"];
+        let mut tabs = div()
+            .h_flex()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded_full()
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().border);
+        for (idx, lbl) in step_labels.iter().enumerate() {
+            let active = step == idx;
+            tabs = tabs.child(
+                div()
+                    .id(SharedString::from(format!("tg-guide-tab-{}", idx)))
+                    .flex_1()
+                    .min_w_0()
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(32.))
+                    .px_3()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_xs()
+                    .when(active, |d| {
+                        d.bg(cx.theme().secondary)
+                            .border_1()
+                            .border_color(cx.theme().input)
+                            .text_color(cx.theme().foreground)
+                            .font_semibold()
+                    })
+                    .when(!active, |d| {
+                        d.text_color(cx.theme().secondary_foreground)
+                            .hover(|s| s.bg(cx.theme().list_hover).text_color(cx.theme().foreground))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tg_guide_step = Some(idx);
+                        cx.notify();
+                    }))
+                    .child(div().truncate().child(*lbl)),
+            );
+        }
+
+        let body = match step {
+            0 => div()
+                .v_flex()
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Step 1 of 4"),
+                        )
+                        .child(
+                            Button::new("tg-open-botfather")
+                                .icon(Icon::new(AssetIcon::ExternalLink).size_3())
+                                .label("Open @BotFather on Telegram")
+                                .ghost()
+                                .h(px(28.))
+                                .px_3()
+                                .rounded_full()
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.open_url("https://t.me/BotFather");
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Create a New Bot via @BotFather"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("1. Open Telegram on your phone or desktop and search for @BotFather (or click the link above)."),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("2. Send the command:")
+                        .child(
+                            Button::new("tg-copy-newbot")
+                                .icon(Icon::new(AssetIcon::Copy).size_3())
+                                .label("/newbot")
+                                .secondary()
+                                .h(px(28.))
+                                .px_3()
+                                .rounded_full()
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().input)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        "/newbot".to_string(),
+                                    ));
+                                    this.set_banner(true, "Copied /newbot.", cx);
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("3. Choose a display name (e.g. My Document Assistant) and a username ending in 'bot' (e.g. arunika_work_bot)."),
+                ),
+            1 => div()
+                .v_flex()
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Step 2 of 4"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("API Token"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Copy the HTTP API Token"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("After choosing a username, @BotFather replies with your bot token:"),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1p5()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Example message from BotFather:"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Use this token to access the HTTP API:"),
+                        )
+                        .child(
+                            div()
+                                .px_2p5()
+                                .py_1p5()
+                                .rounded_md()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child("7821938210:AAEtVL2_xPQrstUVwXyZ1234"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("Copy the entire token string and paste it into the Telegram Bot Token field."),
+                ),
+            2 => div()
+                .v_flex()
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Step 3 of 4"),
+                        )
+                        .child(
+                            Button::new("tg-open-userinfobot")
+                                .icon(Icon::new(AssetIcon::ExternalLink).size_3())
+                                .label("Open @userinfobot on Telegram")
+                                .ghost()
+                                .h(px(28.))
+                                .px_3()
+                                .rounded_full()
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.open_url("https://t.me/userinfobot");
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Whitelist Your Telegram Account (Security)"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("To ensure only you can control Arunika on your PC:"),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("1. Open @userinfobot on Telegram (click the link above).")
+                        .child("2. Send any message or click /start to receive your numeric User ID (e.g. 123456789).")
+                        .child("3. Copy this number and paste it into the Allowed Telegram User ID field."),
+                ),
+            _ => div()
+                .v_flex()
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Final Step"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Ready to Use!"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Save & Start Messaging"),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1p5()
+                        .text_xs()
+                        .text_color(cx.theme().secondary_foreground)
+                        .child("1. Turn the toggle switch ON, then click Save Configuration.")
+                        .child("2. Open your new bot on Telegram and send /start.")
+                        .child("3. Send any document instruction, for example:"),
+                )
+                .child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child("\"summarize these sales notes into summary.xlsx\""),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child(Icon::new(IconName::Check).size_3p5())
+                        .child("Arunika on your PC will process the document and reply back to your phone."),
+                ),
+        };
+
+        div()
+            .id("tg-guide-scrim")
+            .absolute()
+            .inset_0()
+            .bg(cx.theme().overlay)
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.tg_guide_step = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("tg-guide-card")
+                    .v_flex()
+                    .w_full()
+                    .max_w(px(620.))
+                    .p_6()
+                    .gap_5()
+                    .rounded_xl()
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_start()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .w(px(36.))
+                                            .h(px(36.))
+                                            .flex_shrink_0()
+                                            .rounded_lg()
+                                            .bg(cx.theme().secondary)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(Icon::new(IconName::BookOpen).size_4()),
+                                    )
+                                    .child(
+                                        div()
+                                            .v_flex()
+                                            .gap(px(2.))
+                                            .child(
+                                                div()
+                                                    .text_base()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child("Telegram Bot Setup Guide"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child("Connect your Telegram bot in 4 simple steps (takes 2-3 minutes)"),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                Button::new("tg-guide-close-x")
+                                    .icon(Icon::new(IconName::Close).size_3p5())
+                                    .ghost()
+                                    .w(px(30.))
+                                    .h(px(30.))
+                                    .rounded_full()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.tg_guide_step = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(tabs)
+                    .child(body)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                Button::new("tg-guide-prev")
+                                    .icon(Icon::new(IconName::ChevronLeft).size_3p5())
+                                    .label("Previous")
+                                    .secondary()
+                                    .h(px(34.))
+                                    .px_4()
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().input)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if step > 0 {
+                                            this.tg_guide_step = Some(step - 1);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!("{} / 4", step + 1)),
+                            )
+                            .child(
+                                Button::new("tg-guide-next")
+                                    .label(if step >= 3 { "Done & Close Guide" } else { "Next" })
+                                    .primary()
+                                    .h(px(34.))
+                                    .px_5()
+                                    .rounded_full()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if step >= 3 {
+                                            this.tg_guide_step = None;
+                                        } else {
+                                            this.tg_guide_step = Some(step + 1);
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+    }
 }
 
 fn tab_icon(tab: SettingsTab) -> IconName {
@@ -4243,8 +5262,8 @@ impl Render for SettingsPage {
                     .justify_center()
                     .gap_2()
                     .h(px(38.))
-                    .px_3()
-                    .rounded_xl()
+                    .px_3p5()
+                    .rounded_full()
                     .cursor_pointer()
                     .border_1()
                     .text_xs()
@@ -4390,12 +5409,15 @@ impl Render for SettingsPage {
             .overflow_hidden()
             .child(
                 div()
+                    .v_flex()
                     .size_full()
+                    .min_h_full()
                     .px_6()
                     .pb_6()
                     .child(
                         div()
                             .v_flex()
+                            .flex_1()
                             .w_full()
                             .max_w(px(1020.0))
                             .mx_auto()
@@ -4419,6 +5441,7 @@ impl Render for SettingsPage {
             );
 
         div()
+            .relative()
             .v_flex()
             .flex_1()
             .size_full()
@@ -4428,5 +5451,11 @@ impl Render for SettingsPage {
             .bg(cx.theme().background)
             .child(header)
             .child(body)
+            .when_some(self.pos_guide_step, |this, step| {
+                this.child(self.render_pos_guide_modal(step, cx))
+            })
+            .when_some(self.tg_guide_step, |this, step| {
+                this.child(self.render_telegram_guide_modal(step, cx))
+            })
     }
 }

@@ -668,13 +668,32 @@ impl Render for ChatPanel {
                     .border_color(cx.theme().sidebar_border)
                     .child(
                         div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1p5()
                             .flex_1()
                             .min_w_0()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(self.active_title.clone()),
+                            .child(
+                                Button::new("chat-close-panel")
+                                    .debug_selector(|| "chat-close-panel".into())
+                                    .icon(IconName::PanelRightClose)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Hide Chat Panel (Ctrl+J)")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(ChatPanelEvent::RequestClosePanel);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(self.active_title.clone()),
+                            ),
                     )
                     .child(
                         div()
@@ -744,17 +763,6 @@ impl Render for ChatPanel {
                                     .tooltip("New Chat")
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.create_new_chat(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("chat-close-panel")
-                                    .debug_selector(|| "chat-close-panel".into())
-                                    .icon(IconName::PanelRightClose)
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip("Hide Chat Panel (Ctrl+J)")
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(ChatPanelEvent::RequestClosePanel);
                                     })),
                             ),
                     ),

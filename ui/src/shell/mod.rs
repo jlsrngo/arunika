@@ -22,7 +22,7 @@ use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin, PanelHandle};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
@@ -1305,26 +1305,46 @@ impl Render for WorkstationShell {
                                 .child(
                                     div()
                                         .h_flex()
-                                        .items_center()
+                                        .items_start()
+                                        .justify_between()
                                         .gap_3()
-                                        .child(crate::assets::arunika_logo(px(28.)).text_color(cx.theme().foreground))
                                         .child(
                                             div()
-                                                .v_flex()
-                                                .gap(px(2.))
+                                                .h_flex()
+                                                .items_center()
+                                                .gap_3()
+                                                .child(crate::assets::arunika_logo(px(28.)).text_color(cx.theme().foreground))
                                                 .child(
                                                     div()
-                                                        .text_lg()
-                                                        .font_semibold()
-                                                        .text_color(cx.theme().foreground)
-                                                        .child("Arunika"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(cx.theme().muted_foreground)
-                                                        .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                                                        .v_flex()
+                                                        .gap(px(2.))
+                                                        .child(
+                                                            div()
+                                                                .text_lg()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child("Arunika"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(cx.theme().muted_foreground)
+                                                                .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                                                        ),
                                                 ),
+                                        )
+                                        .child(
+                                            gpui_kit::component::button::Button::new("about-x-btn")
+                                                .icon(Icon::new(IconName::Close).size_3p5())
+                                                .ghost()
+                                                .w(px(30.))
+                                                .h(px(30.))
+                                                .rounded_full()
+                                                .tooltip("Close")
+                                                .on_click(cx.listener(|shell, _, _, cx| {
+                                                    shell.about_open = false;
+                                                    cx.notify();
+                                                })),
                                         ),
                                 )
                                 .child(
@@ -1337,15 +1357,29 @@ impl Render for WorkstationShell {
                                     div()
                                         .h_flex()
                                         .justify_end()
+                                        .pt_1()
                                         .child(
-                                            gpui_kit::component::button::Button::new("about-close-btn")
-                                                .label("Close")
-                                                .secondary()
-                                                .small()
+                                            div()
+                                                .id("about-close-btn")
+                                                .h_flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .h(px(34.))
+                                                .px_5()
+                                                .rounded_full()
+                                                .cursor_pointer()
+                                                .bg(cx.theme().background)
+                                                .border_1()
+                                                .border_color(cx.theme().input)
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .hover(|s| s.bg(cx.theme().list_hover))
                                                 .on_click(cx.listener(|shell, _, _, cx| {
                                                     shell.about_open = false;
                                                     cx.notify();
-                                                })),
+                                                }))
+                                                .child("Close"),
                                         ),
                                 ),
                         ),

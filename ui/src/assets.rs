@@ -50,7 +50,9 @@ gpui_kit::assets::icon_assets!(
         Lock,
         SlidersHorizontal,
         User,
-        Globe
+        Globe,
+        Copy,
+        ExternalLink
     ]
 );
 
