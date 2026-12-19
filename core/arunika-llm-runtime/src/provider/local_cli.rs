@@ -414,6 +414,9 @@ async fn handle_local_cli_status_inner() -> Response {
         "detail": "Built-in Rust Local-CLI Bridge active"
     });
 
+    let cfg = read_arunika_config();
+    let active_cli = detect_active_cli_target(&cfg, &sources);
+
     let mut data_envelope = json!({
         "claude": claude_slot,
         "opencode": opencode_slot,
@@ -423,6 +426,7 @@ async fn handle_local_cli_status_inner() -> Response {
         "codex": codex_slot,
         "bridgePort": LOCAL_CLI_BRIDGE_PORT,
         "bridgeRunning": true,
+        "activeCli": active_cli,
         "discovered": build_discovered_list(),
         "registry": build_cli_provider_registry()
     });
@@ -433,6 +437,7 @@ async fn handle_local_cli_status_inner() -> Response {
         "bridgeRunning": true,
         "bridgePort": LOCAL_CLI_BRIDGE_PORT,
         "bridgeUrl": format!("http://127.0.0.1:{}/v1", LOCAL_CLI_BRIDGE_PORT),
+        "activeCli": active_cli,
         "sources": sources,
         "quotas": quotas,
         "data": data_envelope
@@ -471,11 +476,71 @@ pub async fn handle_local_cli_discovered() -> Response {
     Json(json!({ "data": build_discovered_list() })).into_response()
 }
 
+fn normalize_cli_target_id(raw: &str) -> &str {
+    match raw.trim() {
+        "claude-cli" | "claude-code" | "claude" => "claude",
+        "opencode-zen" | "opencode" => "opencode",
+        "antigravity-local" | "antigravity" | "gemini-cli" => "antigravity",
+        "codex-cli" | "codex" => "codex",
+        "kiro-cli" | "kiro" => "kiro",
+        "9router" => "9router",
+        other => other,
+    }
+}
+
+pub fn detect_active_cli_target(
+    cfg: &Value,
+    sources: &serde_json::Map<String, Value>,
+) -> Option<String> {
+    if cfg
+        .pointer("/provider/local-cli/active")
+        .and_then(|v| v.as_bool())
+        == Some(false)
+    {
+        return None;
+    }
+    if let Some(raw) = cfg.get("activeCli").and_then(|v| v.as_str()) {
+        let norm = normalize_cli_target_id(raw);
+        if !norm.is_empty() {
+            return Some(norm.to_string());
+        }
+    }
+    if let Some(m) = cfg.get("model").and_then(|v| v.as_str()) {
+        let (pid, mid) = m.split_once('/').unwrap_or(("", m));
+        let norm_pid = normalize_cli_target_id(pid);
+        if matches!(
+            norm_pid,
+            "codex" | "claude" | "kiro" | "antigravity" | "opencode" | "9router"
+        ) {
+            return Some(norm_pid.to_string());
+        }
+        if pid == "local-cli" || pid.is_empty() {
+            for target in ["codex", "claude", "kiro", "antigravity", "opencode", "9router"] {
+                if default_models_for_target(target).contains(&mid) {
+                    return Some(target.to_string());
+                }
+            }
+        }
+    }
+    for target in ["codex", "claude", "kiro", "antigravity", "opencode"] {
+        if sources
+            .get(target)
+            .and_then(|v| v.get("connected"))
+            .and_then(|v| v.as_bool())
+            == Some(true)
+        {
+            return Some(target.to_string());
+        }
+    }
+    None
+}
+
 pub async fn handle_local_cli_connect(Json(body): Json<Value>) -> Response {
-    let target = body
+    let raw_target = body
         .get("target")
         .and_then(|v| v.as_str())
         .unwrap_or("kiro");
+    let target = normalize_cli_target_id(raw_target);
     let default_mods = default_models_for_target(target);
     let chosen_model = body
         .get("model")
@@ -486,80 +551,92 @@ pub async fn handle_local_cli_connect(Json(body): Json<Value>) -> Response {
     harvest_all();
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
 
-    let pid = match target {
-        "claude" => "claude-cli",
-        "opencode" => "opencode-zen",
-        "antigravity" => "antigravity-local",
-        "9router" => "9router",
-        "codex" => "codex-cli",
-        "kiro" => "kiro-cli",
-        other => other,
-    };
-    let disp_name = match target {
-        "claude" => "Claude Code (Local Subscription)",
-        "opencode" => "OpenCode Zen (Local CLI)",
-        "antigravity" => "Antigravity (Local Account)",
-        "9router" => "9Router (Local AI Hub)",
-        "codex" => "OpenAI Codex (ChatGPT Subscription)",
-        "kiro" => "Kiro (AWS CodeWhisperer)",
-        other => other,
-    };
     let base_url = format!("http://127.0.0.1:{}/v1", LOCAL_CLI_BRIDGE_PORT);
 
     let mut cfg = read_arunika_config();
     if cfg.get("provider").and_then(|v| v.as_object()).is_none() {
         cfg["provider"] = json!({});
     }
-    let mut models_obj = serde_json::Map::new();
-    for m in &default_mods {
-        models_obj.insert(
-            (*m).to_string(),
+
+    if let Some(prov_map) = cfg.get_mut("provider").and_then(|v| v.as_object_mut()) {
+        for stale in [
+            "claude-cli",
+            "opencode-zen",
+            "antigravity-local",
+            "codex-cli",
+            "kiro-cli",
+            "9router",
+        ] {
+            prov_map.remove(stale);
+        }
+        let kiro_is_local = prov_map
+            .get("kiro")
+            .and_then(|v| {
+                v.pointer("/options/baseURL")
+                    .or_else(|| v.get("api"))
+                    .and_then(|u| u.as_str())
+            })
+            .map(|u| u.contains(&format!(":{}", LOCAL_CLI_BRIDGE_PORT)) || u.trim().is_empty())
+            .unwrap_or(false);
+        if kiro_is_local {
+            prov_map.remove("kiro");
+        }
+    }
+
+    if cfg.pointer("/provider/local-cli").is_none() {
+        let mut models_obj = serde_json::Map::new();
+        for m in &default_mods {
+            models_obj.insert(
+                (*m).to_string(),
+                json!({
+                    "name": m,
+                    "attachment": true,
+                    "reasoning": true,
+                    "tool_call": true,
+                    "limit": { "context": 200000, "output": 32768 }
+                }),
+            );
+        }
+        models_obj.entry(chosen_model.to_string()).or_insert_with(|| {
             json!({
-                "name": m,
+                "name": chosen_model,
                 "attachment": true,
                 "reasoning": true,
                 "tool_call": true,
                 "limit": { "context": 200000, "output": 32768 }
-            }),
-        );
+            })
+        });
+        cfg["provider"]["local-cli"] = json!({
+            "name": "Local CLI (Zero-Config)",
+            "npm": "@ai-sdk/openai-compatible",
+            "api": base_url,
+            "active": true,
+            "options": {
+                "baseURL": base_url,
+                "apiKey": "local-cli-bridge"
+            },
+            "models": models_obj
+        });
+    } else if let Some(lc) = cfg
+        .pointer_mut("/provider/local-cli")
+        .and_then(|v| v.as_object_mut())
+    {
+        lc.insert("active".to_string(), Value::Bool(true));
     }
-    models_obj.entry(chosen_model.to_string()).or_insert_with(|| {
-        json!({
-            "name": chosen_model,
-            "attachment": true,
-            "reasoning": true,
-            "tool_call": true,
-            "limit": { "context": 200000, "output": 32768 }
-        })
-    });
 
-    cfg["provider"][pid] = json!({
-        "name": disp_name,
-        "type": "openai",
-        "npm": "@ai-sdk/openai-compatible",
-        "api": base_url,
-        "defaultModel": chosen_model,
-        "active": true,
-        "priority": 1,
-        "options": {
-            "baseURL": base_url,
-            "apiKey": format!("local-cli-{}", target)
-        },
-        "models": models_obj
-    });
+    cfg["activeCli"] = Value::String(target.to_string());
     cfg["model"] = Value::String(format!("local-cli/{}", chosen_model));
     write_arunika_config(&cfg);
 
     Json(json!({
         "data": {
-            "id": pid,
-            "name": disp_name,
-            "type": "openai",
+            "id": "local-cli",
+            "target": target,
+            "activeCli": target,
             "baseUrl": base_url,
-            "apiKey": format!("local-cli-{}", target),
             "model": chosen_model,
             "active": true,
-            "priority": 1
+            "message": format!("Activated {} ({})", target, chosen_model)
         }
     }))
     .into_response()
@@ -859,4 +936,40 @@ pub async fn handle_local_cli_delete(AxumPath(source): AxumPath<String>) -> Resp
     let removed = remove_credential(&source);
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
     Json(json!({ "ok": removed })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_single_active_cli_target_from_config_or_model() {
+        let mut sources = serde_json::Map::new();
+        sources.insert("codex".to_string(), json!({ "connected": true }));
+        sources.insert("antigravity".to_string(), json!({ "connected": true }));
+
+        let explicit = json!({
+            "activeCli": "antigravity",
+            "model": "local-cli/gpt-5.6-terra",
+            "provider": { "local-cli": { "active": true } }
+        });
+        assert_eq!(
+            detect_active_cli_target(&explicit, &sources).as_deref(),
+            Some("antigravity")
+        );
+
+        let inferred = json!({
+            "model": "local-cli/gemini-3.8-pro-high"
+        });
+        assert_eq!(
+            detect_active_cli_target(&inferred, &sources).as_deref(),
+            Some("antigravity")
+        );
+
+        let disabled = json!({
+            "activeCli": "codex",
+            "provider": { "local-cli": { "active": false } }
+        });
+        assert_eq!(detect_active_cli_target(&disabled, &sources), None);
+    }
 }

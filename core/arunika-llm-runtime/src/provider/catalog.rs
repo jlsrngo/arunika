@@ -246,8 +246,10 @@ pub fn build_ui_providers_list_from_config(cfg: &Value) -> Vec<Value> {
                 .and_then(|v| v.as_object())
                 .and_then(|m| m.keys().next().cloned())
                 .unwrap_or_default();
-            let active = active_model_str.starts_with(&format!("{}/", pid))
-                || pval.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
+            let active = pval
+                .get("active")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             let selected_model = if let Some(rest) = active_model_str.strip_prefix(&format!("{}/", pid)) {
                 rest.to_string()
             } else {
@@ -453,6 +455,13 @@ pub async fn handle_ui_providers_state(
                     });
                 }
             }
+        }
+    }
+    if body.get("active").and_then(|v| v.as_bool()) == Some(false) {
+        let prefix = format!("{}/", pid);
+        let current_model = cfg.get("model").and_then(|v| v.as_str()).unwrap_or("");
+        if current_model.starts_with(&prefix) {
+            cfg["model"] = Value::Null;
         }
     }
     if let Some(m) = body.get("model").and_then(|v| v.as_str()) {
@@ -852,5 +861,27 @@ mod tests {
         assert_eq!(kenari["apiKey"], "kn-test-provider-key-001");
         assert_eq!(kenari["model"], "kenari-pro");
         assert_eq!(kenari["active"], true);
+    }
+
+    #[test]
+    fn test_build_ui_providers_list_respects_explicit_active_false() {
+        let cfg = json!({
+            "model": "kenari/kenari-pro",
+            "provider": {
+                "kenari": {
+                    "name": "Kenari AI",
+                    "active": false,
+                    "options": {
+                        "baseURL": "https://api.kenari.example/v1",
+                        "apiKey": "kn-test"
+                    },
+                    "models": {
+                        "kenari-pro": { "name": "Kenari Pro" }
+                    }
+                }
+            }
+        });
+        let list = build_ui_providers_list_from_config(&cfg);
+        assert_eq!(list[0]["active"], false);
     }
 }
