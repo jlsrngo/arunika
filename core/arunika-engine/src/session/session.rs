@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::broadcast;
 
 pub struct EngineSessionState {
-    store: Mutex<SessionStoreData>,
+    store: Mutex<Option<SessionStoreData>>,
     store_path: Option<PathBuf>,
     active_runs: Mutex<HashMap<String, bool>>,
     event_tx: broadcast::Sender<Value>,
@@ -15,10 +15,9 @@ pub struct EngineSessionState {
 
 impl EngineSessionState {
     pub fn with_store_file(path: PathBuf) -> Self {
-        let initial = load_store_from(&path);
         let (event_tx, _) = broadcast::channel(512);
         Self {
-            store: Mutex::new(initial),
+            store: Mutex::new(None),
             store_path: Some(path),
             active_runs: Mutex::new(HashMap::new()),
             event_tx,
@@ -28,7 +27,7 @@ impl EngineSessionState {
     pub fn in_memory() -> Self {
         let (event_tx, _) = broadcast::channel(512);
         Self {
-            store: Mutex::new(SessionStoreData::default()),
+            store: Mutex::new(Some(SessionStoreData::default())),
             store_path: None,
             active_runs: Mutex::new(HashMap::new()),
             event_tx,
@@ -45,7 +44,14 @@ impl EngineSessionState {
         F: FnOnce(&mut SessionStoreData) -> R,
     {
         let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut guard)
+        if guard.is_none() {
+            let loaded = match &self.store_path {
+                Some(p) => load_store_from(p),
+                None => SessionStoreData::default(),
+            };
+            *guard = Some(loaded);
+        }
+        f(guard.as_mut().expect("store initialized"))
     }
 
     pub fn save_store(&self, store: &SessionStoreData) {
