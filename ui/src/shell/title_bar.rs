@@ -5,6 +5,7 @@ use crate::shell::{
     OpenWorkspaceSearch, SaveActiveTab, ToggleLeftPanel, ToggleRightPanel, ToggleTheme,
     ToggleWordWrap,
 };
+use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar};
@@ -74,7 +75,6 @@ where
         IconName::Moon
     };
     let file_focus = action_focus.clone();
-    let edit_focus = action_focus.clone();
     let view_focus = action_focus.clone();
     let apps_focus = action_focus.clone();
     let help_focus = action_focus;
@@ -140,9 +140,18 @@ where
                                         .ghost()
                                         .xsmall()
                                         .dropdown_menu(move |menu, _, _| {
-                                            menu.action_context(edit_focus.clone())
-                                                .menu("Toggle Word Wrap", Box::new(ToggleWordWrap))
-                                                .menu("Search Sessions", Box::new(OpenQuickOpenSessions))
+                                            menu.menu_with_icon("Undo", IconName::Undo, Box::new(Undo))
+                                                .menu_with_icon("Redo", IconName::Redo, Box::new(Redo))
+                                                .separator()
+                                                .menu_with_icon("Cut", IconName::Dash, Box::new(Cut))
+                                                .menu_with_icon("Copy", IconName::Copy, Box::new(Copy))
+                                                .menu_with_icon("Paste", IconName::Inbox, Box::new(Paste))
+                                                .menu_with_icon("Select All", IconName::Check, Box::new(SelectAll))
+                                                .separator()
+                                                .menu_with_icon("Find in Session...", IconName::Search, Box::new(OpenQuickOpenSessions))
+                                                .menu_with_icon("Search in Workspace...", IconName::Search, Box::new(OpenWorkspaceSearch))
+                                                .separator()
+                                                .menu_with_icon("Preferences / Settings", IconName::Settings, Box::new(NavigateSettings))
                                         }),
                                 )
                                 .child(
