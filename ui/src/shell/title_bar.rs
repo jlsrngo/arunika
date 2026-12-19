@@ -10,7 +10,7 @@ use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    App, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    App, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, px,
 };
 
@@ -134,6 +134,7 @@ where
                         .h_flex()
                         .items_center()
                         .gap_1()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             Button::new("menu-file")
                                 .debug_selector(|| "menu-file".into())
@@ -152,22 +153,13 @@ where
                                         .menu_with_icon("Preferences / Settings", IconName::Settings, Box::new(NavigateSettings))
                                         .menu_with_icon("Exit Window", IconName::Close, Box::new(ExitWindow))
                                 })
-                                .on_open_change(|open, window, _| {
-                                    let started = std::time::Instant::now();
+                                .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=File,open=true" } else { "menu=File,open=false" };
                                     crate::engine_api::perf::record_metric(
                                         "ui.titlebar.menu_open_change",
-                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        0.0,
                                         Some(tag),
                                     );
-                                    window.refresh();
-                                    window.on_next_frame(move |_, _| {
-                                        crate::engine_api::perf::record_metric(
-                                            "ui.titlebar.menu_next_frame",
-                                            started.elapsed().as_secs_f64() * 1000.0,
-                                            Some(tag),
-                                        );
-                                    });
                                 }),
                         )
                         .child(
@@ -205,22 +197,13 @@ where
                                                 .on_click(move |_, window, cx| on_pref(window, cx)),
                                         )
                                 })
-                                .on_open_change(|open, window, _| {
-                                    let started = std::time::Instant::now();
+                                .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=Edit,open=true" } else { "menu=Edit,open=false" };
                                     crate::engine_api::perf::record_metric(
                                         "ui.titlebar.menu_open_change",
-                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        0.0,
                                         Some(tag),
                                     );
-                                    window.refresh();
-                                    window.on_next_frame(move |_, _| {
-                                        crate::engine_api::perf::record_metric(
-                                            "ui.titlebar.menu_next_frame",
-                                            started.elapsed().as_secs_f64() * 1000.0,
-                                            Some(tag),
-                                        );
-                                    });
                                 }),
                         )
                         .child(
@@ -241,22 +224,13 @@ where
                                         .separator()
                                         .menu_with_icon("Toggle Fullscreen", IconName::Maximize, Box::new(ToggleFullscreen))
                                 })
-                                .on_open_change(|open, window, _| {
-                                    let started = std::time::Instant::now();
+                                .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=View,open=true" } else { "menu=View,open=false" };
                                     crate::engine_api::perf::record_metric(
                                         "ui.titlebar.menu_open_change",
-                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        0.0,
                                         Some(tag),
                                     );
-                                    window.refresh();
-                                    window.on_next_frame(move |_, _| {
-                                        crate::engine_api::perf::record_metric(
-                                            "ui.titlebar.menu_next_frame",
-                                            started.elapsed().as_secs_f64() * 1000.0,
-                                            Some(tag),
-                                        );
-                                    });
                                 }),
                         )
                         .child(
@@ -278,22 +252,13 @@ where
                                         .menu_with_icon("Knowledge", IconName::BookOpen, Box::new(NavigateKnowledge))
                                         .menu_with_icon("History", IconName::Inbox, Box::new(NavigateHistory))
                                 })
-                                .on_open_change(|open, window, _| {
-                                    let started = std::time::Instant::now();
+                                .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=Apps,open=true" } else { "menu=Apps,open=false" };
                                     crate::engine_api::perf::record_metric(
                                         "ui.titlebar.menu_open_change",
-                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        0.0,
                                         Some(tag),
                                     );
-                                    window.refresh();
-                                    window.on_next_frame(move |_, _| {
-                                        crate::engine_api::perf::record_metric(
-                                            "ui.titlebar.menu_next_frame",
-                                            started.elapsed().as_secs_f64() * 1000.0,
-                                            Some(tag),
-                                        );
-                                    });
                                 }),
                         )
                         .child(
@@ -313,22 +278,13 @@ where
                                         .menu_with_icon("Settings", IconName::Settings, Box::new(NavigateSettings))
                                         .label("About Arunika · Native GPUI")
                                 })
-                                .on_open_change(|open, window, _| {
-                                    let started = std::time::Instant::now();
+                                .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=Help,open=true" } else { "menu=Help,open=false" };
                                     crate::engine_api::perf::record_metric(
                                         "ui.titlebar.menu_open_change",
-                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        0.0,
                                         Some(tag),
                                     );
-                                    window.refresh();
-                                    window.on_next_frame(move |_, _| {
-                                        crate::engine_api::perf::record_metric(
-                                            "ui.titlebar.menu_next_frame",
-                                            started.elapsed().as_secs_f64() * 1000.0,
-                                            Some(tag),
-                                        );
-                                    });
                                 }),
                         ),
                 ),

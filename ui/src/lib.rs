@@ -571,4 +571,64 @@ mod tests {
             .await;
         }
     }
+
+    #[gpui_kit::test]
+    async fn no_engine_switching_between_top_menus_keeps_only_one_popup(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::{WorkstationShell, register_shell_keybindings};
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::test::{TestAppContextExt, TestWindowExt};
+        use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+            register_shell_keybindings(cx);
+        });
+
+        let (handle, _) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open headless window");
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-file", cx);
+            assert_eq!(window.find_all("popup-menu").len(), 1);
+            window.click("menu-edit", cx);
+        })
+        .unwrap();
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_millis(200),
+            |window, _| window.find_all("popup-menu").len() == 1,
+        )
+        .await;
+        cx.update_window(handle.into(), |_, window, cx| {
+            let open_count = window.find_all("popup-menu").len();
+            assert_eq!(
+                open_count, 1,
+                "switching directly File -> Edit must leave exactly 1 popup-menu open, got {open_count}"
+            );
+            let _ = cx;
+        })
+        .unwrap();
+    }
 }
