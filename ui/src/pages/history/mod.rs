@@ -35,6 +35,8 @@ pub struct HistoryPage {
     search_query: String,
     collapsed_groups: HashSet<String>,
     pending_delete_id: Option<String>,
+    editing_session_id: Option<String>,
+    rename_input: Entity<InputState>,
     confirm_cleanup: bool,
     banner: Option<(bool, SharedString)>,
     _subscriptions: Vec<Subscription>,
@@ -44,6 +46,8 @@ impl HistoryPage {
     pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search by title or project folder..."));
+        let rename_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Enter new session title..."));
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
             if let InputEvent::Change = event {
                 this.search_query = state.read(cx).value().to_string();
@@ -58,6 +62,8 @@ impl HistoryPage {
             search_query: String::new(),
             collapsed_groups: HashSet::new(),
             pending_delete_id: None,
+            editing_session_id: None,
+            rename_input,
             confirm_cleanup: false,
             banner: None,
             _subscriptions: vec![search_sub],
@@ -78,6 +84,80 @@ impl HistoryPage {
                     cx.notify();
                 });
             }
+        })
+        .detach();
+    }
+
+    fn start_rename(
+        &mut self,
+        id: String,
+        current_title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing_session_id = Some(id);
+        self.pending_delete_id = None;
+        self.rename_input.update(cx, |input, cx| {
+            input.set_value(current_title, window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn commit_rename(&mut self, id: String, cx: &mut Context<Self>) {
+        let title = self.rename_input.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            self.editing_session_id = None;
+            cx.notify();
+            return;
+        }
+        let eng = self.engine.clone();
+        let sid = id.clone();
+        let next_title = title.clone();
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().rename_session(&sid, &next_title));
+        cx.spawn(async move |this, cx| {
+            let res = rx.await;
+            let _ = this.update(cx, |page, cx| {
+                page.editing_session_id = None;
+                match res {
+                    Ok(Some(_)) => {
+                        page.banner = Some((true, format!("Renamed session to \"{}\".", title).into()));
+                        page.refresh(cx);
+                    }
+                    _ => {
+                        page.banner = Some((false, "Failed to rename session.".into()));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn fork_session(&mut self, id: String, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let sid = id.clone();
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().fork_session(&sid, None));
+        cx.spawn(async move |this, cx| {
+            let res = rx.await;
+            let _ = this.update(cx, |page, cx| match res {
+                Ok(Some(forked)) => {
+                    let fid = forked
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&id);
+                    page.banner = Some((true, format!("Forked session -> {}.", fid).into()));
+                    page.refresh(cx);
+                }
+                _ => {
+                    page.banner = Some((false, "Failed to fork session.".into()));
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -134,6 +214,7 @@ impl Render for HistoryPage {
         let total_cnt = self.sessions.len();
         let active_cnt = self.sessions.iter().filter(|s| s.message_count > 0).count();
         let empty_cnt = total_cnt.saturating_sub(active_cnt);
+        let editing_id = self.editing_session_id.clone();
         let rows = filter_and_group_sessions(
             &self.sessions,
             &self.search_query,
@@ -430,7 +511,12 @@ impl Render for HistoryPage {
                                     let dir_open = sess.directory.clone();
                                     let sid_ask = sess.id.clone();
                                     let sid_del = sess.id.clone();
+                                    let sid_ren_start = sess.id.clone();
+                                    let title_ren_start = sess.title.clone();
+                                    let sid_ren_save = sess.id.clone();
+                                    let sid_fork = sess.id.clone();
                                     let confirming = pending_del.as_deref() == Some(sess.id.as_str());
+                                    let is_editing = editing_id.as_deref() == Some(sess.id.as_str());
                                     let folder_label = if sess.directory.is_empty() {
                                         "No Folder".to_string()
                                     } else {
@@ -495,14 +581,57 @@ impl Render for HistoryPage {
                                                             .flex_1()
                                                             .min_w_0()
                                                             .gap_1()
-                                                            .child(
+                                                            .child(if is_editing {
+                                                                div()
+                                                                    .h_flex()
+                                                                    .items_center()
+                                                                    .gap_2()
+                                                                    .on_mouse_down(
+                                                                        gpui_kit::MouseButton::Left,
+                                                                        |_, _, cx| cx.stop_propagation(),
+                                                                    )
+                                                                    .child(
+                                                                        div().flex_1().min_w_0().child(
+                                                                            Input::new(&self.rename_input).xsmall(),
+                                                                        ),
+                                                                    )
+                                                                    .child(
+                                                                        Button::new(SharedString::from(format!(
+                                                                            "hist-ren-save-{}",
+                                                                            sess.id
+                                                                        )))
+                                                                        .label("Save")
+                                                                        .primary()
+                                                                        .xsmall()
+                                                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                                                            cx.stop_propagation();
+                                                                            this.commit_rename(sid_ren_save.clone(), cx);
+                                                                        })),
+                                                                    )
+                                                                    .child(
+                                                                        Button::new(SharedString::from(format!(
+                                                                            "hist-ren-cancel-{}",
+                                                                            sess.id
+                                                                        )))
+                                                                        .label("Cancel")
+                                                                        .ghost()
+                                                                        .xsmall()
+                                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                                            cx.stop_propagation();
+                                                                            this.editing_session_id = None;
+                                                                            cx.notify();
+                                                                        })),
+                                                                    )
+                                                                    .into_any_element()
+                                                            } else {
                                                                 div()
                                                                     .text_sm()
                                                                     .font_semibold()
                                                                     .text_color(cx.theme().foreground)
                                                                     .truncate()
-                                                                    .child(sess.title.clone()),
-                                                            )
+                                                                    .child(sess.title.clone())
+                                                                    .into_any_element()
+                                                            })
                                                             .child(
                                                                 div()
                                                                     .h_flex()
@@ -541,8 +670,41 @@ impl Render for HistoryPage {
                                                             .font_features(tabular_nums())
                                                             .child(format!("{} msgs", sess.message_count)),
                                                     )
-                                                    .when(!confirming, |this| {
+                                                    .when(!confirming && !is_editing, |this| {
                                                         this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "hist-ren-{}",
+                                                                sess.id
+                                                            )))
+                                                            .icon(Icon::new(IconName::Settings2).xsmall())
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .tooltip("Rename Session")
+                                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                                cx.stop_propagation();
+                                                                this.start_rename(
+                                                                    sid_ren_start.clone(),
+                                                                    title_ren_start.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            })),
+                                                        )
+                                                        .child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "hist-fork-{}",
+                                                                sess.id
+                                                            )))
+                                                            .icon(Icon::new(IconName::Copy).xsmall())
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .tooltip("Fork Session")
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.fork_session(sid_fork.clone(), cx);
+                                                            })),
+                                                        )
+                                                        .child(
                                                             Button::new(SharedString::from(format!(
                                                                 "hist-del-ask-{}",
                                                                 sess.id
@@ -550,6 +712,7 @@ impl Render for HistoryPage {
                                                             .icon(Icon::new(AssetIcon::Trash).xsmall())
                                                             .ghost()
                                                             .xsmall()
+                                                            .tooltip("Delete Session")
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
                                                                 this.pending_delete_id = Some(sid_ask.clone());

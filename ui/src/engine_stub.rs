@@ -201,6 +201,7 @@ impl EngineRuntime {
     pub fn set_active_workspace_root(&self, _dir: &str) -> String {
         String::new()
     }
+    pub fn clear_active_workspace_root(&self) {}
     pub fn default_model_ref(&self) -> Value {
         json!({ "providerID": "stub", "id": "no-engine" })
     }
@@ -218,6 +219,24 @@ impl EngineRuntime {
         })
     }
     pub fn delete_session(&self, _id: &str) {}
+    pub fn rename_session(&self, id: &str, title: &str) -> Option<Value> {
+        Some(json!({ "id": id, "title": title }))
+    }
+    pub fn fork_session(&self, id: &str, _message_id: Option<&str>) -> Option<Value> {
+        Some(json!({ "id": format!("{}_fork", id), "title": "Forked Chat" }))
+    }
+    pub fn revert_session(&self, id: &str, _message_id: &str) -> Option<Value> {
+        Some(json!({ "id": id }))
+    }
+    pub fn unrevert_session(&self, id: &str) -> Option<Value> {
+        Some(json!({ "id": id }))
+    }
+    pub fn get_session_todos(&self, _id: &str) -> Vec<Value> {
+        Vec::new()
+    }
+    pub fn get_session_diffs(&self, _id: &str, _fallback_dir: Option<&str>) -> Vec<Value> {
+        Vec::new()
+    }
     pub fn active_run_ids(&self) -> Vec<String> {
         Vec::new()
     }

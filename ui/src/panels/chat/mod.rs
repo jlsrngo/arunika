@@ -50,6 +50,7 @@ pub struct ChatPanel {
     show_thinking: bool,
     is_streaming: bool,
     is_compacting: bool,
+    context_tokens: u64,
     workspace_files: Vec<String>,
     slash_commands: Vec<SlashSuggestion>,
     attached_files: Vec<(String, String)>,
@@ -103,6 +104,7 @@ impl ChatPanel {
             show_thinking: true,
             is_streaming: false,
             is_compacting: false,
+            context_tokens: 0,
             workspace_files: Vec::new(),
             slash_commands: Vec::new(),
             attached_files: Vec::new(),
@@ -314,12 +316,14 @@ impl ChatPanel {
     pub fn refresh_session_view(&mut self, cx: &mut Context<Self>) {
         let Some(sid) = self.active_session_id.clone() else {
             self.is_streaming = false;
+            self.context_tokens = 0;
             self.questions.clear();
             self.permissions.clear();
             cx.notify();
             return;
         };
         let eng = self.engine.clone();
+        let sid_ctx = sid.clone();
         let rx = self.engine.spawn_blocking(move || {
             let session = eng.engine().get_session(&sid);
             let page = eng.engine().list_session_messages(&sid, true, false, 0, 100);
@@ -330,7 +334,23 @@ impl ChatPanel {
             let perms = parse_pending_permissions(&eng.engine().list_pending_permissions());
             (session, msgs, streaming, qs, perms)
         });
+        let eng_ctx = self.engine.clone();
         cx.spawn(async move |this, cx| {
+            let usage_res = eng_ctx
+                .dispatch_json(
+                    "GET",
+                    &format!("/api/session/{}/context-usage", sid_ctx),
+                    serde_json::Value::Null,
+                )
+                .await;
+            let tokens = usage_res
+                .ok()
+                .and_then(|v| {
+                    v.get("totalTokens")
+                        .or_else(|| v.pointer("/data/totalTokens"))
+                        .and_then(|n| n.as_u64())
+                })
+                .unwrap_or(0);
             if let Ok((session, msgs, streaming, qs, perms)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
                     if let Some(s) = session {
@@ -358,6 +378,7 @@ impl ChatPanel {
                     }
                     panel.messages = msgs;
                     panel.is_streaming = streaming;
+                    panel.context_tokens = tokens;
                     panel.questions = qs;
                     panel.permissions = perms;
                     cx.emit(ChatPanelEvent::MessagesUpdated);
@@ -636,6 +657,26 @@ impl Render for ChatPanel {
                             .h_flex()
                             .items_center()
                             .gap_1()
+                            .when(self.context_tokens > 0, |d| {
+                                let label = if self.context_tokens >= 1000 {
+                                    format!("{:.1}k tok", self.context_tokens as f64 / 1000.0)
+                                } else {
+                                    format!("{} tok", self.context_tokens)
+                                };
+                                d.child(
+                                    div()
+                                        .px_1p5()
+                                        .py(px(1.))
+                                        .rounded_full()
+                                        .bg(cx.theme().secondary)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .text_size(px(10.))
+                                        .font_features(tabular_nums())
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(label),
+                                )
+                            })
                             .child(
                                 Button::new("chat-toggle-thinking")
                                     .icon(if show_thinking {

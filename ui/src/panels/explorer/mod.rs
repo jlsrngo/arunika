@@ -114,6 +114,10 @@ impl ExplorerPanel {
             });
             self.refresh(cx);
         } else {
+            let eng = self.engine.clone();
+            let _ = self.engine.spawn_blocking(move || {
+                eng.engine().clear_active_workspace_root();
+            });
             self.nodes.clear();
             self.visible_rows.clear();
             self.load_status = LoadStatus::Idle;
