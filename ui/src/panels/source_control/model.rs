@@ -22,8 +22,8 @@ pub struct DiffTruncationMeta {
 pub fn format_truncation_banner(meta: &DiffTruncationMeta) -> Option<(String, String)> {
     if meta.reason.as_deref() == Some("git_timeout") {
         return Some((
-            "Pemindaian git melewati batas waktu (timeout)".to_string(),
-            "Saran: periksa repositori git atau buka subfolder proyek yang lebih kecil.".to_string(),
+            "Git scan timed out".to_string(),
+            "Suggestion: check the git repository or open a smaller project subfolder.".to_string(),
         ));
     }
     if meta.truncated {
@@ -36,28 +36,28 @@ pub fn format_truncation_banner(meta: &DiffTruncationMeta) -> Option<(String, St
         let limit_mb = (meta.max_file_bytes / (1024 * 1024)).max(1);
         let headline = if meta.skipped_over_cap > 0 && meta.skipped_large > 0 {
             format!(
-                "Workspace besar: menampilkan {} dari ≥{} file; {} file > {} MB dilewati",
+                "Large workspace: showing {} of ≥{} files; {} files > {} MB skipped",
                 cap, total_seen, meta.skipped_large, limit_mb
             )
         } else if meta.skipped_over_cap > 0 {
             format!(
-                "Workspace besar: menampilkan {} dari ≥{} file ({} file dilewati)",
+                "Large workspace: showing {} of ≥{} files ({} files skipped)",
                 cap, total_seen, meta.skipped_over_cap
             )
         } else {
             format!(
-                "File besar dilewati: {} file > {} MB tidak di-diff",
+                "Large files skipped: {} files > {} MB were not diffed",
                 meta.skipped_large, limit_mb
             )
         };
-        let suggestion = "Saran: pakai folder proyek yang lebih kecil atau inisialisasi repo git."
+        let suggestion = "Suggestion: open a smaller project folder or initialize a git repository."
             .to_string();
         return Some((headline, suggestion));
     }
     if meta.reason.as_deref() == Some("baseline_initializing") {
         return Some((
-            "Menyiapkan baseline workspace di latar belakang...".to_string(),
-            "Klik Refresh beberapa saat lagi, atau pakai repo git untuk deteksi perubahan instan."
+            "Preparing workspace baseline in the background...".to_string(),
+            "Click Refresh shortly, or use a git repository for instant change detection."
                 .to_string(),
         ));
     }

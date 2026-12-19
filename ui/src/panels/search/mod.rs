@@ -313,7 +313,7 @@ impl Render for WorkspaceSearchPanel {
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if !has_ws {
-                                    "Pilih folder kerja untuk mencari file dan isi dokumen."
+                                    "Select a workspace folder to search files and document content."
                                 } else if query_empty {
                                     "Enter text to search file names and document content."
                                 } else {

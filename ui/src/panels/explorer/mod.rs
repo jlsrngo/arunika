@@ -741,13 +741,13 @@ impl Render for ExplorerPanel {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Pilih folder kerja"),
+                                        .child("Select Workspace Folder"),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Pilih folder proyek untuk membuka file dan dokumen."),
+                                        .child("Choose a project folder to browse files and documents."),
                                 )
                                 .child(
                                     div()
@@ -756,7 +756,7 @@ impl Render for ExplorerPanel {
                                         .mt_1()
                                         .child(
                                             Button::new("exp-empty-open")
-                                                .label("Pilih Folder Kerja")
+                                                .label("Open Folder")
                                                 .secondary()
                                                 .small()
                                                 .on_click(cx.listener(|panel, _, _, cx| {

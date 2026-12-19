@@ -347,17 +347,17 @@ impl Render for SourceControlPanel {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Pilih folder kerja"),
+                                        .child("Select Workspace Folder"),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Pilih folder proyek untuk memantau perubahan dokumen."),
+                                        .child("Choose a project folder to track document changes."),
                                 )
                                 .child(
                                     Button::new("sc-empty-open-folder")
-                                        .label("Pilih Folder Kerja")
+                                        .label("Open Folder")
                                         .secondary()
                                         .small()
                                         .mt_1()
@@ -415,13 +415,13 @@ impl Render for SourceControlPanel {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Tidak ada perubahan dalam batas pemindaian"),
+                                        .child("No changes within scan limits"),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Lihat ringkasan batas pemindaian di banner atas."),
+                                        .child("See the scan limit summary in the banner above."),
                                 ),
                         )
                     })
@@ -641,7 +641,7 @@ mod tests {
             format_truncation_banner(&meta).expect("truncation banner expected");
         assert!(headline.contains("500"));
         assert!(headline.contains("≥700"));
-        assert!(headline.contains("2 file > 10 MB dilewati"));
-        assert!(suggestion.contains("repo git"));
+        assert!(headline.contains("2 files > 10 MB skipped"));
+        assert!(suggestion.contains("git repository"));
     }
 }
