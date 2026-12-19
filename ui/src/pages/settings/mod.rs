@@ -963,6 +963,105 @@ impl SettingsPage {
         self.set_banner(true, "Automation preferences updated.", cx);
     }
 
+    fn test_desktop_notification(&mut self, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json(
+                    "POST",
+                    "/api/desktop/notify",
+                    json!({
+                        "title": "Arunika Workstation",
+                        "body": "Desktop OS notifications are active."
+                    }),
+                )
+                .await;
+            let _ = this.update(cx, |page, cx| match res {
+                Ok(_) => page.set_banner(true, "Test notification sent.", cx),
+                Err(e) => page.set_banner(false, format!("Notification error: {}", e), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("GET", "/api/desktop/check-updates", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| match res {
+                Ok(v) => {
+                    let msg = v
+                        .get("message")
+                        .and_then(|s| s.as_str())
+                        .or_else(|| v.get("latest_version").and_then(|s| s.as_str()))
+                        .unwrap_or("Already on the latest version.");
+                    let ok = v.get("status").and_then(|s| s.as_str()) != Some("error");
+                    page.set_banner(ok, msg.to_string(), cx);
+                }
+                Err(e) => page.set_banner(false, format!("Update check failed: {}", e), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn backup_active_workspace(&mut self, cx: &mut Context<Self>) {
+        let Some(ws) = self.engine.engine().active_workspace_root() else {
+            self.set_banner(false, "Select an active workspace folder before backing up.", cx);
+            return;
+        };
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json(
+                    "POST",
+                    "/api/desktop/backup-folder",
+                    json!({ "sourcePath": ws }),
+                )
+                .await;
+            let _ = this.update(cx, |page, cx| match res {
+                Ok(v) => {
+                    if let Some(err) = v.get("error").and_then(|s| s.as_str()) {
+                        page.set_banner(false, format!("Backup error: {}", err), cx);
+                    } else {
+                        let out = v
+                            .get("backupPath")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("backup folder");
+                        page.set_banner(true, format!("Workspace backed up to {}", out), cx);
+                    }
+                }
+                Err(e) => page.set_banner(false, format!("Backup error: {}", e), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn check_whatsapp_qr(&mut self, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("GET", "/api/messaging/whatsapp/qr", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| match res {
+                Ok(v) => {
+                    let status = v
+                        .get("status")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("disconnected");
+                    page.set_banner(
+                        status == "connected",
+                        format!("WhatsApp bridge status: {}.", status),
+                        cx,
+                    );
+                }
+                Err(e) => page.set_banner(false, format!("WhatsApp QR error: {}", e), cx),
+            });
+        })
+        .detach();
+    }
+
     fn save_messaging_config(&mut self, cx: &mut Context<Self>) {
         let payload = json!({
             "telegram": {
@@ -2194,7 +2293,46 @@ impl SettingsPage {
                         "Automatically compacts conversation history and prunes old raw tool outputs to reduce token usage without losing working context.",
                         self.automation.smart_compaction,
                         cx,
-                    )),
+                    ))
+                    .child(
+                        Self::render_section_card(cx).child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    Button::new("auto-test-notify")
+                                        .icon(Icon::new(IconName::Bell).xsmall())
+                                        .label("Test Notification")
+                                        .secondary()
+                                        .small()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.test_desktop_notification(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("auto-backup-ws")
+                                        .icon(Icon::new(IconName::Folder).xsmall())
+                                        .label("Backup Workspace")
+                                        .secondary()
+                                        .small()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.backup_active_workspace(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("auto-check-updates")
+                                        .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                        .label("Check Updates")
+                                        .ghost()
+                                        .small()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.check_for_updates(cx);
+                                        })),
+                                ),
+                        ),
+                    ),
             )
     }
 
@@ -2398,6 +2536,17 @@ impl SettingsPage {
                                     }),
                             ),
                     )
+                    .when(!self.msg_status.whatsapp_connected, |this| {
+                        this.child(
+                            Button::new("wa-check-qr")
+                                .label("Check QR Status")
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.check_whatsapp_qr(cx);
+                                })),
+                        )
+                    })
                     .when(self.msg_status.whatsapp_connected, |this| {
                         this.child(
                             Button::new("wa-logout")
