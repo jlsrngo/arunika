@@ -25,13 +25,17 @@ pub fn apply_arunika_theme(cx: &mut App) {
     });
 }
 
+pub fn set_theme_mode(mode: ThemeMode, window: &mut Window, cx: &mut App) {
+    Theme::change(mode, Some(window), cx);
+}
+
 pub fn toggle_theme_mode(window: &mut Window, cx: &mut App) {
     let next_mode = if Theme::global(cx).mode.is_dark() {
         ThemeMode::Light
     } else {
         ThemeMode::Dark
     };
-    Theme::change(next_mode, Some(window), cx);
+    set_theme_mode(next_mode, window, cx);
 }
 
 pub fn tabular_nums() -> FontFeatures {

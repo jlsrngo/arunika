@@ -2,8 +2,8 @@ use crate::assets::arunika_logo;
 use crate::shell::{
     CloseFolder, ExitWindow, NavigateHistory, NavigateKnowledge, NavigateSettings, NavigateTasks,
     NavigateWorkstation, NewSession, OpenFolder, OpenQuickOpenFiles, OpenQuickOpenSessions,
-    OpenWorkspaceSearch, SaveActiveTab, ToggleLeftPanel, ToggleRightPanel, ToggleTheme,
-    ToggleWordWrap,
+    OpenWorkspaceSearch, SaveActiveTab, SetThemeDark, SetThemeLight, ToggleFullscreen,
+    ToggleLeftPanel, ToggleRightPanel, ToggleWordWrap,
 };
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -62,6 +62,9 @@ pub struct TitleBarActions<T, S> {
 
 pub fn render_title_bar<T, S>(
     action_focus: FocusHandle,
+    left_open: bool,
+    right_open: bool,
+    word_wrap: bool,
     actions: TitleBarActions<T, S>,
     cx: &App,
 ) -> impl IntoElement
@@ -69,7 +72,8 @@ where
     T: Fn(&mut Window, &mut App) + 'static,
     S: Fn(&mut Window, &mut App) + 'static,
 {
-    let theme_icon = if cx.theme().mode.is_dark() {
+    let is_dark = cx.theme().mode.is_dark();
+    let theme_icon = if is_dark {
         IconName::Sun
     } else {
         IconName::Moon
@@ -161,10 +165,15 @@ where
                                         .xsmall()
                                         .dropdown_menu(move |menu, _, _| {
                                             menu.action_context(view_focus.clone())
-                                                .menu("Toggle Left Sidebar", Box::new(ToggleLeftPanel))
-                                                .menu("Toggle Chat Panel", Box::new(ToggleRightPanel))
+                                                .menu_with_check("Explorer Panel", left_open, Box::new(ToggleLeftPanel))
+                                                .menu_with_check("Chat Panel", right_open, Box::new(ToggleRightPanel))
+                                                .menu_with_check("Wrap Text", word_wrap, Box::new(ToggleWordWrap))
                                                 .separator()
-                                                .menu("Toggle Theme", Box::new(ToggleTheme))
+                                                .label("Theme")
+                                                .menu_with_check("Light", !is_dark, Box::new(SetThemeLight))
+                                                .menu_with_check("Dark", is_dark, Box::new(SetThemeDark))
+                                                .separator()
+                                                .menu_with_icon("Toggle Fullscreen", IconName::Maximize, Box::new(ToggleFullscreen))
                                         }),
                                 )
                                 .child(

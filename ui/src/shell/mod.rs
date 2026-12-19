@@ -17,7 +17,7 @@ use crate::panels::sop::{
     SopPlaybookPanel,
 };
 use crate::panels::source_control::{SourceControlEvent, SourceControlPanel};
-use crate::theme::toggle_theme_mode;
+use crate::theme::{set_theme_mode, toggle_theme_mode};
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
 use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin, PanelHandle};
@@ -37,6 +37,9 @@ actions!(
         ToggleLeftPanel,
         ToggleRightPanel,
         ToggleTheme,
+        SetThemeLight,
+        SetThemeDark,
+        ToggleFullscreen,
         ToggleWordWrap,
         NewSession,
         OpenFolder,
@@ -65,6 +68,8 @@ pub fn register_shell_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleLeftPanel, None),
         KeyBinding::new("ctrl-j", ToggleRightPanel, None),
         KeyBinding::new("ctrl-shift-l", ToggleTheme, None),
+        KeyBinding::new("alt-z", ToggleWordWrap, None),
+        KeyBinding::new("f11", ToggleFullscreen, None),
         KeyBinding::new("ctrl-p", OpenQuickOpenFiles, None),
         KeyBinding::new("ctrl-k", OpenQuickOpenSessions, None),
         KeyBinding::new("ctrl-shift-f", OpenWorkspaceSearch, None),
@@ -712,6 +717,7 @@ impl Focusable for WorkstationShell {
 impl Render for WorkstationShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let left_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Left);
+        let right_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Right);
         let view_entity = cx.entity().clone();
 
         let on_route = {
@@ -753,6 +759,15 @@ impl Render for WorkstationShell {
             }))
             .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| {
                 toggle_theme_mode(window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &SetThemeLight, window, cx| {
+                set_theme_mode(gpui_kit::component::ThemeMode::Light, window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &SetThemeDark, window, cx| {
+                set_theme_mode(gpui_kit::component::ThemeMode::Dark, window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| {
+                window.toggle_fullscreen();
             }))
             .on_action(cx.listener(|shell, _: &ToggleWordWrap, window, cx| {
                 shell.toggle_word_wrap(window, cx);
@@ -828,6 +843,9 @@ impl Render for WorkstationShell {
             .text_color(cx.theme().foreground)
             .child(render_title_bar(
                 self.focus_handle.clone(),
+                left_open,
+                right_open,
+                self.status.word_wrap,
                 TitleBarActions {
                     on_toggle_theme,
                     on_open_settings: on_title_settings,
