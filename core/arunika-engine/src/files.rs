@@ -347,6 +347,92 @@ use std::sync::{Mutex, OnceLock};
 pub static DOCUMENT_CHANGES: OnceLock<Mutex<HashMap<String, (String, String, u64)>>> =
     OnceLock::new();
 
+pub struct WorkspaceIgnore {
+    patterns: Vec<String>,
+}
+
+impl WorkspaceIgnore {
+    pub fn load(base_dir: &Path) -> Self {
+        let mut patterns = Vec::new();
+        let gitignore = base_dir.join(".gitignore");
+        if let Ok(raw) = std::fs::read_to_string(gitignore) {
+            for line in raw.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+                    continue;
+                }
+                let cleaned = trimmed
+                    .trim_start_matches("./")
+                    .trim_start_matches('/')
+                    .trim_end_matches('/')
+                    .replace('\\', "/");
+                if !cleaned.is_empty() {
+                    patterns.push(cleaned);
+                }
+            }
+        }
+        Self { patterns }
+    }
+
+    pub fn is_ignored_dir_name(name: &str) -> bool {
+        name.starts_with('.')
+            || name.starts_with("~$")
+            || matches!(
+                name,
+                "node_modules"
+                    | "target"
+                    | "dist"
+                    | "build"
+                    | "deps"
+                    | "incremental"
+                    | "__pycache__"
+                    | ".git"
+                    | ".arunika"
+                    | ".arunaki"
+                    | ".venv"
+                    | "venv"
+            )
+    }
+
+    pub fn is_ignored(&self, rel_path: &str, name: &str, is_dir: bool) -> bool {
+        if is_dir && Self::is_ignored_dir_name(name) {
+            return true;
+        }
+        if name.starts_with('.') || name.starts_with("~$") {
+            return true;
+        }
+        let norm = rel_path.replace('\\', "/");
+        let trimmed = norm.trim_start_matches("./").trim_start_matches('/');
+        for seg in trimmed.split('/') {
+            if Self::is_ignored_dir_name(seg) {
+                return true;
+            }
+        }
+        for pat in &self.patterns {
+            if let Some(suffix) = pat.strip_prefix("*.") {
+                if name.ends_with(&format!(".{}", suffix)) {
+                    return true;
+                }
+            } else if let Some(prefix) = pat.strip_suffix("/*") {
+                if trimmed == prefix || trimmed.starts_with(&format!("{}/", prefix)) {
+                    return true;
+                }
+            } else if pat.contains('/') {
+                if trimmed == pat || trimmed.starts_with(&format!("{}/", pat)) {
+                    return true;
+                }
+            } else if name == pat || trimmed == pat || trimmed.starts_with(&format!("{}/", pat)) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+const MAX_DIFF_FILE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_BASELINE_FILES: usize = 500;
+const MAX_DIFF_FILES: usize = 500;
+
 fn is_ignored_change_path(rel_path: &str) -> bool {
     let norm = rel_path.replace('\\', "/");
     let trimmed = norm.trim_start_matches("./").trim_start_matches('/');
@@ -358,6 +444,11 @@ fn is_ignored_change_path(rel_path: &str) -> bool {
         || trimmed.ends_with(".__new__")
     {
         return true;
+    }
+    for seg in trimmed.split('/') {
+        if WorkspaceIgnore::is_ignored_dir_name(seg) {
+            return true;
+        }
     }
     let fname = Path::new(trimmed)
         .file_name()
@@ -371,7 +462,25 @@ fn is_ignored_change_path(rel_path: &str) -> bool {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(ext.as_str(), "py" | "ps1" | "sh" | "bat" | "cmd" | "bak" | "tmp")
+    matches!(
+        ext.as_str(),
+        "py" | "ps1"
+            | "sh"
+            | "bat"
+            | "cmd"
+            | "bak"
+            | "tmp"
+            | "exe"
+            | "dll"
+            | "pdb"
+            | "rlib"
+            | "rmeta"
+            | "obj"
+            | "lib"
+            | "d"
+            | "so"
+            | "dylib"
+    )
 }
 
 pub fn is_binary_doc_ext(path: &Path) -> bool {
@@ -387,6 +496,10 @@ pub fn is_binary_doc_ext(path: &Path) -> bool {
 }
 
 pub fn extract_diffable_text(file_path: &Path) -> String {
+    let size = file_path.metadata().map(|m| m.len()).unwrap_or(0);
+    if size > MAX_DIFF_FILE_BYTES {
+        return String::new();
+    }
     let Ok(bytes) = std::fs::read(file_path) else {
         return String::new();
     };
@@ -652,7 +765,7 @@ pub fn extract_diffable_text_from_bytes(file_path: &Path, bytes: &[u8]) -> Strin
 }
 
 pub fn ensure_workspace_baseline(base_dir: &Path) {
-    if !base_dir.exists() {
+    if !base_dir.exists() || base_dir.join(".git").exists() {
         return;
     }
     let baseline_root = base_dir.join(".arunika").join("baseline");
@@ -662,7 +775,7 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
     }
     let _ = std::fs::create_dir_all(&baseline_root);
     let mut existing_files = Vec::new();
-    collect_files_recursive(base_dir, base_dir, &mut existing_files, 1500);
+    collect_files_recursive(base_dir, base_dir, &mut existing_files, MAX_BASELINE_FILES);
     for f in existing_files {
         let Ok(rel) = f.strip_prefix(base_dir) else {
             continue;
@@ -672,7 +785,7 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
             continue;
         }
         let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-        if size > 25 * 1024 * 1024 {
+        if size > MAX_DIFF_FILE_BYTES {
             continue;
         }
         let bf = baseline_root.join(&rel_str);
@@ -685,6 +798,21 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
         }
     }
     let _ = std::fs::write(&init_marker, b"1");
+}
+
+pub fn schedule_workspace_baseline_bg(base_dir: PathBuf) {
+    if !base_dir.exists() || base_dir.join(".git").exists() {
+        return;
+    }
+    let init_marker = base_dir.join(".arunika").join("baseline").join(".initialized");
+    if init_marker.exists() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("arunika-baseline".to_string())
+        .spawn(move || {
+            ensure_workspace_baseline(&base_dir);
+        });
 }
 
 pub fn capture_baseline_before_write(workspace_dir: &str, file: &str) {
@@ -830,79 +958,173 @@ pub fn compute_workspace_diffs(base_dir: &Path) -> Vec<Value> {
     out
 }
 
+fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
+    if !base_dir.join(".git").exists() {
+        return None;
+    }
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(base_dir)
+        .args(["status", "--porcelain=v1", "-uall"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut items = Vec::new();
+    for line in stdout.lines().take(MAX_DIFF_FILES) {
+        if line.len() < 4 {
+            continue;
+        }
+        let code = &line[0..2];
+        let raw_rel = line[3..].trim().trim_matches('"');
+        let rel_str = raw_rel.replace('\\', "/");
+        if is_ignored_change_path(&rel_str) {
+            continue;
+        }
+        let full = base_dir.join(&rel_str);
+        if !full.is_file() {
+            continue;
+        }
+        let size = full.metadata().map(|m| m.len()).unwrap_or(0);
+        if size > MAX_DIFF_FILE_BYTES {
+            continue;
+        }
+        let file_name = full
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| rel_str.clone());
+        let is_untracked = code == "??" || code.contains('A');
+        let after = extract_diffable_text(&full);
+        let before = if is_untracked {
+            String::new()
+        } else {
+            let mut show = std::process::Command::new("git");
+            show.arg("-C")
+                .arg(base_dir)
+                .args(["show", &format!("HEAD:{}", rel_str)]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                show.creation_flags(0x08000000);
+            }
+            show.output()
+                .ok()
+                .filter(|o| o.status.success() && (o.stdout.len() as u64) <= MAX_DIFF_FILE_BYTES)
+                .map(|o| extract_diffable_text_from_bytes(&full, &o.stdout))
+                .unwrap_or_default()
+        };
+        if before == after {
+            continue;
+        }
+        let status = if is_untracked || before.trim().is_empty() {
+            "new"
+        } else {
+            "modified"
+        };
+        items.push(json!({
+            "path": rel_str,
+            "name": file_name,
+            "status": status,
+            "before": before,
+            "after": after,
+            "before_content": before,
+            "after_content": after,
+            "timestamp": crate::paths::now_ms(),
+        }));
+    }
+    Some(items)
+}
+
 fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
-    ensure_workspace_baseline(base_dir);
+    if base_dir.as_os_str().is_empty() || !base_dir.is_dir() {
+        return Vec::new();
+    }
+    if let Some(git_items) = compute_git_workspace_diffs(base_dir) {
+        return git_items;
+    }
 
     let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
     let mut items = Vec::new();
     let baseline_dir = base_dir.join(".arunika").join("baseline");
-    let _ = std::fs::remove_dir_all(baseline_dir.join(".arunika"));
+    let baseline_ready = baseline_dir.join(".initialized").exists();
+    if !baseline_ready {
+        schedule_workspace_baseline_bg(base_dir.to_path_buf());
+    } else {
+        let mut current_files = Vec::new();
+        collect_files_recursive(base_dir, base_dir, &mut current_files, MAX_DIFF_FILES);
+        for current_file in current_files {
+            let Ok(rel) = current_file.strip_prefix(base_dir) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if is_ignored_change_path(&rel_str) {
+                continue;
+            }
+            let current_size = current_file.metadata().map(|m| m.len()).unwrap_or(0);
+            if current_size > MAX_DIFF_FILE_BYTES {
+                continue;
+            }
+            let bf = baseline_dir.join(&rel_str);
+            let new_marker = baseline_dir.join(format!("{}.__new__", rel_str));
+            let file_name = rel
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel_str.clone());
 
-    let mut current_files = Vec::new();
-    collect_files_recursive(base_dir, base_dir, &mut current_files, 1500);
-    for current_file in current_files {
-        let Ok(rel) = current_file.strip_prefix(base_dir) else {
-            continue;
-        };
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        if is_ignored_change_path(&rel_str) {
-            continue;
-        }
-        let bf = baseline_dir.join(&rel_str);
-        let new_marker = baseline_dir.join(format!("{}.__new__", rel_str));
-        let file_name = rel
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| rel_str.clone());
+            let is_legacy_empty_new = if bf.exists() {
+                bf.metadata().map(|m| m.len() == 0).unwrap_or(false) && current_size > 0
+            } else {
+                false
+            };
 
-        let is_legacy_empty_new = if bf.exists() {
-            bf.metadata().map(|m| m.len() == 0).unwrap_or(false)
-                && current_file.metadata().map(|m| m.len() > 0).unwrap_or(false)
-        } else {
-            false
-        };
-
-        if new_marker.exists() || !bf.exists() || is_legacy_empty_new {
-            if !new_marker.exists() {
-                if let Some(parent) = new_marker.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+            if new_marker.exists() || !bf.exists() || is_legacy_empty_new {
+                if !new_marker.exists() {
+                    if let Some(parent) = new_marker.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(&new_marker, b"");
                 }
-                let _ = std::fs::write(&new_marker, b"");
-            }
-            if is_legacy_empty_new {
-                let _ = std::fs::remove_file(&bf);
-            }
-            let after = extract_diffable_text(&current_file);
-            if !after.trim().is_empty() {
-                items.push(json!({
-                    "path": rel_str,
-                    "name": file_name,
-                    "status": "new",
-                    "before": "",
-                    "after": after,
-                    "before_content": "",
-                    "after_content": after,
-                    "timestamp": crate::paths::now_ms(),
-                }));
-            }
-        } else if let (Ok(before_bytes), Ok(after_bytes)) =
-            (std::fs::read(&bf), std::fs::read(&current_file))
-        {
-            if before_bytes != after_bytes {
-                let before = extract_diffable_text_from_bytes(&current_file, &before_bytes);
-                let after = extract_diffable_text_from_bytes(&current_file, &after_bytes);
-                if before != after {
-                    let is_new = before.trim().is_empty();
+                if is_legacy_empty_new {
+                    let _ = std::fs::remove_file(&bf);
+                }
+                let after = extract_diffable_text(&current_file);
+                if !after.trim().is_empty() {
                     items.push(json!({
                         "path": rel_str,
                         "name": file_name,
-                        "status": if is_new { "new" } else { "modified" },
-                        "before": before,
+                        "status": "new",
+                        "before": "",
                         "after": after,
-                        "before_content": before,
+                        "before_content": "",
                         "after_content": after,
                         "timestamp": crate::paths::now_ms(),
                     }));
+                }
+            } else if let (Ok(before_bytes), Ok(after_bytes)) =
+                (std::fs::read(&bf), std::fs::read(&current_file))
+            {
+                if before_bytes != after_bytes {
+                    let before = extract_diffable_text_from_bytes(&current_file, &before_bytes);
+                    let after = extract_diffable_text_from_bytes(&current_file, &after_bytes);
+                    if before != after {
+                        let is_new = before.trim().is_empty();
+                        items.push(json!({
+                            "path": rel_str,
+                            "name": file_name,
+                            "status": if is_new { "new" } else { "modified" },
+                            "before": before,
+                            "after": after,
+                            "before_content": before,
+                            "after_content": after,
+                            "timestamp": crate::paths::now_ms(),
+                        }));
+                    }
                 }
             }
         }
@@ -1163,6 +1385,17 @@ async fn handle_accept(
 }
 
 pub fn collect_files_recursive(dir: &Path, base: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
+    let ignore = WorkspaceIgnore::load(base);
+    collect_files_recursive_with_ignore(dir, base, &ignore, out, max_files);
+}
+
+fn collect_files_recursive_with_ignore(
+    dir: &Path,
+    base: &Path,
+    ignore: &WorkspaceIgnore,
+    out: &mut Vec<PathBuf>,
+    max_files: usize,
+) {
     if out.len() >= max_files {
         return;
     }
@@ -1174,15 +1407,21 @@ pub fn collect_files_recursive(dir: &Path, base: &Path, out: &mut Vec<PathBuf>, 
             break;
         }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || name == "node_modules" || name == "target" || name == "dist" {
+        let path = entry.path();
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        let rel = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if ignore.is_ignored(&rel, &name, is_dir) {
             continue;
         }
-        let path = entry.path();
         if !contains_path(base, &path) {
             continue;
         }
-        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            collect_files_recursive(&path, base, out, max_files);
+        if is_dir {
+            collect_files_recursive_with_ignore(&path, base, ignore, out, max_files);
         } else {
             out.push(path);
         }

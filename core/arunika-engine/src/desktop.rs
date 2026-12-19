@@ -38,14 +38,19 @@ pub fn set_active_workspace_root(dir: &str) {
     {
         let wait_ms = wait_start.elapsed().as_secs_f64() * 1000.0;
         let hold_start = std::time::Instant::now();
-        crate::session::watcher::seed_baseline_snapshot(&norm);
-        crate::files::ensure_workspace_baseline(Path::new(&norm));
         *guard = Some(norm.clone());
         let hold_ms = hold_start.elapsed().as_secs_f64() * 1000.0;
         drop(guard);
         arunika_contracts::perf::record_metric("engine.set_active_workspace_root.lock_wait", wait_ms, Some(&norm));
         arunika_contracts::perf::record_metric("engine.set_active_workspace_root.lock_hold", hold_ms, Some(&norm));
     }
+    let bg_norm = norm.clone();
+    let _ = std::thread::Builder::new()
+        .name("arunika-ws-seed".to_string())
+        .spawn(move || {
+            crate::session::watcher::seed_baseline_snapshot(&bg_norm);
+        });
+    crate::files::schedule_workspace_baseline_bg(PathBuf::from(norm));
 }
 
 pub fn router() -> Router {
@@ -144,7 +149,19 @@ if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 }
 
 pub(crate) fn build_tree_recursive(dir: &Path, depth: usize) -> Vec<Value> {
-    if depth > 6 {
+    let ignore = crate::files::WorkspaceIgnore::load(dir);
+    let mut remaining = 2500usize;
+    build_tree_recursive_capped(dir, dir, depth, &ignore, &mut remaining)
+}
+
+fn build_tree_recursive_capped(
+    base: &Path,
+    dir: &Path,
+    depth: usize,
+    ignore: &crate::files::WorkspaceIgnore,
+    remaining: &mut usize,
+) -> Vec<Value> {
+    if depth > 6 || *remaining == 0 {
         return Vec::new();
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -154,48 +171,52 @@ pub(crate) fn build_tree_recursive(dir: &Path, depth: usize) -> Vec<Value> {
     let mut files = Vec::new();
 
     for entry in entries.flatten() {
+        if *remaining == 0 {
+            break;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.')
-            || name.starts_with("~$")
-            || matches!(
-                name.as_str(),
-                "node_modules" | "dist" | "build" | "__pycache__" | ".git" | "target"
-            )
-        {
+        let full_path = entry.path();
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        let rel = full_path
+            .strip_prefix(base)
+            .unwrap_or(&full_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if ignore.is_ignored(&rel, &name, ft.is_dir()) {
             continue;
         }
-        let full_path = entry.path();
         let full_str = full_path.to_string_lossy().to_string();
-        if let Ok(ft) = entry.file_type() {
-            if ft.is_dir() {
-                let children = build_tree_recursive(&full_path, depth + 1);
-                dirs.push((
-                    name.to_lowercase(),
-                    json!({
-                        "name": name,
-                        "path": full_str,
-                        "type": "directory",
-                        "children": children
-                    }),
-                ));
-            } else if ft.is_file() {
-                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                let ext = full_path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| format!(".{}", e.to_lowercase()))
-                    .unwrap_or_default();
-                files.push((
-                    name.to_lowercase(),
-                    json!({
-                        "name": name,
-                        "path": full_str,
-                        "type": "file",
-                        "size": size,
-                        "ext": ext
-                    }),
-                ));
-            }
+        *remaining = remaining.saturating_sub(1);
+        if ft.is_dir() {
+            let children = build_tree_recursive_capped(base, &full_path, depth + 1, ignore, remaining);
+            dirs.push((
+                name.to_lowercase(),
+                json!({
+                    "name": name,
+                    "path": full_str,
+                    "type": "directory",
+                    "children": children
+                }),
+            ));
+        } else if ft.is_file() {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let ext = full_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| format!(".{}", e.to_lowercase()))
+                .unwrap_or_default();
+            files.push((
+                name.to_lowercase(),
+                json!({
+                    "name": name,
+                    "path": full_str,
+                    "type": "file",
+                    "size": size,
+                    "ext": ext
+                }),
+            ));
         }
     }
 

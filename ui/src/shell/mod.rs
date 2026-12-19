@@ -126,14 +126,7 @@ impl WorkstationShell {
         let (dock_area, dock_skin) = DockSkin::dock_area("arunika-workstation", Some(1), window, cx);
         dock_skin.set_toggle_button_visible(true, cx);
 
-        let initial_ws = engine
-            .engine()
-            .active_workspace_root()
-            .or_else(|| {
-                std::env::current_dir()
-                    .ok()
-                    .map(|p| p.to_string_lossy().to_string())
-            });
+        let initial_ws = engine.engine().active_workspace_root();
         let explorer = cx.new(|cx| ExplorerPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let search_panel =
             cx.new(|cx| WorkspaceSearchPanel::new(engine.clone(), initial_ws.clone(), window, cx));
@@ -481,8 +474,12 @@ impl WorkstationShell {
             area.set_dock_size(DockPlacement::Right, px(320.), window, cx);
         });
 
-        let workspace_path = initial_ws.unwrap_or_else(|| "Workspace".to_string());
-        let workspace_name = workspace_short_name(&workspace_path);
+        let workspace_path = initial_ws.unwrap_or_default();
+        let workspace_name: SharedString = if workspace_path.is_empty() {
+            "No Folder".into()
+        } else {
+            workspace_short_name(&workspace_path)
+        };
         let model_val = arunika_engine::perf::timed("ui.shell.new.default_model_ref", || {
             engine.engine().default_model_ref()
         });
@@ -588,10 +585,13 @@ impl WorkstationShell {
         let ws = self.workspace_path.to_string();
         let rx = self.engine.spawn_blocking(move || {
             let sessions = eng.engine().list_sessions(None, 200).len();
-            let diffs = eng
-                .engine()
-                .compute_workspace_diffs(std::path::Path::new(&ws))
-                .len();
+            let diffs = if ws.trim().is_empty() {
+                0
+            } else {
+                eng.engine()
+                    .compute_workspace_diffs(std::path::Path::new(&ws))
+                    .len()
+            };
             let runs = eng.engine().active_run_ids().len();
             (sessions, diffs, runs)
         });
