@@ -114,6 +114,9 @@ pub struct WorkstationShell {
     model_label: SharedString,
     session_count: usize,
     status: ShellStatusState,
+    metrics_in_flight: bool,
+    metrics_dirty: bool,
+    metrics_last_run: Option<std::time::Instant>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -474,7 +477,7 @@ impl WorkstationShell {
             ..Default::default()
         };
 
-        let shell = Self {
+        let mut shell = Self {
             focus_handle: cx.focus_handle(),
             engine,
             dock_area,
@@ -504,6 +507,9 @@ impl WorkstationShell {
             model_label,
             session_count: 0,
             status,
+            metrics_in_flight: false,
+            metrics_dirty: false,
+            metrics_last_run: None,
             _subscriptions: vec![
                 explorer_sub,
                 search_sub,
@@ -581,7 +587,7 @@ impl WorkstationShell {
         });
     }
 
-    fn refresh_metrics_async(&self, source: &str, cx: &mut Context<Self>) {
+    fn refresh_metrics_async(&mut self, source: &str, cx: &mut Context<Self>) {
         static WINDOW_SEC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         static CALLS_IN_SEC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sec = std::time::SystemTime::now()
@@ -598,32 +604,61 @@ impl WorkstationShell {
         let note = format!("source={}, calls_in_sec={}", source, rate);
         arunika_engine::perf::record_metric("ui.shell.refresh_metrics_async.trigger", 0.0, Some(&note));
 
+        if self.metrics_in_flight {
+            self.metrics_dirty = true;
+            return;
+        }
+        let delay = self
+            .metrics_last_run
+            .map(|last| {
+                std::time::Duration::from_millis(500).saturating_sub(last.elapsed())
+            })
+            .unwrap_or(std::time::Duration::ZERO);
+        self.metrics_in_flight = true;
+        self.metrics_dirty = false;
+
         let eng = self.engine.clone();
-        let ws = self.workspace_path.to_string();
-        let rx = self.engine.spawn_blocking(move || {
-            let sessions = eng.engine().list_sessions(None, 200).len();
-            let diffs = if ws.trim().is_empty() {
-                0
-            } else {
-                eng.engine()
-                    .compute_workspace_diffs(std::path::Path::new(&ws))
-                    .len()
-            };
-            let runs = eng.engine().active_run_ids().len();
-            (sessions, diffs, runs)
+        let include_sessions = matches!(self.active_route, AppRoute::History | AppRoute::Tasks);
+        let rx = self.engine.spawn_bg(async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            let eng_blocking = eng.clone();
+            eng.spawn_blocking(move || {
+                let sessions = if include_sessions {
+                    Some(eng_blocking.engine().list_sessions(None, 200).len())
+                } else {
+                    None
+                };
+                let runs = eng_blocking.engine().active_run_ids().len();
+                (sessions, runs)
+            })
+            .await
+            .unwrap_or((None, 0))
         });
         cx.spawn(async move |this, cx| {
-            if let Ok((sessions, diffs, runs)) = rx.await {
+            if let Ok((sessions_opt, runs)) = rx.await {
                 _ = this.update(cx, |shell, cx| {
-                    if shell.session_count != sessions
-                        || shell.status.diff_count != diffs
-                        || shell.status.active_runs != runs
-                    {
-                        shell.session_count = sessions;
-                        shell.status.diff_count = diffs;
+                    shell.metrics_in_flight = false;
+                    shell.metrics_last_run = Some(std::time::Instant::now());
+                    let mut changed = false;
+                    if let Some(sessions) = sessions_opt {
+                        if shell.session_count != sessions {
+                            shell.session_count = sessions;
+                            changed = true;
+                        }
+                    }
+                    if shell.status.active_runs != runs {
                         shell.status.active_runs = runs;
+                        changed = true;
+                    }
+                    if changed {
                         shell.sync_hosts(cx);
                         cx.notify();
+                    }
+                    if shell.metrics_dirty {
+                        shell.metrics_dirty = false;
+                        shell.refresh_metrics_async("coalesced_dirty", cx);
                     }
                 });
             }
