@@ -1302,16 +1302,23 @@ impl SettingsPage {
                         .gap_1()
                         .child(
                             div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("Local-CLI Bridge Subscriptions"),
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(Icon::new(IconName::SquareTerminal).size_4())
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Connection CLI & Agent Subscriptions"),
+                                ),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Harvests existing CLI OAuth credentials and routes local model pools in-process."),
+                                .child("Harness your flat subscription accounts directly with zero per-token fees."),
                         ),
                 )
                 .child(
@@ -1321,7 +1328,7 @@ impl SettingsPage {
                         .child(
                             Button::new("cli-ping-bridge")
                                 .label("Ping Bridge")
-                                .secondary()
+                                .ghost()
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_action(
@@ -1335,11 +1342,11 @@ impl SettingsPage {
                             Button::new("cli-harvest-all")
                                 .icon(Icon::new(IconName::RefreshCw).xsmall())
                                 .label(if self.cli_busy {
-                                    "Syncing..."
+                                    "Scanning..."
                                 } else {
-                                    "Harvest Credentials"
+                                    "Scan All Agents"
                                 })
-                                .primary()
+                                .secondary()
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_action(
@@ -1352,93 +1359,130 @@ impl SettingsPage {
                 ),
         );
 
-        let mut list = div().v_flex().gap_2();
+        let mut list = div().v_flex().gap_3();
         for cli in &self.cli_sources {
             let sid_refresh = cli.id.clone();
             let sid_connect = cli.id.clone();
+            let is_ok = cli.connected && !cli.expired;
+            let status_label = if cli.connected {
+                if cli.expired {
+                    "Expired"
+                } else {
+                    "Connected"
+                }
+            } else {
+                "Sign-in needed"
+            };
             list = list.child(
                 div()
                     .h_flex()
                     .items_center()
                     .justify_between()
                     .gap_3()
-                    .p_3()
-                    .rounded(px(8.0))
-                    .bg(cx.theme().secondary)
+                    .p_4()
+                    .rounded_lg()
+                    .bg(cx.theme().sidebar)
                     .border_1()
                     .border_color(cx.theme().border)
                     .child(
                         div()
-                            .v_flex()
+                            .h_flex()
+                            .items_center()
+                            .gap_3()
                             .flex_1()
                             .min_w_0()
-                            .gap_1()
                             .child(
                                 div()
-                                    .h_flex()
+                                    .w(px(28.))
+                                    .h(px(28.))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .bg(if is_ok {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().secondary
+                                    })
+                                    .flex()
                                     .items_center()
-                                    .gap_2()
+                                    .justify_center()
+                                    .child(if is_ok {
+                                        Icon::new(IconName::Check)
+                                            .size_3()
+                                            .text_color(cx.theme().background)
+                                    } else {
+                                        Icon::new(IconName::CircleAlert)
+                                            .size_3()
+                                            .text_color(cx.theme().muted_foreground)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
                                     .child(
                                         div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child(cli.display_name.clone()),
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(cli.display_name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w(px(6.))
+                                                    .h(px(6.))
+                                                    .rounded_full()
+                                                    .bg(if is_ok {
+                                                        cx.theme().success
+                                                    } else {
+                                                        cx.theme().warning
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().secondary_foreground)
+                                                    .child(status_label),
+                                            ),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child(cli.vendor.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded(px(4.0))
-                                            .bg(cx.theme().background)
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .text_xs()
-                                            .text_color(if cli.connected && !cli.expired {
-                                                cx.theme().primary
-                                            } else {
-                                                cx.theme().muted_foreground
-                                            })
-                                            .child(if cli.connected {
-                                                if cli.expired {
-                                                    "Expired"
+                                            .truncate()
+                                            .font_features(tabular_nums())
+                                            .child(format!(
+                                                "{} · {}{}",
+                                                cli.vendor,
+                                                if cli.account_email.is_empty() {
+                                                    cli.login_command.clone()
                                                 } else {
-                                                    "Connected"
+                                                    cli.account_email.clone()
+                                                },
+                                                if cli.quota_summary.is_empty() {
+                                                    String::new()
+                                                } else {
+                                                    format!(" · {}", cli.quota_summary)
                                                 }
-                                            } else {
-                                                "Disconnected"
-                                            }),
+                                            )),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{}{}{}",
-                                        if cli.account_email.is_empty() {
-                                            format!("CLI: {}", cli.login_command)
-                                        } else {
-                                            cli.account_email.clone()
-                                        },
-                                        if cli.quota_summary.is_empty() { "" } else { " · " },
-                                        cli.quota_summary
-                                    ))
-                                    .font_features(tabular_nums()),
                             ),
                     )
                     .child(
                         div()
                             .h_flex()
-                            .gap_1()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
                             .child(
                                 Button::new(SharedString::from(format!("cli-refresh-{}", cli.id)))
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
                                     .label("Refresh")
                                     .ghost()
                                     .xsmall()
@@ -1452,8 +1496,12 @@ impl SettingsPage {
                             )
                             .child(
                                 Button::new(SharedString::from(format!("cli-connect-{}", cli.id)))
-                                    .label("Connect")
-                                    .secondary()
+                                    .label(if is_ok { "Connected" } else { "Connect" })
+                                    .with_variant(if is_ok {
+                                        gpui_kit::component::button::ButtonVariant::Secondary
+                                    } else {
+                                        gpui_kit::component::button::ButtonVariant::Ghost
+                                    })
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.refresh_cli_action(
