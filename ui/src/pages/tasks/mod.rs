@@ -327,6 +327,8 @@ impl TasksBoardPage {
                                     .label("Edit")
                                     .ghost()
                                     .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .px_2p5()
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_edit_form(&t_edit, window, cx);
                                     })),
@@ -336,6 +338,7 @@ impl TasksBoardPage {
                                     .icon(Icon::new(IconName::Delete).xsmall())
                                     .ghost()
                                     .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.delete_task(&tid_del, cx);
                                     })),
@@ -387,6 +390,7 @@ impl TasksBoardPage {
                     .label(file_name.clone())
                     .ghost()
                     .xsmall()
+                    .rounded(ButtonRounded::Size(px(999.)))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(TasksPageEvent::OpenFile {
                             path: file_path.clone(),
@@ -435,6 +439,8 @@ impl TasksBoardPage {
                         .label("+ Check")
                         .ghost()
                         .xsmall()
+                        .rounded(ButtonRounded::Size(px(999.)))
+                        .px_2p5()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.add_quick_subtask(&tid_sub, "Verify document", cx);
                         })),
@@ -442,13 +448,15 @@ impl TasksBoardPage {
                 .child(
                     div()
                         .h_flex()
-                        .gap_1()
+                        .gap_1p5()
                         .when(task.column_id != "inprogress" && task.column_id != "done", |this| {
                             this.child(
                                 Button::new(SharedString::from(format!("task-start-{}", task.id)))
                                     .label("Start")
                                     .secondary()
-                                    .xsmall()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .px_3()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.move_task(&tid_prog, "inprogress", cx);
                                     })),
@@ -463,7 +471,9 @@ impl TasksBoardPage {
                                     "Done"
                                 })
                                 .secondary()
-                                .xsmall()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.move_task(&tid_done, target_done, cx);
                                 })),
@@ -586,9 +596,9 @@ impl Render for TasksBoardPage {
                                     .h_flex()
                                     .items_center()
                                     .gap_1()
-                                    .p_1()
-                                    .rounded_xl()
-                                    .bg(cx.theme().secondary)
+                                    .p_1p5()
+                                    .rounded_full()
+                                    .bg(cx.theme().sidebar)
                                     .border_1()
                                     .border_color(cx.theme().border)
                                     .children([
@@ -596,27 +606,34 @@ impl Render for TasksBoardPage {
                                         ("tasks-flt-active", "Active", AgendaFilter::Active),
                                         ("tasks-flt-done", "Completed", AgendaFilter::Completed),
                                     ].into_iter().map(|(id, label, target)| {
-                                        let active = self.agenda_filter == target && !self.show_history;
+                                        let active = self.agenda_filter == target;
                                         div()
                                             .id(id)
                                             .h(px(28.))
-                                            .px_3()
+                                            .px_3p5()
                                             .h_flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded_lg()
+                                            .rounded_full()
+                                            .border_1()
+                                            .border_color(if active {
+                                                cx.theme().input
+                                            } else {
+                                                cx.theme().transparent
+                                            })
                                             .cursor_pointer()
                                             .text_xs()
                                             .when(active, |d| {
-                                                d.bg(cx.theme().background)
-                                                    .border_1()
-                                                    .border_color(cx.theme().input)
+                                                d.bg(cx.theme().secondary)
                                                     .font_semibold()
                                                     .text_color(cx.theme().foreground)
                                             })
                                             .when(!active, |d| {
-                                                d.text_color(cx.theme().muted_foreground)
-                                                    .hover(|s| s.text_color(cx.theme().foreground))
+                                                d.text_color(cx.theme().secondary_foreground)
+                                                    .hover(|s| {
+                                                        s.bg(cx.theme().list_hover)
+                                                            .text_color(cx.theme().foreground)
+                                                    })
                                             })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.agenda_filter = target;
@@ -630,9 +647,9 @@ impl Render for TasksBoardPage {
                                 Button::new("tasks-refresh")
                                     .icon(Icon::new(IconName::RefreshCw).xsmall())
                                     .secondary()
-                                    .w(px(34.))
-                                    .h(px(34.))
-                                    .rounded(gpui_kit::component::button::ButtonRounded::Size(px(10.)))
+                                    .w(px(36.))
+                                    .h(px(36.))
+                                    .rounded(ButtonRounded::Size(px(999.)))
                                     .tooltip("Refresh Tasks")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh(cx);
@@ -643,9 +660,9 @@ impl Render for TasksBoardPage {
                                     .icon(Icon::new(AssetIcon::Clock).xsmall())
                                     .label(if showing_completed { "Board" } else { "History" })
                                     .secondary()
-                                    .h(px(34.))
-                                    .px_3()
-                                    .rounded(gpui_kit::component::button::ButtonRounded::Size(px(10.)))
+                                    .h(px(36.))
+                                    .px_4()
+                                    .rounded(ButtonRounded::Size(px(999.)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let next = !this.show_history;
                                         this.show_history = next;
@@ -666,9 +683,9 @@ impl Render for TasksBoardPage {
                                     } else {
                                         gpui_kit::component::button::ButtonVariant::Primary
                                     })
-                                    .h(px(34.))
-                                    .px_3p5()
-                                    .rounded(gpui_kit::component::button::ButtonRounded::Size(px(10.)))
+                                    .h(px(36.))
+                                    .px_4()
+                                    .rounded(ButtonRounded::Size(px(999.)))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_form("today", window, cx);
                                     })),
@@ -717,7 +734,9 @@ impl Render for TasksBoardPage {
                             } else {
                                 gpui_kit::component::button::ButtonVariant::Ghost
                             })
-                            .xsmall()
+                            .small()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .px_3()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.form_column = col_id.clone();
                                 cx.notify();
@@ -771,6 +790,8 @@ impl Render for TasksBoardPage {
                                         .label("Cancel")
                                         .ghost()
                                         .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_4()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.show_form = false;
                                             this.editing_id = None;
@@ -783,6 +804,8 @@ impl Render for TasksBoardPage {
                                         .label("Save Task")
                                         .primary()
                                         .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_4()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.save_form(cx);
                                         })),
@@ -851,7 +874,9 @@ impl Render for TasksBoardPage {
                                         .icon(Icon::new(IconName::Plus).xsmall())
                                         .label("Create Agenda")
                                         .ghost()
-                                        .xsmall()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3()
                                         .text_color(cx.theme().link)
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.open_new_form(&col_for_empty, window, cx);
