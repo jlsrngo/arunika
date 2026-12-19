@@ -615,7 +615,7 @@ pub fn harvest_all() -> HashMap<String, bool> {
 pub async fn ensure_fresh_credential(source: &str) -> Option<CredentialEntry> {
     let mut entry = get_credential(source);
     if entry.is_none() {
-        harvest_all();
+        let _ = tokio::task::spawn_blocking(harvest_all).await;
         entry = get_credential(source);
     }
     let entry = entry?;
@@ -1030,7 +1030,7 @@ pub fn register_local_cli_to_config(bridge_port: u16) {
     }
 
     if !models.is_empty() {
-        cfg["provider"]["local-cli"] = json!({
+        let desired = json!({
             "name": "Local CLI (Zero-Config)",
             "npm": "@ai-sdk/openai-compatible",
             "api": format!("http://127.0.0.1:{}/v1", bridge_port),
@@ -1040,10 +1040,13 @@ pub fn register_local_cli_to_config(bridge_port: u16) {
             },
             "models": models
         });
-        let _ = std::fs::write(
-            &config_path,
-            serde_json::to_string_pretty(&cfg).unwrap_or_default(),
-        );
+        if cfg["provider"].get("local-cli") != Some(&desired) {
+            cfg["provider"]["local-cli"] = desired;
+            let _ = std::fs::write(
+                &config_path,
+                serde_json::to_string_pretty(&cfg).unwrap_or_default(),
+            );
+        }
     }
 }
 

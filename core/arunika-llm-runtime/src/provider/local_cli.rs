@@ -294,9 +294,13 @@ pub async fn handle_local_cli_status() -> Response {
 }
 
 async fn handle_local_cli_status_inner() -> Response {
-    harvest_all();
-    register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
-    let creds = get_all_credentials();
+    let creds = tokio::task::spawn_blocking(|| {
+        harvest_all();
+        register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
+        get_all_credentials()
+    })
+    .await
+    .unwrap_or_default();
     let quotas = fetch_all_quotas().await;
 
     let mut sources = serde_json::Map::new();

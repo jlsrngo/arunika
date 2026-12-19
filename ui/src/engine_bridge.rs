@@ -17,7 +17,7 @@ fn shared_tokio_runtime() -> Arc<Runtime> {
         .get_or_init(|| {
             Arc::new(
                 Builder::new_multi_thread()
-                    .worker_threads(2)
+                    .worker_threads(4)
                     .thread_name("arunika-ui-engine")
                     .enable_all()
                     .build()

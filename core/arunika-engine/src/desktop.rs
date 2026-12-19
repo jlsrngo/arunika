@@ -767,7 +767,9 @@ async fn handle_save_pos_config(Json(body): Json<Value>) -> Response {
 
 async fn handle_pos_status() -> Response {
     let started = std::time::Instant::now();
-    let discovered = crate::tool::zen::discover_live_pos_endpoint();
+    let discovered = tokio::task::spawn_blocking(crate::tool::zen::discover_live_pos_endpoint)
+        .await
+        .unwrap_or_else(|_| json!({ "url": Value::Null, "apiKey": Value::Null, "reachable": false }));
     arunika_contracts::perf::record_metric(
         "engine.handle_pos_status",
         started.elapsed().as_secs_f64() * 1000.0,
