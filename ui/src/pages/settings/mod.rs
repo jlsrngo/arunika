@@ -2132,6 +2132,32 @@ impl SettingsPage {
     fn render_account_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut container = div().v_flex().gap_4().w_full();
 
+        container = container.child(
+            div()
+                .v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(Icon::new(IconName::CircleUser).size_4())
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("User Account & License"),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Manage your workstation profile, local offline identity, and workstation license."),
+                ),
+        );
+
         if let Some(acc) = &self.active_account {
             container = container.child(
                 Self::render_section_card(cx).child(
@@ -2142,27 +2168,49 @@ impl SettingsPage {
                         .gap_3()
                         .child(
                             div()
-                                .v_flex()
-                                .gap_1()
+                                .h_flex()
+                                .items_center()
+                                .gap_3()
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .child(if acc.name.is_empty() {
-                                            acc.email.clone()
-                                        } else {
-                                            format!("{} ({})", acc.name, acc.email)
-                                        }),
+                                        .w(px(36.))
+                                        .h(px(36.))
+                                        .flex_shrink_0()
+                                        .rounded_md()
+                                        .bg(cx.theme().secondary)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::new(IconName::CircleUser)
+                                                .size_4()
+                                                .text_color(cx.theme().foreground),
+                                        ),
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!(
-                                            "License: {} · Native GPUI Workstation (Windows)",
-                                            acc.plan
-                                        )),
+                                        .v_flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(if acc.name.is_empty() {
+                                                    acc.email.clone()
+                                                } else {
+                                                    format!("{} ({})", acc.name, acc.email)
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(format!(
+                                                    "License: {} · Native GPUI Workstation (Windows)",
+                                                    acc.plan
+                                                )),
+                                        ),
                                 ),
                         )
                         .child(
@@ -2181,80 +2229,116 @@ impl SettingsPage {
                 Self::render_section_card(cx)
                     .child(
                         div()
-                            .v_flex()
-                            .gap_1()
+                            .h_flex()
+                            .items_center()
+                            .gap_3()
                             .child(
                                 div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child("Workstation Profile & License"),
+                                    .w(px(36.))
+                                    .h(px(36.))
+                                    .flex_shrink_0()
+                                    .rounded_md()
+                                    .bg(cx.theme().secondary)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        Icon::new(IconName::ArrowRight)
+                                            .size_4()
+                                            .text_color(cx.theme().secondary_foreground),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Local offline mode active · Native GPUI Workstation"),
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child("Sign In to Arunika"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Configure your local workstation profile and license metadata."),
+                                    ),
                             ),
                     )
                     .child(
                         div()
-                            .h_flex()
-                            .gap_2()
+                            .v_flex()
+                            .gap_3()
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
                                     .v_flex()
                                     .gap_1()
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
+                                            .text_color(cx.theme().secondary_foreground)
                                             .child("Display Name"),
                                     )
                                     .child(Input::new(&self.acc_name_input).small()),
                             )
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
                                     .v_flex()
                                     .gap_1()
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("Email"),
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child("Email Address"),
                                     )
                                     .child(Input::new(&self.acc_email_input).small()),
                             )
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
                                     .v_flex()
                                     .gap_1()
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
+                                            .text_color(cx.theme().secondary_foreground)
                                             .child("License Plan"),
                                     )
                                     .child(Input::new(&self.acc_plan_input).small()),
                             ),
                     )
                     .child(
-                        div().h_flex().justify_end().child(
-                            Button::new("acc-signin")
-                                .icon(Icon::new(IconName::Check).xsmall())
-                                .label("Save Profile")
-                                .primary()
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.save_local_account(cx);
-                                })),
-                        ),
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                Button::new("acc-signin")
+                                    .icon(Icon::new(IconName::ArrowRight).xsmall())
+                                    .label("Sign In")
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_local_account(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .text_size(px(11.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(Icon::new(IconName::CircleCheck).size_3())
+                            .child("Privacy & Offline Guarantee: Arunika operates fully offline in local mode without requiring an active account or internet login."),
                     ),
             );
         }
