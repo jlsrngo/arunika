@@ -2241,4 +2241,39 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-"));
         assert!(pdf.len() > 1500);
     }
+
+    #[test]
+    fn pdf_structure_contains_pages_fonts_outlines_and_shading() {
+        let mut deck = DeckDocument::new("Structural Check");
+        let mut s1 = Slide::default();
+        s1.title = "Slide One".to_string();
+        s1.elements.push(SlideElement::Shape {
+            shape: ShapeKind::Rect,
+            x_pt: 48.0,
+            y_pt: 110.0,
+            w_pt: 200.0,
+            h_pt: 100.0,
+            fill_color: Some("#1D4ED8".to_string()),
+            line_color: None,
+            text: "Grad".to_string(),
+            opacity: Some(0.9),
+            rotation_deg: None,
+            gradient_end_color: Some("#0EA5E9".to_string()),
+            gradient_angle_deg: Some(90.0),
+            line_dashed: None,
+        });
+        let mut s2 = Slide::default();
+        s2.title = "Slide Two".to_string();
+        deck.slides.push(s1);
+        deck.slides.push(s2);
+
+        let pdf = export_pdf_bytes(&deck, &PdfOptions::default()).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.starts_with("%PDF-"));
+        assert!(text.contains("/Type/Page") || text.contains("/Type /Page"));
+        assert!(text.contains("/Type/Font") || text.contains("/Type /Font"));
+        assert!(text.contains("/Outlines"));
+        assert!(text.contains("/Shading"));
+        assert!(text.trim_end().ends_with("%%EOF"));
+    }
 }
