@@ -2,7 +2,7 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -361,14 +361,18 @@ impl Render for SourceControlPanel {
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_xs()
                                         .font_semibold()
+                                        .text_center()
                                         .text_color(cx.theme().foreground)
                                         .child("Select Workspace Folder"),
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_size(px(11.))
+                                        .text_center()
                                         .text_color(cx.theme().muted_foreground)
                                         .child("Choose a project folder to track document changes."),
                                 )
@@ -377,6 +381,8 @@ impl Render for SourceControlPanel {
                                         .label("Open Folder")
                                         .secondary()
                                         .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3p5()
                                         .mt_1()
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(SourceControlEvent::RequestOpenFolder);

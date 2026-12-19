@@ -320,8 +320,13 @@ impl Render for WorkspaceSearchPanel {
                             .unwrap_or(false);
                         this.child(
                             div()
+                                .v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
                                 .p_4()
                                 .text_xs()
+                                .text_center()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if !has_ws {
                                     "Select a workspace folder to search files and document content."

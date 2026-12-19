@@ -3,7 +3,7 @@ pub mod model;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
@@ -755,27 +755,35 @@ impl Render for ExplorerPanel {
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_xs()
                                         .font_semibold()
+                                        .text_center()
                                         .text_color(cx.theme().foreground)
                                         .child("Select Workspace Folder"),
                                 )
                                 .child(
                                     div()
+                                        .w_full()
                                         .text_size(px(11.))
+                                        .text_center()
                                         .text_color(cx.theme().muted_foreground)
                                         .child("Choose a project folder to browse files and documents."),
                                 )
                                 .child(
                                     div()
                                         .h_flex()
-                                        .gap_1()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_1p5()
                                         .mt_1()
                                         .child(
                                             Button::new("exp-empty-open")
                                                 .label("Open Folder")
                                                 .secondary()
                                                 .small()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .px_3p5()
                                                 .on_click(cx.listener(|panel, _, _, cx| {
                                                     panel.pick_folder_native(cx);
                                                 })),
@@ -785,6 +793,8 @@ impl Render for ExplorerPanel {
                                                 .label("Path...")
                                                 .ghost()
                                                 .small()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .px_3()
                                                 .on_click(cx.listener(|panel, _, window, cx| {
                                                     panel.begin_prompt(
                                                         PromptMode::ConnectFolder,

@@ -20,12 +20,12 @@ use crate::panels::source_control::{SourceControlEvent, SourceControlPanel};
 use crate::theme::{set_theme_mode, toggle_theme_mode};
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin, PanelHandle};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions, div,
     prelude::FluentBuilder as _, px,
 };
@@ -1276,6 +1276,34 @@ impl Render for WorkstationShell {
             .child(render_status_bar(self.active_route, &self.status, on_route, cx))
             .child(self.quick_open.clone())
             .when(self.about_open, |this| {
+                let ws_label: &str = if self.workspace_path.is_empty() {
+                    "No Folder"
+                } else {
+                    self.workspace_path.as_ref()
+                };
+                let about_rows: [(&str, String); 8] = [
+                    ("Arunika Version", env!("CARGO_PKG_VERSION").to_string()),
+                    ("UI Framework", "Native GPUI + gpui-component".to_string()),
+                    ("Rendering", "gpui-pre (Direct3D 11 GPU)".to_string()),
+                    (
+                        "Engine Runtime",
+                        "arunika-engine + arunika-llm-runtime + arunika-tool-runtime".to_string(),
+                    ),
+                    (
+                        "Document Suite",
+                        "arunika-grid, arunika-word, arunika-deck".to_string(),
+                    ),
+                    ("PDF Engine", "arunika-pdf + arunika-krilla (Pure Rust)".to_string()),
+                    (
+                        "OS",
+                        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+                    ),
+                    ("Workspace", ws_label.to_string()),
+                ];
+                let copy_text = std::iter::once("Arunika".to_string())
+                    .chain(about_rows.iter().map(|(k, v)| format!("{}: {}", k, v)))
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 this.child(
                     div()
                         .id("about-modal-backdrop")
@@ -1294,7 +1322,7 @@ impl Render for WorkstationShell {
                             div()
                                 .id("about-modal-card")
                                 .v_flex()
-                                .w(px(460.))
+                                .w(px(500.))
                                 .max_w_full()
                                 .p_6()
                                 .gap_4()
@@ -1313,34 +1341,40 @@ impl Render for WorkstationShell {
                                             div()
                                                 .h_flex()
                                                 .items_center()
-                                                .gap_3()
-                                                .child(crate::assets::arunika_logo(px(28.)).text_color(cx.theme().foreground))
+                                                .gap_3p5()
                                                 .child(
                                                     div()
-                                                        .v_flex()
-                                                        .gap(px(2.))
+                                                        .w(px(38.))
+                                                        .h(px(38.))
+                                                        .flex_shrink_0()
+                                                        .rounded_full()
+                                                        .bg(cx.theme().info.opacity(0.14))
+                                                        .border_2()
+                                                        .border_color(cx.theme().info)
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
                                                         .child(
-                                                            div()
-                                                                .text_lg()
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child("Arunika"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(cx.theme().muted_foreground)
-                                                                .child(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+                                                            Icon::new(IconName::Info)
+                                                                .size_4()
+                                                                .text_color(cx.theme().info),
                                                         ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_lg()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child("Arunika"),
                                                 ),
                                         )
                                         .child(
-                                            gpui_kit::component::button::Button::new("about-x-btn")
+                                            Button::new("about-x-btn")
                                                 .icon(Icon::new(IconName::Close).size_3p5())
                                                 .ghost()
                                                 .w(px(30.))
                                                 .h(px(30.))
-                                                .rounded_full()
+                                                .rounded(ButtonRounded::Size(px(999.)))
                                                 .tooltip("Close")
                                                 .on_click(cx.listener(|shell, _, _, cx| {
                                                     shell.about_open = false;
@@ -1351,117 +1385,45 @@ impl Render for WorkstationShell {
                                 .child(
                                     div()
                                         .v_flex()
-                                        .gap_2p5()
-                                        .child(
+                                        .pl(px(52.))
+                                        .gap_1()
+                                        .children(about_rows.into_iter().map(|(label, val)| {
                                             div()
-                                                .text_sm()
+                                                .text_xs()
                                                 .text_color(cx.theme().secondary_foreground)
-                                                .child("Autonomous Document OS & Desktop Agent built natively in Pure Rust — zero WebView, HTML/CSS/JS, or embedded runtimes."),
-                                        )
-                                        .child(
-                                            div()
-                                                .v_flex()
-                                                .gap_2()
-                                                .p_3()
-                                                .rounded_xl()
-                                                .bg(cx.theme().sidebar)
-                                                .border_1()
-                                                .border_color(cx.theme().border)
-                                                .child(
-                                                    div()
-                                                        .v_flex()
-                                                        .gap_0p5()
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child("UI & GPU Rendering"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(cx.theme().muted_foreground)
-                                                                .child("Native GPUI + gpui-component (Direct3D 11 hardware rendering via gpui-pre)."),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .h_px()
-                                                        .w_full()
-                                                        .bg(cx.theme().border),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .v_flex()
-                                                        .gap_0p5()
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child("Agent & Engine Runtime"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(cx.theme().muted_foreground)
-                                                                .child("In-process Tokio runtime powered by arunika-engine, arunika-llm-runtime, arunika-tool-runtime, and arunika-contracts."),
-                                                        ),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .h_px()
-                                                        .w_full()
-                                                        .bg(cx.theme().border),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .v_flex()
-                                                        .gap_0p5()
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child("Documents & Vector PDF"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(cx.theme().muted_foreground)
-                                                                .child("Pure-Rust arunika-grid, arunika-word, arunika-deck, arunika-pdf, and arunika-krilla."),
-                                                        ),
-                                                ),
-                                        ),
+                                                .child(format!("{}: {}", label, val))
+                                        })),
                                 )
                                 .child(
                                     div()
                                         .h_flex()
                                         .justify_end()
+                                        .gap_2()
                                         .pt_1()
                                         .child(
-                                            div()
-                                                .id("about-close-btn")
-                                                .h_flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .h(px(34.))
+                                            Button::new("about-copy-btn")
+                                                .label("Copy")
+                                                .secondary()
+                                                .small()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .px_4()
+                                                .on_click(move |_, _, cx| {
+                                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                                        copy_text.clone(),
+                                                    ));
+                                                }),
+                                        )
+                                        .child(
+                                            Button::new("about-ok-btn")
+                                                .label("OK")
+                                                .primary()
+                                                .small()
+                                                .rounded(ButtonRounded::Size(px(999.)))
                                                 .px_5()
-                                                .rounded_full()
-                                                .cursor_pointer()
-                                                .bg(cx.theme().background)
-                                                .border_1()
-                                                .border_color(cx.theme().input)
-                                                .text_xs()
-                                                .font_semibold()
-                                                .text_color(cx.theme().foreground)
-                                                .hover(|s| s.bg(cx.theme().list_hover))
                                                 .on_click(cx.listener(|shell, _, _, cx| {
                                                     shell.about_open = false;
                                                     cx.notify();
-                                                }))
-                                                .child("Close"),
+                                                })),
                                         ),
                                 ),
                         ),

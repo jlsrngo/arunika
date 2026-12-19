@@ -293,8 +293,33 @@ impl Render for HistoryPage {
                     )
                     .child(
                         div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
                             .w_full()
-                            .child(Input::new(&self.search_input).rounded_lg()),
+                            .h(px(38.))
+                            .px_4()
+                            .rounded_full()
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().input)
+                            .child(
+                                Icon::new(IconName::Search)
+                                    .size_3p5()
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Input::new(&self.search_input)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .small(),
+                                    ),
+                            ),
                     )
             .when(self.confirm_delete_all, |this| {
                 this.child(

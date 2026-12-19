@@ -588,8 +588,33 @@ impl Render for TasksBoardPage {
                             .flex_shrink_0()
                             .child(
                                 div()
-                                    .w(px(220.))
-                                    .child(Input::new(&self.search_input).rounded_lg()),
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .w(px(230.))
+                                    .h(px(36.))
+                                    .px_3p5()
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().input)
+                                    .child(
+                                        Icon::new(IconName::Search)
+                                            .size_3p5()
+                                            .flex_shrink_0()
+                                            .text_color(cx.theme().muted_foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                Input::new(&self.search_input)
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .small(),
+                                            ),
+                                    ),
                             )
                             .child(
                                 div()
