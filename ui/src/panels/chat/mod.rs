@@ -54,6 +54,9 @@ pub struct ChatPanel {
     is_streaming: bool,
     is_compacting: bool,
     context_tokens: u64,
+    context_instructions_tokens: u64,
+    context_conversation_tokens: u64,
+    context_menu_open: bool,
     todo_summary: Option<SharedString>,
     workspace_files: Vec<String>,
     slash_commands: Vec<SlashSuggestion>,
@@ -110,6 +113,9 @@ impl ChatPanel {
             is_streaming: false,
             is_compacting: false,
             context_tokens: 0,
+            context_instructions_tokens: 0,
+            context_conversation_tokens: 0,
+            context_menu_open: false,
             todo_summary: None,
             workspace_files: Vec::new(),
             slash_commands: Vec::new(),
@@ -323,6 +329,8 @@ impl ChatPanel {
         let Some(sid) = self.active_session_id.clone() else {
             self.is_streaming = false;
             self.context_tokens = 0;
+            self.context_instructions_tokens = 0;
+            self.context_conversation_tokens = 0;
             self.todo_summary = None;
             self.questions.clear();
             self.permissions.clear();
@@ -351,14 +359,10 @@ impl ChatPanel {
                     serde_json::Value::Null,
                 )
                 .await;
-            let tokens = usage_res
+            let (tokens, inst_tokens, conv_tokens) = usage_res
                 .ok()
-                .and_then(|v| {
-                    v.get("totalTokens")
-                        .or_else(|| v.pointer("/data/totalTokens"))
-                        .and_then(|n| n.as_u64())
-                })
-                .unwrap_or(0);
+                .map(|v| parse_context_usage_buckets(&v))
+                .unwrap_or((0, 0, 0));
             if let Ok((session, msgs, streaming, qs, perms, todos)) = rx.await {
                 let todo_summary = if todos.is_empty() {
                     None
@@ -402,6 +406,8 @@ impl ChatPanel {
                     panel.messages = msgs;
                     panel.is_streaming = streaming;
                     panel.context_tokens = tokens;
+                    panel.context_instructions_tokens = inst_tokens;
+                    panel.context_conversation_tokens = conv_tokens;
                     panel.todo_summary = todo_summary;
                     panel.questions = qs;
                     panel.permissions = perms;
@@ -700,26 +706,6 @@ impl Render for ChatPanel {
                             .h_flex()
                             .items_center()
                             .gap_1()
-                            .when(self.context_tokens > 0, |d| {
-                                let label = if self.context_tokens >= 1000 {
-                                    format!("{:.1}k tok", self.context_tokens as f64 / 1000.0)
-                                } else {
-                                    format!("{} tok", self.context_tokens)
-                                };
-                                d.child(
-                                    div()
-                                        .px_1p5()
-                                        .py(px(1.))
-                                        .rounded_full()
-                                        .bg(cx.theme().secondary)
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .text_size(px(10.))
-                                        .font_features(tabular_nums())
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(label),
-                                )
-                            })
                             .child(
                                 Button::new("chat-toggle-thinking")
                                     .icon(if show_thinking {
@@ -1469,8 +1455,240 @@ impl Render for ChatPanel {
                                         div()
                                             .h_flex()
                                             .items_center()
-                                            .gap_1()
+                                            .gap_1p5()
                                             .flex_shrink_0()
+                                            .child({
+                                                let active_model_id = self
+                                                    .model_choices
+                                                    .get(self.model_index)
+                                                    .map(|c| c.id.as_str())
+                                                    .or_else(|| {
+                                                        self.cached_default_model
+                                                            .get("id")
+                                                            .and_then(|v| v.as_str())
+                                                    })
+                                                    .unwrap_or("default");
+                                                let limit = model_context_limit(active_model_id);
+                                                let used = self.context_tokens;
+                                                let inst = self.context_instructions_tokens;
+                                                let conv = self.context_conversation_tokens;
+                                                let free = limit.saturating_sub(used);
+                                                let pct = if limit > 0 {
+                                                    ((used as f64 / limit as f64) * 100.0)
+                                                        .clamp(0.0, 100.0)
+                                                        .round() as u64
+                                                } else {
+                                                    0
+                                                };
+                                                let inst_frac = if limit > 0 {
+                                                    (inst as f64 / limit as f64).clamp(0.0, 1.0)
+                                                        as f32
+                                                } else {
+                                                    0.0
+                                                };
+                                                let conv_frac = if limit > 0 {
+                                                    (conv as f64 / limit as f64)
+                                                        .clamp(0.0, (1.0 - inst_frac) as f64)
+                                                        as f32
+                                                } else {
+                                                    0.0
+                                                };
+                                                let panel_for_ctx = cx.entity().clone();
+                                                let trigger_text = format!("{}%", pct);
+                                                let used_label = format_token_compact(used);
+                                                let limit_label = format_token_compact(limit);
+                                                let inst_label = format_token_compact(inst);
+                                                let conv_label = format_token_compact(conv);
+                                                let free_label = format_token_compact(free);
+                                                let tooltip_text = format!(
+                                                    "{} / {} tokens ({}%)",
+                                                    used_label, limit_label, pct
+                                                );
+                                                Popover::new("chat-context-popover")
+                                                    .anchor(Anchor::BottomRight)
+                                                    .p_0()
+                                                    .open(self.context_menu_open)
+                                                    .on_open_change(move |open, _, cx| {
+                                                        panel_for_ctx.update(cx, |p, cx| {
+                                                            if p.context_menu_open != *open {
+                                                                p.context_menu_open = *open;
+                                                                cx.notify();
+                                                            }
+                                                        });
+                                                    })
+                                                    .trigger(
+                                                        Button::new("chat-context-btn")
+                                                            .label(trigger_text)
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .px_2()
+                                                            .rounded(ButtonRounded::Size(px(999.)))
+                                                            .font_features(tabular_nums())
+                                                            .tooltip(tooltip_text),
+                                                    )
+                                                    .content(move |_, _, cx| {
+                                                        div()
+                                                            .v_flex()
+                                                            .w(px(280.))
+                                                            .p_4()
+                                                            .gap_3()
+                                                            .rounded_xl()
+                                                            .bg(cx.theme().popover)
+                                                            .border_1()
+                                                            .border_color(cx.theme().border)
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_semibold()
+                                                                    .text_color(cx.theme().muted_foreground)
+                                                                    .child("Context Window"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .h_flex()
+                                                                    .items_center()
+                                                                    .justify_between()
+                                                                    .text_xs()
+                                                                    .font_features(tabular_nums())
+                                                                    .child(
+                                                                        div()
+                                                                            .font_semibold()
+                                                                            .text_color(cx.theme().foreground)
+                                                                            .child(format!("{}% used", pct)),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .text_color(cx.theme().muted_foreground)
+                                                                            .child(format!(
+                                                                                "{} of {} tokens",
+                                                                                used_label, limit_label
+                                                                            )),
+                                                                    ),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .h_flex()
+                                                                    .w_full()
+                                                                    .h(px(6.))
+                                                                    .rounded_full()
+                                                                    .bg(cx.theme().background)
+                                                                    .border_1()
+                                                                    .border_color(cx.theme().border)
+                                                                    .overflow_hidden()
+                                                                    .when(inst_frac > 0.0, |d| {
+                                                                        d.child(
+                                                                            div()
+                                                                                .h_full()
+                                                                                .w(gpui_kit::relative(inst_frac))
+                                                                                .bg(cx.theme().foreground),
+                                                                        )
+                                                                    })
+                                                                    .when(conv_frac > 0.0, |d| {
+                                                                        d.child(
+                                                                            div()
+                                                                                .h_full()
+                                                                                .w(gpui_kit::relative(conv_frac))
+                                                                                .bg(cx.theme().muted_foreground),
+                                                                        )
+                                                                    }),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .v_flex()
+                                                                    .gap_2()
+                                                                    .text_xs()
+                                                                    .font_features(tabular_nums())
+                                                                    .child(
+                                                                        div()
+                                                                            .h_flex()
+                                                                            .items_center()
+                                                                            .justify_between()
+                                                                            .child(
+                                                                                div()
+                                                                                    .h_flex()
+                                                                                    .items_center()
+                                                                                    .gap_2()
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .w(px(8.))
+                                                                                            .h(px(8.))
+                                                                                            .rounded_full()
+                                                                                            .bg(cx.theme().foreground),
+                                                                                    )
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .text_color(cx.theme().secondary_foreground)
+                                                                                            .child("Instructions and tools"),
+                                                                                    ),
+                                                                            )
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_color(cx.theme().foreground)
+                                                                                    .child(inst_label.clone()),
+                                                                            ),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .h_flex()
+                                                                            .items_center()
+                                                                            .justify_between()
+                                                                            .child(
+                                                                                div()
+                                                                                    .h_flex()
+                                                                                    .items_center()
+                                                                                    .gap_2()
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .w(px(8.))
+                                                                                            .h(px(8.))
+                                                                                            .rounded_full()
+                                                                                            .bg(cx.theme().muted_foreground),
+                                                                                    )
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .text_color(cx.theme().secondary_foreground)
+                                                                                            .child("Conversation"),
+                                                                                    ),
+                                                                            )
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_color(cx.theme().foreground)
+                                                                                    .child(conv_label.clone()),
+                                                                            ),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .h_flex()
+                                                                            .items_center()
+                                                                            .justify_between()
+                                                                            .child(
+                                                                                div()
+                                                                                    .h_flex()
+                                                                                    .items_center()
+                                                                                    .gap_2()
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .w(px(8.))
+                                                                                            .h(px(8.))
+                                                                                            .rounded_full()
+                                                                                            .border_1()
+                                                                                            .border_color(cx.theme().muted_foreground),
+                                                                                    )
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .text_color(cx.theme().secondary_foreground)
+                                                                                            .child("Free"),
+                                                                                    ),
+                                                                            )
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_color(cx.theme().muted_foreground)
+                                                                                    .child(free_label.clone()),
+                                                                            ),
+                                                                    ),
+                                                            )
+                                                    })
+                                            })
                                             .when(self.is_streaming, |d| {
                                                 d.child(
                                                     Button::new("chat-abort")
@@ -1543,6 +1761,68 @@ fn image_format_ext(format: ImageFormat) -> &'static str {
     }
 }
 
+fn parse_context_usage_buckets(val: &serde_json::Value) -> (u64, u64, u64) {
+    let root = val.get("data").unwrap_or(val);
+    let total = root
+        .get("totalTokens")
+        .and_then(|n| n.as_u64())
+        .unwrap_or(0);
+    let Some(buckets) = root.get("buckets").and_then(|b| b.as_object()) else {
+        return (total, 0, total);
+    };
+    let read = |k: &str| buckets.get(k).and_then(|n| n.as_u64()).unwrap_or(0);
+    let inst = read("system")
+        + read("files")
+        + read("shell")
+        + read("mcp")
+        + read("skills")
+        + read("tools_other");
+    let conv = read("user") + read("assistant");
+    let computed_total = if total > 0 { total } else { inst + conv };
+    (computed_total, inst, conv)
+}
+
+fn model_context_limit(model_id: &str) -> u64 {
+    let lower = model_id.to_ascii_lowercase();
+    if lower.contains("gemini") {
+        1_000_000
+    } else if lower.contains("gpt-5") || lower.contains("gpt-4.1") || lower.contains("codex") {
+        if lower.contains("mini") || lower.contains("nano") {
+            128_000
+        } else {
+            256_000
+        }
+    } else if lower.contains("claude")
+        || lower.contains("o1")
+        || lower.contains("o3")
+        || lower.contains("o4")
+    {
+        200_000
+    } else {
+        128_000
+    }
+}
+
+fn format_token_compact(n: u64) -> String {
+    if n >= 1_000_000 {
+        let v = n as f64 / 1_000_000.0;
+        if (v.fract()).abs() < 0.05 {
+            format!("{:.0}M", v)
+        } else {
+            format!("{:.1}M", v)
+        }
+    } else if n >= 1_000 {
+        let v = n as f64 / 1_000.0;
+        if (v.fract()).abs() < 0.05 {
+            format!("{:.0}K", v)
+        } else {
+            format!("{:.1}K", v)
+        }
+    } else {
+        n.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::model::*;
@@ -1582,6 +1862,32 @@ mod tests {
         })]);
         assert_eq!(qs.len(), 1);
         assert_eq!(qs[0].options.len(), 2);
+    }
+
+    #[test]
+    fn context_usage_buckets_and_model_limits_compute_cleanly() {
+        let payload = serde_json::json!({
+            "totalTokens": 159_100,
+            "buckets": {
+                "system": 10_000,
+                "files": 6_000,
+                "shell": 5_600,
+                "user": 37_500,
+                "assistant": 100_000
+            }
+        });
+        let (total, inst, conv) = super::parse_context_usage_buckets(&payload);
+        assert_eq!(total, 159_100);
+        assert_eq!(inst, 21_600);
+        assert_eq!(conv, 137_500);
+        assert_eq!(super::model_context_limit("claude-sonnet-4-6"), 200_000);
+        assert_eq!(super::model_context_limit("gemini-3.8-pro-high"), 1_000_000);
+        assert_eq!(super::model_context_limit("gpt-5.4"), 256_000);
+        assert_eq!(super::model_context_limit("deepseek-r1"), 128_000);
+        assert_eq!(super::format_token_compact(159_100), "159.1K");
+        assert_eq!(super::format_token_compact(512_000), "512K");
+        assert_eq!(super::format_token_compact(1_000_000), "1M");
+        assert_eq!(super::format_token_compact(143), "143");
     }
 
     #[gpui_kit::test]
