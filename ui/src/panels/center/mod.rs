@@ -1,5 +1,6 @@
 pub mod model;
 
+use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::panels::explorer::model::RecentCanvasItem;
 use crate::panels::sop::SopCenterView;
@@ -729,50 +730,25 @@ impl Render for CenterPanel {
                                 .items_center()
                                 .justify_center()
                                 .p_6()
-                                .gap_3()
+                                .gap_4()
                                 .child(
-                                    Icon::new(IconName::Bot)
-                                        .size_8()
-                                        .text_color(cx.theme().muted_foreground),
+                                    arunika_logo(px(56.))
+                                        .text_color(cx.theme().foreground),
                                 )
                                 .child(
                                     div()
-                                        .text_base()
+                                        .text_xl()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Arunika Native Workstation"),
+                                        .child("Arunika Agent"),
                                 )
                                 .child(
                                     div()
+                                        .mt_2()
+                                        .font_family(cx.theme().mono_font_family.clone())
                                         .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Open a document from Explorer or press Ctrl+P for Quick Open."),
-                                )
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .gap_2()
-                                        .mt_1()
-                                        .child(
-                                            Button::new("center-empty-qo")
-                                                .icon(IconName::Search)
-                                                .label("Quick Open (Ctrl+P)")
-                                                .secondary()
-                                                .small()
-                                                .on_click(cx.listener(|_, _, _, cx| {
-                                                    cx.emit(CenterPanelEvent::RequestQuickOpen);
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new("center-empty-folder")
-                                                .icon(IconName::FolderOpen)
-                                                .label("Open Folder")
-                                                .ghost()
-                                                .small()
-                                                .on_click(cx.listener(|_, _, _, cx| {
-                                                    cx.emit(CenterPanelEvent::RequestOpenFolder);
-                                                })),
-                                        ),
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child("Work with Agent"),
                                 ),
                         ),
                         Some(tab) if tab.is_text_editor() => {

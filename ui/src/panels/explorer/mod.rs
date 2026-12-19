@@ -9,7 +9,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use model::{
     ExplorerNode, FlatTreeRow, RecentCanvasItem, flatten_visible_rows, format_canvas_title,
@@ -778,10 +778,18 @@ impl Render for ExplorerPanel {
                     .when(has_ws, |this| match &self.load_status {
                         LoadStatus::Loading if row_count == 0 => this.child(
                             div()
+                                .v_flex()
                                 .p_3()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Loading workspace files..."),
+                                .gap_2()
+                                .children([0.62_f32, 0.88, 0.70, 0.56, 0.78, 0.48].into_iter().map(
+                                    |ratio| {
+                                        div()
+                                            .h(px(14.))
+                                            .w(relative(ratio))
+                                            .rounded_md()
+                                            .bg(cx.theme().secondary)
+                                    },
+                                )),
                         ),
                         LoadStatus::Error(err) => this.child(
                             div()
