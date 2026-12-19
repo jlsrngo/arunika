@@ -1059,8 +1059,33 @@ pub const DESKTOP_INIT_SCRIPT: &str = r#"
 })();
 "#;
 
-async fn handle_list_sop_playbooks() -> impl IntoResponse {
-    let workspace = get_active_workspace_root().unwrap_or_else(|| ".".to_string());
+fn resolve_handler_workspace(payload: Option<&Value>) -> Result<String, Response> {
+    if let Some(dir) = payload
+        .and_then(|p| p.get("workspace_dir").or_else(|| p.get("directory")))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Ok(dir.to_string());
+    }
+    require_workspace_root()
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|_| {
+            (
+                StatusCode::PRECONDITION_FAILED,
+                Json(json!({
+                    "error": "workspace_not_set",
+                    "status": "workspace_not_set"
+                })),
+            )
+                .into_response()
+        })
+}
+
+async fn handle_list_sop_playbooks() -> Response {
+    let workspace = match resolve_handler_workspace(None) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
     let playbooks = crate::tool::sop::load_workspace_playbooks(&workspace);
     Json(serde_json::json!({
         "status": "success",
@@ -1068,15 +1093,14 @@ async fn handle_list_sop_playbooks() -> impl IntoResponse {
         "count": playbooks.len(),
         "playbooks": playbooks
     }))
+    .into_response()
 }
 
-async fn handle_list_sop_playbooks_post(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
+async fn handle_list_sop_playbooks_post(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
     let playbooks = crate::tool::sop::load_workspace_playbooks(&workspace);
     Json(serde_json::json!({
         "status": "success",
@@ -1084,127 +1108,141 @@ async fn handle_list_sop_playbooks_post(Json(payload): Json<Value>) -> impl Into
         "count": playbooks.len(),
         "playbooks": playbooks
     }))
+    .into_response()
 }
 
-async fn handle_generate_sop_playbooks(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
+async fn handle_generate_sop_playbooks(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
     let res = crate::tool::sop::generate_playbooks_from_folder(&workspace);
-    Json(res)
+    Json(res).into_response()
 }
 
-async fn handle_save_sop_playbook(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
+async fn handle_save_sop_playbook(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
     let res = crate::tool::sop::save_custom_playbook(&workspace, &payload);
-    Json(res)
+    Json(res).into_response()
 }
 
-async fn handle_delete_sop_playbook(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
+async fn handle_delete_sop_playbook(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
     let playbook_id = payload.get("playbook_id").and_then(|v| v.as_str()).unwrap_or("");
     let res = crate::tool::sop::delete_custom_playbook(&workspace, playbook_id);
-    Json(res)
+    Json(res).into_response()
 }
 
-async fn handle_execute_sop_playbook(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
-    
-    let session_id = payload.get("session_id")
+async fn handle_execute_sop_playbook(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
+    let session_id = payload
+        .get("session_id")
         .and_then(|v| v.as_str())
         .unwrap_or("sop_session");
-
-    let res = crate::tool::sop::execute_sop_playbook(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
-    Json(res)
+    let res = crate::tool::sop::execute_sop_playbook(
+        &crate::host::EngineToolHost::default(),
+        session_id,
+        &workspace,
+        &payload,
+    );
+    Json(res).into_response()
 }
 
-async fn handle_reconcile_audit(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
-    
-    let session_id = payload.get("session_id")
+async fn handle_reconcile_audit(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
+    let session_id = payload
+        .get("session_id")
         .and_then(|v| v.as_str())
         .unwrap_or("reconcile_session");
-
-    let res = crate::tool::reconcile::execute_audit_reconciliation(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
-    Json(res)
+    let res = crate::tool::reconcile::execute_audit_reconciliation(
+        &crate::host::EngineToolHost::default(),
+        session_id,
+        &workspace,
+        &payload,
+    );
+    Json(res).into_response()
 }
 
-async fn handle_folder_watch(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
+async fn handle_folder_watch(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
     let detect_all = payload.get("detect_all").and_then(|v| v.as_bool()).unwrap_or(false);
     let res = crate::session::watcher::scan_workspace_directory(&workspace, detect_all);
-    Json(res)
+    Json(res).into_response()
 }
 
-async fn handle_folder_watch_ack(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
-    let filenames = payload.get("filenames")
+async fn handle_folder_watch_ack(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
+    let filenames = payload
+        .get("filenames")
         .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<String>>());
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect::<Vec<String>>()
+        });
     let res = crate::session::watcher::acknowledge_detected_documents(&workspace, filenames);
-    Json(res)
+    Json(res).into_response()
 }
-async fn handle_executive_synthesize(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
-    let session_id = payload.get("session_id")
+
+async fn handle_executive_synthesize(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
+    let session_id = payload
+        .get("session_id")
         .and_then(|v| v.as_str())
         .unwrap_or("executive_session");
-    let res = crate::tool::synthesize::execute_generate_executive_summary(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
-    Json(res)
+    let res = crate::tool::synthesize::execute_generate_executive_summary(
+        &crate::host::EngineToolHost::default(),
+        session_id,
+        &workspace,
+        &payload,
+    );
+    Json(res).into_response()
 }
-async fn handle_governance_manage(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload.get("workspace_dir")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
-    let session_id = payload.get("session_id")
+
+async fn handle_governance_manage(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
+    let session_id = payload
+        .get("session_id")
         .and_then(|v| v.as_str())
         .unwrap_or("governance_session");
-    let res = crate::tool::governance::execute_manage_governance(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload);
-    Json(res)
+    let res = crate::tool::governance::execute_manage_governance(
+        &crate::host::EngineToolHost::default(),
+        session_id,
+        &workspace,
+        &payload,
+    );
+    Json(res).into_response()
 }
-async fn handle_telegram_dispatch(Json(payload): Json<Value>) -> impl IntoResponse {
-    let workspace = payload
-        .get("workspace_dir")
-        .or_else(|| payload.get("directory"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| get_active_workspace_root())
-        .unwrap_or_else(|| ".".to_string());
+
+async fn handle_telegram_dispatch(Json(payload): Json<Value>) -> Response {
+    let workspace = match resolve_handler_workspace(Some(&payload)) {
+        Ok(w) => w,
+        Err(resp) => return resp,
+    };
     let session_id = payload
         .get("session_id")
         .and_then(|v| v.as_str())
@@ -1215,11 +1253,23 @@ async fn handle_telegram_dispatch(Json(payload): Json<Value>) -> impl IntoRespon
         .and_then(|v| v.as_str())
         .unwrap_or("alert");
     let res = if kind == "alert" {
-        crate::tool::telegram::execute_send_telegram_alert(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload).await
+        crate::tool::telegram::execute_send_telegram_alert(
+            &crate::host::EngineToolHost::default(),
+            session_id,
+            &workspace,
+            &payload,
+        )
+        .await
     } else {
-        crate::tool::telegram::execute_dispatch_telegram_report(&crate::host::EngineToolHost::default(), session_id, &workspace, &payload).await
+        crate::tool::telegram::execute_dispatch_telegram_report(
+            &crate::host::EngineToolHost::default(),
+            session_id,
+            &workspace,
+            &payload,
+        )
+        .await
     };
-    Json(res)
+    Json(res).into_response()
 }
 
 async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse {
@@ -1360,5 +1410,50 @@ async fn handle_check_updates() -> impl IntoResponse {
             "current_version": current_version,
             "message": format!("Could not reach GitHub Releases: {}", e),
         })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn desktop_workspace_handlers_return_workspace_not_set_when_unset() {
+        clear_active_workspace_root();
+        let rt = crate::EngineRuntime::in_memory();
+        let routes = [
+            ("GET", "/api/sop/playbooks"),
+            ("POST", "/api/sop/playbooks"),
+            ("POST", "/api/sop/generate"),
+            ("POST", "/api/sop/save"),
+            ("POST", "/api/sop/delete"),
+            ("POST", "/api/sop/execute"),
+            ("POST", "/api/reconcile/audit"),
+            ("POST", "/api/desktop/folder-watch"),
+            ("POST", "/api/desktop/folder-watch/acknowledge"),
+            ("POST", "/api/executive/synthesize"),
+            ("POST", "/api/governance/manage"),
+            ("POST", "/api/telegram/dispatch"),
+        ];
+        for (method, path) in routes {
+            let body = if method == "POST" {
+                Some(b"{}".to_vec())
+            } else {
+                None
+            };
+            let headers = if method == "POST" {
+                vec![("content-type".to_string(), "application/json".to_string())]
+            } else {
+                vec![]
+            };
+            let (status, _, bytes) = rt.dispatch_local(method, path, headers, body).await;
+            assert_eq!(status, 412, "expected 412 for {method} {path}");
+            let v: Value = serde_json::from_slice(&bytes).expect("json body");
+            assert_eq!(
+                v["status"].as_str(),
+                Some("workspace_not_set"),
+                "unexpected status for {method} {path}: {v}"
+            );
+        }
     }
 }
