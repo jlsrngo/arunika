@@ -1294,7 +1294,8 @@ impl Render for WorkstationShell {
                             div()
                                 .id("about-modal-card")
                                 .v_flex()
-                                .w(px(360.))
+                                .w(px(460.))
+                                .max_w_full()
                                 .p_6()
                                 .gap_4()
                                 .rounded_xl()
@@ -1349,9 +1350,90 @@ impl Render for WorkstationShell {
                                 )
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .text_color(cx.theme().secondary_foreground)
-                                        .child("Autonomous Document OS & Desktop Agent built with a Pure-Rust Engine and native GPUI."),
+                                        .v_flex()
+                                        .gap_2p5()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(cx.theme().secondary_foreground)
+                                                .child("Autonomous Document OS & Desktop Agent built natively in Pure Rust — zero WebView, HTML/CSS/JS, or embedded runtimes."),
+                                        )
+                                        .child(
+                                            div()
+                                                .v_flex()
+                                                .gap_2()
+                                                .p_3()
+                                                .rounded_xl()
+                                                .bg(cx.theme().sidebar)
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .child(
+                                                    div()
+                                                        .v_flex()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child("UI & GPU Rendering"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(cx.theme().muted_foreground)
+                                                                .child("Native GPUI + gpui-component (Direct3D 11 hardware rendering via gpui-pre)."),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .h_px()
+                                                        .w_full()
+                                                        .bg(cx.theme().border),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .v_flex()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child("Agent & Engine Runtime"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(cx.theme().muted_foreground)
+                                                                .child("In-process Tokio runtime powered by arunika-engine, arunika-llm-runtime, arunika-tool-runtime, and arunika-contracts."),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .h_px()
+                                                        .w_full()
+                                                        .bg(cx.theme().border),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .v_flex()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child("Documents & Vector PDF"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(cx.theme().muted_foreground)
+                                                                .child("Pure-Rust arunika-grid, arunika-word, arunika-deck, arunika-pdf, and arunika-krilla."),
+                                                        ),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     div()
