@@ -66,6 +66,43 @@ pub(super) fn emit_terminal_error(
     message: &str,
 ) {
     let err_obj = json!({ "type": cat, "message": message });
+    let trimmed = message.trim();
+    let display_msg = if trimmed.starts_with("Error from AI provider:") {
+        trimmed.to_string()
+    } else if trimmed.is_empty() {
+        format!("Error from AI provider: {}", cat)
+    } else {
+        format!("Error from AI provider: {}", trimmed)
+    };
+    let now = arunika_contracts::paths::now_ms();
+    let err_msg_id = arunika_contracts::paths::gen_id("msg");
+    let assistant_err = json!({
+        "id": err_msg_id,
+        "type": "assistant",
+        "role": "assistant",
+        "isError": true,
+        "error": err_obj,
+        "text": display_msg,
+        "content": [{ "type": "text", "text": display_msg }],
+        "time": { "created": now, "start": now, "end": now }
+    });
+    rt.with_store(|store| {
+        store
+            .messages
+            .entry(session_id.to_string())
+            .or_default()
+            .push(assistant_err.clone());
+        rt.save_store(store);
+    });
+    rt.emit_event(
+        workspace_dir,
+        "message.updated",
+        json!({
+            "sessionID": session_id,
+            "messageID": err_msg_id,
+            "info": assistant_err
+        }),
+    );
     rt.emit_event(
         workspace_dir,
         "session.step.failed",

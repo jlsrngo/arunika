@@ -789,11 +789,31 @@ impl ChatPanel {
         });
 
         cx.spawn(async move |this, cx| {
-            if let Ok((sid, _res)) = rx.await {
+            if let Ok((sid, res)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
                     panel.active_session_id = Some(sid);
-                    panel.is_streaming = false;
-                    panel.refresh_session_view(cx);
+                    match res {
+                        Ok(_) => {
+                            panel.refresh_session_view(cx);
+                        }
+                        Err(err) => {
+                            panel.is_streaming = false;
+                            let err_text = if err.trim().starts_with("Error from AI provider:") {
+                                err.trim().to_string()
+                            } else {
+                                format!("Error from AI provider: {}", err.trim())
+                            };
+                            panel.messages.push(ChatMessageView {
+                                id: "send-error".to_string(),
+                                role: ChatRole::Assistant,
+                                content: err_text.into(),
+                                reasoning: None,
+                                steps: Vec::new(),
+                                files: Vec::new(),
+                            });
+                            cx.notify();
+                        }
+                    }
                 });
             }
         })
@@ -1036,6 +1056,7 @@ impl Render for ChatPanel {
                     })
                     .children(self.messages.iter().enumerate().map(|(ix, msg)| {
                         let is_user = msg.role == ChatRole::User;
+                        let is_error = !is_user && msg.content.starts_with("Error from AI provider:");
                         div()
                             .id(("chat-msg", ix))
                             .v_flex()
@@ -1043,7 +1064,11 @@ impl Render for ChatPanel {
                             .gap_1()
                             .rounded_md()
                             .border_1()
-                            .border_color(cx.theme().border)
+                            .border_color(if is_error {
+                                cx.theme().danger
+                            } else {
+                                cx.theme().border
+                            })
                             .bg(if is_user {
                                 cx.theme().secondary
                             } else {

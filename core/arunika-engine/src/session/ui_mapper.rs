@@ -446,6 +446,21 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
             reasoning.push_str(&extracted_thoughts.join("\n\n"));
         }
         content = cleaned_content;
+        if role == "assistant" && content.trim().is_empty() {
+            if let Some(err_str) = msg
+                .pointer("/error/message")
+                .or_else(|| msg.get("error").and_then(|e| e.as_str().map(|_| e)))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                content = if err_str.starts_with("Error from AI provider:") {
+                    err_str.to_string()
+                } else {
+                    format!("Error from AI provider: {}", err_str)
+                };
+            }
+        }
 
         if role == "assistant" {
             if !reasoning.is_empty() {
@@ -644,6 +659,22 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].get("name").and_then(|v| v.as_str()), Some("screenshot.png"));
         assert_eq!(files[0].get("uri").and_then(|v| v.as_str()), Some("data:image/png;base64,iVBORw0KGgo="));
+    }
+
+    #[test]
+    fn maps_assistant_error_object_when_content_is_empty() {
+        let raw = vec![json!({
+            "id": "msg_err",
+            "role": "assistant",
+            "error": { "type": "provider.auth", "message": "Codex CLI credentials not found." },
+            "time": { "created": 1000 }
+        })];
+        let mapped = map_messages_for_ui(&raw);
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(
+            mapped[0].get("content").and_then(|v| v.as_str()),
+            Some("Error from AI provider: Codex CLI credentials not found.")
+        );
     }
 }
 

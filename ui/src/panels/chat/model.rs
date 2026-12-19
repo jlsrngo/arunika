@@ -75,9 +75,29 @@ pub fn parse_ui_messages(raw: &[Value]) -> Vec<ChatMessageView> {
             let content = m
                 .get("content")
                 .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    m.get("text")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| {
+                    m.pointer("/error/message")
+                        .or_else(|| m.get("error").and_then(|e| e.as_str().map(|_| e)))
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| {
+                            if s.starts_with("Error from AI provider:") {
+                                s.to_string()
+                            } else {
+                                format!("Error from AI provider: {}", s)
+                            }
+                        })
+                })
+                .unwrap_or_default();
             let reasoning = m
                 .get("reasoning")
                 .and_then(|v| v.as_str())
@@ -246,4 +266,24 @@ pub fn load_model_choices_from_settings(cfg: &Value, default_ref: &Value) -> Vec
         });
     }
     choices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parse_ui_messages_extracts_error_fallback_when_content_missing() {
+        let raw = vec![json!({
+            "id": "m1",
+            "role": "assistant",
+            "content": "",
+            "error": { "message": "{\"error\":{\"message\":\"Codex CLI credentials not found.\"}}" }
+        })];
+        let parsed = parse_ui_messages(&raw);
+        assert_eq!(parsed.len(), 1);
+        assert!(parsed[0].content.starts_with("Error from AI provider:"));
+        assert!(parsed[0].content.contains("Codex CLI credentials not found."));
+    }
 }
