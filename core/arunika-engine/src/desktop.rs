@@ -814,7 +814,10 @@ async fn handle_get_pos_config() -> Response {
 async fn handle_save_pos_config(Json(body): Json<Value>) -> Response {
     let p = arunika_dot_dir().join("pos-config.json");
     match std::fs::write(&p, serde_json::to_string_pretty(&body).unwrap_or_default()) {
-        Ok(_) => Json(json!({ "success": true })).into_response(),
+        Ok(_) => {
+            crate::tool::zen::invalidate_pos_discovery_cache();
+            Json(json!({ "success": true })).into_response()
+        }
         Err(e) => Json(json!({ "error": e.to_string() })).into_response(),
     }
 }

@@ -38,31 +38,117 @@ fn is_local_url_reachable(url: &str) -> bool {
     false
 }
 
-fn detect_active_pos_port() -> Option<u16> {
-    use std::net::{SocketAddr, TcpStream};
+const POS_PORT_START: u16 = 5000;
+const POS_PORT_END: u16 = 5100;
+const POS_SCAN_WORKERS: usize = 16;
+const POS_SCAN_CONNECT_TIMEOUT: Duration = Duration::from_millis(12);
+const POS_SCAN_CACHE_TTL: Duration = Duration::from_secs(15);
+const POS_DISCOVER_CACHE_TTL: Duration = Duration::from_secs(5);
 
-    for port in 5000..=5100 {
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(8)).is_ok() {
-            return Some(port);
+static POS_SCAN_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(std::time::Instant, Option<u16>)>>,
+> = std::sync::OnceLock::new();
+static POS_DISCOVER_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(std::time::Instant, Value)>>,
+> = std::sync::OnceLock::new();
+
+pub fn invalidate_pos_discovery_cache() {
+    if let Ok(mut guard) = POS_SCAN_CACHE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+    {
+        *guard = None;
+    }
+    if let Ok(mut guard) = POS_DISCOVER_CACHE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+    {
+        *guard = None;
+    }
+}
+
+fn scan_pos_port_range(start: u16, end: u16, timeout: Duration) -> Option<u16> {
+    use std::net::{SocketAddr, TcpStream};
+    use std::sync::atomic::{AtomicU16, Ordering};
+
+    if start > end {
+        return None;
+    }
+    let next_port = AtomicU16::new(start);
+    let found = AtomicU16::new(0);
+    let total = (end as usize) - (start as usize) + 1;
+    let workers = POS_SCAN_WORKERS.min(total);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let next_ref = &next_port;
+            let found_ref = &found;
+            scope.spawn(move || loop {
+                if found_ref.load(Ordering::Relaxed) != 0 {
+                    break;
+                }
+                let port = next_ref.fetch_add(1, Ordering::Relaxed);
+                if port > end {
+                    break;
+                }
+                let addr = SocketAddr::from(([127, 0, 0, 1], port));
+                if TcpStream::connect_timeout(&addr, timeout).is_ok() {
+                    let _ = found_ref.compare_exchange(0, port, Ordering::SeqCst, Ordering::Relaxed);
+                    break;
+                }
+            });
+        }
+    });
+
+    let p = found.load(Ordering::SeqCst);
+    if p == 0 {
+        None
+    } else {
+        Some(p)
+    }
+}
+
+fn detect_active_pos_port() -> Option<u16> {
+    let cache = POS_SCAN_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, cached)) = &*guard {
+            if ts.elapsed() < POS_SCAN_CACHE_TTL {
+                return *cached;
+            }
         }
     }
-    None
+    let found = scan_pos_port_range(POS_PORT_START, POS_PORT_END, POS_SCAN_CONNECT_TIMEOUT);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((std::time::Instant::now(), found));
+    }
+    found
 }
 
 pub fn discover_live_pos_endpoint() -> Value {
     arunika_contracts::perf::timed("engine.discover_live_pos_endpoint", || {
+        let cache = POS_DISCOVER_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(guard) = cache.lock() {
+            if let Some((ts, val)) = &*guard {
+                if ts.elapsed() < POS_DISCOVER_CACHE_TTL {
+                    return val.clone();
+                }
+            }
+        }
         let cfg = load_pos_config();
         let reachable = if cfg.host_url.starts_with("http://127.0.0.1") || cfg.host_url.starts_with("http://localhost") {
             is_local_url_reachable(&cfg.host_url)
         } else {
             !cfg.host_url.is_empty()
         };
-        json!({
+        let out = json!({
             "url": if reachable { Some(cfg.host_url) } else { None },
             "apiKey": if cfg.api_key.is_empty() { None } else { Some(cfg.api_key) },
             "reachable": reachable
-        })
+        });
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((std::time::Instant::now(), out.clone()));
+        }
+        out
     })
 }
 
@@ -1384,5 +1470,55 @@ mod tests {
 
         assert_eq!(inv, "INV-001");
         assert_eq!(rsn, "Order cancelled");
+    }
+
+    #[test]
+    fn measure_discover_live_pos_endpoint_10x() {
+        let mut cold_times = Vec::with_capacity(10);
+        for _ in 0..10 {
+            invalidate_pos_discovery_cache();
+            let t0 = std::time::Instant::now();
+            let _ = discover_live_pos_endpoint();
+            cold_times.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        cold_times.sort_by(|a, b| a.total_cmp(b));
+        let cp50 = cold_times[cold_times.len() / 2];
+        let cp95 = cold_times[((cold_times.len() - 1) as f64 * 0.95) as usize];
+        let cmax = *cold_times.last().unwrap();
+        let cmin = *cold_times.first().unwrap();
+        println!(
+            "POS_DISCOVER_COLD n=10 min={:.2}ms p50={:.2}ms p95={:.2}ms max={:.2}ms",
+            cmin, cp50, cp95, cmax
+        );
+
+        let mut warm_times = Vec::with_capacity(10);
+        for _ in 0..10 {
+            let t0 = std::time::Instant::now();
+            let _ = discover_live_pos_endpoint();
+            warm_times.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        warm_times.sort_by(|a, b| a.total_cmp(b));
+        let wp50 = warm_times[warm_times.len() / 2];
+        let wp95 = warm_times[((warm_times.len() - 1) as f64 * 0.95) as usize];
+        let wmax = *warm_times.last().unwrap();
+        let wmin = *warm_times.first().unwrap();
+        println!(
+            "POS_DISCOVER_WARM n=10 min={:.2}ms p50={:.2}ms p95={:.2}ms max={:.2}ms",
+            wmin, wp50, wp95, wmax
+        );
+    }
+
+    #[test]
+    fn parallel_pos_scan_finds_listening_port_and_caches() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
+        let port = listener.local_addr().unwrap().port();
+        let found = scan_pos_port_range(port, port.saturating_add(4), Duration::from_millis(50));
+        assert_eq!(found, Some(port));
+        drop(listener);
+        invalidate_pos_discovery_cache();
+        let _ = detect_active_pos_port();
+        let t0 = std::time::Instant::now();
+        let _ = detect_active_pos_port();
+        assert!(t0.elapsed() < Duration::from_millis(5));
     }
 }
