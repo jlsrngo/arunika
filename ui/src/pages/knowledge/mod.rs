@@ -1,8 +1,9 @@
 pub mod model;
 
+use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -35,6 +36,8 @@ pub struct KnowledgePage {
     active_only: bool,
     search_input: Entity<InputState>,
     search_query: String,
+    zoom_scale: f32,
+    nodes_locked: bool,
 
     title_input: Entity<InputState>,
     city_input: Entity<InputState>,
@@ -53,7 +56,7 @@ impl KnowledgePage {
             .active_workspace_root()
             .unwrap_or_default()
             .into();
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter knowledge nodes..."));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search knowledge..."));
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
             if let InputEvent::Change = event {
                 this.search_query = state.read(cx).value().to_string();
@@ -83,6 +86,8 @@ impl KnowledgePage {
             active_only: false,
             search_input,
             search_query: String::new(),
+            zoom_scale: 1.0,
+            nodes_locked: false,
             title_input,
             city_input,
             content_input,
@@ -517,98 +522,133 @@ impl KnowledgePage {
         filtered: &[&KnowledgeNode],
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut inner = div().relative().w(px(1100.0)).h(px(680.0));
+        let scale = self.zoom_scale.clamp(0.6, 1.6);
+        let canvas_w = 1100.0 * scale;
+        let canvas_h = 680.0 * scale;
+        let mut inner = div().relative().w(px(canvas_w)).h(px(canvas_h));
+        let mut minimap_dots = Vec::with_capacity(filtered.len());
+
         for (idx, node) in filtered.iter().enumerate() {
             let selected = self.selected_id.as_deref() == Some(node.id.as_str());
             let is_core = node.id == "main-ai-node";
-            let left_px = if node.position_x > 10.0 {
+            let raw_left = if is_core {
+                514.0
+            } else if node.position_x > 10.0 {
                 node.position_x
             } else {
-                80.0 + ((idx % 4) as f32) * 230.0
+                120.0 + ((idx % 4) as f32) * 230.0
             };
-            let top_px = if node.position_y > 10.0 {
+            let raw_top = if is_core {
+                304.0
+            } else if node.position_y > 10.0 {
                 node.position_y
             } else {
-                60.0 + ((idx / 4) as f32) * 145.0
+                100.0 + ((idx / 4) as f32) * 140.0
             };
-            let edges_cnt = self.node_edge_count(&node.id);
+            let left_px = (raw_left * scale).clamp(16.0, (canvas_w - 190.0).max(16.0));
+            let top_px = (raw_top * scale).clamp(16.0, (canvas_h - 84.0).max(16.0));
+            let dot_x = (raw_left / 1100.0 * 132.0).clamp(4.0, 126.0);
+            let dot_y = (raw_top / 680.0 * 72.0).clamp(4.0, 66.0);
+            minimap_dots.push((dot_x, dot_y, is_core, node.active));
+
             let node_id = node.id.clone();
 
-            inner = inner.child(
-                div()
-                    .id(SharedString::from(format!("kg-card-{}", node.id)))
-                    .absolute()
-                    .left(px(left_px.clamp(16.0, 860.0)))
-                    .top(px(top_px.clamp(16.0, 540.0)))
-                    .w(px(210.0))
-                    .p_3()
-                    .rounded(px(8.0))
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(if selected || is_core {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().border
-                    })
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select_node(node_id.clone(), window, cx);
-                    }))
-                    .v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(node.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .px_1()
-                                    .rounded(px(4.0))
-                                    .bg(cx.theme().secondary)
-                                    .text_xs()
-                                    .text_color(if node.active {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .child(if node.active { "ON" } else { "OFF" }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .truncate()
-                            .child(if node.content.trim().is_empty() {
-                                format!("{} · {} links", node.node_type, edges_cnt)
-                            } else {
-                                node.content.lines().next().unwrap_or("").to_string()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .font_features(tabular_nums())
-                            .child(format!("{} links", edges_cnt))
-                            .when(!node.urls.is_empty(), |this| {
-                                this.child(format!("{} URLs", node.urls.len()))
-                            }),
-                    ),
-            );
+            if is_core {
+                inner = inner.child(
+                    div()
+                        .id(SharedString::from(format!("kg-card-{}", node.id)))
+                        .absolute()
+                        .left(px(left_px))
+                        .top(px(top_px))
+                        .w(px(72.))
+                        .h(px(72.))
+                        .rounded_full()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(if selected {
+                            cx.theme().ring
+                        } else {
+                            cx.theme().background
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().secondary))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select_node(node_id.clone(), window, cx);
+                        }))
+                        .child(arunika_logo(px(36.)).text_color(cx.theme().foreground)),
+                );
+            } else {
+                inner = inner.child(
+                    div()
+                        .id(SharedString::from(format!("kg-card-{}", node.id)))
+                        .absolute()
+                        .left(px(left_px))
+                        .top(px(top_px))
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .w(px(184.))
+                        .rounded_lg()
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(if selected {
+                            cx.theme().ring
+                        } else {
+                            cx.theme().border
+                        })
+                        .cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().list_hover))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.select_node(node_id.clone(), window, cx);
+                        }))
+                        .child(
+                            div()
+                                .w(px(28.))
+                                .h(px(28.))
+                                .flex_shrink_0()
+                                .rounded_md()
+                                .bg(cx.theme().secondary)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new(IconName::HardDrive)
+                                        .size_4()
+                                        .text_color(if node.active {
+                                            cx.theme().foreground
+                                        } else {
+                                            cx.theme().muted_foreground
+                                        }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(node.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .truncate()
+                                        .child(node.node_type.clone()),
+                                ),
+                        ),
+                );
+            }
         }
 
         div()
@@ -616,12 +656,115 @@ impl KnowledgePage {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .bg(cx.theme().secondary)
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded(px(8.0))
-            .child(inner)
-            .overflow_scrollbar()
+            .bg(cx.theme().background)
+            .child(div().size_full().child(inner).overflow_scrollbar())
+            .child(
+                div()
+                    .absolute()
+                    .left_4()
+                    .bottom_4()
+                    .v_flex()
+                    .p_1()
+                    .gap_1()
+                    .rounded_lg()
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Button::new("kg-zoom-in")
+                            .icon(IconName::Plus)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Zoom In")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom_scale = (this.zoom_scale + 0.15).min(1.6);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("kg-zoom-out")
+                            .icon(IconName::Minus)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Zoom Out")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom_scale = (this.zoom_scale - 0.15).max(0.6);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("kg-zoom-fit")
+                            .icon(IconName::Maximize)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Reset Zoom")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom_scale = 1.0;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("kg-toggle-lock")
+                            .icon(if self.nodes_locked {
+                                IconName::CircleCheck
+                            } else {
+                                IconName::CircleAlert
+                            })
+                            .with_variant(if self.nodes_locked {
+                                gpui_kit::component::button::ButtonVariant::Secondary
+                            } else {
+                                gpui_kit::component::button::ButtonVariant::Ghost
+                            })
+                            .xsmall()
+                            .tooltip(if self.nodes_locked {
+                                "Unlock Canvas"
+                            } else {
+                                "Lock Canvas"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.nodes_locked = !this.nodes_locked;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .right_4()
+                    .bottom_4()
+                    .w(px(152.))
+                    .h(px(92.))
+                    .p_2()
+                    .rounded_lg()
+                    .bg(cx.theme().popover)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .rounded_sm()
+                            .bg(cx.theme().background)
+                            .children(minimap_dots.into_iter().map(|(x, y, is_core, active)| {
+                                let w = if is_core { px(8.) } else { px(12.) };
+                                let h = if is_core { px(8.) } else { px(5.) };
+                                div()
+                                    .absolute()
+                                    .left(px(x))
+                                    .top(px(y))
+                                    .w(w)
+                                    .h(h)
+                                    .rounded(px(2.))
+                                    .bg(if is_core {
+                                        cx.theme().foreground
+                                    } else if active {
+                                        cx.theme().secondary_foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                            })),
+                    ),
+            )
     }
 
     fn render_list_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -995,198 +1138,192 @@ impl KnowledgePage {
 impl Render for KnowledgePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let filtered = filter_knowledge_nodes(&self.nodes, &self.search_query, self.active_only);
-        let active_cnt = self.nodes.iter().filter(|n| n.active && n.id != "main-ai-node").count();
         let selected_node = self
             .selected_id
             .as_deref()
             .and_then(|sid| self.nodes.iter().find(|n| n.id == sid))
             .cloned();
-        let has_selected = selected_node.is_some();
 
         div()
-            .v_flex()
+            .relative()
+            .h_flex()
             .flex_1()
             .size_full()
             .min_w_0()
             .min_h_0()
             .bg(cx.theme().background)
-            .p_5()
-            .gap_4()
             .child(
                 div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
+                    .relative()
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .h_full()
+                    .child(match self.view_mode {
+                        KnowledgeViewMode::Graph => {
+                            self.render_graph_canvas(&filtered, cx).into_any_element()
+                        }
+                        KnowledgeViewMode::List => div()
+                            .flex_1()
+                            .min_h_0()
+                            .p_5()
+                            .pt(px(64.))
+                            .child(self.render_list_view(cx))
+                            .into_any_element(),
+                    })
                     .child(
                         div()
-                            .v_flex()
-                            .gap_1()
+                            .absolute()
+                            .top_4()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .justify_center()
+                            .px_4()
                             .child(
                                 div()
                                     .h_flex()
                                     .items_center()
                                     .gap_2()
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_full()
+                                    .bg(cx.theme().popover)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
                                     .child(
-                                        Icon::new(IconName::Network)
-                                            .small()
-                                            .text_color(cx.theme().primary),
+                                        div()
+                                            .w(px(210.))
+                                            .child(
+                                                Input::new(&self.search_input)
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .small(),
+                                            ),
                                     )
                                     .child(
                                         div()
-                                            .text_lg()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child("Knowledge Graph"),
+                                            .w(px(1.))
+                                            .h(px(18.))
+                                            .bg(cx.theme().border),
+                                    )
+                                    .child(
+                                        Button::new("kg-new-node")
+                                            .icon(Icon::new(IconName::Plus).xsmall())
+                                            .label("Add Node")
+                                            .secondary()
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.create_node(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-mode-toggle")
+                                            .icon(if self.view_mode == KnowledgeViewMode::Graph {
+                                                IconName::LayoutDashboard
+                                            } else {
+                                                IconName::Network
+                                            })
+                                            .ghost()
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .tooltip(if self.view_mode == KnowledgeViewMode::Graph {
+                                                "Directory View"
+                                            } else {
+                                                "Graph View"
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.view_mode = match this.view_mode {
+                                                    KnowledgeViewMode::Graph => KnowledgeViewMode::List,
+                                                    KnowledgeViewMode::List => KnowledgeViewMode::Graph,
+                                                };
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-sync-urls")
+                                            .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                            .ghost()
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .tooltip(if self.syncing {
+                                                "Syncing..."
+                                            } else {
+                                                "Sync URLs"
+                                            })
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.sync_urls(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-import-file")
+                                            .icon(Icon::new(IconName::FileText).xsmall())
+                                            .ghost()
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .tooltip("Import File")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.import_file(window, cx);
+                                            })),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .font_features(tabular_nums())
-                                    .child(format!(
-                                        "{} nodes · {} active context · {} links",
-                                        self.nodes.len(),
-                                        active_cnt,
-                                        self.edges.len()
-                                    )),
                             ),
                     )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w(px(210.0)).child(Input::new(&self.search_input).small()))
-                            .child(
-                                Button::new("kg-mode-graph")
-                                    .label("Graph")
-                                    .with_variant(if self.view_mode == KnowledgeViewMode::Graph {
-                                        gpui_kit::component::button::ButtonVariant::Secondary
-                                    } else {
-                                        gpui_kit::component::button::ButtonVariant::Ghost
-                                    })
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.view_mode = KnowledgeViewMode::Graph;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("kg-mode-list")
-                                    .label("Directory")
-                                    .with_variant(if self.view_mode == KnowledgeViewMode::List {
-                                        gpui_kit::component::button::ButtonVariant::Secondary
-                                    } else {
-                                        gpui_kit::component::button::ButtonVariant::Ghost
-                                    })
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.view_mode = KnowledgeViewMode::List;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("kg-active-only")
-                                    .label(if self.active_only { "Active Only" } else { "All" })
-                                    .secondary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_only = !this.active_only;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("kg-sync-urls")
-                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                    .label(if self.syncing { "Syncing..." } else { "Sync" })
-                                    .secondary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.sync_urls(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("kg-import-file")
-                                    .icon(Icon::new(IconName::FileText).xsmall())
-                                    .label("Import")
-                                    .secondary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.import_file(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("kg-new-node")
-                                    .icon(Icon::new(IconName::Plus).xsmall())
-                                    .label("New Node")
-                                    .with_variant(if has_selected {
-                                        gpui_kit::component::button::ButtonVariant::Secondary
-                                    } else {
-                                        gpui_kit::component::button::ButtonVariant::Primary
-                                    })
-                                    .small()
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.create_node(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("kg-back-ws")
-                                    .label("Workstation")
-                                    .ghost()
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(KnowledgePageEvent::CloseRequested);
-                                    })),
-                            ),
-                    ),
-            )
-            .when_some(self.banner.clone(), |this, (ok, msg)| {
-                this.child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(6.0))
-                        .bg(cx.theme().secondary)
-                        .border_1()
-                        .border_color(if ok {
-                            cx.theme().primary
-                        } else {
-                            cx.theme().danger
-                        })
-                        .child(div().text_xs().text_color(cx.theme().foreground).child(msg))
-                        .child(
-                            Button::new("kg-banner-close")
-                                .icon(Icon::new(IconName::Close).xsmall())
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.banner = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
-            .child(
-                div()
-                    .h_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .gap_4()
-                    .child(match self.view_mode {
-                        KnowledgeViewMode::Graph => {
-                            self.render_graph_canvas(&filtered, cx).into_any_element()
-                        }
-                        KnowledgeViewMode::List => self.render_list_view(cx).into_any_element(),
-                    })
-                    .when_some(selected_node, |this, node| {
-                        this.child(self.render_inspector(&node, cx))
+                    .when_some(self.banner.clone(), |this, (ok, msg)| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .top(px(62.))
+                                .left_4()
+                                .right_4()
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .px_3()
+                                        .py_1()
+                                        .rounded_full()
+                                        .bg(cx.theme().popover)
+                                        .border_1()
+                                        .border_color(if ok {
+                                            cx.theme().primary
+                                        } else {
+                                            cx.theme().danger
+                                        })
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().foreground)
+                                                .child(msg),
+                                        )
+                                        .child(
+                                            Button::new("kg-banner-close")
+                                                .icon(Icon::new(IconName::Close).xsmall())
+                                                .ghost()
+                                                .xsmall()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.banner = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        )
                     }),
             )
+            .when_some(selected_node, |this, node| {
+                this.child(
+                    div()
+                        .p_3()
+                        .h_full()
+                        .bg(cx.theme().sidebar)
+                        .border_l_1()
+                        .border_color(cx.theme().sidebar_border)
+                        .child(self.render_inspector(&node, cx)),
+                )
+            })
     }
 }
