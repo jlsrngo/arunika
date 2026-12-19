@@ -1,13 +1,15 @@
 pub mod model;
 
 use crate::assets::arunika_logo;
+use crate::engine_api::api::{CreateSessionOptions, SendPromptOptions};
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use crate::engine_api::api::{CreateSessionOptions, SendPromptOptions};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     Anchor, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
     Focusable as _, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
@@ -21,7 +23,6 @@ use model::{
     parse_ui_messages,
 };
 use serde_json::json;
-use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum ChatPanelEvent {
@@ -588,7 +589,7 @@ impl Render for ChatPanel {
                 .workspace_files
                 .iter()
                 .filter(|f| q.is_empty() || f.to_lowercase().contains(q))
-                .take(6)
+                .take(20)
                 .cloned()
                 .collect(),
             None => Vec::new(),
@@ -598,7 +599,7 @@ impl Render for ChatPanel {
                 .slash_commands
                 .iter()
                 .filter(|c| q.is_empty() || c.name.to_lowercase().contains(q))
-                .take(6)
+                .take(20)
                 .cloned()
                 .collect(),
             None => Vec::new(),
@@ -932,39 +933,137 @@ impl Render for ChatPanel {
                 )
             })
             .when(!mention_matches.is_empty() || !slash_matches.is_empty(), |this| {
+                let mut list = div()
+                    .v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .p_1()
+                    .gap_0p5();
+                for (ix, path) in mention_matches.iter().enumerate() {
+                    let p = std::path::Path::new(path);
+                    let file_name = p
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(path)
+                        .to_string();
+                    let parent_dir = p
+                        .parent()
+                        .and_then(|d| d.to_str())
+                        .unwrap_or("")
+                        .replace('\\', "/");
+                    let token = format!("@{}", file_name);
+                    list = list.child(
+                        div()
+                            .id(("chat-mention", ix))
+                            .h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .when(ix == 0, |d| d.bg(cx.theme().list_active))
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                            .on_click(cx.listener(move |p, _, window, cx| {
+                                p.insert_suggestion(&token, window, cx);
+                            }))
+                            .child(
+                                Icon::new(IconName::File)
+                                    .size_3p5()
+                                    .flex_shrink_0()
+                                    .text_color(if ix == 0 {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().foreground)
+                                    .child(file_name),
+                            )
+                            .when(!parent_dir.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(parent_dir),
+                                )
+                            }),
+                    );
+                }
+                for (ix, cmd) in slash_matches.iter().enumerate() {
+                    let token = format!("/{}", cmd.name);
+                    let is_active = mention_matches.is_empty() && ix == 0;
+                    list = list.child(
+                        div()
+                            .id(("chat-slash", ix))
+                            .h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py_1p5()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .when(is_active, |d| d.bg(cx.theme().list_active))
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                            .on_click(cx.listener(move |p, _, window, cx| {
+                                p.insert_suggestion(&token, window, cx);
+                            }))
+                            .child(
+                                Icon::new(AssetIcon::MessageSquare)
+                                    .size_3p5()
+                                    .flex_shrink_0()
+                                    .text_color(if is_active {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().foreground)
+                                    .child(cmd.name.clone()),
+                            )
+                            .when(!cmd.description.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(cmd.description.clone()),
+                                )
+                            }),
+                    );
+                }
                 this.child(
-                    div()
-                        .v_flex()
-                        .p_1()
-                        .gap_1()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().popover)
-                        .children(mention_matches.iter().enumerate().map(|(ix, path)| {
-                            let file_name = PathBuf::from(path)
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or(path)
-                                .to_string();
-                            let token = format!("@{}", file_name);
-                            Button::new(("chat-mention", ix))
-                                .label(token.clone())
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(move |p, _, window, cx| {
-                                    p.insert_suggestion(&token, window, cx);
-                                }))
-                        }))
-                        .children(slash_matches.iter().enumerate().map(|(ix, cmd)| {
-                            let token = format!("/{}", cmd.name);
-                            Button::new(("chat-slash", ix))
-                                .label(format!("{}  {}", token, cmd.description))
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(move |p, _, window, cx| {
-                                    p.insert_suggestion(&token, window, cx);
-                                }))
-                        })),
+                    div().px_3().pb_1().bg(cx.theme().sidebar).child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .max_h(px(220.))
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().popover)
+                            .overflow_hidden()
+                            .child(list.overflow_y_scrollbar()),
+                    ),
                 )
             })
             .child(
