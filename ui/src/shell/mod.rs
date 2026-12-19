@@ -706,6 +706,15 @@ impl WorkstationShell {
         self.focus_handle.clone()
     }
 
+    #[cfg(test)]
+    pub fn dock_open_states(&self, cx: &App) -> (bool, bool) {
+        let dock = self.dock_area.read(cx);
+        (
+            dock.is_dock_open(DockPlacement::Left),
+            dock.is_dock_open(DockPlacement::Right),
+        )
+    }
+
     fn ensure_history_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<HistoryPage> {
         if let Some(ref page) = self.history_page {
             return page.clone();

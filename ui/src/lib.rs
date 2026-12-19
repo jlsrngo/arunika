@@ -697,4 +697,57 @@ mod tests {
             .unwrap();
         }
     }
+
+    #[gpui_kit::test]
+    async fn no_engine_title_bar_panel_toggles_open_and_close_docks(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::{WorkstationShell, register_shell_keybindings};
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+            register_shell_keybindings(cx);
+        });
+
+        let (handle, root_view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open headless window");
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(root_view.read(cx).dock_open_states(cx), (true, true));
+            window.click("title-toggle-left", cx);
+            window.render_frame(cx);
+            assert_eq!(root_view.read(cx).dock_open_states(cx), (false, true));
+            window.click("title-toggle-right", cx);
+            window.render_frame(cx);
+            assert_eq!(root_view.read(cx).dock_open_states(cx), (false, false));
+            window.click("title-toggle-left", cx);
+            window.click("title-toggle-right", cx);
+            window.render_frame(cx);
+            assert_eq!(root_view.read(cx).dock_open_states(cx), (true, true));
+        })
+        .unwrap();
+    }
 }
