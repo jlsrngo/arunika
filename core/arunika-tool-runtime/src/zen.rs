@@ -156,6 +156,32 @@ pub fn load_zen_config() -> ZenConfig {
     load_pos_config()
 }
 
+fn pos_runtime_candidates() -> Vec<std::path::PathBuf> {
+    let mut runtime_candidates = vec![arunika_dot_dir().join("pos-runtime.json")];
+    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
+        if !local_appdata.trim().is_empty() {
+            runtime_candidates.push(
+                std::path::PathBuf::from(&local_appdata)
+                    .join("Programs/ArunikaZen/pos-runtime.json"),
+            );
+        }
+    }
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.trim().is_empty() {
+            runtime_candidates
+                .push(std::path::PathBuf::from(&appdata).join("ArunikaZen/pos-runtime.json"));
+        }
+    }
+    if let Ok(userprofile) = std::env::var("USERPROFILE") {
+        if !userprofile.trim().is_empty() {
+            runtime_candidates
+                .push(std::path::PathBuf::from(&userprofile).join(".arunikazen/pos-runtime.json"));
+        }
+    }
+    runtime_candidates.retain(|p| p.is_absolute());
+    runtime_candidates
+}
+
 pub fn load_pos_config() -> ZenConfig {
     let mut cfg = PosConfig::default();
     let mut has_user_host = false;
@@ -185,25 +211,7 @@ pub fn load_pos_config() -> ZenConfig {
         }
     }
 
-    let mut runtime_candidates = vec![
-        std::path::PathBuf::from("pos-runtime.json"),
-        arunika_dot_dir().join("pos-runtime.json"),
-    ];
-
-    if let Ok(local_appdata) = std::env::var("LOCALAPPDATA") {
-        runtime_candidates.push(std::path::PathBuf::from(&local_appdata).join("Programs/ArunikaZen/pos-runtime.json"));
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        runtime_candidates.push(std::path::PathBuf::from(&appdata).join("ArunikaZen/pos-runtime.json"));
-    }
-    if let Ok(userprofile) = std::env::var("USERPROFILE") {
-        runtime_candidates.push(std::path::PathBuf::from(&userprofile).join(".arunikazen/pos-runtime.json"));
-    }
-
-    runtime_candidates.extend(vec![
-        std::path::PathBuf::from("../Arunika-POS/target/debug/pos-runtime.json"),
-        std::path::PathBuf::from("../Arunika-POS/pos-runtime.json"),
-    ]);
+    let runtime_candidates = pos_runtime_candidates();
 
     for rp in &runtime_candidates {
         if let Ok(raw) = std::fs::read_to_string(rp) {
@@ -241,7 +249,6 @@ pub fn load_pos_config() -> ZenConfig {
 pub fn is_zen_active() -> bool {
     if arunika_dot_dir().join("zen-config.json").exists()
         || arunika_dot_dir().join("pos-runtime.json").exists()
-        || std::path::PathBuf::from("pos-runtime.json").exists()
     {
         return true;
     }
@@ -1520,5 +1527,14 @@ mod tests {
         let t0 = std::time::Instant::now();
         let _ = detect_active_pos_port();
         assert!(t0.elapsed() < Duration::from_millis(5));
+    }
+
+    #[test]
+    fn pos_runtime_candidates_are_absolute_only() {
+        let candidates = pos_runtime_candidates();
+        assert!(!candidates.is_empty());
+        for p in &candidates {
+            assert!(p.is_absolute(), "relative candidate forbidden: {}", p.display());
+        }
     }
 }
