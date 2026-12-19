@@ -37,6 +37,7 @@ pub struct HistoryPage {
     editing_session_id: Option<String>,
     rename_input: Entity<InputState>,
     confirm_delete_all: bool,
+    confirm_delete_empty: bool,
     banner: Option<(bool, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -64,6 +65,7 @@ impl HistoryPage {
             editing_session_id: None,
             rename_input,
             confirm_delete_all: false,
+            confirm_delete_empty: false,
             banner: None,
             _subscriptions: vec![search_sub],
         };
@@ -193,7 +195,35 @@ impl HistoryPage {
             let removed = rx.await.unwrap_or(0);
             let _ = this.update(cx, |page, cx| {
                 page.confirm_delete_all = false;
+                page.confirm_delete_empty = false;
                 page.banner = Some((true, format!("Deleted {} sessions.", removed).into()));
+                page.refresh(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn delete_empty_sessions(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let ids: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|s| s.message_count == 0)
+            .map(|s| s.id.clone())
+            .collect();
+        let rx = self.engine.spawn_blocking(move || {
+            let mut removed = 0usize;
+            for sid in ids {
+                eng.engine().delete_session(&sid);
+                removed += 1;
+            }
+            removed
+        });
+        cx.spawn(async move |this, cx| {
+            let removed = rx.await.unwrap_or(0);
+            let _ = this.update(cx, |page, cx| {
+                page.confirm_delete_empty = false;
+                page.banner = Some((true, format!("Deleted {} empty sessions.", removed).into()));
                 page.refresh(cx);
             });
         })
@@ -284,6 +314,7 @@ impl Render for HistoryPage {
                                                 .h(px(36.))
                                                 .px_4()
                                                 .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.confirm_delete_empty = false;
                                                     this.confirm_delete_all = true;
                                                     cx.notify();
                                                 })),
@@ -372,6 +403,57 @@ impl Render for HistoryPage {
                         ),
                 )
             })
+            .when(self.confirm_delete_empty, |this| {
+                this.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .px_4()
+                        .py_2p5()
+                        .rounded_xl()
+                        .bg(cx.theme().secondary)
+                        .border_1()
+                        .border_color(cx.theme().danger)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(format!(
+                                    "Delete all {} empty sessions permanently? Active conversations will be kept.",
+                                    empty_cnt
+                                )),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("hist-delete-empty-cancel")
+                                        .label("Cancel")
+                                        .ghost()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3p5()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_delete_empty = false;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("hist-delete-empty-confirm")
+                                        .label("Confirm Delete Empty")
+                                        .danger()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3p5()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.delete_empty_sessions(cx);
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .when_some(self.banner.clone(), |this, (ok, msg)| {
                 this.child(
                     div()
@@ -406,6 +488,9 @@ impl Render for HistoryPage {
                 div()
                     .h_flex()
                     .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
                     .child(
                         div()
                             .h_flex()
@@ -432,7 +517,7 @@ impl Render for HistoryPage {
                                 ),
                                 (
                                     "hist-tab-empty",
-                                    Some(AssetIcon::Trash),
+                                    None,
                                     format!("Empty Stubs ({})", empty_cnt),
                                     HistoryFilterTab::Empty,
                                 ),
@@ -471,6 +556,25 @@ impl Render for HistoryPage {
                                     .when_some(icon_opt, |d, ic| d.child(Icon::new(ic).size_3p5()))
                                     .child(label)
                             })),
+                    )
+                    .when(
+                        empty_cnt > 0 && !self.confirm_delete_empty && !self.confirm_delete_all,
+                        |this| {
+                            this.child(
+                                Button::new("hist-delete-empty-req")
+                                    .icon(Icon::new(AssetIcon::Trash).xsmall())
+                                    .label(format!("Delete Empty ({})", empty_cnt))
+                                    .secondary()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .h(px(34.))
+                                    .px_4()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.confirm_delete_all = false;
+                                        this.confirm_delete_empty = true;
+                                        cx.notify();
+                                    })),
+                            )
+                        },
                     ),
             )
             .child(
