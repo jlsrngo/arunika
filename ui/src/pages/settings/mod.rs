@@ -1744,6 +1744,7 @@ impl SettingsPage {
     fn render_automation_row(
         &self,
         id: &'static str,
+        icon: IconName,
         title: &'static str,
         desc: &'static str,
         enabled: bool,
@@ -1755,39 +1756,72 @@ impl SettingsPage {
             .justify_between()
             .gap_4()
             .p_4()
-            .rounded(px(8.0))
-            .bg(cx.theme().secondary)
+            .rounded_lg()
+            .bg(cx.theme().sidebar)
             .border_1()
             .border_color(cx.theme().border)
             .child(
                 div()
-                    .v_flex()
+                    .h_flex()
+                    .items_start()
+                    .gap_3()
                     .flex_1()
                     .min_w_0()
-                    .gap_1()
                     .child(
                         div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(title),
+                            .w(px(36.))
+                            .h(px(36.))
+                            .flex_shrink_0()
+                            .rounded_md()
+                            .bg(if enabled {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().secondary
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(icon)
+                                    .size_4()
+                                    .text_color(if enabled {
+                                        cx.theme().primary_foreground
+                                    } else {
+                                        cx.theme().secondary_foreground
+                                    }),
+                            ),
                     )
                     .child(
                         div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(desc),
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(desc),
+                            ),
                     ),
             )
             .child(
                 Button::new(SharedString::from(format!("auto-toggle-{}", id)))
-                    .label(if enabled { "Enabled" } else { "Off" })
+                    .label(if enabled { "ON" } else { "OFF" })
+                    .rounded(ButtonRounded::Size(px(999.)))
                     .with_variant(if enabled {
                         gpui_kit::component::button::ButtonVariant::Secondary
                     } else {
                         gpui_kit::component::button::ButtonVariant::Ghost
                     })
-                    .small()
+                    .xsmall()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_automation_pref(id, cx);
                     })),
@@ -1797,36 +1831,70 @@ impl SettingsPage {
     fn render_automation_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .v_flex()
-            .gap_3()
+            .gap_4()
             .w_full()
-            .child(self.render_automation_row(
-                "auto_open_office",
-                "Launch Office Applications in Foreground",
-                "Automatically bring newly generated spreadsheets or reports into view when created.",
-                self.automation.auto_open_office,
-                cx,
-            ))
-            .child(self.render_automation_row(
-                "auto_backup",
-                "Automatic Snapshot Backup Before Agent Edits",
-                "Preserve rollback baselines before file writes so Source Control can diff or revert.",
-                self.automation.auto_backup,
-                cx,
-            ))
-            .child(self.render_automation_row(
-                "desktop_notification",
-                "Workstation Turn Completion Alerts",
-                "Notify when long-running reconciliations, tool batches, or approvals complete.",
-                self.automation.desktop_notification,
-                cx,
-            ))
-            .child(self.render_automation_row(
-                "smart_compaction",
-                "Smart Context Compaction",
-                "Automatically summarize early conversation history when context approaches model limits.",
-                self.automation.smart_compaction,
-                cx,
-            ))
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(Icon::new(IconName::Settings2).size_4())
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Desktop Automation & OS Behavior"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Configure desktop Office automation (Word, Excel, PowerPoint), document application interaction, and operating system notifications."),
+                    ),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_3()
+                    .child(self.render_automation_row(
+                        "auto_open_office",
+                        IconName::LayoutDashboard,
+                        "Launch Microsoft Office on Edit",
+                        "Opens native desktop Office applications visibly on screen when executing document tasks. If disabled, modifications run silently in headless mode.",
+                        self.automation.auto_open_office,
+                        cx,
+                    ))
+                    .child(self.render_automation_row(
+                        "auto_backup",
+                        IconName::CircleCheck,
+                        "Automatic Snapshot Backup Before Modifications",
+                        "Creates an immutable local snapshot in .arunika/baseline/ before mutating files for instant recovery.",
+                        self.automation.auto_backup,
+                        cx,
+                    ))
+                    .child(self.render_automation_row(
+                        "desktop_notification",
+                        IconName::Bell,
+                        "Desktop OS Notifications",
+                        "Displays native desktop notifications when document and ledger tasks complete.",
+                        self.automation.desktop_notification,
+                        cx,
+                    ))
+                    .child(self.render_automation_row(
+                        "smart_compaction",
+                        IconName::Cpu,
+                        "Smart Context Compaction & Token Pruning",
+                        "Automatically compacts conversation history and prunes old raw tool outputs to reduce token usage without losing working context.",
+                        self.automation.smart_compaction,
+                        cx,
+                    )),
+            )
     }
 
     fn render_messaging_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
