@@ -4,20 +4,21 @@ use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use model::{
     AccountProfile, CliQuotaWindow, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs,
     PosStatusInfo, ProviderItem, SettingsTab, automation_prefs_patch, format_expiry_date,
-    mask_secret, parse_automation_prefs, parse_cli_quota_buckets, parse_cli_sources,
-    parse_providers_list, provider_presets,
+    is_free_model, model_family_tag, parse_automation_prefs, parse_cli_quota_buckets,
+    parse_cli_sources, parse_providers_list, provider_presets,
 };
 use serde_json::{Value, json};
 
@@ -57,8 +58,12 @@ pub struct SettingsPage {
     prov_url_input: Entity<InputState>,
     prov_key_input: Entity<InputState>,
     prov_model_input: Entity<InputState>,
+    prov_model_search_input: Entity<InputState>,
+    prov_free_only: bool,
+    selected_models: Vec<String>,
     fetched_models: Vec<String>,
     provider_test_msg: Option<(bool, SharedString)>,
+    prov_ping_busy: Option<String>,
 
     cli_sources: Vec<CliSourceItem>,
     cli_quotas: std::collections::HashMap<String, Vec<CliQuotaWindow>>,
@@ -69,6 +74,7 @@ pub struct SettingsPage {
     pos_key_input: Entity<InputState>,
     pos_user_input: Entity<InputState>,
     pos_pass_input: Entity<InputState>,
+    pos_show_guide: bool,
     pos_status: PosStatusInfo,
 
     automation: OfficeAutomationPrefs,
@@ -84,6 +90,7 @@ pub struct SettingsPage {
     acc_name_input: Entity<InputState>,
     acc_email_input: Entity<InputState>,
     acc_plan_input: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsPage {
@@ -95,7 +102,7 @@ impl SettingsPage {
     ) -> Self {
         let workspace_path: SharedString = initial_workspace.unwrap_or_default().into();
 
-        let page = Self {
+        let mut page = Self {
             engine,
             workspace_path,
             active_tab: SettingsTab::Models,
@@ -118,10 +125,19 @@ impl SettingsPage {
                     .placeholder("https://api.openai.com/v1")
                     .default_value("https://api.openai.com/v1")
             }),
-            prov_key_input: cx.new(|cx| InputState::new(window, cx).placeholder("sk-...")),
+            prov_key_input: cx.new(|cx| {
+                let mut st = InputState::new(window, cx).placeholder("sk-...");
+                st.set_masked(true, window, cx);
+                st
+            }),
             prov_model_input: cx.new(|cx| InputState::new(window, cx).placeholder("gpt-4o")),
+            prov_model_search_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Search models...")),
+            prov_free_only: false,
+            selected_models: Vec::new(),
             fetched_models: Vec::new(),
             provider_test_msg: None,
+            prov_ping_busy: None,
 
             cli_sources: Vec::new(),
             cli_quotas: std::collections::HashMap::new(),
@@ -130,16 +146,28 @@ impl SettingsPage {
 
             pos_host_input: cx
                 .new(|cx| InputState::new(window, cx).placeholder("http://127.0.0.1:8080")),
-            pos_key_input: cx.new(|cx| InputState::new(window, cx).placeholder("API Key")),
+            pos_key_input: cx.new(|cx| {
+                let mut st = InputState::new(window, cx).placeholder("API Key");
+                st.set_masked(true, window, cx);
+                st
+            }),
             pos_user_input: cx.new(|cx| InputState::new(window, cx).placeholder("Operator username")),
-            pos_pass_input: cx.new(|cx| InputState::new(window, cx).placeholder("Operator password")),
+            pos_pass_input: cx.new(|cx| {
+                let mut st = InputState::new(window, cx).placeholder("Operator password");
+                st.set_masked(true, window, cx);
+                st
+            }),
+            pos_show_guide: false,
             pos_status: PosStatusInfo::default(),
 
             automation: OfficeAutomationPrefs::default(),
 
             msg_enabled: false,
-            msg_token_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("123456:ABC-DEF...")),
+            msg_token_input: cx.new(|cx| {
+                let mut st = InputState::new(window, cx).placeholder("123456:ABC-DEF...");
+                st.set_masked(true, window, cx);
+                st
+            }),
             msg_user_input: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Telegram User ID")),
             msg_folder_input: cx
@@ -155,7 +183,14 @@ impl SettingsPage {
                     .placeholder("Workstation Pro")
                     .default_value("Workstation Pro")
             }),
+            _subscriptions: Vec::new(),
         };
+        let search_sub = cx.subscribe(&page.prov_model_search_input, |_, _, event, cx| {
+            if let InputEvent::Change = event {
+                cx.notify();
+            }
+        });
+        page._subscriptions.push(search_sub);
         page
     }
 
@@ -627,8 +662,12 @@ impl SettingsPage {
     fn open_new_provider_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editing_provider_id = None;
         self.selected_preset = "openai".to_string();
+        self.selected_models = vec!["gpt-4o".to_string()];
         self.fetched_models.clear();
+        self.prov_free_only = false;
         self.provider_test_msg = None;
+        self.prov_model_search_input
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
         self.prov_name_input
             .update(cx, |st, cx| st.set_value("OpenAI".to_string(), window, cx));
         self.prov_url_input.update(cx, |st, cx| {
@@ -650,8 +689,18 @@ impl SettingsPage {
     ) {
         self.editing_provider_id = Some(item.id.clone());
         self.selected_preset = item.provider_type.clone();
-        self.fetched_models.clear();
+        self.selected_models = if !item.models.is_empty() {
+            item.models.clone()
+        } else if !item.model.is_empty() {
+            vec![item.model.clone()]
+        } else {
+            Vec::new()
+        };
+        self.fetched_models = self.selected_models.clone();
+        self.prov_free_only = false;
         self.provider_test_msg = None;
+        self.prov_model_search_input
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
         self.prov_name_input
             .update(cx, |st, cx| st.set_value(item.name.clone(), window, cx));
         self.prov_url_input
@@ -662,6 +711,126 @@ impl SettingsPage {
             .update(cx, |st, cx| st.set_value(item.model.clone(), window, cx));
         self.show_provider_form = true;
         cx.notify();
+    }
+
+    fn toggle_selected_model(&mut self, mid: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pos) = self.selected_models.iter().position(|m| m == &mid) {
+            self.selected_models.remove(pos);
+        } else {
+            self.selected_models.push(mid);
+        }
+        let primary = self.selected_models.first().cloned().unwrap_or_default();
+        self.prov_model_input
+            .update(cx, |st, cx| st.set_value(primary, window, cx));
+        cx.notify();
+    }
+
+    fn move_selected_model(&mut self, idx: usize, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let len = self.selected_models.len();
+        let next = idx as isize + delta;
+        if next < 0 || next as usize >= len {
+            return;
+        }
+        self.selected_models.swap(idx, next as usize);
+        if let Some(primary) = self.selected_models.first().cloned() {
+            self.prov_model_input
+                .update(cx, |st, cx| st.set_value(primary, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn select_all_free_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut added = 0usize;
+        for m in &self.fetched_models {
+            if is_free_model(m) && !self.selected_models.contains(m) {
+                self.selected_models.push(m.clone());
+                added += 1;
+            }
+        }
+        if let Some(primary) = self.selected_models.first().cloned() {
+            self.prov_model_input
+                .update(cx, |st, cx| st.set_value(primary, window, cx));
+        }
+        if added > 0 {
+            self.set_banner(true, format!("Added {} free models to routing pool.", added), cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn move_provider_priority(&mut self, idx: usize, delta: isize, cx: &mut Context<Self>) {
+        let len = self.providers.len();
+        let next = idx as isize + delta;
+        if next < 0 || next as usize >= len {
+            return;
+        }
+        let target_idx = next as usize;
+        self.providers.swap(idx, target_idx);
+        let a_id = self.providers[idx].id.clone();
+        let a_prio = (idx + 1) as u64;
+        let b_id = self.providers[target_idx].id.clone();
+        let b_prio = (target_idx + 1) as u64;
+        self.providers[idx].priority = a_prio;
+        self.providers[target_idx].priority = b_prio;
+        cx.notify();
+
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let _ = engine
+                .dispatch_json(
+                    "POST",
+                    &format!("/api/providers/{}/state", a_id),
+                    json!({ "priority": a_prio }),
+                )
+                .await;
+            let _ = engine
+                .dispatch_json(
+                    "POST",
+                    &format!("/api/providers/{}/state", b_id),
+                    json!({ "priority": b_prio }),
+                )
+                .await;
+            let _ = this.update(cx, |_, cx| {
+                cx.emit(SettingsPageEvent::ProviderUpdated);
+            });
+        })
+        .detach();
+    }
+
+    fn ping_provider_card(&mut self, item: &ProviderItem, cx: &mut Context<Self>) {
+        let pid = item.id.clone();
+        let pname = item.name.clone();
+        self.prov_ping_busy = Some(pid.clone());
+        cx.notify();
+        let payload = json!({
+            "type": item.provider_type,
+            "baseUrl": item.base_url,
+            "apiKey": item.api_key,
+            "model": item.model,
+        });
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/providers/test", payload)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.prov_ping_busy = None;
+                match res {
+                    Ok(v) => {
+                        let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(true);
+                        let msg = v
+                            .get("message")
+                            .or_else(|| v.get("error"))
+                            .and_then(|s| s.as_str())
+                            .unwrap_or(if ok { "Connection OK" } else { "Connection failed" });
+                        page.set_banner(ok, format!("{}: {}", pname, msg), cx);
+                    }
+                    Err(e) => page.set_banner(false, format!("{}: {}", pname, e), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn select_preset(
@@ -686,17 +855,31 @@ impl SettingsPage {
         let name = self.prov_name_input.read(cx).value().trim().to_string();
         let base_url = self.prov_url_input.read(cx).value().trim().to_string();
         let api_key = self.prov_key_input.read(cx).value().trim().to_string();
-        let model = self.prov_model_input.read(cx).value().trim().to_string();
+        let model = if let Some(first) = self.selected_models.first() {
+            first.clone()
+        } else {
+            self.prov_model_input.read(cx).value().trim().to_string()
+        };
         if name.is_empty() {
             self.set_banner(false, "Provider name is required.", cx);
             return;
+        }
+        let primary_model = if model.is_empty() {
+            "gpt-4o".to_string()
+        } else {
+            model
+        };
+        let mut models_to_save = self.selected_models.clone();
+        if models_to_save.is_empty() {
+            models_to_save.push(primary_model.clone());
         }
         let payload = json!({
             "name": name,
             "type": self.selected_preset,
             "baseUrl": base_url,
             "apiKey": api_key,
-            "model": if model.is_empty() { "gpt-4o".to_string() } else { model },
+            "model": primary_model,
+            "models": models_to_save,
         });
         let engine = self.engine.clone();
         let editing = self.editing_provider_id.clone();
@@ -812,7 +995,7 @@ impl SettingsPage {
                                                     .map(|s| s.to_string())
                                             })
                                     })
-                                    .take(24)
+                                    .take(500)
                                     .collect::<Vec<_>>()
                             })
                             .unwrap_or_default();
@@ -1317,6 +1500,27 @@ impl SettingsPage {
             )
     }
 
+    fn render_secret_input_box(state: &Entity<InputState>, cx: &App) -> impl IntoElement {
+        div()
+            .h(px(38.))
+            .w_full()
+            .h_flex()
+            .items_center()
+            .px_2p5()
+            .rounded_lg()
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().input)
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(state)
+                        .appearance(false)
+                        .bordered(false)
+                        .mask_toggle(),
+                ),
+            )
+    }
+
     fn render_models_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut container = div().v_flex().gap_4().w_full();
 
@@ -1381,37 +1585,106 @@ impl SettingsPage {
         );
 
         if self.show_provider_form {
-            let mut form = Self::render_section_card(cx);
+            let search_q = self
+                .prov_model_search_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_ascii_lowercase();
+            let mut catalog: Vec<String> = Vec::new();
+            for m in &self.selected_models {
+                if !catalog.contains(m) {
+                    catalog.push(m.clone());
+                }
+            }
+            for m in &self.fetched_models {
+                if !catalog.contains(m) {
+                    catalog.push(m.clone());
+                }
+            }
+            let total_catalog = catalog.len();
+            let filtered_catalog: Vec<String> = catalog
+                .into_iter()
+                .filter(|m| !self.prov_free_only || is_free_model(m))
+                .filter(|m| search_q.is_empty() || m.to_ascii_lowercase().contains(&search_q))
+                .collect();
+            let header_name = self.prov_name_input.read(cx).value().to_string();
+            let header_url = self.prov_url_input.read(cx).value().to_string();
+
+            let mut form = Self::render_section_card(cx).gap_4().p_5();
             form = form.child(
                 div()
                     .h_flex()
-                    .items_center()
+                    .items_start()
                     .justify_between()
+                    .gap_3()
+                    .pb_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .child(
                         div()
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(if self.editing_provider_id.is_some() {
-                                "Edit Provider Endpoint"
-                            } else {
-                                "Add Model Provider"
+                            .v_flex()
+                            .gap_0p5()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Icon::new(AssetIcon::SlidersHorizontal)
+                                            .size_3p5()
+                                            .text_color(cx.theme().secondary_foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(if self.editing_provider_id.is_some() {
+                                                format!("Configure Provider: {}", header_name)
+                                            } else {
+                                                "Add Model Provider".to_string()
+                                            }),
+                                    ),
+                            )
+                            .when(!header_url.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_color(cx.theme().muted_foreground)
+                                        .truncate()
+                                        .child(header_url),
+                                )
                             }),
                     )
                     .child(
-                        Button::new("prov-form-close")
-                            .icon(Icon::new(IconName::Close).xsmall())
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_provider_form = false;
-                                this.editing_provider_id = None;
-                                cx.notify();
-                            })),
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Select Active Models & Routing"),
+                            )
+                            .child(
+                                Button::new("prov-form-close")
+                                    .icon(Icon::new(IconName::Close).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_provider_form = false;
+                                        this.editing_provider_id = None;
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             );
 
-            let mut presets_row = div().h_flex().flex_wrap().gap_1();
+            let mut presets_row = div().h_flex().flex_wrap().gap_1p5();
             for (pid, label, default_url) in provider_presets() {
                 let selected = self.selected_preset == *pid;
                 let pid_s = (*pid).to_string();
@@ -1436,11 +1709,11 @@ impl SettingsPage {
             form = form.child(
                 div()
                     .v_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .h_flex()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
                                     .flex_1()
@@ -1450,7 +1723,7 @@ impl SettingsPage {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
+                                            .text_color(cx.theme().secondary_foreground)
                                             .child("Display Name"),
                                     )
                                     .child(Self::render_input_box(&self.prov_name_input, cx)),
@@ -1464,68 +1737,407 @@ impl SettingsPage {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("Default Model"),
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child("Base URL"),
                                     )
-                                    .child(Self::render_input_box(&self.prov_model_input, cx)),
+                                    .child(Self::render_input_box(&self.prov_url_input, cx)),
                             ),
                     )
                     .child(
                         div()
-                            .v_flex()
-                            .gap_1()
+                            .h_flex()
+                            .gap_3()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("Base URL"),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child("API Key"),
+                                    )
+                                    .child(Self::render_secret_input_box(&self.prov_key_input, cx)),
                             )
-                            .child(Self::render_input_box(&self.prov_url_input, cx)),
-                    )
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("API Key"),
-                            )
-                            .child(Self::render_input_box(&self.prov_key_input, cx)),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child("Primary Model Override"),
+                                    )
+                                    .child(Self::render_input_box(&self.prov_model_input, cx)),
+                            ),
                     ),
             );
 
-            if !self.fetched_models.is_empty() {
-                let mut chips = div().h_flex().flex_wrap().gap_1();
-                for model_id in &self.fetched_models {
-                    let mid = model_id.clone();
-                    chips = chips.child(
-                        Button::new(SharedString::from(format!("fetched-model-{}", mid)))
-                            .label(mid.clone())
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let m = mid.clone();
-                                this.prov_model_input
-                                    .update(cx, |st, cx| st.set_value(m, window, cx));
-                                cx.notify();
-                            })),
+            let mut routing_chips = div().h_flex().flex_wrap().gap_2();
+            if self.selected_models.is_empty() {
+                routing_chips = routing_chips.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("No models selected yet. Click models below to build your routing pool."),
+                );
+            } else {
+                for (r_ix, mid) in self.selected_models.iter().enumerate() {
+                    let mid_rm = mid.clone();
+                    let badge = if r_ix == 0 {
+                        "Primary".to_string()
+                    } else {
+                        format!("Fallback {}", r_ix)
+                    };
+                    routing_chips = routing_chips.child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(cx.theme().secondary)
+                            .border_1()
+                            .border_color(if r_ix == 0 {
+                                cx.theme().input
+                            } else {
+                                cx.theme().border
+                            })
+                            .child(
+                                Icon::new(AssetIcon::GripVertical)
+                                    .size_3()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_features(tabular_nums())
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("#{}", r_ix + 1)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_color(cx.theme().foreground)
+                                    .max_w(px(190.))
+                                    .truncate()
+                                    .child(mid.clone()),
+                            )
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .py(px(1.))
+                                    .rounded_sm()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .text_size(px(10.))
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child(badge),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("rm-up-{}", r_ix)))
+                                    .icon(Icon::new(IconName::ChevronUp).size_3())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.move_selected_model(r_ix, -1, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("rm-dn-{}", r_ix)))
+                                    .icon(Icon::new(IconName::ChevronDown).size_3())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.move_selected_model(r_ix, 1, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("rm-x-{}", r_ix)))
+                                    .icon(Icon::new(IconName::Close).size_3())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.toggle_selected_model(mid_rm.clone(), window, cx);
+                                    })),
+                            ),
                     );
                 }
-                form = form.child(chips);
             }
+
+            form = form.child(
+                div()
+                    .v_flex()
+                    .gap_3()
+                    .p_4()
+                    .rounded_xl()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Icon::new(AssetIcon::Sparkles)
+                                            .size_3p5()
+                                            .text_color(cx.theme().secondary_foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .font_features(tabular_nums())
+                                            .child(format!(
+                                                "Active Model Routing Priority ({} selected)",
+                                                self.selected_models.len()
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Use arrows to adjust priority order"),
+                            ),
+                    )
+                    .child(routing_chips),
+            );
+
+            form = form.child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Icon::new(IconName::Bot)
+                                    .size_3p5()
+                                    .text_color(cx.theme().secondary_foreground),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!(
+                                        "Available Models ({} of {})",
+                                        filtered_catalog.len(),
+                                        total_catalog
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new("prov-filter-free")
+                                    .label(if self.prov_free_only {
+                                        "Free Only"
+                                    } else {
+                                        "All Models"
+                                    })
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.prov_free_only = !this.prov_free_only;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("prov-select-free")
+                                    .icon(Icon::new(IconName::Check).xsmall())
+                                    .label("Select All Free")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.select_all_free_models(window, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .w(px(180.))
+                                    .child(Self::render_input_box(&self.prov_model_search_input, cx)),
+                            )
+                            .child(
+                                Button::new("prov-fetch-models")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .label("Sync from API")
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.fetch_models_for_form(cx);
+                                    })),
+                            ),
+                    ),
+            );
+
+            let mut grid_rows = div().v_flex().gap_2p5().w_full();
+            for (row_ix, chunk) in filtered_catalog.chunks(3).enumerate() {
+                let mut row_el = div().h_flex().w_full().gap_2p5();
+                for (col_ix, mid) in chunk.iter().enumerate() {
+                    let sel_pos = self.selected_models.iter().position(|m| m == mid);
+                    let is_sel = sel_pos.is_some();
+                    let is_free = is_free_model(mid);
+                    let family = model_family_tag(mid);
+                    let mid_click = mid.clone();
+                    let sub_status = match sel_pos {
+                        Some(0) => "• Primary Active".to_string(),
+                        Some(n) => format!("✓ Fallback #{}", n),
+                        None => "Click to select".to_string(),
+                    };
+                    row_el = row_el.child(
+                        div()
+                            .id(SharedString::from(format!("mcard-{}-{}", row_ix, col_ix)))
+                            .flex_1()
+                            .min_w_0()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .p_3()
+                            .rounded_lg()
+                            .cursor_pointer()
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(if is_sel {
+                                cx.theme().input
+                            } else {
+                                cx.theme().border
+                            })
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.toggle_selected_model(mid_click.clone(), window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .font_family(cx.theme().mono_font_family.clone())
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(mid.clone()),
+                                            )
+                                            .when(is_free, |d| {
+                                                d.child(
+                                                    div()
+                                                        .px_1p5()
+                                                        .py(px(1.))
+                                                        .rounded_sm()
+                                                        .bg(cx.theme().secondary)
+                                                        .border_1()
+                                                        .border_color(cx.theme().border)
+                                                        .text_size(px(9.))
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child("FREE"),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.))
+                                                    .rounded_sm()
+                                                    .bg(cx.theme().secondary)
+                                                    .border_1()
+                                                    .border_color(cx.theme().border)
+                                                    .text_size(px(10.))
+                                                    .text_color(cx.theme().secondary_foreground)
+                                                    .child(family),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .text_color(if is_sel {
+                                                        cx.theme().foreground
+                                                    } else {
+                                                        cx.theme().muted_foreground
+                                                    })
+                                                    .child(sub_status),
+                                            ),
+                                    ),
+                            )
+                            .when(is_sel, |d| {
+                                d.child(
+                                    Icon::new(IconName::Check)
+                                        .size_3p5()
+                                        .flex_shrink_0()
+                                        .text_color(cx.theme().foreground),
+                                )
+                            }),
+                    );
+                }
+                for _ in chunk.len()..3 {
+                    row_el = row_el.child(div().flex_1().min_w_0());
+                }
+                grid_rows = grid_rows.child(row_el);
+            }
+
+            form = form.child(
+                div()
+                    .w_full()
+                    .max_h(px(340.))
+                    .overflow_hidden()
+                    .child(div().w_full().child(grid_rows).overflow_y_scrollbar()),
+            );
 
             if let Some((ok, msg)) = &self.provider_test_msg {
                 form = form.child(
                     div()
                         .px_3()
                         .py_2()
-                        .rounded(px(6.0))
+                        .rounded_lg()
                         .bg(cx.theme().background)
                         .border_1()
                         .border_color(if *ok {
-                            cx.theme().primary
+                            cx.theme().input
                         } else {
                             cx.theme().danger
                         })
@@ -1541,28 +2153,18 @@ impl SettingsPage {
                     .items_center()
                     .justify_between()
                     .gap_2()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
                     .child(
-                        div()
-                            .h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("prov-fetch-models")
-                                    .label("Fetch Models")
-                                    .secondary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.fetch_models_for_form(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("prov-test-conn")
-                                    .label("Test Connection")
-                                    .secondary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.test_provider_form(cx);
-                                    })),
-                            ),
+                        Button::new("prov-test-conn")
+                            .icon(Icon::new(AssetIcon::Wifi).xsmall())
+                            .label("Test Connection")
+                            .secondary()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.test_provider_form(cx);
+                            })),
                     )
                     .child(
                         div()
@@ -1571,7 +2173,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("prov-cancel")
                                     .label("Cancel")
-                                    .ghost()
+                                    .secondary()
                                     .small()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_provider_form = false;
@@ -1605,16 +2207,25 @@ impl SettingsPage {
             );
         } else {
             let mut list = div().v_flex().gap_3();
-            for item in &self.providers {
+            for (p_idx, item) in self.providers.iter().enumerate() {
                 let item_for_edit = item.clone();
+                let item_for_ping = item.clone();
                 let id_toggle = item.id.clone();
                 let next_active = !item.active;
                 let id_del = item.id.clone();
-                let pool_text = if item.model.is_empty() {
-                    "auto".to_string()
+                let ping_busy = self.prov_ping_busy.as_deref() == Some(item.id.as_str());
+                let pool_items = if !item.models.is_empty() {
+                    item.models.clone()
+                } else if !item.model.is_empty() {
+                    vec![item.model.clone()]
                 } else {
-                    item.model.clone()
+                    vec!["auto".to_string()]
                 };
+                let pool_label = format!(
+                    "Model Pool ({}): {}",
+                    pool_items.len(),
+                    pool_items.join(", ")
+                );
                 let url_text = if item.base_url.is_empty() {
                     "Local-CLI Bridge".to_string()
                 } else {
@@ -1626,10 +2237,10 @@ impl SettingsPage {
                         .h_flex()
                         .items_start()
                         .justify_between()
-                        .gap_3()
+                        .gap_4()
                         .p_4()
-                        .rounded_lg()
-                        .bg(cx.theme().sidebar)
+                        .rounded_xl()
+                        .bg(cx.theme().secondary)
                         .border_1()
                         .border_color(cx.theme().border)
                         .child(
@@ -1641,7 +2252,37 @@ impl SettingsPage {
                                 .min_w_0()
                                 .child(
                                     div()
-                                        .pt_0p5()
+                                        .v_flex()
+                                        .gap_1()
+                                        .flex_shrink_0()
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "prov-up-{}",
+                                                item.id
+                                            )))
+                                            .icon(Icon::new(IconName::ChevronUp).size_3())
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.move_provider_priority(p_idx, -1, cx);
+                                            })),
+                                        )
+                                        .child(
+                                            Button::new(SharedString::from(format!(
+                                                "prov-dn-{}",
+                                                item.id
+                                            )))
+                                            .icon(Icon::new(IconName::ChevronDown).size_3())
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.move_provider_priority(p_idx, 1, cx);
+                                            })),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .pt_1()
                                         .flex_shrink_0()
                                         .child(
                                             Switch::new(SharedString::from(format!(
@@ -1663,7 +2304,7 @@ impl SettingsPage {
                                         .v_flex()
                                         .flex_1()
                                         .min_w_0()
-                                        .gap_1()
+                                        .gap_1p5()
                                         .child(
                                             div()
                                                 .h_flex()
@@ -1692,22 +2333,24 @@ impl SettingsPage {
                                         .child(
                                             div()
                                                 .text_xs()
+                                                .font_family(cx.theme().mono_font_family.clone())
                                                 .text_color(cx.theme().muted_foreground)
                                                 .truncate()
-                                                .child(format!("{} · Key {}", url_text, mask_secret(&item.api_key))),
+                                                .child(url_text),
                                         )
                                         .child(
                                             div()
                                                 .mt_1()
-                                                .px_2()
-                                                .py_1()
-                                                .rounded_md()
+                                                .px_2p5()
+                                                .py_2()
+                                                .rounded_lg()
                                                 .bg(cx.theme().background)
+                                                .border_1()
+                                                .border_color(cx.theme().border)
                                                 .font_family(cx.theme().mono_font_family.clone())
                                                 .text_size(px(11.))
                                                 .text_color(cx.theme().secondary_foreground)
-                                                .truncate()
-                                                .child(format!("Model Pool: {}", pool_text)),
+                                                .child(pool_label),
                                         ),
                                 ),
                         )
@@ -1717,13 +2360,23 @@ impl SettingsPage {
                                 .items_center()
                                 .gap_2()
                                 .flex_shrink_0()
+                                .child(
+                                    Button::new(SharedString::from(format!("prov-ping-{}", item.id)))
+                                        .icon(Icon::new(AssetIcon::Wifi).xsmall())
+                                        .label(if ping_busy { "Pinging..." } else { "Test Ping" })
+                                        .secondary()
+                                        .small()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.ping_provider_card(&item_for_ping, cx);
+                                        })),
+                                )
                                 .when(!item.is_cli, |this| {
                                     this.child(
                                         Button::new(SharedString::from(format!("prov-edit-{}", item.id)))
-                                            .icon(Icon::new(IconName::Settings2).xsmall())
+                                            .icon(Icon::new(AssetIcon::SlidersHorizontal).xsmall())
                                             .label("Configure")
                                             .secondary()
-                                            .xsmall()
+                                            .small()
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_edit_provider_form(
                                                     &item_for_edit,
@@ -1734,9 +2387,9 @@ impl SettingsPage {
                                     )
                                     .child(
                                         Button::new(SharedString::from(format!("prov-del-{}", item.id)))
-                                            .icon(Icon::new(IconName::Delete).xsmall())
+                                            .icon(Icon::new(AssetIcon::Trash).xsmall())
                                             .ghost()
-                                            .xsmall()
+                                            .small()
                                             .tooltip("Delete Provider")
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.delete_provider(id_del.clone(), cx);
@@ -2309,11 +2962,38 @@ impl SettingsPage {
                                                 }),
                                         ),
                                 ),
+                        )
+                        .child(
+                            Button::new("pos-setup-guide")
+                                .icon(Icon::new(IconName::BookOpen).xsmall())
+                                .label("Setup Guide")
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.pos_show_guide = !this.pos_show_guide;
+                                    cx.notify();
+                                })),
                         ),
                 ),
             )
+            .when(self.pos_show_guide, |this| {
+                this.child(
+                    Self::render_section_card(cx).child(
+                        div()
+                            .v_flex()
+                            .gap_1p5()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("1. Launch your ArunikaZen desktop or LAN server instance.")
+                            .child("2. Click Auto-Detect Port or enter the Host URL (e.g. http://127.0.0.1:8000).")
+                            .child("3. Paste your API Key and operator credentials, then click Test Connection and Save Configuration."),
+                    ),
+                )
+            })
             .child(
                 Self::render_section_card(cx)
+                    .p_5()
+                    .gap_4()
                     .child(
                         div()
                             .h_flex()
@@ -2352,45 +3032,81 @@ impl SettingsPage {
                     .child(
                         div()
                             .v_flex()
-                            .gap_3()
+                            .gap_4()
                             .child(
                                 div()
                                     .v_flex()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .child(
                                         div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1p5()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Host URL / Server Endpoint"),
+                                            .child(Icon::new(AssetIcon::Wifi).size_3())
+                                            .child("Host URL / Server Endpoint")
+                                            .child(
+                                                div()
+                                                    .text_color(cx.theme().danger)
+                                                    .child("*"),
+                                            ),
                                     )
-                                    .child(Self::render_input_box(&self.pos_host_input, cx)),
+                                    .child(Self::render_input_box(&self.pos_host_input, cx))
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("Usually")
+                                            .child(
+                                                div()
+                                                    .px_1p5()
+                                                    .py(px(1.))
+                                                    .rounded_sm()
+                                                    .bg(cx.theme().background)
+                                                    .font_family(cx.theme().mono_font_family.clone())
+                                                    .child("http://127.0.0.1:8000"),
+                                            )
+                                            .child("or your store's LAN IP."),
+                                    ),
                             )
                             .child(
                                 div()
                                     .v_flex()
-                                    .gap_1()
+                                    .gap_1p5()
                                     .child(
                                         div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1p5()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
+                                            .child(Icon::new(AssetIcon::KeyRound).size_3())
                                             .child("API Key / Access Token"),
                                     )
-                                    .child(Self::render_input_box(&self.pos_key_input, cx)),
+                                    .child(Self::render_secret_input_box(&self.pos_key_input, cx)),
                             )
                             .child(
                                 div()
                                     .h_flex()
-                                    .gap_3()
+                                    .gap_4()
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .v_flex()
-                                            .gap_1()
+                                            .gap_1p5()
                                             .child(
                                                 div()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
                                                     .text_xs()
                                                     .text_color(cx.theme().secondary_foreground)
+                                                    .child(Icon::new(AssetIcon::User).size_3())
                                                     .child("Operator Username"),
                                             )
                                             .child(Self::render_input_box(&self.pos_user_input, cx)),
@@ -2400,14 +3116,18 @@ impl SettingsPage {
                                             .flex_1()
                                             .min_w_0()
                                             .v_flex()
-                                            .gap_1()
+                                            .gap_1p5()
                                             .child(
                                                 div()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
                                                     .text_xs()
                                                     .text_color(cx.theme().secondary_foreground)
+                                                    .child(Icon::new(AssetIcon::Lock).size_3())
                                                     .child("Operator Password / PIN"),
                                             )
-                                            .child(Self::render_input_box(&self.pos_pass_input, cx)),
+                                            .child(Self::render_secret_input_box(&self.pos_pass_input, cx)),
                                     ),
                             ),
                     )
@@ -2417,12 +3137,12 @@ impl SettingsPage {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .pt_2()
+                            .pt_3()
                             .border_t_1()
                             .border_color(cx.theme().border)
                             .child(
                                 Button::new("pos-test")
-                                    .icon(Icon::new(IconName::Network).xsmall())
+                                    .icon(Icon::new(AssetIcon::Wifi).xsmall())
                                     .label("Test Connection")
                                     .secondary()
                                     .small()
@@ -2692,7 +3412,7 @@ impl SettingsPage {
                                         .text_color(cx.theme().secondary_foreground)
                                         .child("Telegram Bot Token"),
                                 )
-                                .child(Self::render_input_box(&self.msg_token_input, cx))
+                                .child(Self::render_secret_input_box(&self.msg_token_input, cx))
                                 .child(
                                     div()
                                         .h_flex()
@@ -3307,6 +4027,7 @@ impl Render for SettingsPage {
                         div()
                             .v_flex()
                             .w_full()
+                            .min_h(px(540.0))
                             .p_6()
                             .rounded_xl()
                             .bg(cx.theme().sidebar)

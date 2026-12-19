@@ -44,7 +44,12 @@ gpui_kit::assets::icon_assets!(
         GitFork,
         Sparkles,
         GitPullRequest,
-        Terminal
+        Terminal,
+        GripVertical,
+        KeyRound,
+        Lock,
+        SlidersHorizontal,
+        User
     ]
 );
 

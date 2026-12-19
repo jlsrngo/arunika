@@ -55,6 +55,7 @@ pub struct ProviderItem {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
+    pub models: Vec<String>,
     pub active: bool,
     pub priority: u64,
     pub is_cli: bool,
@@ -196,6 +197,19 @@ pub fn parse_providers_list(val: &Value) -> Vec<ProviderItem> {
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let mut models: Vec<String> = item
+            .get("models")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| m.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .map(|s| s.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if models.is_empty() && !model.is_empty() {
+            models.push(model.clone());
+        }
         let active = item.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
         let priority = item.get("priority").and_then(|v| v.as_u64()).unwrap_or(1);
         let is_cli = item
@@ -209,6 +223,7 @@ pub fn parse_providers_list(val: &Value) -> Vec<ProviderItem> {
             base_url,
             api_key,
             model,
+            models,
             active,
             priority,
             is_cli,
@@ -406,6 +421,38 @@ pub fn automation_prefs_patch(prefs: &OfficeAutomationPrefs) -> Value {
             "smartCompaction": prefs.smart_compaction,
         }
     })
+}
+
+pub fn is_free_model(model_id: &str) -> bool {
+    let lower = model_id.to_ascii_lowercase();
+    lower.ends_with(":free") || lower.contains("-free") || lower.contains("/free")
+}
+
+pub fn model_family_tag(model_id: &str) -> &'static str {
+    let lower = model_id.to_ascii_lowercase();
+    if lower.contains("claude") {
+        "Claude"
+    } else if lower.contains("gemini") {
+        "Gemini"
+    } else if lower.contains("gpt") || lower.contains("codex") || lower.starts_with("o1") || lower.starts_with("o3") {
+        "GPT"
+    } else if lower.contains("glm") {
+        "GLM"
+    } else if lower.contains("nemotron") {
+        "Nemotron"
+    } else if lower.contains("grok") {
+        "Grok"
+    } else if lower.contains("kimi") {
+        "Kimi"
+    } else if lower.contains("deepseek") {
+        "DeepSeek"
+    } else if lower.contains("qwen") {
+        "Qwen"
+    } else if lower.contains("llama") {
+        "Llama"
+    } else {
+        "Other"
+    }
 }
 
 pub fn mask_secret(secret: &str) -> String {

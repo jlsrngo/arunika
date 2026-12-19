@@ -256,6 +256,19 @@ pub fn build_ui_providers_list_from_config(cfg: &Value) -> Vec<Value> {
                     .map(|s| s.to_string())
                     .unwrap_or(first_model)
             };
+            let mut model_ids: Vec<String> = pval
+                .get("models")
+                .and_then(|v| v.as_object())
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default();
+            if !selected_model.is_empty() && !model_ids.contains(&selected_model) {
+                model_ids.insert(0, selected_model.clone());
+            } else if let Some(pos) = model_ids.iter().position(|m| m == &selected_model) {
+                if pos > 0 {
+                    let primary = model_ids.remove(pos);
+                    model_ids.insert(0, primary);
+                }
+            }
             let priority = pval
                 .get("priority")
                 .and_then(|v| v.as_u64())
@@ -270,6 +283,7 @@ pub fn build_ui_providers_list_from_config(cfg: &Value) -> Vec<Value> {
                 "baseUrl": base_url,
                 "apiKey": api_key,
                 "model": selected_model,
+                "models": model_ids,
                 "headerPrefix": pval.get("headerPrefix").and_then(|v| v.as_str()),
                 "headerTitle": pval.get("headerTitle").and_then(|v| v.as_str()),
                 "active": active,
@@ -346,17 +360,35 @@ pub fn upsert_ui_provider(pid: &str, body: &Value) -> Response {
         .cloned()
         .unwrap_or_default();
 
+    if let Some(arr) = body.get("models").and_then(|v| v.as_array()) {
+        let mut next_models = serde_json::Map::new();
+        for entry in arr {
+            if let Some(mid) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                let meta = models_obj.get(mid).cloned().unwrap_or_else(|| {
+                    json!({
+                        "name": mid,
+                        "attachment": true,
+                        "reasoning": true,
+                        "tool_call": true,
+                        "limit": { "context": 128000, "output": 16384 }
+                    })
+                });
+                next_models.insert(mid.to_string(), meta);
+            }
+        }
+        models_obj = next_models;
+    }
+
     if !model.is_empty() {
-        models_obj.insert(
-            model.to_string(),
+        models_obj.entry(model.to_string()).or_insert_with(|| {
             json!({
                 "name": model,
                 "attachment": true,
                 "reasoning": true,
                 "tool_call": true,
                 "limit": { "context": 128000, "output": 16384 }
-            }),
-        );
+            })
+        });
     }
 
     cfg["provider"][pid] = json!({
