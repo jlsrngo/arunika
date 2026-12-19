@@ -33,7 +33,7 @@ fn lookup_signature(key: &str) -> Option<String> {
     m.lock().ok().and_then(|g| g.get(key).cloned())
 }
 
-fn map_antigravity_model(model: &str) -> (&'static str, Option<&'static str>) {
+fn map_antigravity_model(model: &str) -> (&str, Option<&'static str>) {
     match model {
         "gemini-3.8-pro-high" => ("gemini-3.1-pro-high", Some("high")),
         "gemini-3.8-pro-low" => ("gemini-3.1-pro-low", Some("low")),
@@ -44,7 +44,7 @@ fn map_antigravity_model(model: &str) -> (&'static str, Option<&'static str>) {
         "claude-sonnet-4-6-agy" => ("claude-sonnet-4-6", None),
         "claude-opus-4-6-thinking" => ("claude-opus-4-6-thinking", Some("high")),
         "gpt-oss-120b-medium" => ("gpt-oss-120b-medium", Some("medium")),
-        _ => ("gemini-3-flash", Some("medium")),
+        other => (other, None),
     }
 }
 

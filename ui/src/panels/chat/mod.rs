@@ -779,7 +779,10 @@ impl ChatPanel {
         let model = self.selected_model_json();
         let rx = self.engine.spawn_bg(async move {
             let sid = match sid_opt {
-                Some(id) => id,
+                Some(id) => {
+                    let _ = eng.engine().switch_session_model(&id, model);
+                    id
+                }
                 None => {
                     let s = eng.engine().create_session(CreateSessionOptions {
                         directory: ws.clone(),

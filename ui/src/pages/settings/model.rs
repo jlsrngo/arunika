@@ -343,19 +343,21 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(*default_docs)
                 .to_string();
-            let mut models = default_cli_models(id);
-            if models.is_empty() {
-                if let Some(arr) = reg_entry
-                    .and_then(|r| r.get("models"))
+            let models: Vec<String> = if connected {
+                entry
+                    .and_then(|e| e.get("models"))
                     .and_then(|v| v.as_array())
-                {
-                    models = arr
-                        .iter()
-                        .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
-                        .map(|s| s.to_string())
-                        .collect();
-                }
-            }
+                    .or_else(|| slot.and_then(|s| s.get("models")).and_then(|v| v.as_array()))
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                            .map(|s| s.to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let default_model = models.first().cloned().unwrap_or_default();
             let quota_summary = format_quota_summary(entry.and_then(|e| e.get("quota")));
             let expires_at = entry
@@ -617,12 +619,18 @@ mod tests {
                     "connected": true,
                     "expired": false,
                     "accountEmail": "dev@arunika.app",
+                    "models": ["gemini-3-flash", "claude-sonnet-5-5-medium"],
                     "quota": { "remainingPercent": 88.0 }
                 },
                 "codex": {
                     "connected": true,
                     "expired": false,
-                    "accountEmail": "dev@openai.test"
+                    "accountEmail": "dev@openai.test",
+                    "models": ["gpt-5.6-terra"]
+                },
+                "kiro": {
+                    "connected": false,
+                    "expired": false
                 }
             },
             "activeCli": "antigravity",
@@ -643,12 +651,17 @@ mod tests {
         assert_eq!(agy.version, "1.3.1");
         assert_eq!(agy.docs_url, "https://antigravity.google.com");
         assert!(!agy.models.is_empty());
-        assert_eq!(agy.default_model, "gemini-3.8-pro-high");
+        assert_eq!(agy.default_model, "gemini-3-flash");
 
         let codex = clis.iter().find(|c| c.id == "codex").unwrap();
         assert!(!codex.active);
         assert_eq!(codex.version, "0.1.0");
         assert_eq!(codex.docs_url, "https://chatgpt.com/codex");
+        assert_eq!(codex.models, vec!["gpt-5.6-terra"]);
+
+        let kiro = clis.iter().find(|c| c.id == "kiro").unwrap();
+        assert!(!kiro.connected);
+        assert!(kiro.models.is_empty());
         assert_eq!(format_cli_model_label("kiro/claude-sonnet-4.6"), "claude-sonnet-4.6");
 
         let quotas = parse_cli_quota_buckets(&json!({

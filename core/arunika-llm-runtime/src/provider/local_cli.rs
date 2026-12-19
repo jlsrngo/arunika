@@ -1,10 +1,13 @@
 use super::config::{read_arunika_config, write_arunika_config};
 use crate::bridge::LOCAL_CLI_BRIDGE_PORT;
 use crate::cred_store::{
-    fetch_all_quotas, fetch_live_quotas_list, get_all_credentials, get_credential,
-    get_oauth_status, harvest_all, refresh_credential_source, register_local_cli_to_config,
-    remove_credential, set_credential, start_oauth_session, CredentialEntry,
+    decode_jwt_payload, ensure_fresh_credential, fetch_all_quotas, fetch_live_quotas_list,
+    get_all_credentials, get_credential, get_oauth_status, harvest_all, refresh_credential_source,
+    register_local_cli_to_config, remove_credential, set_credential, start_oauth_session,
+    CredentialEntry,
 };
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use arunika_contracts::paths::{home_dir, now_iso, now_ms};
 use axum::{
     extract::Path as AxumPath,
@@ -310,6 +313,7 @@ async fn handle_local_cli_status_inner() -> Response {
                 .expires_at
                 .map(|exp| now_ms() >= exp)
                 .unwrap_or(false);
+            let cached_models = get_cached_live_models(s).unwrap_or_default();
             sources.insert(
                 s.to_string(),
                 json!({
@@ -321,6 +325,7 @@ async fn handle_local_cli_status_inner() -> Response {
                     "accountInfo": c.account_info,
                     "accountEmail": c.account_email.clone().or_else(|| c.account_info.clone().filter(|s| s.contains('@'))),
                     "hasRefreshToken": c.refresh_token.is_some(),
+                    "models": cached_models,
                     "quota": quotas.get(s).cloned()
                 }),
             );
@@ -329,7 +334,8 @@ async fn handle_local_cli_status_inner() -> Response {
                 s.to_string(),
                 json!({
                     "connected": false,
-                    "expired": false
+                    "expired": false,
+                    "models": []
                 }),
             );
         }
@@ -456,15 +462,254 @@ pub async fn handle_local_cli_quota_post() -> Response {
     Json(json!({ "ok": true, "data": list })).into_response()
 }
 
+const LIVE_MODEL_CACHE_TTL_MS: u64 = 5 * 60 * 1000;
+
+fn live_model_cache() -> &'static Mutex<HashMap<String, (u64, Vec<String>)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (u64, Vec<String>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn get_cached_live_models(target: &str) -> Option<Vec<String>> {
+    let guard = live_model_cache().lock().ok()?;
+    let (ts, list) = guard.get(target)?;
+    if now_ms().saturating_sub(*ts) < LIVE_MODEL_CACHE_TTL_MS {
+        Some(list.clone())
+    } else {
+        None
+    }
+}
+
+fn set_cached_live_models(target: &str, models: &[String]) {
+    if let Ok(mut guard) = live_model_cache().lock() {
+        guard.insert(target.to_string(), (now_ms(), models.to_vec()));
+    }
+}
+
+pub fn filter_antigravity_model_ids(keys: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = keys
+        .into_iter()
+        .filter(|k| {
+            let trimmed = k.trim();
+            !trimmed.is_empty() && !trimmed.starts_with("tab_")
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> (bool, Vec<String>) {
+    let norm = normalize_cli_target_id(target);
+    if !force_refresh {
+        if let Some(cached) = get_cached_live_models(norm) {
+            let has_cred = get_credential(norm).is_some() || norm == "9router";
+            return (has_cred, if has_cred { cached } else { Vec::new() });
+        }
+    }
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return (false, Vec::new()),
+    };
+
+    if norm == "9router" {
+        let mut models = Vec::new();
+        if let Ok(resp) = client.get("http://127.0.0.1:20128/v1/models").send().await {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<Value>().await {
+                    if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                        for item in arr {
+                            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                                if !id.trim().is_empty() {
+                                    models.push(id.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !models.is_empty() {
+            set_cached_live_models(norm, &models);
+        }
+        return (!models.is_empty(), models);
+    }
+
+    let Some(cred) = ensure_fresh_credential(norm).await else {
+        set_cached_live_models(norm, &[]);
+        return (false, Vec::new());
+    };
+
+    let models: Vec<String> = match norm {
+        "codex" => {
+            let mut req = client
+                .get("https://chatgpt.com/backend-api/codex/models?client_version=1.0.0")
+                .header("Authorization", format!("Bearer {}", cred.access_token));
+            let acct = cred
+                .account_id
+                .clone()
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    decode_jwt_payload(&cred.access_token).and_then(|p| {
+                        p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    })
+                });
+            if let Some(id) = acct {
+                req = req.header("ChatGPT-Account-Id", id);
+            }
+            match req.send().await {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v.get("models").and_then(|m| m.as_array()).cloned())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| {
+                                item.get("slug")
+                                    .or_else(|| item.get("id"))
+                                    .and_then(|x| x.as_str())
+                                    .map(|s| s.to_string())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        }
+        "antigravity" => {
+            match client
+                .post("https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels")
+                .header("Authorization", format!("Bearer {}", cred.access_token))
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "antigravity/2.0.7 windows/amd64")
+                .json(&json!({}))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v.get("models").and_then(|m| m.as_object()).cloned())
+                    .map(|map| filter_antigravity_model_ids(map.keys().cloned()))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        }
+        "claude" => {
+            match client
+                .get("https://api.anthropic.com/v1/models")
+                .header("Authorization", format!("Bearer {}", cred.access_token))
+                .header("anthropic-version", "2023-06-01")
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v.get("data").and_then(|d| d.as_array()).cloned())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        }
+        "kiro" => {
+            let region = cred.region.as_deref().unwrap_or("us-east-1");
+            let mut url = format!(
+                "https://codewhisperer.{}.amazonaws.com/ListAvailableModels?origin=AI_EDITOR",
+                region
+            );
+            if let Some(arn) = cred.profile_arn.as_deref().filter(|s| !s.is_empty()) {
+                url.push_str("&profileArn=");
+                url.push_str(&arunika_contracts::paths::urlencoding_decode(arn).replace(':', "%3A").replace('/', "%2F"));
+            }
+            match client
+                .get(url)
+                .header("Authorization", format!("Bearer {}", cred.access_token))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v.get("models").and_then(|d| d.as_array()).cloned())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| {
+                                item.get("modelId")
+                                    .or_else(|| item.get("id"))
+                                    .and_then(|x| x.as_str())
+                                    .map(|s| format!("kiro/{}", s.trim_start_matches("kiro/")))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        }
+        "opencode" => {
+            match client
+                .get("https://opencode.ai/zen/v1/models")
+                .header("Authorization", format!("Bearer {}", cred.access_token))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .ok()
+                    .and_then(|v| v.get("data").and_then(|d| d.as_array()).cloned())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| {
+                                item.get("id").and_then(|x| x.as_str()).map(|s| {
+                                    if s.starts_with("opencode/") {
+                                        s.to_string()
+                                    } else {
+                                        format!("opencode/{}", s)
+                                    }
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        }
+        _ => Vec::new(),
+    };
+
+    if !models.is_empty() {
+        set_cached_live_models(norm, &models);
+    }
+    (true, models)
+}
+
 pub async fn handle_local_cli_models(Json(body): Json<Value>) -> Response {
     let target = body
         .get("target")
         .and_then(|v| v.as_str())
         .unwrap_or("kiro");
-    let models = default_models_for_target(target);
+    let force_refresh = body
+        .get("refresh")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let (authenticated, models) = fetch_live_models_for_target(target, force_refresh).await;
     Json(json!({
         "data": {
             "target": target,
+            "authenticated": authenticated,
             "models": models
         }
     }))
@@ -971,5 +1216,16 @@ mod tests {
             "provider": { "local-cli": { "active": false } }
         });
         assert_eq!(detect_active_cli_target(&disabled, &sources), None);
+    }
+
+    #[test]
+    fn filter_antigravity_model_ids_excludes_tab_internal_models() {
+        let filtered = filter_antigravity_model_ids(vec![
+            "tab_flash_lite_preview".to_string(),
+            "gemini-3-flash".to_string(),
+            "claude-sonnet-5-5-medium".to_string(),
+            " ".to_string(),
+        ]);
+        assert_eq!(filtered, vec!["claude-sonnet-5-5-medium", "gemini-3-flash"]);
     }
 }
