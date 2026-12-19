@@ -58,6 +58,47 @@ pub struct SlashSuggestion {
     pub description: SharedString,
 }
 
+pub fn format_provider_error_display(raw: &str) -> String {
+    let stripped = raw
+        .trim()
+        .strip_prefix("Error from AI provider:")
+        .map(str::trim)
+        .unwrap_or_else(|| raw.trim());
+    let mut current = stripped.to_string();
+    for _ in 0..3 {
+        if let Ok(val) = serde_json::from_str::<Value>(&current) {
+            if let Some(msg) = val
+                .pointer("/error/message")
+                .or_else(|| val.get("detail"))
+                .or_else(|| val.get("message"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                current = msg.to_string();
+                continue;
+            }
+        }
+        if let Some((prefix, json_part)) = current.split_once(": {") {
+            let candidate = format!("{{{}", json_part);
+            if let Ok(val) = serde_json::from_str::<Value>(&candidate) {
+                if let Some(inner) = val
+                    .pointer("/error/message")
+                    .or_else(|| val.get("detail"))
+                    .or_else(|| val.get("message"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return format!("{}: {}", prefix.trim(), inner);
+                }
+            }
+        }
+        break;
+    }
+    current
+}
+
 pub fn parse_ui_messages(raw: &[Value]) -> Vec<ChatMessageView> {
     raw.iter()
         .enumerate()
@@ -529,5 +570,15 @@ mod tests {
         assert!(ids.contains(&("openrouter".to_string(), "deepseek/r1".to_string())));
         assert!(!ids.iter().any(|(p, _)| p == "kiro" || p == "kiro-cli" || p == "codex-cli" || p == "groq"));
         assert!(!ids.iter().any(|(_, m)| m == "kiro/auto" || m == "gemini-3.8-pro-high"));
+    }
+
+    #[test]
+    fn format_provider_error_display_unwraps_nested_json() {
+        let raw = r#"Error from AI provider: {"error":{"message":"Codex error (400 Bad Request): {\"detail\":\"The 'gpt-5.2-codex' model is not supported.\"}"}}"#;
+        let out = format_provider_error_display(raw);
+        assert_eq!(
+            out,
+            "Codex error (400 Bad Request): The 'gpt-5.2-codex' model is not supported."
+        );
     }
 }

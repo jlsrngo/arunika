@@ -1071,34 +1071,37 @@ impl Render for ChatPanel {
                     .children(self.messages.iter().enumerate().map(|(ix, msg)| {
                         let is_user = msg.role == ChatRole::User;
                         let is_error = !is_user && msg.content.starts_with("Error from AI provider:");
+                        let display_text: SharedString = if is_error {
+                            model::format_provider_error_display(&msg.content).into()
+                        } else {
+                            msg.content.clone()
+                        };
                         div()
                             .id(("chat-msg", ix))
                             .v_flex()
-                            .p_2()
+                            .w_full()
+                            .py_2p5()
                             .gap_1()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(if is_error {
-                                cx.theme().danger
-                            } else {
-                                cx.theme().border
-                            })
-                            .bg(if is_user {
-                                cx.theme().secondary
-                            } else {
-                                cx.theme().background
-                            })
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .when(is_user, |d| d.items_end())
+                            .when(!is_user, |d| d.items_start())
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .font_semibold()
-                                    .text_color(cx.theme().secondary_foreground)
+                                    .text_color(if is_error {
+                                        cx.theme().danger
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
                                     .child(if is_user { "You" } else { "Arunika" }),
                             )
                             .when(show_thinking, |d| {
                                 d.when_some(msg.reasoning.clone(), |d2, r| {
                                     d2.child(
                                         div()
+                                            .w_full()
                                             .p_2()
                                             .rounded_sm()
                                             .bg(cx.theme().tab_bar)
@@ -1109,7 +1112,7 @@ impl Render for ChatPanel {
                                 })
                             })
                             .when(!msg.steps.is_empty(), |d| {
-                                d.child(div().v_flex().gap_1().children(msg.steps.iter().map(
+                                d.child(div().v_flex().w_full().gap_1().children(msg.steps.iter().map(
                                     |st| {
                                         div()
                                             .h_flex()
@@ -1122,12 +1125,18 @@ impl Render for ChatPanel {
                                     },
                                 )))
                             })
-                            .when(!msg.content.is_empty(), |d| {
+                            .when(!display_text.is_empty(), |d| {
                                 d.child(
                                     div()
-                                        .text_size(px(13.))
-                                        .text_color(cx.theme().foreground)
-                                        .child(msg.content.clone()),
+                                        .w_full()
+                                        .when(is_user, |t| t.text_right())
+                                        .text_size(if is_error { px(11.) } else { px(13.) })
+                                        .text_color(if is_error {
+                                            cx.theme().danger
+                                        } else {
+                                            cx.theme().foreground
+                                        })
+                                        .child(display_text),
                                 )
                             })
                     }))
@@ -1958,39 +1967,35 @@ impl Render for ChatPanel {
                                                             )
                                                     })
                                             })
-                                            .when(self.is_streaming, |d| {
-                                                d.child(
-                                                    Button::new("chat-abort")
-                                                        .icon(IconName::Square)
-                                                        .danger()
-                                                        .xsmall()
-                                                        .rounded(ButtonRounded::Size(px(999.)))
-                                                        .tooltip("Stop Generation")
-                                                        .on_click(cx.listener(|p, _, _, cx| {
-                                                            p.abort_turn(cx);
-                                                        })),
-                                                )
-                                            })
                                             .child(
                                                 div()
                                                     .flex_shrink_0()
                                                     .debug_selector(|| "chat-send-btn".into())
-                                                    .child(
+                                                    .child({
+                                                        let streaming = self.is_streaming;
                                                         Button::new("chat-send")
-                                                            .icon(IconName::ArrowUp)
+                                                            .icon(if streaming {
+                                                                IconName::Square
+                                                            } else {
+                                                                IconName::ArrowUp
+                                                            })
                                                             .primary()
                                                             .w(px(28.))
                                                             .h(px(28.))
                                                             .rounded(ButtonRounded::Size(px(999.)))
-                                                            .tooltip(if self.is_streaming {
-                                                                "Queue Prompt"
+                                                            .tooltip(if streaming {
+                                                                "Stop Generation"
                                                             } else {
                                                                 "Send Message"
                                                             })
-                                                            .on_click(cx.listener(|p, _, window, cx| {
-                                                                p.send_current_prompt(window, cx);
-                                                            })),
-                                                    ),
+                                                            .on_click(cx.listener(move |p, _, window, cx| {
+                                                                if p.is_streaming {
+                                                                    p.abort_turn(cx);
+                                                                } else {
+                                                                    p.send_current_prompt(window, cx);
+                                                                }
+                                                            }))
+                                                    }),
                                             ),
                                     ),
                             ),

@@ -42,7 +42,7 @@ where
     R: Fn(AppRoute, &mut Window, &mut App) + Clone + 'static,
 {
     let run_text: SharedString = if status.active_runs > 0 {
-        format!("Running: {}", status.active_runs).into()
+        "Working...".into()
     } else {
         "Online".into()
     };
