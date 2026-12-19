@@ -1056,20 +1056,111 @@ pub fn compute_workspace_diffs(base_dir: &Path) -> WorkspaceDiffReport {
     out
 }
 
-fn git_show_head_bytes(base_dir: &Path, rel_str: &str) -> Option<Vec<u8>> {
-    let mut show = std::process::Command::new("git");
-    show.arg("-C")
+const GIT_STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const GIT_SHOW_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const GIT_DIFF_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
+static GIT_STATUS_RUN_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+type GitSingleFlightSlot = std::sync::Arc<(Mutex<Option<Option<WorkspaceDiffReport>>>, std::sync::Condvar)>;
+static GIT_DIFF_IN_FLIGHT: OnceLock<Mutex<HashMap<PathBuf, GitSingleFlightSlot>>> = OnceLock::new();
+
+pub fn git_status_run_count() -> usize {
+    GIT_STATUS_RUN_COUNT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn run_command_with_timeout(
+    program: &str,
+    base_dir: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<std::process::Output, &'static str> {
+    use std::io::Read as _;
+    use std::process::Stdio;
+    let started = std::time::Instant::now();
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg("-C")
         .arg(base_dir)
-        .args(["show", &format!("HEAD:{}", rel_str)]);
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        show.creation_flags(0x08000000);
+        cmd.creation_flags(0x08000000);
     }
-    show.output()
-        .ok()
-        .filter(|o| o.status.success() && (o.stdout.len() as u64) <= MAX_DIFF_FILE_BYTES)
-        .map(|o| o.stdout)
+    let mut child = cmd.spawn().map_err(|_| "git_spawn_failed")?;
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr_pipe {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
+                    let note = format!("program={}, args={:?}", program, args);
+                    arunika_contracts::perf::record_metric(
+                        "engine.git_timeout",
+                        started.elapsed().as_secs_f64() * 1000.0,
+                        Some(&note),
+                    );
+                    return Err("git_timeout");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
+                return Err("git_wait_failed");
+            }
+        }
+    };
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn git_show_head_bytes(
+    base_dir: &Path,
+    rel_str: &str,
+    deadline: std::time::Instant,
+) -> Result<Option<Vec<u8>>, &'static str> {
+    let now = std::time::Instant::now();
+    if now >= deadline {
+        return Err("git_timeout");
+    }
+    let remaining = deadline.saturating_duration_since(now).min(GIT_SHOW_TIMEOUT);
+    let spec = format!("HEAD:{}", rel_str);
+    let out = run_command_with_timeout("git", base_dir, &["show", &spec], remaining)?;
+    if out.status.success() && (out.stdout.len() as u64) <= MAX_DIFF_FILE_BYTES {
+        Ok(Some(out.stdout))
+    } else {
+        Ok(None)
+    }
 }
 
 fn collect_baseline_files_recursive(
@@ -1112,16 +1203,82 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<WorkspaceDiffReport> {
     if !base_dir.join(".git").exists() {
         return None;
     }
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(base_dir)
-        .args(["status", "--porcelain=v1", "-uall"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
+    let key = std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+    let map = GIT_DIFF_IN_FLIGHT.get_or_init(|| Mutex::new(HashMap::new()));
+    let (slot, is_leader) = {
+        let mut guard = map.lock().ok()?;
+        if let Some(existing) = guard.get(&key) {
+            (existing.clone(), false)
+        } else {
+            let created = std::sync::Arc::new((Mutex::new(None), std::sync::Condvar::new()));
+            guard.insert(key.clone(), created.clone());
+            (created, true)
+        }
+    };
+    if !is_leader {
+        arunika_contracts::perf::record_metric(
+            "engine.git_singleflight_join",
+            0.0,
+            Some(&base_dir.display().to_string()),
+        );
+        let (lock, cvar) = &*slot;
+        let guard = lock.lock().ok()?;
+        let (guard, _) = cvar
+            .wait_timeout_while(guard, GIT_DIFF_TOTAL_BUDGET + GIT_STATUS_TIMEOUT, |val| {
+                val.is_none()
+            })
+            .ok()?;
+        return guard.clone().unwrap_or_else(|| {
+            Some(WorkspaceDiffReport {
+                items: Vec::new(),
+                truncated: true,
+                skipped_large: 0,
+                skipped_over_cap: 0,
+                scanned_files: 0,
+                max_files: MAX_DIFF_FILES,
+                max_file_bytes: MAX_DIFF_FILE_BYTES,
+                reason: Some("git_timeout".to_string()),
+            })
+        });
     }
-    let out = cmd.output().ok()?;
+
+    let result = compute_git_workspace_diffs_uncached(base_dir);
+    if let Ok(mut guard) = map.lock() {
+        guard.remove(&key);
+    }
+    let (lock, cvar) = &*slot;
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(result.clone());
+        cvar.notify_all();
+    }
+    result
+}
+
+fn compute_git_workspace_diffs_uncached(base_dir: &Path) -> Option<WorkspaceDiffReport> {
+    GIT_STATUS_RUN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let started = std::time::Instant::now();
+    let deadline = started + GIT_DIFF_TOTAL_BUDGET;
+    let out = match run_command_with_timeout(
+        "git",
+        base_dir,
+        &["status", "--porcelain=v1", "-uall"],
+        GIT_STATUS_TIMEOUT,
+    ) {
+        Ok(o) => o,
+        Err("git_timeout") => {
+            return Some(WorkspaceDiffReport {
+                items: Vec::new(),
+                truncated: true,
+                skipped_large: 0,
+                skipped_over_cap: 0,
+                scanned_files: 0,
+                max_files: MAX_DIFF_FILES,
+                max_file_bytes: MAX_DIFF_FILE_BYTES,
+                reason: Some("git_timeout".to_string()),
+            });
+        }
+        Err(_) => return None,
+    };
     if !out.status.success() {
         return None;
     }
@@ -1130,6 +1287,7 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<WorkspaceDiffReport> {
     let mut scanned_files = 0usize;
     let mut skipped_over_cap = 0usize;
     let mut skipped_large = 0usize;
+    let mut timed_out = false;
     for line in stdout.lines() {
         if line.len() < 4 {
             continue;
@@ -1161,9 +1319,14 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<WorkspaceDiffReport> {
             .unwrap_or_else(|| rel_str.clone());
         let is_deleted = code.contains('D') || (!full.exists() && code != "??");
         if is_deleted {
-            let before = git_show_head_bytes(base_dir, &rel_str)
-                .map(|b| extract_diffable_text_from_bytes(&full, &b))
-                .unwrap_or_default();
+            let before = match git_show_head_bytes(base_dir, &rel_str, deadline) {
+                Ok(Some(b)) => extract_diffable_text_from_bytes(&full, &b),
+                Ok(None) => String::new(),
+                Err(_) => {
+                    timed_out = true;
+                    break;
+                }
+            };
             items.push(json!({
                 "path": rel_str,
                 "name": file_name,
@@ -1189,9 +1352,14 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<WorkspaceDiffReport> {
         let before = if is_untracked {
             String::new()
         } else {
-            git_show_head_bytes(base_dir, &rel_str)
-                .map(|b| extract_diffable_text_from_bytes(&full, &b))
-                .unwrap_or_default()
+            match git_show_head_bytes(base_dir, &rel_str, deadline) {
+                Ok(Some(b)) => extract_diffable_text_from_bytes(&full, &b),
+                Ok(None) => String::new(),
+                Err(_) => {
+                    timed_out = true;
+                    break;
+                }
+            }
         };
         if before == after {
             continue;
@@ -1212,8 +1380,12 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<WorkspaceDiffReport> {
             "timestamp": crate::paths::now_ms(),
         }));
     }
-    let truncated = skipped_over_cap > 0 || skipped_large > 0;
-    let reason = build_truncation_reason(skipped_over_cap, skipped_large, false);
+    let truncated = timed_out || skipped_over_cap > 0 || skipped_large > 0;
+    let reason = if timed_out {
+        Some("git_timeout".to_string())
+    } else {
+        build_truncation_reason(skipped_over_cap, skipped_large, false)
+    };
     Some(WorkspaceDiffReport {
         items,
         truncated,
@@ -2210,6 +2382,84 @@ mod tests {
         assert_eq!(payload["reason"], "max_files_and_file_size_exceeded");
 
         crate::desktop::clear_active_workspace_root();
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn git_command_timeout_kills_slow_process_cleanly() {
+        let temp_dir = std::env::temp_dir().join(format!("arunika_git_to_{}", crate::paths::now_ms()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let started = std::time::Instant::now();
+        #[cfg(windows)]
+        let res = run_command_with_timeout(
+            "powershell",
+            Path::new("."),
+            &["-NoProfile", "-Command", "Start-Sleep -Seconds 5"],
+            std::time::Duration::from_millis(200),
+        );
+        #[cfg(not(windows))]
+        let res = run_command_with_timeout(
+            "sleep",
+            Path::new("."),
+            &["5"],
+            std::time::Duration::from_millis(200),
+        );
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(res.unwrap_err(), "git_timeout");
+        assert!(elapsed_ms < 2500.0, "timeout took too long: {elapsed_ms:.1}ms");
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn git_workspace_diff_single_flight_coalesces_concurrent_calls() {
+        let _guard = baseline_test_guard();
+        let temp_dir = std::env::temp_dir().join(format!("arunika_git_sf_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = run_command_with_timeout(
+                "git",
+                &temp_dir,
+                args,
+                std::time::Duration::from_secs(5),
+            )
+            .expect("git command failed");
+            assert!(out.status.success());
+        };
+        run_git(&["init"]);
+        run_git(&["config", "user.email", "test@arunika.local"]);
+        run_git(&["config", "user.name", "Arunika Test"]);
+        std::fs::write(temp_dir.join("a.md"), "v1\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+        for i in 0..8usize {
+            std::fs::write(temp_dir.join(format!("u_{i}.md")), format!("content {i}\n")).unwrap();
+        }
+
+        let before = git_status_run_count();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(6));
+        let mut handles = Vec::new();
+        for _ in 0..6 {
+            let b = barrier.clone();
+            let d = temp_dir.clone();
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                compute_workspace_diffs(&d)
+            }));
+        }
+        let mut reports = Vec::new();
+        for h in handles {
+            reports.push(h.join().expect("thread join"));
+        }
+        let spawned = git_status_run_count() - before;
+        println!("GIT_SINGLEFLIGHT callers=6 git_status_runs={}", spawned);
+        assert!(spawned < 6, "expected single-flight to coalesce calls, got {spawned}");
+        for r in &reports {
+            assert_eq!(r.items.len(), 8);
+            assert!(!r.truncated);
+        }
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }

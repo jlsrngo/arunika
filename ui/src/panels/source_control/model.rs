@@ -20,6 +20,12 @@ pub struct DiffTruncationMeta {
 }
 
 pub fn format_truncation_banner(meta: &DiffTruncationMeta) -> Option<(String, String)> {
+    if meta.reason.as_deref() == Some("git_timeout") {
+        return Some((
+            "Pemindaian git melewati batas waktu (timeout)".to_string(),
+            "Saran: periksa repositori git atau buka subfolder proyek yang lebih kecil.".to_string(),
+        ));
+    }
     if meta.truncated {
         let cap = if meta.max_files > 0 {
             meta.max_files
