@@ -1,6 +1,6 @@
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use arunika_deck::{DeckDocument, Slide, SlideElement, import_pptx_bytes};
+use arunika_deck::{DeckDocument, PdfOptions, Slide, SlideElement, export_pdf_bytes, import_pptx_bytes};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -17,6 +17,8 @@ pub struct DeckViewer {
     doc: Option<DeckDocument>,
     active_slide: usize,
     loading: bool,
+    exporting_pdf: bool,
+    export_status: Option<String>,
     error_msg: Option<String>,
 }
 
@@ -34,10 +36,48 @@ impl DeckViewer {
             doc: None,
             active_slide: 0,
             loading: true,
+            exporting_pdf: false,
+            export_status: None,
             error_msg: None,
         };
         viewer.reload(cx);
         viewer
+    }
+
+    pub fn export_pdf(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else {
+            return;
+        };
+        if self.exporting_pdf {
+            return;
+        }
+        self.exporting_pdf = true;
+        self.export_status = Some("Exporting PDF...".to_string());
+        cx.notify();
+
+        let source_path = self.file_path.clone();
+        let rx = self
+            .engine
+            .spawn_blocking(move || export_deck_to_pdf_file(&doc, &source_path));
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |v, cx| {
+                    v.exporting_pdf = false;
+                    v.export_status = Some(match res {
+                        Ok(out_path) => {
+                            let name = Path::new(&out_path)
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("deck.pdf");
+                            format!("Saved {}", name)
+                        }
+                        Err(err) => format!("PDF error: {}", err),
+                    });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn reload(&self, cx: &mut Context<Self>) {
@@ -64,6 +104,13 @@ impl DeckViewer {
         })
         .detach();
     }
+}
+
+pub fn export_deck_to_pdf_file(doc: &DeckDocument, source_path: &str) -> Result<String, String> {
+    let bytes = export_pdf_bytes(doc, &PdfOptions::default())?;
+    let out_path = Path::new(source_path).with_extension("pdf");
+    std::fs::write(&out_path, bytes).map_err(|e| format!("Failed to write PDF: {}", e))?;
+    Ok(out_path.to_string_lossy().to_string())
 }
 
 pub fn load_deck_file(path: &str) -> Result<DeckDocument, String> {
@@ -414,6 +461,30 @@ impl Render for DeckViewer {
                                     })),
                             )
                         })
+                        .when_some(self.export_status.as_ref(), |this, status| {
+                            this.child(
+                                div()
+                                    .px_2()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(status.clone()),
+                            )
+                        })
+                        .when(self.doc.is_some(), |this| {
+                            this.child(
+                                Button::new("deck-export-pdf")
+                                    .label(if self.exporting_pdf {
+                                        "Exporting..."
+                                    } else {
+                                        "Export PDF"
+                                    })
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.export_pdf(cx);
+                                    })),
+                            )
+                        })
                         .child(
                             Button::new("deck-reload")
                                 .icon(Icon::new(IconName::RefreshCw).xsmall())
@@ -595,5 +666,20 @@ mod tests {
             doc.slides[0].notes.as_deref(),
             Some("Call out enterprise growth.")
         );
+    }
+
+    #[test]
+    fn deck_viewer_exports_pdf_alongside_pptx() {
+        let mut eng = DeckEngine::new("Export Check");
+        let s0 = eng.add_slide("Executive Summary", None, None);
+        eng.add_bullets(s0, vec!["Margin +12%".to_string()], 40.0, 100.0, 500.0, 200.0)
+            .unwrap();
+        let temp_dir = std::env::temp_dir().join("arunika_deck_viewer_pdf_test");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let pptx_path = temp_dir.join("summary.pptx");
+        let out_pdf = export_deck_to_pdf_file(&eng.doc, &pptx_path.to_string_lossy()).unwrap();
+        let pdf_bytes = std::fs::read(&out_pdf).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-"));
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
