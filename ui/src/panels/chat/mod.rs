@@ -6,11 +6,12 @@ use crate::theme::tabular_nums;
 use crate::engine_api::api::{CreateSessionOptions, SendPromptOptions};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    Anchor, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use model::{
@@ -312,26 +313,26 @@ impl ChatPanel {
         }
     }
 
-    fn cycle_model(&mut self, cx: &mut Context<Self>) {
-        if self.model_choices.is_empty() {
-            return;
+    fn select_model(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if let Some(choice) = self.model_choices.get(idx).cloned() {
+            self.model_index = idx;
+            cx.emit(ChatPanelEvent::ModelChanged(choice.label.clone()));
+            if let Some(sid) = self.active_session_id.clone() {
+                let eng = self.engine.clone();
+                let model_val = self.selected_model_json();
+                let _ = self.engine.spawn_blocking(move || {
+                    let _ = eng.engine().switch_session_model(&sid, model_val);
+                });
+            }
+            cx.notify();
         }
-        self.model_index = (self.model_index + 1) % self.model_choices.len();
-        let choice = self.model_choices[self.model_index].clone();
-        cx.emit(ChatPanelEvent::ModelChanged(choice.label.clone()));
-        if let Some(sid) = self.active_session_id.clone() {
-            let eng = self.engine.clone();
-            let model_val = self.selected_model_json();
-            let _ = self.engine.spawn_blocking(move || {
-                let _ = eng.engine().switch_session_model(&sid, model_val);
-            });
-        }
-        cx.notify();
     }
 
-    fn cycle_effort(&mut self, cx: &mut Context<Self>) {
-        self.effort_index = (self.effort_index + 1) % REASONING_EFFORTS.len();
-        cx.notify();
+    fn select_effort(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx < REASONING_EFFORTS.len() {
+            self.effort_index = idx;
+            cx.notify();
+        }
     }
 
     fn attach_file_native(&mut self, cx: &mut Context<Self>) {
@@ -979,28 +980,68 @@ impl Render for ChatPanel {
                                                         p.attach_file_native(cx);
                                                     })),
                                             )
-                                            .child(
-                                                Button::new("chat-model-cycle")
+                                            .child({
+                                                let choices = self.model_choices.clone();
+                                                let active_idx = self.model_index;
+                                                let panel_entity = cx.entity();
+                                                Button::new("chat-model-picker")
                                                     .label(short_model_label)
                                                     .dropdown_caret(true)
                                                     .secondary()
                                                     .xsmall()
                                                     .rounded(ButtonRounded::Size(px(999.)))
                                                     .tooltip(full_model_label)
-                                                    .on_click(cx.listener(|p, _, _, cx| {
-                                                        p.cycle_model(cx);
-                                                    })),
-                                            )
-                                            .child(
-                                                Button::new("chat-effort-cycle")
+                                                    .dropdown_menu_with_anchor(
+                                                        Anchor::BottomLeft,
+                                                        move |mut menu, _, _| {
+                                                            if choices.is_empty() {
+                                                                return menu.label("No models available");
+                                                            }
+                                                            for (idx, choice) in choices.iter().enumerate() {
+                                                                let entity = panel_entity.clone();
+                                                                let label = choice.label.clone();
+                                                                menu = menu.item(
+                                                                    PopupMenuItem::new(label)
+                                                                        .checked(idx == active_idx)
+                                                                        .on_click(move |_, _, cx| {
+                                                                            entity.update(cx, |p, cx| {
+                                                                                p.select_model(idx, cx);
+                                                                            });
+                                                                        }),
+                                                                );
+                                                            }
+                                                            menu
+                                                        },
+                                                    )
+                                            })
+                                            .child({
+                                                let active_effort = self.effort_index;
+                                                let panel_entity = cx.entity();
+                                                Button::new("chat-effort-picker")
                                                     .label(effort_label)
+                                                    .dropdown_caret(true)
                                                     .ghost()
                                                     .xsmall()
-                                                    .tooltip("Cycle Reasoning Effort")
-                                                    .on_click(cx.listener(|p, _, _, cx| {
-                                                        p.cycle_effort(cx);
-                                                    })),
-                                            ),
+                                                    .tooltip("Select Reasoning Effort")
+                                                    .dropdown_menu_with_anchor(
+                                                        Anchor::BottomLeft,
+                                                        move |mut menu, _, _| {
+                                                            for (idx, effort) in REASONING_EFFORTS.iter().enumerate() {
+                                                                let entity = panel_entity.clone();
+                                                                menu = menu.item(
+                                                                    PopupMenuItem::new(*effort)
+                                                                        .checked(idx == active_effort)
+                                                                        .on_click(move |_, _, cx| {
+                                                                            entity.update(cx, |p, cx| {
+                                                                                p.select_effort(idx, cx);
+                                                                            });
+                                                                        }),
+                                                                );
+                                                            }
+                                                            menu
+                                                        },
+                                                    )
+                                            }),
                                     )
                                     .child(
                                         div()
