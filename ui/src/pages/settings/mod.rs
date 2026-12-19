@@ -2409,17 +2409,21 @@ impl SettingsPage {
                 .gap_3()
                 .p_4()
                 .rounded_lg()
-                .bg(cx.theme().sidebar)
+                .bg(cx.theme().secondary)
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(
                     Icon::new(IconName::Info)
                         .size_4()
+                        .flex_shrink_0()
+                        .mt_0p5()
                         .text_color(cx.theme().secondary_foreground),
                 )
                 .child(
                     div()
                         .v_flex()
+                        .flex_1()
+                        .min_w_0()
                         .gap_1()
                         .child(
                             div()
@@ -3872,7 +3876,6 @@ impl Render for SettingsPage {
         let mut tabs_row = div()
             .h_flex()
             .items_center()
-            .flex_wrap()
             .gap_2()
             .w_full()
             .flex_shrink_0();
@@ -3882,11 +3885,14 @@ impl Render for SettingsPage {
             tabs_row = tabs_row.child(
                 div()
                     .id(SharedString::from(format!("settings-tab-{}", tab.id())))
+                    .flex_1()
+                    .min_w_0()
                     .h_flex()
                     .items_center()
+                    .justify_center()
                     .gap_2()
                     .h(px(38.))
-                    .px_4()
+                    .px_3()
                     .rounded_xl()
                     .cursor_pointer()
                     .border_1()
@@ -3911,28 +3917,24 @@ impl Render for SettingsPage {
                         this.status_banner = None;
                         cx.notify();
                     }))
-                    .child(Icon::new(tab_icon(target)).xsmall())
-                    .child(target.label()),
+                    .child(Icon::new(tab_icon(target)).xsmall().flex_shrink_0())
+                    .child(div().truncate().child(target.label())),
             );
         }
 
-        div()
-            .v_flex()
-            .flex_1()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .bg(cx.theme().background)
-            .p_6()
-            .overflow_y_scrollbar()
+        let header = div()
+            .flex_shrink_0()
+            .w_full()
+            .px_6()
+            .pt_6()
+            .pb_4()
             .child(
                 div()
                     .v_flex()
                     .w_full()
                     .max_w(px(1020.0))
                     .mx_auto()
-                    .gap_5()
-                    .pb_6()
+                    .gap_4()
                     .child(
                         div()
                             .v_flex()
@@ -3978,6 +3980,8 @@ impl Render for SettingsPage {
                                     })
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .min_w_0()
                                             .text_xs()
                                             .text_color(if is_loading {
                                                 cx.theme().muted_foreground
@@ -3995,18 +3999,21 @@ impl Render for SettingsPage {
                                 .h_flex()
                                 .items_center()
                                 .justify_between()
+                                .gap_2()
                                 .px_3()
                                 .py_2()
                                 .rounded(px(6.0))
                                 .bg(cx.theme().secondary)
                                 .border_1()
                                 .border_color(if ok {
-                                    cx.theme().primary
+                                    cx.theme().input
                                 } else {
                                     cx.theme().danger
                                 })
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .text_xs()
                                         .text_color(cx.theme().foreground)
                                         .child(msg),
@@ -4022,17 +4029,32 @@ impl Render for SettingsPage {
                                         })),
                                 ),
                         )
-                    })
+                    }),
+            );
+
+        let body = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .size_full()
+                    .px_6()
+                    .pb_6()
                     .child(
                         div()
                             .v_flex()
                             .w_full()
+                            .max_w(px(1020.0))
+                            .mx_auto()
                             .min_h(px(540.0))
                             .p_6()
                             .rounded_xl()
                             .bg(cx.theme().sidebar)
                             .border_1()
                             .border_color(cx.theme().border)
+                            .overflow_hidden()
                             .child(match self.active_tab {
                                 SettingsTab::Models => self.render_models_tab(cx).into_any_element(),
                                 SettingsTab::Cli => self.render_cli_tab(cx).into_any_element(),
@@ -4041,7 +4063,19 @@ impl Render for SettingsPage {
                                 SettingsTab::Messaging => self.render_messaging_tab(cx).into_any_element(),
                                 SettingsTab::Account => self.render_account_tab(cx).into_any_element(),
                             }),
-                    ),
-            )
+                    )
+                    .overflow_y_scrollbar(),
+            );
+
+        div()
+            .v_flex()
+            .flex_1()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(cx.theme().background)
+            .child(header)
+            .child(body)
     }
 }
