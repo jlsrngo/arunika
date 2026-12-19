@@ -129,7 +129,6 @@ impl SettingsPage {
                     .default_value("Workstation Pro")
             }),
         };
-        page.refresh_all(window, cx);
         page
     }
 

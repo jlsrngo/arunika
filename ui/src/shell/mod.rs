@@ -105,6 +105,10 @@ pub struct WorkstationShell {
     _center_host: Entity<CenterWorkspaceHost>,
     _right_host: Entity<RightChatHost>,
     active_route: AppRoute,
+    history_loaded: bool,
+    tasks_loaded: bool,
+    knowledge_loaded: bool,
+    settings_loaded: bool,
     active_sidebar: SidebarView,
     workspace_path: SharedString,
     model_label: SharedString,
@@ -203,6 +207,9 @@ impl WorkstationShell {
                 shell.quick_open.update(cx, |qo, cx| qo.set_workspace(root_opt.clone(), cx));
                 shell.workspace_path = next_ws.into();
                 shell.status.workspace_label = next_label;
+                shell.tasks_loaded = false;
+                shell.knowledge_loaded = false;
+                shell.settings_loaded = false;
                 shell.sync_hosts(cx);
                 shell.refresh_metrics_async(cx);
                 cx.notify();
@@ -509,6 +516,10 @@ impl WorkstationShell {
             _center_host: center_host,
             _right_host: right_host,
             active_route: AppRoute::Workstation,
+            history_loaded: false,
+            tasks_loaded: false,
+            knowledge_loaded: false,
+            settings_loaded: false,
             active_sidebar: SidebarView::Explorer,
             workspace_path: workspace_path.into(),
             model_label,
@@ -626,10 +637,38 @@ impl WorkstationShell {
     pub fn select_route(&mut self, route: AppRoute, cx: &mut Context<Self>) {
         if self.active_route != route {
             self.active_route = route;
-            if route == AppRoute::History {
+            if route == AppRoute::History && !self.history_loaded {
+                self.history_loaded = true;
                 self.history_page.update(cx, |hp, cx| hp.refresh(cx));
-            } else if route == AppRoute::Tasks {
+            } else if route == AppRoute::Tasks && !self.tasks_loaded {
+                self.tasks_loaded = true;
                 self.tasks_page.update(cx, |tp, cx| tp.refresh(cx));
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn select_route_in(&mut self, route: AppRoute, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_route != route {
+            self.active_route = route;
+            match route {
+                AppRoute::History if !self.history_loaded => {
+                    self.history_loaded = true;
+                    self.history_page.update(cx, |hp, cx| hp.refresh(cx));
+                }
+                AppRoute::Tasks if !self.tasks_loaded => {
+                    self.tasks_loaded = true;
+                    self.tasks_page.update(cx, |tp, cx| tp.refresh(cx));
+                }
+                AppRoute::Knowledge if !self.knowledge_loaded => {
+                    self.knowledge_loaded = true;
+                    self.knowledge_page.update(cx, |kp, cx| kp.refresh(window, cx));
+                }
+                AppRoute::Settings if !self.settings_loaded => {
+                    self.settings_loaded = true;
+                    self.settings_page.update(cx, |sp, cx| sp.refresh_all(window, cx));
+                }
+                _ => {}
             }
             cx.notify();
         }
@@ -764,8 +803,8 @@ impl Render for WorkstationShell {
 
         let on_route = {
             let view = view_entity.clone();
-            move |route: AppRoute, _: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| shell.select_route(route, cx));
+            move |route: AppRoute, window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.select_route_in(route, window, cx));
             }
         };
         let on_toggle_theme = |window: &mut Window, cx: &mut App| {
@@ -779,8 +818,10 @@ impl Render for WorkstationShell {
         };
         let on_title_settings = {
             let view = view_entity.clone();
-            move |_: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| shell.select_route(AppRoute::Settings, cx));
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| {
+                    shell.select_route_in(AppRoute::Settings, window, cx)
+                });
             }
         };
 
@@ -824,17 +865,17 @@ impl Render for WorkstationShell {
             .on_action(cx.listener(|shell, _: &NavigateWorkstation, _, cx| {
                 shell.select_route(AppRoute::Workstation, cx);
             }))
-            .on_action(cx.listener(|shell, _: &NavigateTasks, _, cx| {
-                shell.select_route(AppRoute::Tasks, cx);
+            .on_action(cx.listener(|shell, _: &NavigateTasks, window, cx| {
+                shell.select_route_in(AppRoute::Tasks, window, cx);
             }))
-            .on_action(cx.listener(|shell, _: &NavigateKnowledge, _, cx| {
-                shell.select_route(AppRoute::Knowledge, cx);
+            .on_action(cx.listener(|shell, _: &NavigateKnowledge, window, cx| {
+                shell.select_route_in(AppRoute::Knowledge, window, cx);
             }))
-            .on_action(cx.listener(|shell, _: &NavigateHistory, _, cx| {
-                shell.select_route(AppRoute::History, cx);
+            .on_action(cx.listener(|shell, _: &NavigateHistory, window, cx| {
+                shell.select_route_in(AppRoute::History, window, cx);
             }))
-            .on_action(cx.listener(|shell, _: &NavigateSettings, _, cx| {
-                shell.select_route(AppRoute::Settings, cx);
+            .on_action(cx.listener(|shell, _: &NavigateSettings, window, cx| {
+                shell.select_route_in(AppRoute::Settings, window, cx);
             }))
             .on_action(cx.listener(|shell, _: &OpenGridFile, window, cx| {
                 shell.prompt_and_open_document("Open Spreadsheet (.xlsx / .csv)", window, cx);

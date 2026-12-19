@@ -61,7 +61,6 @@ impl HistoryPage {
             banner: None,
             _subscriptions: vec![search_sub],
         };
-        page.refresh(cx);
         page
     }
 
