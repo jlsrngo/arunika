@@ -1107,89 +1107,50 @@ impl SettingsPage {
                 ),
             );
         } else {
-            let mut list = div().v_flex().gap_2();
+            let mut list = div().v_flex().gap_3();
             for item in &self.providers {
                 let item_for_edit = item.clone();
                 let id_toggle = item.id.clone();
                 let next_active = !item.active;
                 let id_del = item.id.clone();
+                let pool_text = if item.model.is_empty() {
+                    "auto".to_string()
+                } else {
+                    item.model.clone()
+                };
+                let url_text = if item.base_url.is_empty() {
+                    "Local-CLI Bridge".to_string()
+                } else {
+                    item.base_url.clone()
+                };
 
                 list = list.child(
                     div()
                         .h_flex()
-                        .items_center()
+                        .items_start()
                         .justify_between()
                         .gap_3()
-                        .p_3()
-                        .rounded(px(8.0))
-                        .bg(cx.theme().secondary)
+                        .p_4()
+                        .rounded_lg()
+                        .bg(cx.theme().sidebar)
                         .border_1()
                         .border_color(cx.theme().border)
                         .child(
                             div()
-                                .v_flex()
+                                .h_flex()
+                                .items_start()
+                                .gap_3()
                                 .flex_1()
                                 .min_w_0()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .text_sm()
-                                                .font_semibold()
-                                                .text_color(cx.theme().foreground)
-                                                .child(item.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded(px(4.0))
-                                                .bg(cx.theme().background)
-                                                .border_1()
-                                                .border_color(cx.theme().border)
-                                                .text_xs()
-                                                .text_color(if item.active {
-                                                    cx.theme().primary
-                                                } else {
-                                                    cx.theme().muted_foreground
-                                                })
-                                                .child(if item.active { "Active" } else { "Disabled" }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .truncate()
-                                        .child(format!(
-                                            "{} · {} · Key {}",
-                                            if item.model.is_empty() {
-                                                "auto"
-                                            } else {
-                                                &item.model
-                                            },
-                                            if item.base_url.is_empty() {
-                                                "Local-CLI Bridge"
-                                            } else {
-                                                &item.base_url
-                                            },
-                                            mask_secret(&item.api_key),
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .h_flex()
-                                .items_center()
-                                .gap_1()
                                 .child(
                                     Button::new(SharedString::from(format!("prov-toggle-{}", item.id)))
-                                        .label(if item.active { "Disable" } else { "Enable" })
-                                        .secondary()
+                                        .label(if item.active { "ON" } else { "OFF" })
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .with_variant(if item.active {
+                                            gpui_kit::component::button::ButtonVariant::Primary
+                                        } else {
+                                            gpui_kit::component::button::ButtonVariant::Secondary
+                                        })
                                         .xsmall()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.toggle_provider_active(
@@ -1199,11 +1160,69 @@ impl SettingsPage {
                                             );
                                         })),
                                 )
+                                .child(
+                                    div()
+                                        .v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(item.name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .px_2()
+                                                        .py(px(1.))
+                                                        .rounded_md()
+                                                        .bg(cx.theme().secondary)
+                                                        .text_size(px(11.))
+                                                        .text_color(cx.theme().secondary_foreground)
+                                                        .child(item.provider_type.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .truncate()
+                                                .child(format!("{} · Key {}", url_text, mask_secret(&item.api_key))),
+                                        )
+                                        .child(
+                                            div()
+                                                .mt_1()
+                                                .px_2()
+                                                .py_1()
+                                                .rounded_md()
+                                                .bg(cx.theme().background)
+                                                .font_family(cx.theme().mono_font_family.clone())
+                                                .text_size(px(11.))
+                                                .text_color(cx.theme().secondary_foreground)
+                                                .truncate()
+                                                .child(format!("Model Pool: {}", pool_text)),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
                                 .when(!item.is_cli, |this| {
                                     this.child(
                                         Button::new(SharedString::from(format!("prov-edit-{}", item.id)))
-                                            .label("Edit")
-                                            .ghost()
+                                            .icon(Icon::new(IconName::Settings2).xsmall())
+                                            .label("Configure")
+                                            .secondary()
                                             .xsmall()
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_edit_provider_form(
@@ -1216,8 +1235,9 @@ impl SettingsPage {
                                     .child(
                                         Button::new(SharedString::from(format!("prov-del-{}", item.id)))
                                             .icon(Icon::new(IconName::Delete).xsmall())
-                                            .danger()
+                                            .ghost()
                                             .xsmall()
+                                            .tooltip("Delete Provider")
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.delete_provider(id_del.clone(), cx);
                                             })),
@@ -1228,6 +1248,41 @@ impl SettingsPage {
             }
             container = container.child(list);
         }
+
+        container = container.child(
+            div()
+                .h_flex()
+                .items_start()
+                .gap_3()
+                .p_4()
+                .rounded_lg()
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    Icon::new(IconName::Info)
+                        .size_4()
+                        .text_color(cx.theme().secondary_foreground),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Automatic Fallback Routing"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("When executing document tasks, Arunika routes to the primary active model. If an endpoint encounters rate limits or errors, it falls back sequentially to subsequent active providers without interrupting your workflow."),
+                        ),
+                ),
+        );
 
         container
     }
