@@ -50,7 +50,37 @@ impl WordViewer {
         viewer
     }
 
+    pub fn new_blank(
+        engine: EngineBridge,
+        title: SharedString,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        let mut doc = WordDocument::new(title.as_ref());
+        doc.blocks.push(Block::Para(Paragraph::with_text(
+            "Start drafting your document here, or ask the Agent to write and format content.",
+        )));
+        let summary = WordViewerSummary {
+            title: title.to_string(),
+            author: doc.author.clone(),
+            words: doc.word_count(),
+            paragraphs: doc.paragraph_count(),
+            tables: doc.table_count(),
+            doc,
+        };
+        Self {
+            engine,
+            file_path: String::new(),
+            title,
+            loaded: Some(summary),
+            loading: false,
+            error_msg: None,
+        }
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
+        if self.file_path.is_empty() {
+            return;
+        }
         let path = self.file_path.clone();
         let rx = self.engine.spawn_blocking(move || load_word_file(&path));
         cx.spawn(async move |this, cx| {
@@ -264,7 +294,11 @@ impl Render for WordViewer {
                                 .border_color(cx.theme().border)
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Read-Only"),
+                                .child(if self.file_path.is_empty() {
+                                    "Blank Document"
+                                } else {
+                                    "Read-Only"
+                                }),
                         )
                         .when_some(self.loaded.as_ref(), |this, info| {
                             this.child(
@@ -279,15 +313,17 @@ impl Render for WordViewer {
                             )
                         }),
                 )
-                .child(
-                    Button::new("word-reload")
-                        .icon(Icon::new(IconName::RefreshCw).xsmall())
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.reload(cx);
-                        })),
-                ),
+                .when(!self.file_path.is_empty(), |bar| {
+                    bar.child(
+                        Button::new("word-reload")
+                            .icon(Icon::new(IconName::RefreshCw).xsmall())
+                            .ghost()
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reload(cx);
+                            })),
+                    )
+                }),
         );
 
         if self.loading {

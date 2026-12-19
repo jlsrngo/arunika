@@ -631,4 +631,69 @@ mod tests {
         })
         .unwrap();
     }
+
+    #[gpui_kit::test]
+    async fn no_engine_apps_actions_open_blank_workspaces(cx: &mut gpui_kit::TestAppContext) {
+        use crate::panels::center::model::TabKind;
+        use crate::shell::{
+            OpenDeckFile, OpenGridFile, OpenPdfFile, OpenWordFile, WorkstationShell,
+            register_shell_keybindings,
+        };
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+            register_shell_keybindings(cx);
+        });
+
+        let (handle, root_view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open headless window");
+
+        for (action_name, expected) in [
+            ("grid", TabKind::Grid),
+            ("word", TabKind::Word),
+            ("pdf", TabKind::Pdf),
+            ("deck", TabKind::Deck),
+        ] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let focus = root_view.read(cx).focus_handle_for_test();
+                window.focus(&focus, cx);
+                window.render_frame(cx);
+                match action_name {
+                    "grid" => focus.dispatch_action(&OpenGridFile, window, cx),
+                    "word" => focus.dispatch_action(&OpenWordFile, window, cx),
+                    "pdf" => focus.dispatch_action(&OpenPdfFile, window, cx),
+                    _ => focus.dispatch_action(&OpenDeckFile, window, cx),
+                }
+                window.render_frame(cx);
+                let center = root_view.read(cx).center_panel();
+                let tab = center.read(cx).active_tab().expect("active tab must exist");
+                assert_eq!(tab.kind, expected, "{action_name} must open matching TabKind");
+                assert!(tab.path.is_none(), "{action_name} blank workspace must have no disk path");
+            })
+            .unwrap();
+        }
+    }
 }

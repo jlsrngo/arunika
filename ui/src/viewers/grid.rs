@@ -56,7 +56,41 @@ impl GridViewer {
         viewer
     }
 
+    pub fn new_blank(
+        engine: EngineBridge,
+        title: SharedString,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        let rows = 30u32;
+        let cols = 10u32;
+        let headers = (0..cols).map(col_to_letters).collect();
+        let cells = (0..rows)
+            .map(|_| vec![(String::new(), false, false); cols as usize])
+            .collect();
+        Self {
+            engine,
+            file_path: String::new(),
+            title,
+            sheets: vec![LoadedSheet {
+                name: "Sheet1".to_string(),
+                rows,
+                cols,
+                headers,
+                cells,
+                formulas: Vec::new(),
+            }],
+            active_sheet: 0,
+            selected_cell: Some((0, 0)),
+            col_offset: 0,
+            loading: false,
+            error_msg: None,
+        }
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
+        if self.file_path.is_empty() {
+            return;
+        }
         let path = self.file_path.clone();
         let rx = self.engine.spawn_blocking(move || load_grid_file(&path));
         cx.spawn(async move |this, cx| {
@@ -290,7 +324,11 @@ impl Render for GridViewer {
                                 .border_color(cx.theme().border)
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Read-Only"),
+                                .child(if self.file_path.is_empty() {
+                                    "Blank Sheet"
+                                } else {
+                                    "Read-Only"
+                                }),
                         )
                         .when_some(active_sheet.as_ref(), |this, sh| {
                             this.child(
@@ -351,15 +389,17 @@ impl Render for GridViewer {
                                 )
                             })
                         })
-                        .child(
-                            Button::new("grid-reload")
-                                .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reload(cx);
-                                })),
-                        ),
+                        .when(!self.file_path.is_empty(), |bar| {
+                            bar.child(
+                                Button::new("grid-reload")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reload(cx);
+                                    })),
+                            )
+                        }),
                 ),
         );
 

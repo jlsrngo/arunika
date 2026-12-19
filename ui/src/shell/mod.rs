@@ -696,6 +696,16 @@ impl WorkstationShell {
         self.explorer.clone()
     }
 
+    #[cfg(test)]
+    pub fn center_panel(&self) -> Entity<CenterPanel> {
+        self.center_panel.clone()
+    }
+
+    #[cfg(test)]
+    pub fn focus_handle_for_test(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
     fn ensure_history_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<HistoryPage> {
         if let Some(ref page) = self.history_page {
             return page.clone();
@@ -1096,17 +1106,37 @@ impl Render for WorkstationShell {
             .on_action(cx.listener(|shell, _: &NavigateSettings, window, cx| {
                 shell.select_route_in(AppRoute::Settings, window, cx);
             }))
-            .on_action(cx.listener(|shell, _: &OpenGridFile, window, cx| {
-                shell.prompt_and_open_document("Open Spreadsheet (.xlsx / .csv)", window, cx);
+            .on_action(cx.listener(|shell, _: &OpenGridFile, _, cx| {
+                shell.select_route(AppRoute::Workstation, cx);
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.open_app_workspace(crate::panels::center::model::TabKind::Grid, cx);
+                });
+                shell.status.lang_mode = "Spreadsheet".into();
+                cx.notify();
             }))
-            .on_action(cx.listener(|shell, _: &OpenWordFile, window, cx| {
-                shell.prompt_and_open_document("Open Word Document (.docx)", window, cx);
+            .on_action(cx.listener(|shell, _: &OpenWordFile, _, cx| {
+                shell.select_route(AppRoute::Workstation, cx);
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.open_app_workspace(crate::panels::center::model::TabKind::Word, cx);
+                });
+                shell.status.lang_mode = "Document".into();
+                cx.notify();
             }))
-            .on_action(cx.listener(|shell, _: &OpenPdfFile, window, cx| {
-                shell.prompt_and_open_document("Open PDF Document (.pdf)", window, cx);
+            .on_action(cx.listener(|shell, _: &OpenPdfFile, _, cx| {
+                shell.select_route(AppRoute::Workstation, cx);
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.open_app_workspace(crate::panels::center::model::TabKind::Pdf, cx);
+                });
+                shell.status.lang_mode = "PDF".into();
+                cx.notify();
             }))
-            .on_action(cx.listener(|shell, _: &OpenDeckFile, window, cx| {
-                shell.prompt_and_open_document("Open Presentation (.pptx)", window, cx);
+            .on_action(cx.listener(|shell, _: &OpenDeckFile, _, cx| {
+                shell.select_route(AppRoute::Workstation, cx);
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.open_app_workspace(crate::panels::center::model::TabKind::Deck, cx);
+                });
+                shell.status.lang_mode = "Presentation".into();
+                cx.notify();
             }))
             .on_action(cx.listener(|shell, _: &OpenQuickOpenFiles, window, cx| {
                 shell.quick_open.update(cx, |m, cx| {

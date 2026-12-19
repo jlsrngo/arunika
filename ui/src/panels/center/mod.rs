@@ -233,6 +233,62 @@ impl CenterPanel {
         cx.notify();
     }
 
+    pub fn open_app_workspace(&mut self, kind: TabKind, cx: &mut Context<Self>) {
+        let (tab_id, title_str) = match kind {
+            TabKind::Grid => ("app:grid", "Untitled Sheet.xlsx"),
+            TabKind::Word => ("app:word", "Untitled Document.docx"),
+            TabKind::Pdf => ("app:pdf", "Untitled PDF.pdf"),
+            TabKind::Deck => ("app:deck", "Untitled Deck.pptx"),
+            _ => return,
+        };
+        let tab_id = tab_id.to_string();
+        if self.tabs.iter().any(|t| t.id == tab_id) {
+            self.select_tab(tab_id, cx);
+            return;
+        }
+        let title: SharedString = title_str.into();
+        self.tabs.push(CenterTabItem {
+            id: tab_id.clone(),
+            kind,
+            title: title.clone(),
+            path: None,
+            content: String::new(),
+            original_content: String::new(),
+            before_content: String::new(),
+            after_content: String::new(),
+            sop_mode: None,
+            sop_playbook: None,
+            diff_rows: Vec::new(),
+            diff_added: 0,
+            diff_deleted: 0,
+            dirty: false,
+            line_count: 1,
+        });
+        let eng = self.engine.clone();
+        match kind {
+            TabKind::Grid => {
+                let viewer = cx.new(|cx| GridViewer::new_blank(eng, title, cx));
+                self.grid_viewers.insert(tab_id.clone(), viewer);
+            }
+            TabKind::Word => {
+                let viewer = cx.new(|cx| WordViewer::new_blank(eng, title, cx));
+                self.word_viewers.insert(tab_id.clone(), viewer);
+            }
+            TabKind::Pdf => {
+                let viewer = cx.new(|cx| PdfViewer::new_blank(eng, title, cx));
+                self.pdf_viewers.insert(tab_id.clone(), viewer);
+            }
+            TabKind::Deck => {
+                let viewer = cx.new(|cx| DeckViewer::new_blank(eng, title, cx));
+                self.deck_viewers.insert(tab_id.clone(), viewer);
+            }
+            _ => {}
+        }
+        self.active_tab_id = Some(tab_id);
+        self.emit_active_changed(cx);
+        cx.notify();
+    }
+
     pub fn open_canvas(
         &mut self,
         item: RecentCanvasItem,

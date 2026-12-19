@@ -1,6 +1,9 @@
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use arunika_deck::{DeckDocument, PdfOptions, Slide, SlideElement, export_pdf_bytes, import_pptx_bytes};
+use arunika_deck::{
+    DeckDocument, PdfOptions, Slide, SlideElement, SlideLayout, SlideTransition, export_pdf_bytes,
+    import_pptx_bytes,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -44,7 +47,44 @@ impl DeckViewer {
         viewer
     }
 
+    pub fn new_blank(
+        engine: EngineBridge,
+        title: SharedString,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        let mut doc = DeckDocument::new(title.as_ref());
+        doc.slides.push(Slide {
+            title: "Untitled Slide".to_string(),
+            subtitle: Some("Ask the Agent to draft slides or open an existing .pptx file.".to_string()),
+            background_color: None,
+            elements: Vec::new(),
+            notes: None,
+            transition: SlideTransition::None,
+            transition_duration_ms: 0,
+            advance_on_click: true,
+            advance_after_ms: None,
+            layout: SlideLayout::Title,
+            section: None,
+            animations: Vec::new(),
+            hidden: false,
+        });
+        Self {
+            engine,
+            file_path: String::new(),
+            title,
+            doc: Some(doc),
+            active_slide: 0,
+            loading: false,
+            exporting_pdf: false,
+            export_status: None,
+            error_msg: None,
+        }
+    }
+
     pub fn export_pdf(&mut self, cx: &mut Context<Self>) {
+        if self.file_path.is_empty() {
+            return;
+        }
         let Some(doc) = self.doc.clone() else {
             return;
         };
@@ -81,6 +121,9 @@ impl DeckViewer {
     }
 
     pub fn reload(&self, cx: &mut Context<Self>) {
+        if self.file_path.is_empty() {
+            return;
+        }
         let path = self.file_path.clone();
         let rx = self.engine.spawn_blocking(move || load_deck_file(&path));
         cx.spawn(async move |this, cx| {
@@ -420,7 +463,11 @@ impl Render for DeckViewer {
                                 .border_color(cx.theme().border)
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Read-Only"),
+                                .child(if self.file_path.is_empty() {
+                                    "Blank Deck"
+                                } else {
+                                    "Read-Only"
+                                }),
                         )
                         .when(slide_count > 0, |this| {
                             this.child(
@@ -470,7 +517,7 @@ impl Render for DeckViewer {
                                     .child(status.clone()),
                             )
                         })
-                        .when(self.doc.is_some(), |this| {
+                        .when(self.doc.is_some() && !self.file_path.is_empty(), |this| {
                             this.child(
                                 Button::new("deck-export-pdf")
                                     .label(if self.exporting_pdf {
@@ -485,15 +532,17 @@ impl Render for DeckViewer {
                                     })),
                             )
                         })
-                        .child(
-                            Button::new("deck-reload")
-                                .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reload(cx);
-                                })),
-                        ),
+                        .when(!self.file_path.is_empty(), |bar| {
+                            bar.child(
+                                Button::new("deck-reload")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reload(cx);
+                                    })),
+                            )
+                        }),
                 ),
         );
 

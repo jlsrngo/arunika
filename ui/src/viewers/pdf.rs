@@ -42,7 +42,29 @@ impl PdfViewer {
         viewer
     }
 
+    pub fn new_blank(
+        engine: EngineBridge,
+        title: SharedString,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        let mut doc = PdfDocument::new(title.as_ref());
+        doc.pages.push(PdfPage::default());
+        Self {
+            engine,
+            file_path: String::new(),
+            title,
+            doc: Some(doc),
+            active_page: 0,
+            zoom_pct: 100,
+            loading: false,
+            error_msg: None,
+        }
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
+        if self.file_path.is_empty() {
+            return;
+        }
         let path = self.file_path.clone();
         let rx = self.engine.spawn_blocking(move || load_pdf_file(&path));
         cx.spawn(async move |this, cx| {
@@ -347,7 +369,11 @@ impl Render for PdfViewer {
                                 .border_color(cx.theme().border)
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Read-Only"),
+                                .child(if self.file_path.is_empty() {
+                                    "Blank Page"
+                                } else {
+                                    "Read-Only"
+                                }),
                         )
                         .when(page_count > 0, |this| {
                             this.child(
@@ -416,15 +442,17 @@ impl Render for PdfViewer {
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            Button::new("pdf-reload")
-                                .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                .ghost()
-                                .xsmall()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.reload(cx);
-                                })),
-                        ),
+                        .when(!self.file_path.is_empty(), |bar| {
+                            bar.child(
+                                Button::new("pdf-reload")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reload(cx);
+                                    })),
+                            )
+                        }),
                 ),
         );
 
