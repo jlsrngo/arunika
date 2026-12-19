@@ -15,22 +15,36 @@ use std::sync::{Mutex, OnceLock};
 static ACTIVE_WORKSPACE_ROOT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 pub fn get_active_workspace_root() -> Option<String> {
-    ACTIVE_WORKSPACE_ROOT
+    let wait_start = std::time::Instant::now();
+    let res = ACTIVE_WORKSPACE_ROOT
         .get_or_init(|| Mutex::new(None))
         .lock()
         .ok()
-        .and_then(|g| g.clone())
+        .and_then(|g| g.clone());
+    arunika_contracts::perf::record_metric(
+        "engine.get_active_workspace_root",
+        wait_start.elapsed().as_secs_f64() * 1000.0,
+        None,
+    );
+    res
 }
 
 pub fn set_active_workspace_root(dir: &str) {
     let norm = normalize_workspace_path(dir);
+    let wait_start = std::time::Instant::now();
     if let Ok(mut guard) = ACTIVE_WORKSPACE_ROOT
         .get_or_init(|| Mutex::new(None))
         .lock()
     {
+        let wait_ms = wait_start.elapsed().as_secs_f64() * 1000.0;
+        let hold_start = std::time::Instant::now();
         crate::session::watcher::seed_baseline_snapshot(&norm);
         crate::files::ensure_workspace_baseline(Path::new(&norm));
-        *guard = Some(norm);
+        *guard = Some(norm.clone());
+        let hold_ms = hold_start.elapsed().as_secs_f64() * 1000.0;
+        drop(guard);
+        arunika_contracts::perf::record_metric("engine.set_active_workspace_root.lock_wait", wait_ms, Some(&norm));
+        arunika_contracts::perf::record_metric("engine.set_active_workspace_root.lock_hold", hold_ms, Some(&norm));
     }
 }
 
@@ -731,7 +745,13 @@ async fn handle_save_pos_config(Json(body): Json<Value>) -> Response {
 }
 
 async fn handle_pos_status() -> Response {
+    let started = std::time::Instant::now();
     let discovered = crate::tool::zen::discover_live_pos_endpoint();
+    arunika_contracts::perf::record_metric(
+        "engine.handle_pos_status",
+        started.elapsed().as_secs_f64() * 1000.0,
+        None,
+    );
     Json(json!({
         "data": discovered
     }))

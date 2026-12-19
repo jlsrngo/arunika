@@ -85,8 +85,12 @@ impl ChatPanel {
             _ => {}
         });
 
-        let settings = engine.engine().read_settings();
-        let default_model = engine.engine().default_model_ref();
+        let settings = arunika_engine::perf::timed("ui.chat.new.read_settings", || {
+            engine.engine().read_settings()
+        });
+        let default_model = arunika_engine::perf::timed("ui.chat.new.default_model_ref", || {
+            engine.engine().default_model_ref()
+        });
         let model_choices = load_model_choices_from_settings(&settings, &default_model);
 
         let mut panel = Self {
@@ -126,8 +130,13 @@ impl ChatPanel {
     }
 
     pub fn refresh_models(&mut self, cx: &mut Context<Self>) {
-        let settings = self.engine.engine().read_settings();
-        let default_model = self.engine.engine().default_model_ref();
+        let settings = arunika_engine::perf::timed("ui.chat.refresh_models.read_settings", || {
+            self.engine.engine().read_settings()
+        });
+        let default_model =
+            arunika_engine::perf::timed("ui.chat.refresh_models.default_model_ref", || {
+                self.engine.engine().default_model_ref()
+            });
         self.model_choices = load_model_choices_from_settings(&settings, &default_model);
         if self.model_index >= self.model_choices.len() {
             self.model_index = 0;
@@ -296,7 +305,9 @@ impl ChatPanel {
                 "variant": REASONING_EFFORTS[self.effort_index]
             })
         } else {
-            self.engine.engine().default_model_ref()
+            arunika_engine::perf::timed("ui.chat.selected_model_json.default_model_ref", || {
+                self.engine.engine().default_model_ref()
+            })
         }
     }
 

@@ -119,6 +119,10 @@ pub struct WorkstationShell {
 
 impl WorkstationShell {
     pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        arunika_engine::perf::timed("ui.shell.new", || Self::new_inner(engine, window, cx))
+    }
+
+    fn new_inner(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (dock_area, dock_skin) = DockSkin::dock_area("arunika-workstation", Some(1), window, cx);
         dock_skin.set_toggle_button_visible(true, cx);
 
@@ -211,7 +215,7 @@ impl WorkstationShell {
                 shell.knowledge_loaded = false;
                 shell.settings_loaded = false;
                 shell.sync_hosts(cx);
-                shell.refresh_metrics_async(cx);
+                shell.refresh_metrics_async("explorer.workspace_changed", cx);
                 cx.notify();
             }
         });
@@ -263,7 +267,7 @@ impl WorkstationShell {
             }
             SourceControlEvent::Reverted { .. } | SourceControlEvent::Accepted { .. } => {
                 shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
-                shell.refresh_metrics_async(cx);
+                shell.refresh_metrics_async("source_control.reverted_or_accepted", cx);
             }
         });
 
@@ -376,7 +380,7 @@ impl WorkstationShell {
         let chat_sub = cx.subscribe_in(&chat_panel, window, |shell, _, event, window, cx| match event {
             ChatPanelEvent::ActiveSessionChanged(Some(sid)) => {
                 shell.explorer.update(cx, |exp, cx| exp.load_canvases_for_session(sid, cx));
-                shell.refresh_metrics_async(cx);
+                shell.refresh_metrics_async("chat.active_session_changed", cx);
             }
             ChatPanelEvent::ActiveSessionChanged(None) => {
                 shell.explorer.update(cx, |exp, cx| exp.set_recent_canvases(Vec::new(), cx));
@@ -392,7 +396,7 @@ impl WorkstationShell {
                 cx.notify();
             }
             ChatPanelEvent::MessagesUpdated => {
-                shell.refresh_metrics_async(cx);
+                shell.refresh_metrics_async("chat.messages_updated", cx);
             }
         });
 
@@ -401,7 +405,10 @@ impl WorkstationShell {
                 shell.select_route(AppRoute::Workstation, cx);
             }
             SettingsPageEvent::ProviderUpdated => {
-                let model_val = shell.engine.engine().default_model_ref();
+                let model_val = arunika_engine::perf::timed(
+                    "ui.shell.provider_updated.default_model_ref",
+                    || shell.engine.engine().default_model_ref(),
+                );
                 shell.model_label = format!(
                     "{}/{}",
                     model_val
@@ -476,7 +483,9 @@ impl WorkstationShell {
 
         let workspace_path = initial_ws.unwrap_or_else(|| "Workspace".to_string());
         let workspace_name = workspace_short_name(&workspace_path);
-        let model_val = engine.engine().default_model_ref();
+        let model_val = arunika_engine::perf::timed("ui.shell.new.default_model_ref", || {
+            engine.engine().default_model_ref()
+        });
         let model_label: SharedString = format!(
             "{}/{}",
             model_val
@@ -542,7 +551,7 @@ impl WorkstationShell {
             ],
         };
         shell.sync_hosts(cx);
-        shell.refresh_metrics_async(cx);
+        shell.refresh_metrics_async("shell.new", cx);
         shell.start_event_listener(cx);
         shell
     }
@@ -558,7 +567,23 @@ impl WorkstationShell {
         });
     }
 
-    fn refresh_metrics_async(&self, cx: &mut Context<Self>) {
+    fn refresh_metrics_async(&self, source: &str, cx: &mut Context<Self>) {
+        static WINDOW_SEC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static CALLS_IN_SEC: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sec = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let prev = WINDOW_SEC.swap(sec, std::sync::atomic::Ordering::Relaxed);
+        let rate = if prev == sec {
+            CALLS_IN_SEC.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+        } else {
+            CALLS_IN_SEC.store(1, std::sync::atomic::Ordering::Relaxed);
+            1
+        };
+        let note = format!("source={}, calls_in_sec={}", source, rate);
+        arunika_engine::perf::record_metric("ui.shell.refresh_metrics_async.trigger", 0.0, Some(&note));
+
         let eng = self.engine.clone();
         let ws = self.workspace_path.to_string();
         let rx = self.engine.spawn_blocking(move || {
@@ -609,7 +634,7 @@ impl WorkstationShell {
                             let ok = this
                                 .update(cx, |shell, cx| {
                                     if !evt_owned.starts_with("message.") {
-                                        shell.refresh_metrics_async(cx);
+                                        shell.refresh_metrics_async(&format!("event:{}", evt_owned), cx);
                                     }
                                     shell.chat_panel.update(cx, |cp, cx| {
                                         cp.handle_engine_event(&evt_owned, cx);
@@ -644,6 +669,7 @@ impl WorkstationShell {
     }
 
     pub fn select_route(&mut self, route: AppRoute, cx: &mut Context<Self>) {
+        let started = std::time::Instant::now();
         if self.active_route != route {
             self.active_route = route;
             if route == AppRoute::History && !self.history_loaded {
@@ -655,9 +681,16 @@ impl WorkstationShell {
             }
             cx.notify();
         }
+        let note = format!("route={}", route.label());
+        arunika_engine::perf::record_metric(
+            "ui.shell.select_route",
+            started.elapsed().as_secs_f64() * 1000.0,
+            Some(&note),
+        );
     }
 
     pub fn select_route_in(&mut self, route: AppRoute, window: &mut Window, cx: &mut Context<Self>) {
+        let started = std::time::Instant::now();
         if self.active_route != route {
             self.active_route = route;
             match route {
@@ -681,6 +714,19 @@ impl WorkstationShell {
             }
             cx.notify();
         }
+        let note = format!("route={}", route.label());
+        arunika_engine::perf::record_metric(
+            "ui.shell.select_route_in",
+            started.elapsed().as_secs_f64() * 1000.0,
+            Some(&note),
+        );
+        window.on_next_frame(move |_, _| {
+            arunika_engine::perf::record_metric(
+                "ui.shell.select_route_next_frame",
+                started.elapsed().as_secs_f64() * 1000.0,
+                Some(&note),
+            );
+        });
     }
 
     pub fn select_sidebar_view(

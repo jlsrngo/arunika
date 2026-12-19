@@ -151,6 +151,22 @@ where
                                         .separator()
                                         .menu_with_icon("Preferences / Settings", IconName::Settings, Box::new(NavigateSettings))
                                         .menu_with_icon("Exit Window", IconName::Close, Box::new(ExitWindow))
+                                })
+                                .on_open_change(|open, window, _| {
+                                    let started = std::time::Instant::now();
+                                    let tag = if *open { "menu=File,open=true" } else { "menu=File,open=false" };
+                                    arunika_engine::perf::record_metric(
+                                        "ui.titlebar.menu_open_change",
+                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        Some(tag),
+                                    );
+                                    window.on_next_frame(move |_, _| {
+                                        arunika_engine::perf::record_metric(
+                                            "ui.titlebar.menu_next_frame",
+                                            started.elapsed().as_secs_f64() * 1000.0,
+                                            Some(tag),
+                                        );
+                                    });
                                 }),
                         )
                         .child(
@@ -187,6 +203,22 @@ where
                                                 .icon(Icon::new(IconName::Settings))
                                                 .on_click(move |_, window, cx| on_pref(window, cx)),
                                         )
+                                })
+                                .on_open_change(|open, window, _| {
+                                    let started = std::time::Instant::now();
+                                    let tag = if *open { "menu=Edit,open=true" } else { "menu=Edit,open=false" };
+                                    arunika_engine::perf::record_metric(
+                                        "ui.titlebar.menu_open_change",
+                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        Some(tag),
+                                    );
+                                    window.on_next_frame(move |_, _| {
+                                        arunika_engine::perf::record_metric(
+                                            "ui.titlebar.menu_next_frame",
+                                            started.elapsed().as_secs_f64() * 1000.0,
+                                            Some(tag),
+                                        );
+                                    });
                                 }),
                         )
                         .child(
@@ -206,6 +238,22 @@ where
                                         .menu_with_check("Dark", is_dark, Box::new(SetThemeDark))
                                         .separator()
                                         .menu_with_icon("Toggle Fullscreen", IconName::Maximize, Box::new(ToggleFullscreen))
+                                })
+                                .on_open_change(|open, window, _| {
+                                    let started = std::time::Instant::now();
+                                    let tag = if *open { "menu=View,open=true" } else { "menu=View,open=false" };
+                                    arunika_engine::perf::record_metric(
+                                        "ui.titlebar.menu_open_change",
+                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        Some(tag),
+                                    );
+                                    window.on_next_frame(move |_, _| {
+                                        arunika_engine::perf::record_metric(
+                                            "ui.titlebar.menu_next_frame",
+                                            started.elapsed().as_secs_f64() * 1000.0,
+                                            Some(tag),
+                                        );
+                                    });
                                 }),
                         )
                         .child(
@@ -226,6 +274,22 @@ where
                                         .menu_with_icon("Tasks", IconName::CircleCheck, Box::new(NavigateTasks))
                                         .menu_with_icon("Knowledge", IconName::BookOpen, Box::new(NavigateKnowledge))
                                         .menu_with_icon("History", IconName::Inbox, Box::new(NavigateHistory))
+                                })
+                                .on_open_change(|open, window, _| {
+                                    let started = std::time::Instant::now();
+                                    let tag = if *open { "menu=Apps,open=true" } else { "menu=Apps,open=false" };
+                                    arunika_engine::perf::record_metric(
+                                        "ui.titlebar.menu_open_change",
+                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        Some(tag),
+                                    );
+                                    window.on_next_frame(move |_, _| {
+                                        arunika_engine::perf::record_metric(
+                                            "ui.titlebar.menu_next_frame",
+                                            started.elapsed().as_secs_f64() * 1000.0,
+                                            Some(tag),
+                                        );
+                                    });
                                 }),
                         )
                         .child(
@@ -244,6 +308,22 @@ where
                                         .separator()
                                         .menu_with_icon("Settings", IconName::Settings, Box::new(NavigateSettings))
                                         .label("About Arunika · Native GPUI")
+                                })
+                                .on_open_change(|open, window, _| {
+                                    let started = std::time::Instant::now();
+                                    let tag = if *open { "menu=Help,open=true" } else { "menu=Help,open=false" };
+                                    arunika_engine::perf::record_metric(
+                                        "ui.titlebar.menu_open_change",
+                                        started.elapsed().as_secs_f64() * 1000.0,
+                                        Some(tag),
+                                    );
+                                    window.on_next_frame(move |_, _| {
+                                        arunika_engine::perf::record_metric(
+                                            "ui.titlebar.menu_next_frame",
+                                            started.elapsed().as_secs_f64() * 1000.0,
+                                            Some(tag),
+                                        );
+                                    });
                                 }),
                         ),
                 ),

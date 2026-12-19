@@ -1,4 +1,5 @@
 pub mod paths;
+pub mod perf;
 pub mod traits;
 
 pub use traits::{

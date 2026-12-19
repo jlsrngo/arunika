@@ -819,6 +819,18 @@ pub fn remove_document_change(file: &str) {
 }
 
 pub fn compute_workspace_diffs(base_dir: &Path) -> Vec<Value> {
+    let started = std::time::Instant::now();
+    let out = compute_workspace_diffs_inner(base_dir);
+    let note = format!("dir={}, items={}", base_dir.display(), out.len());
+    arunika_contracts::perf::record_metric(
+        "engine.compute_workspace_diffs",
+        started.elapsed().as_secs_f64() * 1000.0,
+        Some(&note),
+    );
+    out
+}
+
+fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
     ensure_workspace_baseline(base_dir);
 
     let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));

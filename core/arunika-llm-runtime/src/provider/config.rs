@@ -220,6 +220,7 @@ pub fn parse_config_text(raw: &str, base_dir: Option<&std::path::Path>) -> Optio
 }
 
 pub fn read_arunika_config() -> Value {
+    let started = std::time::Instant::now();
     let main_dir = arunika_config_dir();
     let main_path = main_dir.join("arunika.json");
     let mut val = if let Ok(raw) = std::fs::read_to_string(&main_path) {
@@ -297,6 +298,17 @@ pub fn read_arunika_config() -> Value {
     if changed {
         write_arunika_config(&val);
     }
+
+    let note = if changed {
+        "wrote_config=true"
+    } else {
+        "wrote_config=false"
+    };
+    arunika_contracts::perf::record_metric(
+        "engine.read_arunika_config",
+        started.elapsed().as_secs_f64() * 1000.0,
+        Some(note),
+    );
 
     val
 }

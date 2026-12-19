@@ -1,3 +1,4 @@
+pub use arunika_contracts::perf;
 pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
 pub mod account;
 pub mod acp;

@@ -51,16 +51,18 @@ fn detect_active_pos_port() -> Option<u16> {
 }
 
 pub fn discover_live_pos_endpoint() -> Value {
-    let cfg = load_pos_config();
-    let reachable = if cfg.host_url.starts_with("http://127.0.0.1") || cfg.host_url.starts_with("http://localhost") {
-        is_local_url_reachable(&cfg.host_url)
-    } else {
-        !cfg.host_url.is_empty()
-    };
-    json!({
-        "url": if reachable { Some(cfg.host_url) } else { None },
-        "apiKey": if cfg.api_key.is_empty() { None } else { Some(cfg.api_key) },
-        "reachable": reachable
+    arunika_contracts::perf::timed("engine.discover_live_pos_endpoint", || {
+        let cfg = load_pos_config();
+        let reachable = if cfg.host_url.starts_with("http://127.0.0.1") || cfg.host_url.starts_with("http://localhost") {
+            is_local_url_reachable(&cfg.host_url)
+        } else {
+            !cfg.host_url.is_empty()
+        };
+        json!({
+            "url": if reachable { Some(cfg.host_url) } else { None },
+            "apiKey": if cfg.api_key.is_empty() { None } else { Some(cfg.api_key) },
+            "reachable": reachable
+        })
     })
 }
 

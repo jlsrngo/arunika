@@ -283,6 +283,17 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
 }
 
 pub async fn handle_local_cli_status() -> Response {
+    let started = std::time::Instant::now();
+    let resp = handle_local_cli_status_inner().await;
+    arunika_contracts::perf::record_metric(
+        "engine.handle_local_cli_status",
+        started.elapsed().as_secs_f64() * 1000.0,
+        None,
+    );
+    resp
+}
+
+async fn handle_local_cli_status_inner() -> Response {
     harvest_all();
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
     let creds = get_all_credentials();

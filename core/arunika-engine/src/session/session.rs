@@ -43,7 +43,10 @@ impl EngineSessionState {
     where
         F: FnOnce(&mut SessionStoreData) -> R,
     {
+        let wait_start = std::time::Instant::now();
         let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let wait_ms = wait_start.elapsed().as_secs_f64() * 1000.0;
+        let hold_start = std::time::Instant::now();
         if guard.is_none() {
             let loaded = match &self.store_path {
                 Some(p) => load_store_from(p),
@@ -51,33 +54,40 @@ impl EngineSessionState {
             };
             *guard = Some(loaded);
         }
-        f(guard.as_mut().expect("store initialized"))
+        let result = f(guard.as_mut().expect("store initialized"));
+        let hold_ms = hold_start.elapsed().as_secs_f64() * 1000.0;
+        drop(guard);
+        arunika_contracts::perf::record_metric("engine.with_store.lock_wait", wait_ms, None);
+        arunika_contracts::perf::record_metric("engine.with_store.lock_hold", hold_ms, None);
+        result
     }
 
     pub fn save_store(&self, store: &SessionStoreData) {
-        if let Some(ref p) = self.store_path {
-            if let Ok(raw) = serde_json::to_string(store) {
-                if let Some(parent) = p.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let mut tmp_name = p.file_name().unwrap_or_default().to_os_string();
-                tmp_name.push(".tmp");
-                let tmp_path = p.with_file_name(tmp_name);
-                let mut bak_name = p.file_name().unwrap_or_default().to_os_string();
-                bak_name.push(".bak");
-                let bak_path = p.with_file_name(bak_name);
-
-                if std::fs::write(&tmp_path, raw.as_bytes()).is_ok() {
-                    if p.exists() {
-                        let _ = std::fs::copy(p, &bak_path);
+        arunika_contracts::perf::timed("engine.save_store", || {
+            if let Some(ref p) = self.store_path {
+                if let Ok(raw) = serde_json::to_string(store) {
+                    if let Some(parent) = p.parent() {
+                        let _ = std::fs::create_dir_all(parent);
                     }
-                    if std::fs::rename(&tmp_path, p).is_err() {
-                        let _ = std::fs::write(p, raw.as_bytes());
-                        let _ = std::fs::remove_file(&tmp_path);
+                    let mut tmp_name = p.file_name().unwrap_or_default().to_os_string();
+                    tmp_name.push(".tmp");
+                    let tmp_path = p.with_file_name(tmp_name);
+                    let mut bak_name = p.file_name().unwrap_or_default().to_os_string();
+                    bak_name.push(".bak");
+                    let bak_path = p.with_file_name(bak_name);
+
+                    if std::fs::write(&tmp_path, raw.as_bytes()).is_ok() {
+                        if p.exists() {
+                            let _ = std::fs::copy(p, &bak_path);
+                        }
+                        if std::fs::rename(&tmp_path, p).is_err() {
+                            let _ = std::fs::write(p, raw.as_bytes());
+                            let _ = std::fs::remove_file(&tmp_path);
+                        }
                     }
                 }
             }
-        }
+        });
     }
 
     pub fn set_active_run(&self, session_id: &str, running: bool) {

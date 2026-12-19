@@ -8,7 +8,9 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::{AppContext as _, TaskExt as _, WindowOptions};
 
 fn main() {
-    let engine = EngineBridge::shared();
+    arunika_engine::perf::install_panic_hook();
+    arunika_engine::perf::enable_perf_logging();
+    let engine = arunika_engine::perf::timed("ui.main.engine_shared", EngineBridge::shared);
     gpui_kit::application()
         .with_assets(ArunikaAssets)
         .run(move |cx| {

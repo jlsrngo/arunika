@@ -564,50 +564,52 @@ fn harvest_antigravity() -> Option<CredentialEntry> {
 }
 
 pub fn harvest_all() -> HashMap<String, bool> {
-    let mut results = HashMap::new();
-    let harvesters: [(&str, fn() -> Option<CredentialEntry>); 5] = [
-        ("codex", harvest_codex),
-        ("claude", harvest_claude),
-        ("opencode", harvest_opencode),
-        ("kiro", harvest_kiro),
-        ("antigravity", harvest_antigravity),
-    ];
+    arunika_contracts::perf::timed("engine.harvest_all", || {
+        let mut results = HashMap::new();
+        let harvesters: [(&str, fn() -> Option<CredentialEntry>); 5] = [
+            ("codex", harvest_codex),
+            ("claude", harvest_claude),
+            ("opencode", harvest_opencode),
+            ("kiro", harvest_kiro),
+            ("antigravity", harvest_antigravity),
+        ];
 
-    with_store(|store| {
-        let mut changed = false;
-        for (name, func) in harvesters {
-            if let Some(harvested) = func() {
-                let should_update = match store.entries.get(name) {
-                    None => true,
-                    Some(existing) => {
-                        if !existing.auto_harvested && existing.account_email.is_some() && existing.expires_at.unwrap_or(0) >= harvested.expires_at.unwrap_or(0) {
-                            false
-                        } else {
-                            let h_exp = harvested.expires_at.unwrap_or(0);
-                            let e_exp = existing.expires_at.unwrap_or(0);
-                            h_exp > e_exp
-                                || harvested.access_token != existing.access_token
-                                || (existing.account_email.is_none() && harvested.account_email.is_some())
-                                || harvested.account_email != existing.account_email
-                                || harvested.account_info != existing.account_info
+        with_store(|store| {
+            let mut changed = false;
+            for (name, func) in harvesters {
+                if let Some(harvested) = func() {
+                    let should_update = match store.entries.get(name) {
+                        None => true,
+                        Some(existing) => {
+                            if !existing.auto_harvested && existing.account_email.is_some() && existing.expires_at.unwrap_or(0) >= harvested.expires_at.unwrap_or(0) {
+                                false
+                            } else {
+                                let h_exp = harvested.expires_at.unwrap_or(0);
+                                let e_exp = existing.expires_at.unwrap_or(0);
+                                h_exp > e_exp
+                                    || harvested.access_token != existing.access_token
+                                    || (existing.account_email.is_none() && harvested.account_email.is_some())
+                                    || harvested.account_email != existing.account_email
+                                    || harvested.account_info != existing.account_info
+                            }
                         }
+                    };
+                    if should_update {
+                        store.entries.insert(name.to_string(), harvested);
+                        changed = true;
                     }
-                };
-                if should_update {
-                    store.entries.insert(name.to_string(), harvested);
-                    changed = true;
+                    results.insert(name.to_string(), true);
+                } else {
+                    results.insert(name.to_string(), store.entries.contains_key(name));
                 }
-                results.insert(name.to_string(), true);
-            } else {
-                results.insert(name.to_string(), store.entries.contains_key(name));
             }
-        }
-        if changed {
-            save_store_to_disk(store);
-        }
-    });
+            if changed {
+                save_store_to_disk(store);
+            }
+        });
 
-    results
+        results
+    })
 }
 
 pub async fn ensure_fresh_credential(source: &str) -> Option<CredentialEntry> {
