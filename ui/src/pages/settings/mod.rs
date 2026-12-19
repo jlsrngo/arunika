@@ -1518,173 +1518,225 @@ impl SettingsPage {
     }
 
     fn render_apps_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        Self::render_section_card(cx)
+        div()
+            .v_flex()
+            .gap_4()
+            .w_full()
             .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child("ArunikaZen Business & ERP Integration"),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(if self.pos_status.connected {
-                                        format!(
-                                            "Linked to {} · Operator: {}",
-                                            self.pos_status.store_name,
-                                            if self.pos_status.operator_name.is_empty() {
-                                                "Admin"
-                                            } else {
-                                                &self.pos_status.operator_name
-                                            }
+                Self::render_section_card(cx).child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_3()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w(px(36.))
+                                        .h(px(36.))
+                                        .flex_shrink_0()
+                                        .rounded_md()
+                                        .bg(cx.theme().secondary)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::new(IconName::LayoutDashboard)
+                                                .size_4()
+                                                .text_color(cx.theme().secondary_foreground),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .v_flex()
+                                        .gap_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child("ArunikaZen Business & ERP Integration"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .px_2()
+                                                        .py(px(1.))
+                                                        .rounded_full()
+                                                        .bg(cx.theme().secondary)
+                                                        .text_size(px(11.))
+                                                        .text_color(if self.pos_status.connected {
+                                                            cx.theme().success
+                                                        } else {
+                                                            cx.theme().muted_foreground
+                                                        })
+                                                        .child(if self.pos_status.connected {
+                                                            "Active & Linked"
+                                                        } else {
+                                                            "Standby / Unlinked"
+                                                        }),
+                                                ),
                                         )
-                                    } else {
-                                        "Connect ArunikaZen ERP / POS to query inventory and reconcile invoices."
-                                            .to_string()
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(4.0))
-                            .bg(cx.theme().background)
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .text_xs()
-                            .text_color(if self.pos_status.connected {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().muted_foreground
-                            })
-                            .child(if self.pos_status.connected {
-                                "Active & Linked"
-                            } else {
-                                "Standby / Unlinked"
-                            }),
-                    ),
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(if self.pos_status.connected {
+                                                    format!(
+                                                        "Linked to {} · Operator: {}",
+                                                        self.pos_status.store_name,
+                                                        if self.pos_status.operator_name.is_empty() {
+                                                            "Admin"
+                                                        } else {
+                                                            &self.pos_status.operator_name
+                                                        }
+                                                    )
+                                                } else {
+                                                    "Allow Arunika to query inventory, reconcile invoices, and sync business tables directly with ArunikaZen ERP.".to_string()
+                                                }),
+                                        ),
+                                ),
+                        ),
+                ),
             )
             .child(
-                div()
-                    .v_flex()
-                    .gap_2()
+                Self::render_section_card(cx)
                     .child(
                         div()
                             .h_flex()
-                            .gap_2()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
                                     .v_flex()
                                     .gap_1()
                                     .child(
                                         div()
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child("API Connection & Credentials"),
+                                    )
+                                    .child(
+                                        div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("ERP Host URL"),
-                                    )
-                                    .child(Input::new(&self.pos_host_input).small()),
+                                            .child("Enter the local IP/port or domain of your ArunikaZen desktop/server instance."),
+                                    ),
                             )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .v_flex()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("API Key"),
-                                    )
-                                    .child(Input::new(&self.pos_key_input).small()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .v_flex()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("Operator Username"),
-                                    )
-                                    .child(Input::new(&self.pos_user_input).small()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .v_flex()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child("Operator Password"),
-                                    )
-                                    .child(Input::new(&self.pos_pass_input).small()),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .h_flex()
-                            .gap_2()
                             .child(
                                 Button::new("pos-auto-detect")
-                                    .label("Auto-Detect Local")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .label("Auto-Detect Port")
                                     .secondary()
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run_pos_action("/api/desktop/pos-detect", window, cx);
                                     })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child("Host URL / Server Endpoint"),
+                                    )
+                                    .child(Input::new(&self.pos_host_input).small()),
                             )
                             .child(
+                                div()
+                                    .v_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child("API Key / Access Token"),
+                                    )
+                                    .child(Input::new(&self.pos_key_input).small()),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().secondary_foreground)
+                                                    .child("Operator Username"),
+                                            )
+                                            .child(Input::new(&self.pos_user_input).small()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().secondary_foreground)
+                                                    .child("Operator Password / PIN"),
+                                            )
+                                            .child(Input::new(&self.pos_pass_input).small()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(
                                 Button::new("pos-test")
+                                    .icon(Icon::new(IconName::Network).xsmall())
                                     .label("Test Connection")
                                     .secondary()
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run_pos_action("/api/desktop/pos-test", window, cx);
                                     })),
+                            )
+                            .child(
+                                Button::new("pos-save")
+                                    .icon(Icon::new(IconName::Check).xsmall())
+                                    .label("Save Configuration")
+                                    .primary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.save_pos_config(cx);
+                                    })),
                             ),
-                    )
-                    .child(
-                        Button::new("pos-save")
-                            .icon(Icon::new(IconName::Check).xsmall())
-                            .label("Save ERP Config")
-                            .primary()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.save_pos_config(cx);
-                            })),
                     ),
             )
     }
