@@ -79,6 +79,7 @@ pub struct CliSourceItem {
     pub models: Vec<String>,
     pub default_model: String,
     pub connected: bool,
+    pub active: bool,
     pub expired: bool,
     pub account_email: String,
     pub quota_summary: String,
@@ -299,6 +300,12 @@ pub fn parse_providers_list(val: &Value) -> Vec<ProviderItem> {
 pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
     let sources = val.get("sources").and_then(|v| v.as_object());
     let data = val.get("data").and_then(|v| v.as_object());
+    let active_cli = val
+        .get("activeCli")
+        .or_else(|| data.and_then(|d| d.get("activeCli")))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let registry = data
         .and_then(|d| d.get("registry"))
         .and_then(|v| v.as_array());
@@ -369,6 +376,7 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 models,
                 default_model,
                 connected,
+                active: active_cli.as_deref() == Some(*id),
                 expired,
                 account_email,
                 quota_summary,
@@ -617,6 +625,7 @@ mod tests {
                     "accountEmail": "dev@openai.test"
                 }
             },
+            "activeCli": "antigravity",
             "data": {
                 "antigravity": { "agyVersion": "1.3.1" },
                 "codex": { "version": "0.1.0" },
@@ -628,6 +637,7 @@ mod tests {
         let clis = parse_cli_sources(&cli_val);
         let agy = clis.iter().find(|c| c.id == "antigravity").unwrap();
         assert!(agy.connected);
+        assert!(agy.active);
         assert_eq!(agy.account_email, "dev@arunika.app");
         assert_eq!(agy.quota_summary, "88% remaining");
         assert_eq!(agy.version, "1.3.1");
@@ -636,6 +646,7 @@ mod tests {
         assert_eq!(agy.default_model, "gemini-3.8-pro-high");
 
         let codex = clis.iter().find(|c| c.id == "codex").unwrap();
+        assert!(!codex.active);
         assert_eq!(codex.version, "0.1.0");
         assert_eq!(codex.docs_url, "https://chatgpt.com/codex");
         assert_eq!(format_cli_model_label("kiro/claude-sonnet-4.6"), "claude-sonnet-4.6");

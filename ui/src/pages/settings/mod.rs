@@ -789,14 +789,14 @@ impl SettingsPage {
         cx.spawn(async move |this, cx| {
             let _ = engine
                 .dispatch_json(
-                    "POST",
+                    "PUT",
                     &format!("/api/providers/{}/state", a_id),
                     json!({ "priority": a_prio }),
                 )
                 .await;
             let _ = engine
                 .dispatch_json(
-                    "POST",
+                    "PUT",
                     &format!("/api/providers/{}/state", b_id),
                     json!({ "priority": b_prio }),
                 )
@@ -934,7 +934,7 @@ impl SettingsPage {
         cx.spawn(async move |this, cx| {
             let _ = engine
                 .dispatch_json(
-                    "POST",
+                    "PUT",
                     &format!("/api/providers/{}/state", id),
                     json!({ "active": active }),
                 )
@@ -1113,11 +1113,13 @@ impl SettingsPage {
                         Ok(v) => {
                             let msg = v
                                 .get("message")
+                                .or_else(|| v.pointer("/data/message"))
                                 .or_else(|| v.pointer("/data/model"))
                                 .and_then(|s| s.as_str())
-                                .map(|m| format!("Activated {} ({}).", target, m))
+                                .map(|m| m.to_string())
                                 .unwrap_or_else(|| format!("Activated {}.", target));
                             page.set_banner(true, msg, cx);
+                            cx.emit(SettingsPageEvent::ProviderUpdated);
                         }
                         Err(e) => page.set_banner(false, e, cx),
                     }
@@ -1203,6 +1205,7 @@ impl SettingsPage {
                                         format!("Signed in and activated {}.", target),
                                         cx,
                                     );
+                                    cx.emit(SettingsPageEvent::ProviderUpdated);
                                     cx.notify();
                                 });
                                 return;
@@ -2519,18 +2522,24 @@ impl SettingsPage {
             container = container.child(form);
         }
 
-        if self.providers.is_empty() {
+        let cloud_providers: Vec<(usize, &ProviderItem)> = self
+            .providers
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| !item.is_cli)
+            .collect();
+        if cloud_providers.is_empty() {
             container = container.child(
                 Self::render_section_card(cx).child(
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("No providers configured yet. Add an API provider or sign in via Connection CLI."),
+                        .child("No API-key providers configured yet. Add an API provider above, or use Connection CLI for subscription accounts."),
                 ),
             );
         } else {
             let mut list = div().v_flex().gap_3();
-            for (p_idx, item) in self.providers.iter().enumerate() {
+            for (p_idx, item) in cloud_providers {
                 let item_for_edit = item.clone();
                 let item_for_ping = item.clone();
                 let id_toggle = item.id.clone();
@@ -3110,7 +3119,7 @@ impl SettingsPage {
                         })),
                 );
 
-            let connect_btn = if is_ok {
+            let connect_btn = if cli.active && is_ok {
                 div()
                     .id(SharedString::from(format!("cli-connect-{}", cli.id)))
                     .h_flex()
@@ -3144,7 +3153,48 @@ impl SettingsPage {
                             .font_semibold()
                             .line_height(gpui_kit::relative(1.0))
                             .whitespace_nowrap()
-                            .child("Connected"),
+                            .child("Active"),
+                    )
+            } else if is_ok {
+                div()
+                    .id(SharedString::from(format!("cli-connect-{}", cli.id)))
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .h(px(36.))
+                    .px_4()
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().input)
+                    .text_color(cx.theme().foreground)
+                    .hover(|d| d.bg(cx.theme().secondary_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.activate_cli_source(
+                            sid_connect.clone(),
+                            selected_model_for_connect.clone(),
+                            is_ok,
+                            cx,
+                        );
+                    }))
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(cx.theme().success),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_semibold()
+                            .line_height(gpui_kit::relative(1.0))
+                            .whitespace_nowrap()
+                            .child("Use CLI"),
                     )
             } else {
                 div()
@@ -3208,13 +3258,13 @@ impl SettingsPage {
                                     .flex_shrink_0()
                                     .rounded_full()
                                     .cursor_pointer()
-                                    .bg(if is_ok {
+                                    .bg(if cli.active && is_ok {
                                         cx.theme().foreground
                                     } else {
                                         cx.theme().background
                                     })
                                     .border_1()
-                                    .border_color(if is_ok {
+                                    .border_color(if cli.active && is_ok {
                                         cx.theme().foreground
                                     } else {
                                         cx.theme().input
@@ -3231,7 +3281,7 @@ impl SettingsPage {
                                             cx,
                                         );
                                     }))
-                                    .child(if is_ok {
+                                    .child(if cli.active && is_ok {
                                         Icon::new(IconName::Check)
                                             .size_3p5()
                                             .text_color(cx.theme().background)
@@ -3241,7 +3291,11 @@ impl SettingsPage {
                                             .w(px(8.))
                                             .h(px(8.))
                                             .rounded_full()
-                                            .bg(cx.theme().muted_foreground)
+                                            .bg(if is_ok {
+                                                cx.theme().success
+                                            } else {
+                                                cx.theme().muted_foreground
+                                            })
                                             .into_any_element()
                                     }),
                             )
