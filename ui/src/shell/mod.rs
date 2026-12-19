@@ -676,6 +676,11 @@ impl WorkstationShell {
         self.chat_panel.clone()
     }
 
+    #[cfg(test)]
+    pub fn explorer_panel(&self) -> Entity<ExplorerPanel> {
+        self.explorer.clone()
+    }
+
     fn ensure_history_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<HistoryPage> {
         if let Some(ref page) = self.history_page {
             return page.clone();

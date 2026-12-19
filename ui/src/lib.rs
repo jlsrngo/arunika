@@ -179,4 +179,184 @@ mod tests {
         });
         assert_eq!(typed_after_switch, "halo arunika!");
     }
+
+    #[gpui::test]
+    fn headless_20x_menu_clicks_stay_under_50ms_during_large_workspace_and_save_store(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell::{WorkstationShell, register_shell_keybindings};
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::{AppContext as _, Modifiers, px, size};
+        use serde_json::json;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.executor().allow_parking();
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_ws = std::env::temp_dir().join(format!("arunika_ui_stress_ws_{}", stamp));
+        let _ = std::fs::create_dir_all(temp_ws.join("src"));
+        let _ = std::fs::create_dir_all(temp_ws.join("target").join("debug").join("deps"));
+        let _ = std::fs::write(temp_ws.join(".gitignore"), "ignored_dir/\n*.log\n");
+        let _ = std::fs::create_dir_all(temp_ws.join("ignored_dir"));
+        for i in 0..300usize {
+            let _ = std::fs::write(
+                temp_ws.join("src").join(format!("doc_{:03}.md", i)),
+                format!("# Document {}\nContent line for stress workspace.", i),
+            );
+            let _ = std::fs::write(
+                temp_ws
+                    .join("target")
+                    .join("debug")
+                    .join("deps")
+                    .join(format!("artifact_{:03}.rlib", i)),
+                vec![0u8; 2048],
+            );
+        }
+        let _ = std::fs::write(temp_ws.join("ignored_dir").join("skip.txt"), "skip");
+
+        let store_path = temp_ws.join("sessions-store-200.json");
+        let file_store = Arc::new(
+            arunika_engine::session::session::EngineSessionState::with_store_file(store_path),
+        );
+        let payload = "y".repeat(350);
+        file_store.with_store(|s| {
+            for i in 0..220usize {
+                let sid = format!("ses_stress_{:04}", i);
+                s.sessions.insert(
+                    sid.clone(),
+                    json!({ "id": sid, "title": format!("Stress {}", i) }),
+                );
+                let mut msgs = Vec::with_capacity(6);
+                for m in 0..6usize {
+                    msgs.push(json!({
+                        "info": { "id": format!("m_{}_{}", i, m), "role": "assistant" },
+                        "parts": [{ "type": "text", "text": payload }]
+                    }));
+                }
+                s.messages.insert(sid, msgs);
+            }
+        });
+
+        let stop_saver = Arc::new(AtomicBool::new(false));
+        let saver_store = file_store.clone();
+        let saver_stop = stop_saver.clone();
+        let saver_thread = std::thread::spawn(move || {
+            let mut n = 0usize;
+            while !saver_stop.load(Ordering::Relaxed) {
+                saver_store.with_store(|s| {
+                    s.sessions.insert(
+                        "ses_stress_0000".to_string(),
+                        json!({ "id": "ses_stress_0000", "title": format!("Tick {}", n) }),
+                    );
+                    saver_store.save_store(s);
+                });
+                n += 1;
+            }
+        });
+
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+            register_shell_keybindings(cx);
+        });
+
+        let mut shell_slot = None;
+        let window = cx.add_window(|window, cx| {
+            let shell = cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx));
+            shell_slot = Some(shell.clone());
+            gpui_kit::base::Root::new(shell, window, cx)
+        });
+        let shell = shell_slot.expect("shell created");
+
+        let mut vcx = gpui::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(size(px(1280.), px(800.)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let ws_str = temp_ws.to_string_lossy().to_string();
+        vcx.update(|_, cx| {
+            let explorer = shell.read(cx).explorer_panel();
+            explorer.update(cx, |exp, cx| exp.set_workspace(Some(ws_str.clone()), cx));
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let menus = ["menu-file", "menu-edit", "menu-view", "menu-apps", "menu-help"];
+        let mut handler_durations_ms = Vec::with_capacity(20);
+        let mut draw_durations_ms = Vec::with_capacity(20);
+        for i in 0..20usize {
+            let menu_id = menus[i % menus.len()];
+            let bounds = vcx
+                .debug_bounds(menu_id)
+                .unwrap_or_else(|| panic!("{menu_id} bounds missing on iter {i}"));
+            let pos = bounds.center();
+
+            let (down_ms, up_ms) = vcx.update(|window, cx| {
+                let td = std::time::Instant::now();
+                let _ = window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        button: gpui::MouseButton::Left,
+                        position: pos,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    cx,
+                );
+                let dm = td.elapsed().as_secs_f64() * 1000.0;
+                let tu = std::time::Instant::now();
+                let _ = window.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        button: gpui::MouseButton::Left,
+                        position: pos,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }),
+                    cx,
+                );
+                let um = tu.elapsed().as_secs_f64() * 1000.0;
+                (dm, um)
+            });
+            let handler_ms = down_ms + up_ms;
+            handler_durations_ms.push(handler_ms);
+
+            assert!(
+                handler_ms < 50.0,
+                "click #{i} ({menu_id}) blocked main thread for {handler_ms:.2}ms (> 50ms)"
+            );
+
+            let t_draw = std::time::Instant::now();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            draw_durations_ms.push(t_draw.elapsed().as_secs_f64() * 1000.0);
+
+            let opened =
+                vcx.update(|_, cx| gpui_kit::base::GlobalState::is_in_deferred_context(cx));
+            assert!(opened, "click #{i} ({menu_id}) failed to open popover");
+
+            vcx.simulate_keystrokes("escape");
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        stop_saver.store(true, Ordering::Relaxed);
+        let _ = saver_thread.join();
+
+        handler_durations_ms.sort_by(|a, b| a.total_cmp(b));
+        draw_durations_ms.sort_by(|a, b| a.total_cmp(b));
+        let hp50 = handler_durations_ms[handler_durations_ms.len() / 2];
+        let hp95 = handler_durations_ms[((handler_durations_ms.len() - 1) as f64 * 0.95) as usize];
+        let hmax = *handler_durations_ms.last().unwrap();
+        let dp50 = draw_durations_ms[draw_durations_ms.len() / 2];
+        let dp95 = draw_durations_ms[((draw_durations_ms.len() - 1) as f64 * 0.95) as usize];
+        let dmax = *draw_durations_ms.last().unwrap();
+        println!(
+            "STRESS_20X_CLICKS n=20 handler_p50={:.2}ms handler_p95={:.2}ms handler_max={:.2}ms draw_p50={:.2}ms draw_p95={:.2}ms draw_max={:.2}ms",
+            hp50, hp95, hmax, dp50, dp95, dmax
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_ws);
+    }
 }
