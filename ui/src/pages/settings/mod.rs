@@ -25,12 +25,25 @@ pub enum SettingsPageEvent {
 
 impl gpui_kit::EventEmitter<SettingsPageEvent> for SettingsPage {}
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SectionLoadState {
+    Idle,
+    Loading,
+    Ready,
+    Failed(SharedString),
+}
+
 pub struct SettingsPage {
     engine: EngineBridge,
     workspace_path: SharedString,
     active_tab: SettingsTab,
     loading: bool,
     status_banner: Option<(bool, SharedString)>,
+    providers_state: SectionLoadState,
+    cli_state: SectionLoadState,
+    pos_state: SectionLoadState,
+    messaging_state: SectionLoadState,
+    account_state: SectionLoadState,
 
     providers: Vec<ProviderItem>,
     show_provider_form: bool,
@@ -82,6 +95,11 @@ impl SettingsPage {
             active_tab: SettingsTab::Models,
             loading: false,
             status_banner: None,
+            providers_state: SectionLoadState::Idle,
+            cli_state: SectionLoadState::Idle,
+            pos_state: SectionLoadState::Idle,
+            messaging_state: SectionLoadState::Idle,
+            account_state: SectionLoadState::Idle,
 
             providers: Vec::new(),
             show_provider_form: false,
@@ -138,165 +156,350 @@ impl SettingsPage {
         cx.notify();
     }
 
-    pub fn refresh_all(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn refresh_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let sync_started = std::time::Instant::now();
-        let engine = self.engine.clone();
         let win = window.window_handle();
         let async_started = std::time::Instant::now();
+        let timeout = std::time::Duration::from_secs(3);
 
-        cx.spawn(async move |this, cx| {
-            let settings_eng = engine.clone();
-            let settings = engine
-                .spawn_blocking(move || settings_eng.engine().read_settings())
-                .await
-                .unwrap_or(Value::Null);
-            let auto_prefs = parse_automation_prefs(&settings);
-            let saved_account = settings.get("account").cloned().unwrap_or(Value::Null);
+        self.loading = true;
+        self.providers_state = SectionLoadState::Loading;
+        self.cli_state = SectionLoadState::Loading;
+        self.pos_state = SectionLoadState::Loading;
+        self.messaging_state = SectionLoadState::Loading;
+        self.account_state = SectionLoadState::Loading;
+        cx.notify();
 
-            let prov_res = engine.dispatch_json("GET", "/api/providers", Value::Null).await;
-            let cli_res = engine
-                .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
-                .await;
-            let pos_cfg = engine
-                .dispatch_json("GET", "/api/desktop/pos-config", Value::Null)
-                .await;
-            let pos_st = engine
-                .dispatch_json("GET", "/api/pos/status", Value::Null)
-                .await;
-            let msg_cfg = engine
-                .dispatch_json("GET", "/api/messaging/config", Value::Null)
-                .await;
-            let msg_st = engine
-                .dispatch_json("GET", "/api/messaging/status", Value::Null)
-                .await;
-            let acc_res = engine.dispatch_json("GET", "/api/account", Value::Null).await;
-            arunika_engine::perf::record_metric(
-                "ui.settings.refresh_all.async_total",
-                async_started.elapsed().as_secs_f64() * 1000.0,
-                None,
-            );
+        let remaining = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(5));
+        let mark_done = move |rem: &std::sync::Arc<std::sync::atomic::AtomicUsize>| {
+            if rem.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+                arunika_engine::perf::record_metric(
+                    "ui.settings.refresh_all.async_total",
+                    async_started.elapsed().as_secs_f64() * 1000.0,
+                    None,
+                );
+            }
+        };
 
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| {
+        {
+            let engine = self.engine.clone();
+            let rem = remaining.clone();
+            cx.spawn(async move |this, cx| {
+                let prov_res = engine
+                    .dispatch_json_timeout("GET", "/api/providers", Value::Null, timeout)
+                    .await;
+                let _ = this.update(cx, |page, cx| {
+                    match prov_res {
+                        Ok(v) => {
+                            page.providers = parse_providers_list(&v);
+                            page.providers_state = SectionLoadState::Ready;
+                        }
+                        Err(e) => {
+                            page.providers_state = SectionLoadState::Failed(e.into());
+                        }
+                    }
                     page.loading = false;
-                    page.automation = auto_prefs;
+                    cx.notify();
+                });
+                mark_done(&rem);
+            })
+            .detach();
+        }
 
-                    if let Ok(v) = prov_res {
-                        page.providers = parse_providers_list(&v);
+        {
+            let engine = self.engine.clone();
+            let rem = remaining.clone();
+            cx.spawn(async move |this, cx| {
+                let cli_res = engine
+                    .dispatch_json_timeout(
+                        "GET",
+                        "/api/providers/local-cli/status",
+                        Value::Null,
+                        timeout,
+                    )
+                    .await;
+                let _ = this.update(cx, |page, cx| {
+                    match cli_res {
+                        Ok(v) => {
+                            page.cli_sources = parse_cli_sources(&v);
+                            page.cli_state = SectionLoadState::Ready;
+                        }
+                        Err(e) => {
+                            page.cli_state = SectionLoadState::Failed(e.into());
+                        }
                     }
-                    if let Ok(v) = cli_res {
-                        page.cli_sources = parse_cli_sources(&v);
-                    }
+                    cx.notify();
+                });
+                mark_done(&rem);
+            })
+            .detach();
+        }
 
-                    if let Ok(v) = pos_cfg {
-                        let d = v.get("data").unwrap_or(&v);
-                        if let Some(h) = d.get("hostUrl").and_then(|s| s.as_str()) {
-                            page.pos_host_input
-                                .update(cx, |st, cx| st.set_value(h.to_string(), window, cx));
+        {
+            let engine = self.engine.clone();
+            let rem = remaining.clone();
+            cx.spawn(async move |this, cx| {
+                let (pos_cfg, pos_st) = engine
+                    .spawn_bg({
+                        let eng = engine.clone();
+                        async move {
+                            tokio::join!(
+                                eng.dispatch_json_timeout(
+                                    "GET",
+                                    "/api/desktop/pos-config",
+                                    Value::Null,
+                                    timeout
+                                ),
+                                eng.dispatch_json_timeout(
+                                    "GET",
+                                    "/api/pos/status",
+                                    Value::Null,
+                                    timeout
+                                )
+                            )
                         }
-                        if let Some(k) = d.get("apiKey").and_then(|s| s.as_str()) {
-                            page.pos_key_input
-                                .update(cx, |st, cx| st.set_value(k.to_string(), window, cx));
-                        }
-                        if let Some(u) = d.get("username").and_then(|s| s.as_str()) {
-                            page.pos_user_input
-                                .update(cx, |st, cx| st.set_value(u.to_string(), window, cx));
-                        }
-                    }
-                    if let Ok(v) = pos_st {
-                        let d = v.get("data").unwrap_or(&v);
-                        page.pos_status = PosStatusInfo {
-                            connected: d.get("connected").and_then(|b| b.as_bool()).unwrap_or(false),
-                            store_name: d
-                                .get("store")
-                                .and_then(|s| s.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            operator_name: d
-                                .pointer("/operator/nama")
-                                .and_then(|s| s.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            message: d
-                                .get("message")
-                                .and_then(|s| s.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                        };
-                    }
-
-                    if let Ok(v) = msg_cfg {
-                        let tg = v.get("telegram").unwrap_or(&v);
-                        page.msg_enabled = tg
-                            .get("enabled")
-                            .and_then(|b| b.as_bool())
-                            .unwrap_or(false);
-                        if let Some(t) = tg.get("botToken").and_then(|s| s.as_str()) {
-                            page.msg_token_input
-                                .update(cx, |st, cx| st.set_value(t.to_string(), window, cx));
-                        }
-                        if let Some(u) = tg.get("allowedUserId").and_then(|s| s.as_str()) {
-                            page.msg_user_input
-                                .update(cx, |st, cx| st.set_value(u.to_string(), window, cx));
-                        }
-                        if let Some(f) = tg.get("targetFolder").and_then(|s| s.as_str()) {
-                            page.msg_folder_input
-                                .update(cx, |st, cx| st.set_value(f.to_string(), window, cx));
-                        }
-                    }
-                    if let Ok(v) = msg_st {
-                        let tg = v.get("telegram").unwrap_or(&v);
-                        let wa = v.get("whatsapp").unwrap_or(&Value::Null);
-                        page.msg_status = MessagingStatusInfo {
-                            telegram_connected: tg
-                                .get("connected")
-                                .and_then(|b| b.as_bool())
-                                .unwrap_or(false),
-                            bot_username: tg
-                                .get("botUsername")
-                                .and_then(|s| s.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            whatsapp_connected: wa
-                                .get("connected")
-                                .and_then(|b| b.as_bool())
-                                .unwrap_or(false),
-                            whatsapp_phone: wa
-                                .get("phoneNumber")
-                                .and_then(|s| s.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                        };
-                    }
-
-                    let mut accounts_list = Vec::new();
-                    let mut active_id = None;
-                    if let Ok(v) = acc_res {
-                        active_id = v
-                            .get("activeAccountId")
-                            .and_then(|s| s.as_str())
-                            .map(|s| s.to_string());
-                        if let Some(arr) = v.get("accounts").and_then(|a| a.as_array()) {
-                            for item in arr {
-                                let id = item
-                                    .get("id")
-                                    .and_then(|s| s.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let email = item
-                                    .get("email")
-                                    .and_then(|s| s.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                if !email.is_empty() {
-                                    accounts_list.push(AccountProfile {
-                                        id,
-                                        email,
-                                        name: String::new(),
-                                        plan: "Connected Account".to_string(),
+                    })
+                    .await
+                    .unwrap_or_else(|_| {
+                        (
+                            Err("POS config task dropped".to_string()),
+                            Err("POS status task dropped".to_string()),
+                        )
+                    });
+                let _ = cx.update_window(win, |_, window, app| {
+                    let _ = this.update(app, |page, cx| {
+                        let mut err_msg: Option<String> = None;
+                        match pos_cfg {
+                            Ok(v) => {
+                                let d = v.get("data").unwrap_or(&v);
+                                if let Some(h) = d.get("hostUrl").and_then(|s| s.as_str()) {
+                                    page.pos_host_input.update(cx, |st, cx| {
+                                        st.set_value(h.to_string(), window, cx)
+                                    });
+                                }
+                                if let Some(k) = d.get("apiKey").and_then(|s| s.as_str()) {
+                                    page.pos_key_input.update(cx, |st, cx| {
+                                        st.set_value(k.to_string(), window, cx)
+                                    });
+                                }
+                                if let Some(u) = d.get("username").and_then(|s| s.as_str()) {
+                                    page.pos_user_input.update(cx, |st, cx| {
+                                        st.set_value(u.to_string(), window, cx)
                                     });
                                 }
                             }
+                            Err(e) => err_msg = Some(e),
+                        }
+                        match pos_st {
+                            Ok(v) => {
+                                let d = v.get("data").unwrap_or(&v);
+                                page.pos_status = PosStatusInfo {
+                                    connected: d
+                                        .get("connected")
+                                        .and_then(|b| b.as_bool())
+                                        .unwrap_or(false),
+                                    store_name: d
+                                        .get("store")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    operator_name: d
+                                        .pointer("/operator/nama")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    message: d
+                                        .get("message")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                };
+                            }
+                            Err(e) => {
+                                if err_msg.is_none() {
+                                    err_msg = Some(e);
+                                }
+                            }
+                        }
+                        page.pos_state = match err_msg {
+                            Some(e) => SectionLoadState::Failed(e.into()),
+                            None => SectionLoadState::Ready,
+                        };
+                        cx.notify();
+                    });
+                });
+                mark_done(&rem);
+            })
+            .detach();
+        }
+
+        {
+            let engine = self.engine.clone();
+            let rem = remaining.clone();
+            cx.spawn(async move |this, cx| {
+                let (msg_cfg, msg_st) = engine
+                    .spawn_bg({
+                        let eng = engine.clone();
+                        async move {
+                            tokio::join!(
+                                eng.dispatch_json_timeout(
+                                    "GET",
+                                    "/api/messaging/config",
+                                    Value::Null,
+                                    timeout
+                                ),
+                                eng.dispatch_json_timeout(
+                                    "GET",
+                                    "/api/messaging/status",
+                                    Value::Null,
+                                    timeout
+                                )
+                            )
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| {
+                        (
+                            Err("Messaging config task dropped".to_string()),
+                            Err("Messaging status task dropped".to_string()),
+                        )
+                    });
+                let _ = cx.update_window(win, |_, window, app| {
+                    let _ = this.update(app, |page, cx| {
+                        let mut err_msg: Option<String> = None;
+                        match msg_cfg {
+                            Ok(v) => {
+                                let tg = v.get("telegram").unwrap_or(&v);
+                                page.msg_enabled = tg
+                                    .get("enabled")
+                                    .and_then(|b| b.as_bool())
+                                    .unwrap_or(false);
+                                if let Some(t) = tg.get("botToken").and_then(|s| s.as_str()) {
+                                    page.msg_token_input.update(cx, |st, cx| {
+                                        st.set_value(t.to_string(), window, cx)
+                                    });
+                                }
+                                if let Some(u) = tg.get("allowedUserId").and_then(|s| s.as_str()) {
+                                    page.msg_user_input.update(cx, |st, cx| {
+                                        st.set_value(u.to_string(), window, cx)
+                                    });
+                                }
+                                if let Some(f) = tg.get("targetFolder").and_then(|s| s.as_str()) {
+                                    page.msg_folder_input.update(cx, |st, cx| {
+                                        st.set_value(f.to_string(), window, cx)
+                                    });
+                                }
+                            }
+                            Err(e) => err_msg = Some(e),
+                        }
+                        match msg_st {
+                            Ok(v) => {
+                                let tg = v.get("telegram").unwrap_or(&v);
+                                let wa = v.get("whatsapp").unwrap_or(&Value::Null);
+                                page.msg_status = MessagingStatusInfo {
+                                    telegram_connected: tg
+                                        .get("connected")
+                                        .and_then(|b| b.as_bool())
+                                        .unwrap_or(false),
+                                    bot_username: tg
+                                        .get("botUsername")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    whatsapp_connected: wa
+                                        .get("connected")
+                                        .and_then(|b| b.as_bool())
+                                        .unwrap_or(false),
+                                    whatsapp_phone: wa
+                                        .get("phoneNumber")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                };
+                            }
+                            Err(e) => {
+                                if err_msg.is_none() {
+                                    err_msg = Some(e);
+                                }
+                            }
+                        }
+                        page.messaging_state = match err_msg {
+                            Some(e) => SectionLoadState::Failed(e.into()),
+                            None => SectionLoadState::Ready,
+                        };
+                        cx.notify();
+                    });
+                });
+                mark_done(&rem);
+            })
+            .detach();
+        }
+
+        {
+            let engine = self.engine.clone();
+            let rem = remaining.clone();
+            cx.spawn(async move |this, cx| {
+                let (settings, acc_res) = engine
+                    .spawn_bg({
+                        let eng = engine.clone();
+                        async move {
+                            let eng_s = eng.clone();
+                            let settings_fut = async move {
+                                let eng_inner = eng_s.clone();
+                                eng_s
+                                    .spawn_blocking(move || eng_inner.engine().read_settings())
+                                    .await
+                                    .unwrap_or(Value::Null)
+                            };
+                            let acc_fut = eng.dispatch_json_timeout(
+                                "GET",
+                                "/api/account",
+                                Value::Null,
+                                timeout,
+                            );
+                            tokio::join!(settings_fut, acc_fut)
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| (Value::Null, Err("Account task dropped".to_string())));
+                let auto_prefs = parse_automation_prefs(&settings);
+                let saved_account = settings.get("account").cloned().unwrap_or(Value::Null);
+                let _ = this.update(cx, |page, cx| {
+                    page.automation = auto_prefs;
+                    let mut accounts_list = Vec::new();
+                    let mut active_id = None;
+                    match acc_res {
+                        Ok(v) => {
+                            active_id = v
+                                .get("activeAccountId")
+                                .and_then(|s| s.as_str())
+                                .map(|s| s.to_string());
+                            if let Some(arr) = v.get("accounts").and_then(|a| a.as_array()) {
+                                for item in arr {
+                                    let id = item
+                                        .get("id")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let email = item
+                                        .get("email")
+                                        .and_then(|s| s.as_str())
+                                        .unwrap_or("")
+                                        .to_string();
+                                    if !email.is_empty() {
+                                        accounts_list.push(AccountProfile {
+                                            id,
+                                            email,
+                                            name: String::new(),
+                                            plan: "Connected Account".to_string(),
+                                        });
+                                    }
+                                }
+                            }
+                            page.account_state = SectionLoadState::Ready;
+                        }
+                        Err(e) => {
+                            page.account_state = SectionLoadState::Failed(e.into());
                         }
                     }
                     page.stored_accounts = accounts_list.clone();
@@ -318,19 +521,30 @@ impl SettingsPage {
                             });
                         }
                     } else if let Some(aid) = active_id {
-                        page.active_account =
-                            accounts_list.into_iter().find(|a| a.id == aid);
+                        page.active_account = accounts_list.into_iter().find(|a| a.id == aid);
                     }
                     cx.notify();
                 });
-            });
-        })
-        .detach();
+                mark_done(&rem);
+            })
+            .detach();
+        }
+
         arunika_engine::perf::record_metric(
             "ui.settings.refresh_all.sync",
             sync_started.elapsed().as_secs_f64() * 1000.0,
             None,
         );
+    }
+
+    fn active_section_state(&self) -> &SectionLoadState {
+        match self.active_tab {
+            SettingsTab::Models => &self.providers_state,
+            SettingsTab::Cli => &self.cli_state,
+            SettingsTab::Apps => &self.pos_state,
+            SettingsTab::Automation | SettingsTab::Account => &self.account_state,
+            SettingsTab::Messaging => &self.messaging_state,
+        }
     }
 
     fn set_banner(&mut self, ok: bool, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -2491,6 +2705,41 @@ impl Render for SettingsPage {
                             ),
                     )
                     .child(tabs_row)
+                    .when_some(
+                        match self.active_section_state() {
+                            SectionLoadState::Loading => Some((true, SharedString::from("Loading section data..."))),
+                            SectionLoadState::Failed(err) => Some((false, SharedString::from(format!("Section failed to load: {}", err)))),
+                            _ => None,
+                        },
+                        |this, (is_loading, msg)| {
+                            this.child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(px(6.0))
+                                    .bg(cx.theme().secondary)
+                                    .border_1()
+                                    .border_color(if is_loading {
+                                        cx.theme().border
+                                    } else {
+                                        cx.theme().danger
+                                    })
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(if is_loading {
+                                                cx.theme().muted_foreground
+                                            } else {
+                                                cx.theme().danger_foreground
+                                            })
+                                            .child(msg),
+                                    ),
+                            )
+                        },
+                    )
                     .when_some(self.status_banner.clone(), |this, (ok, msg)| {
                         this.child(
                             div()
