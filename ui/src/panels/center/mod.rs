@@ -58,7 +58,10 @@ pub struct CenterPanel {
     sop_center: Entity<SopCenterView>,
     word_wrap: bool,
     copied_notice: bool,
+    empty_state_hidden: bool,
 }
+
+const EMPTY_STATE_MIN_WIDTH: f32 = 220.0;
 
 impl EventEmitter<CenterPanelEvent> for CenterPanel {}
 
@@ -83,6 +86,7 @@ impl CenterPanel {
             sop_center,
             word_wrap: true,
             copied_notice: false,
+            empty_state_hidden: false,
         }
     }
 
@@ -772,12 +776,32 @@ impl Render for CenterPanel {
                         }),
                 )
             })
-            .child(
+            .child({
+                let center_entity = cx.entity();
                 div()
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
                     .overflow_hidden()
+                    .on_children_prepainted(move |bounds, window, cx| {
+                        let Some(first) = bounds.first() else {
+                            return;
+                        };
+                        let width: f32 = first.size.width.into();
+                        let should_hide = width < EMPTY_STATE_MIN_WIDTH;
+                        let current = center_entity.read(cx).empty_state_hidden;
+                        if should_hide != current {
+                            let entity = center_entity.clone();
+                            window.defer(cx, move |_, cx| {
+                                entity.update(cx, |p, cx| {
+                                    if p.empty_state_hidden != should_hide {
+                                        p.empty_state_hidden = should_hide;
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    })
                     .map(|this| match active_tab {
                         None => this.child(
                             div()
@@ -787,25 +811,29 @@ impl Render for CenterPanel {
                                 .justify_center()
                                 .p_6()
                                 .gap_4()
-                                .child(
-                                    arunika_logo(px(56.))
-                                        .text_color(cx.theme().foreground),
-                                )
-                                .child(
-                                    div()
-                                        .text_xl()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .child("Arunika Agent"),
-                                )
-                                .child(
-                                    div()
-                                        .mt_2()
-                                        .font_family(cx.theme().mono_font_family.clone())
-                                        .text_xs()
-                                        .text_color(cx.theme().secondary_foreground)
-                                        .child("Work with Agent"),
-                                ),
+                                .when(!self.empty_state_hidden, |d| {
+                                    d.child(
+                                        arunika_logo(px(56.))
+                                            .text_color(cx.theme().foreground),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xl()
+                                            .font_semibold()
+                                            .whitespace_nowrap()
+                                            .text_color(cx.theme().foreground)
+                                            .child("Arunika Agent"),
+                                    )
+                                    .child(
+                                        div()
+                                            .mt_2()
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .text_xs()
+                                            .whitespace_nowrap()
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child("Work with Agent"),
+                                    )
+                                }),
                         ),
                         Some(tab) if tab.is_text_editor() => {
                             if let Some(ed) = self.editor_states.get(&tab.id) {
@@ -1064,8 +1092,8 @@ impl Render for CenterPanel {
                             )
                         }
                         Some(_) => this,
-                    }),
-            )
+                    })
+            })
     }
 }
 
