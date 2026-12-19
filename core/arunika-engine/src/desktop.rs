@@ -965,7 +965,6 @@ pub fn try_serve_static_asset(uri_path: &str) -> Option<Response> {
 
 pub const DESKTOP_INIT_SCRIPT: &str = r#"
 (function() {
-  // Suppress browser context menu
   window.addEventListener('contextmenu', function(e) {
     e.preventDefault();
   }, true);
@@ -1002,7 +1001,6 @@ pub const DESKTOP_INIT_SCRIPT: &str = r#"
     },
     isMaximized: async () => false,
     onMaximizedChange: () => () => {},
-    // The UI reads `result.path` (same contract as the Electron preload), so answer { path }.
     pickFolder: async () => {
       const res = await postJson('/api/desktop/pick-folder', {});
       return { path: res && res.path ? res.path : null };
@@ -1050,11 +1048,6 @@ pub const DESKTOP_INIT_SCRIPT: &str = r#"
       docs: 'Native Win32 COM Sidecar (arunika-docs)',
       os: 'Windows_NT x64'
     }),
-    // No engineFetch / bridgeFetch / SSE relay here on purpose: the page is served from the
-    // engine's own origin, so lib/api.ts talks to /api over plain same-origin HTTP. The old
-    // relay shims had the wrong signature (opts object vs (path, init)) and returned
-    // { data } instead of { body }, which made every API call throw and left History,
-    // Knowledge and Model Providers empty.
   };
 })();
 "#;
