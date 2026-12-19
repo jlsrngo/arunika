@@ -45,6 +45,7 @@ mod tests {
 
         assert!(set.themes.iter().any(|t| t.mode == ThemeMode::Dark));
         assert!(set.themes.iter().any(|t| t.mode == ThemeMode::Light));
+        assert!(!ARUNIKA_THEME_JSON.to_ascii_lowercase().contains("#cf6613"));
     }
 
     #[cfg(all(feature = "engine", not(feature = "no-engine")))]

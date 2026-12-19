@@ -9,10 +9,10 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    Anchor, AppContext as _, Context, Entity, EventEmitter, Focusable as _,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    Anchor, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
+    Focusable as _, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use model::{
     ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem, PendingQuestionItem,
@@ -68,11 +68,10 @@ impl ChatPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| {
-            let mut st = TextareaState::new(window, cx)
+            TextareaState::new(window, cx)
                 .placeholder("Ask anything, @ for files, / for commands...")
-                .submit_on_enter(true);
-            st.set_auto_grow(2, 6, cx);
-            st
+                .submit_on_enter(true)
+                .auto_grow(1, 6)
         });
         let sub = cx.subscribe_in(&composer, window, |this, state, event, window, cx| match event {
             InputEvent::Change => {
@@ -123,6 +122,73 @@ impl ChatPanel {
     #[cfg(test)]
     pub fn composer_entity(&self) -> Entity<TextareaState> {
         self.composer.clone()
+    }
+
+    #[cfg(test)]
+    pub fn attached_files(&self) -> &[(String, String)] {
+        &self.attached_files
+    }
+
+    fn handle_paste_item(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        let mut handled = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(img) => {
+                    handled = true;
+                    let ext = image_format_ext(img.format());
+                    let stamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    let name = format!("pasted-image-{}.{}", self.attached_files.len() + 1, ext);
+                    let file_name = format!("pasted-{}.{}", stamp, ext);
+                    let bytes = img.bytes().to_vec();
+                    let rx = self.engine.spawn_blocking(move || {
+                        let dir = std::env::temp_dir().join("arunika-pasted");
+                        let _ = std::fs::create_dir_all(&dir);
+                        let path = dir.join(file_name);
+                        let _ = std::fs::write(&path, bytes);
+                        path.to_string_lossy().to_string()
+                    });
+                    let name_bg = name.clone();
+                    cx.spawn(async move |this, cx| {
+                        if let Ok(path) = rx.await {
+                            _ = this.update(cx, |panel, cx| {
+                                if !panel.attached_files.iter().any(|(_, u)| u == &path) {
+                                    panel.attached_files.push((name_bg, path));
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                }
+                ClipboardEntry::ExternalPaths(paths) => {
+                    for p in paths.paths() {
+                        handled = true;
+                        let full = p.to_string_lossy().to_string();
+                        let name = p
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("file")
+                            .to_string();
+                        if !self.attached_files.iter().any(|(_, u)| u == &full) {
+                            self.attached_files.push((name, full));
+                        }
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            }
+        }
+        handled
+    }
+
+    fn remove_attachment(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx < self.attached_files.len() {
+            self.attached_files.remove(idx);
+            cx.notify();
+        }
     }
 
     pub fn refresh_models(&mut self, cx: &mut Context<Self>) {
@@ -930,19 +996,35 @@ impl Render for ChatPanel {
                             )
                             .when(!self.attached_files.is_empty(), |d| {
                                 d.child(div().h_flex().flex_wrap().gap_1().children(
-                                    self.attached_files.iter().map(|(name, _)| {
+                                    self.attached_files.iter().enumerate().map(|(ix, (name, _))| {
                                         div()
-                                            .px_2()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .pl_2()
+                                            .pr_1()
                                             .py(px(2.))
                                             .rounded_full()
                                             .bg(cx.theme().background)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
                                             .text_size(px(11.))
                                             .text_color(cx.theme().secondary_foreground)
                                             .child(name.clone())
+                                            .child(
+                                                Button::new(("chat-attach-rm", ix))
+                                                    .icon(IconName::Close)
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .on_click(cx.listener(move |p, _, _, cx| {
+                                                        p.remove_attachment(ix, cx);
+                                                    })),
+                                            )
                                     }),
                                 ))
                             })
-                            .child(
+                            .child({
+                                let panel_entity = cx.entity();
                                 div()
                                     .debug_selector(|| "chat-composer-input".into())
                                     .w_full()
@@ -952,10 +1034,14 @@ impl Render for ChatPanel {
                                             .appearance(false)
                                             .bordered(false)
                                             .w_full()
-                                            .h(px(64.))
-                                            .text_size(px(13.)),
-                                    ),
-                            )
+                                            .text_size(px(13.))
+                                            .on_paste(move |item, _, cx| {
+                                                panel_entity.update(cx, |p, cx| {
+                                                    p.handle_paste_item(item, cx)
+                                                })
+                                            }),
+                                    )
+                            })
                             .child(
                                 div()
                                     .h_flex()
@@ -1085,6 +1171,18 @@ impl Render for ChatPanel {
     }
 }
 
+fn image_format_ext(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Png => "png",
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::Webp => "webp",
+        ImageFormat::Gif => "gif",
+        ImageFormat::Svg => "svg",
+        ImageFormat::Bmp => "bmp",
+        _ => "png",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::model::*;
@@ -1124,5 +1222,88 @@ mod tests {
         })]);
         assert_eq!(qs.len(), 1);
         assert_eq!(qs[0].options.len(), 2);
+    }
+
+    #[gpui_kit::test]
+    async fn chat_composer_on_paste_handles_images_and_files(cx: &mut gpui_kit::TestAppContext) {
+        use super::ChatPanel;
+        use crate::engine_bridge::EngineBridge;
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::test::TestAppContextExt;
+        use gpui_kit::{
+            AppContext as _, Bounds, ClipboardEntry, ClipboardItem, ClipboardString,
+            ExternalPaths, Image, ImageFormat, WindowBounds, WindowOptions, px, size,
+        };
+
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_arunika_theme(cx);
+        });
+
+        let (handle, panel) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(640.), px(640.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| cx.new(|cx| ChatPanel::new(bridge.clone(), None, window, cx)),
+                )
+            })
+            .await
+            .expect("open chat window");
+
+        let img = Image::from_bytes(ImageFormat::Png, vec![137, 80, 78, 71]);
+        let img_item = ClipboardItem {
+            entries: vec![ClipboardEntry::Image(img)],
+        };
+        let text_item = ClipboardItem {
+            entries: vec![ClipboardEntry::String(ClipboardString::new("hello".into()))],
+        };
+        let file_item = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec!["report.xlsx".into()].into(),
+            ))],
+        };
+
+        let (took_text, took_img, took_file) = cx
+            .update_window(handle.into(), |_, _, cx| {
+                panel.update(cx, |p, cx| {
+                    (
+                        p.handle_paste_item(&text_item, cx),
+                        p.handle_paste_item(&img_item, cx),
+                        p.handle_paste_item(&file_item, cx),
+                    )
+                })
+            })
+            .unwrap();
+        assert!(!took_text);
+        assert!(took_img);
+        assert!(took_file);
+
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_secs(2),
+            |_, cx| panel.read(cx).attached_files().len() == 2,
+        )
+        .await;
+
+        let attached: Vec<(String, String)> = cx
+            .update_window(handle.into(), |_, _, cx| {
+                panel.read(cx).attached_files().to_vec()
+            })
+            .unwrap();
+        assert!(attached.iter().any(|(n, _)| n == "report.xlsx"));
+        let pasted = attached
+            .iter()
+            .find(|(n, _)| n.starts_with("pasted-image-") && n.ends_with(".png"))
+            .expect("pasted image attachment");
+        assert!(std::path::Path::new(&pasted.1).exists());
+        let _ = std::fs::remove_file(&pasted.1);
     }
 }
