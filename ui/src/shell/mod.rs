@@ -757,7 +757,7 @@ impl Focusable for WorkstationShell {
 }
 
 impl Render for WorkstationShell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let left_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Left);
         let right_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Right);
         let view_entity = cx.entity().clone();
@@ -898,6 +898,7 @@ impl Render for WorkstationShell {
                     on_toggle_theme,
                     on_open_settings: on_title_settings,
                 },
+                window,
                 cx,
             ))
             .when(self.active_route == AppRoute::Workstation, |this| {
