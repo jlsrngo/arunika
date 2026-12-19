@@ -126,7 +126,7 @@ impl WorkstationShell {
         let (dock_area, dock_skin) = DockSkin::dock_area("arunika-workstation", Some(1), window, cx);
         dock_skin.set_toggle_button_visible(true, cx);
 
-        let initial_ws = engine.engine().active_workspace_root();
+        let initial_ws: Option<String> = None;
         let explorer = cx.new(|cx| ExplorerPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let search_panel =
             cx.new(|cx| WorkspaceSearchPanel::new(engine.clone(), initial_ws.clone(), window, cx));
@@ -142,9 +142,12 @@ impl WorkstationShell {
         let chat_panel =
             cx.new(|cx| ChatPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let history_page = cx.new(|cx| HistoryPage::new(engine.clone(), window, cx));
-        let tasks_page = cx.new(|cx| TasksBoardPage::new(engine.clone(), window, cx));
-        let settings_page = cx.new(|cx| SettingsPage::new(engine.clone(), window, cx));
-        let knowledge_page = cx.new(|cx| KnowledgePage::new(engine.clone(), window, cx));
+        let tasks_page =
+            cx.new(|cx| TasksBoardPage::new(engine.clone(), initial_ws.clone(), window, cx));
+        let settings_page =
+            cx.new(|cx| SettingsPage::new(engine.clone(), initial_ws.clone(), window, cx));
+        let knowledge_page =
+            cx.new(|cx| KnowledgePage::new(engine.clone(), initial_ws.clone(), window, cx));
         let ingestion_banner =
             cx.new(|cx| FolderIngestionBanner::new(engine.clone(), initial_ws.clone(), cx));
         let quick_open =
@@ -398,24 +401,8 @@ impl WorkstationShell {
                 shell.select_route(AppRoute::Workstation, cx);
             }
             SettingsPageEvent::ProviderUpdated => {
-                let model_val = arunika_engine::perf::timed(
-                    "ui.shell.provider_updated.default_model_ref",
-                    || shell.engine.engine().default_model_ref(),
-                );
-                shell.model_label = format!(
-                    "{}/{}",
-                    model_val
-                        .get("providerID")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("default"),
-                    model_val
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("auto")
-                )
-                .into();
+                shell.refresh_default_model_async(cx);
                 shell.chat_panel.update(cx, |cp, cx| cp.refresh_models(cx));
-                cx.notify();
             }
         });
 
@@ -480,21 +467,7 @@ impl WorkstationShell {
         } else {
             workspace_short_name(&workspace_path)
         };
-        let model_val = arunika_engine::perf::timed("ui.shell.new.default_model_ref", || {
-            engine.engine().default_model_ref()
-        });
-        let model_label: SharedString = format!(
-            "{}/{}",
-            model_val
-                .get("providerID")
-                .and_then(|v| v.as_str())
-                .unwrap_or("default"),
-            model_val
-                .get("id")
-                .and_then(|v| v.as_str())
-                .unwrap_or("auto")
-        )
-        .into();
+        let model_label: SharedString = "default/auto".into();
 
         let status = ShellStatusState {
             workspace_label: workspace_name.clone(),
@@ -548,9 +521,53 @@ impl WorkstationShell {
             ],
         };
         shell.sync_hosts(cx);
+        shell.refresh_default_model_async(cx);
         shell.refresh_metrics_async("shell.new", cx);
         shell.start_event_listener(cx);
         shell
+    }
+
+    fn refresh_default_model_async(&self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let rx = self.engine.spawn_blocking(move || {
+            let model_val = eng.engine().default_model_ref();
+            let ws_root = eng.engine().active_workspace_root();
+            (model_val, ws_root)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok((model_val, ws_root)) = rx.await {
+                _ = this.update(cx, |shell, cx| {
+                    let next_label: SharedString = format!(
+                        "{}/{}",
+                        model_val
+                            .get("providerID")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("default"),
+                        model_val
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("auto")
+                    )
+                    .into();
+                    let mut changed = false;
+                    if shell.model_label != next_label {
+                        shell.model_label = next_label;
+                        changed = true;
+                    }
+                    if shell.workspace_path.is_empty() {
+                        if let Some(root) = ws_root.filter(|s| !s.trim().is_empty()) {
+                            shell.explorer.update(cx, |exp, cx| exp.set_workspace(Some(root), cx));
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        shell.sync_hosts(cx);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn sync_hosts(&self, cx: &mut Context<Self>) {

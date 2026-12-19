@@ -29,10 +29,12 @@ fn shared_tokio_runtime() -> Arc<Runtime> {
 
 impl EngineBridge {
     pub fn shared() -> Self {
-        Self {
+        let bridge = Self {
             runtime: EngineRuntime::shared().clone(),
             tokio_rt: shared_tokio_runtime(),
-        }
+        };
+        bridge.preload_background();
+        bridge
     }
 
     pub fn in_memory() -> Self {
@@ -40,6 +42,15 @@ impl EngineBridge {
             runtime: EngineRuntime::in_memory(),
             tokio_rt: shared_tokio_runtime(),
         }
+    }
+
+    pub fn preload_background(&self) {
+        let rt = self.runtime.clone();
+        self.tokio_rt.spawn_blocking(move || {
+            rt.session_state.with_store(|_| ());
+            let _ = rt.read_settings();
+            let _ = rt.default_model_ref();
+        });
     }
 
     pub fn engine(&self) -> &Arc<EngineRuntime> {

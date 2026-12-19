@@ -68,12 +68,13 @@ pub struct SettingsPage {
 }
 
 impl SettingsPage {
-    pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let workspace_path: SharedString = engine
-            .engine()
-            .active_workspace_root()
-            .unwrap_or_default()
-            .into();
+    pub fn new(
+        engine: EngineBridge,
+        initial_workspace: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let workspace_path: SharedString = initial_workspace.unwrap_or_default().into();
 
         let page = Self {
             engine,
@@ -141,14 +142,17 @@ impl SettingsPage {
         let sync_started = std::time::Instant::now();
         let engine = self.engine.clone();
         let win = window.window_handle();
-        let settings = arunika_engine::perf::timed("ui.settings.read_settings", || {
-            engine.engine().read_settings()
-        });
-        let auto_prefs = parse_automation_prefs(&settings);
-        let saved_account = settings.get("account").cloned().unwrap_or(Value::Null);
         let async_started = std::time::Instant::now();
 
         cx.spawn(async move |this, cx| {
+            let settings_eng = engine.clone();
+            let settings = engine
+                .spawn_blocking(move || settings_eng.engine().read_settings())
+                .await
+                .unwrap_or(Value::Null);
+            let auto_prefs = parse_automation_prefs(&settings);
+            let saved_account = settings.get("account").cloned().unwrap_or(Value::Null);
+
             let prov_res = engine.dispatch_json("GET", "/api/providers", Value::Null).await;
             let cli_res = engine
                 .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
@@ -683,10 +687,10 @@ impl SettingsPage {
             "smart_compaction" => self.automation.smart_compaction = !self.automation.smart_compaction,
             _ => {}
         }
-        let _ = arunika_engine::perf::timed("ui.settings.patch_settings.automation", || {
-            self.engine
-                .engine()
-                .patch_settings(&automation_prefs_patch(&self.automation))
+        let patch = automation_prefs_patch(&self.automation);
+        let eng = self.engine.clone();
+        let _ = self.engine.spawn_blocking(move || {
+            let _ = eng.engine().patch_settings(&patch);
         });
         self.set_banner(true, "Automation preferences updated.", cx);
     }
@@ -799,14 +803,16 @@ impl SettingsPage {
         } else {
             plan
         };
-        let _ = arunika_engine::perf::timed("ui.settings.patch_settings.save_account", || {
-            self.engine.engine().patch_settings(&json!({
-                "account": {
-                    "email": email,
-                    "name": name,
-                    "plan": clean_plan,
-                }
-            }))
+        let patch = json!({
+            "account": {
+                "email": email,
+                "name": name,
+                "plan": clean_plan,
+            }
+        });
+        let eng = self.engine.clone();
+        let _ = self.engine.spawn_blocking(move || {
+            let _ = eng.engine().patch_settings(&patch);
         });
         self.active_account = Some(AccountProfile {
             id: "local".to_string(),
@@ -818,10 +824,12 @@ impl SettingsPage {
     }
 
     fn sign_out_account(&mut self, cx: &mut Context<Self>) {
-        let _ = arunika_engine::perf::timed("ui.settings.patch_settings.sign_out", || {
-            self.engine.engine().patch_settings(&json!({
-                "account": Value::Null
-            }))
+        let patch = json!({
+            "account": Value::Null
+        });
+        let eng = self.engine.clone();
+        let _ = self.engine.spawn_blocking(move || {
+            let _ = eng.engine().patch_settings(&patch);
         });
         self.active_account = None;
         self.set_banner(true, "Signed out. Local offline mode active.", cx);

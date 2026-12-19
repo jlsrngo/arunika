@@ -42,6 +42,7 @@ pub struct ChatPanel {
     permissions: Vec<PendingPermissionItem>,
     queued_prompts: Vec<String>,
     model_choices: Vec<ModelChoice>,
+    cached_default_model: serde_json::Value,
     model_index: usize,
     effort_index: usize,
     show_thinking: bool,
@@ -85,14 +86,6 @@ impl ChatPanel {
             _ => {}
         });
 
-        let settings = arunika_engine::perf::timed("ui.chat.new.read_settings", || {
-            engine.engine().read_settings()
-        });
-        let default_model = arunika_engine::perf::timed("ui.chat.new.default_model_ref", || {
-            engine.engine().default_model_ref()
-        });
-        let model_choices = load_model_choices_from_settings(&settings, &default_model);
-
         let mut panel = Self {
             engine,
             workspace_root: workspace_root.clone(),
@@ -102,7 +95,8 @@ impl ChatPanel {
             questions: Vec::new(),
             permissions: Vec::new(),
             queued_prompts: Vec::new(),
-            model_choices,
+            model_choices: Vec::new(),
+            cached_default_model: json!({ "providerID": "default", "id": "auto" }),
             model_index: 0,
             effort_index: 1,
             show_thinking: true,
@@ -116,6 +110,7 @@ impl ChatPanel {
             slash_query: None,
             _subscriptions: vec![sub],
         };
+        panel.refresh_models(cx);
         panel.bootstrap_workspace_data(cx);
         panel
     }
@@ -130,18 +125,26 @@ impl ChatPanel {
     }
 
     pub fn refresh_models(&mut self, cx: &mut Context<Self>) {
-        let settings = arunika_engine::perf::timed("ui.chat.refresh_models.read_settings", || {
-            self.engine.engine().read_settings()
+        let eng = self.engine.clone();
+        let rx = self.engine.spawn_blocking(move || {
+            let settings = eng.engine().read_settings();
+            let default_model = eng.engine().default_model_ref();
+            let choices = load_model_choices_from_settings(&settings, &default_model);
+            (choices, default_model)
         });
-        let default_model =
-            arunika_engine::perf::timed("ui.chat.refresh_models.default_model_ref", || {
-                self.engine.engine().default_model_ref()
-            });
-        self.model_choices = load_model_choices_from_settings(&settings, &default_model);
-        if self.model_index >= self.model_choices.len() {
-            self.model_index = 0;
-        }
-        cx.notify();
+        cx.spawn(async move |this, cx| {
+            if let Ok((choices, default_model)) = rx.await {
+                _ = this.update(cx, |panel, cx| {
+                    panel.model_choices = choices;
+                    panel.cached_default_model = default_model;
+                    if panel.model_index >= panel.model_choices.len() {
+                        panel.model_index = 0;
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn set_workspace(&mut self, root: Option<String>, cx: &mut Context<Self>) {
@@ -305,9 +308,7 @@ impl ChatPanel {
                 "variant": REASONING_EFFORTS[self.effort_index]
             })
         } else {
-            arunika_engine::perf::timed("ui.chat.selected_model_json.default_model_ref", || {
-                self.engine.engine().default_model_ref()
-            })
+            self.cached_default_model.clone()
         }
     }
 

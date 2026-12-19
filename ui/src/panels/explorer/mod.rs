@@ -107,7 +107,11 @@ impl ExplorerPanel {
         self.prompt_mode = None;
         self.status_notice = None;
         if let Some(ref r) = root {
-            self.engine.engine().set_active_workspace_root(r);
+            let eng = self.engine.clone();
+            let dir = r.clone();
+            let _ = self.engine.spawn_blocking(move || {
+                eng.engine().set_active_workspace_root(&dir);
+            });
             self.refresh(cx);
         } else {
             self.nodes.clear();

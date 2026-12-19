@@ -53,12 +53,13 @@ pub struct TasksBoardPage {
 }
 
 impl TasksBoardPage {
-    pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let workspace_path: SharedString = engine
-            .engine()
-            .active_workspace_root()
-            .unwrap_or_default()
-            .into();
+    pub fn new(
+        engine: EngineBridge,
+        initial_workspace: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let workspace_path: SharedString = initial_workspace.unwrap_or_default().into();
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search agenda..."));
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
