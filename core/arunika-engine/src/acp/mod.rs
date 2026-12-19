@@ -655,107 +655,142 @@ mod tests {
 
     #[tokio::test]
     async fn test_acp_initialize_new_list_and_unknown_method() {
-        let init_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": { "protocolVersion": 1 }
-        }))
+        let rt = crate::EngineRuntime::in_memory();
+        let init_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "protocolVersion": 1 }
+            }),
+        )
         .await;
         assert_eq!(init_res["result"]["agentInfo"]["name"], "arunika");
 
-        let new_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "session/new",
-            "params": { "cwd": "." }
-        }))
+        let new_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/new",
+                "params": { "cwd": "." }
+            }),
+        )
         .await;
         let sid = new_res["result"]["sessionId"].as_str().unwrap().to_string();
         assert!(sid.starts_with("ses_acp"));
 
-        let list_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "session/list",
-            "params": {}
-        }))
+        let list_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/list",
+                "params": {}
+            }),
+        )
         .await;
         let sessions = list_res["result"]["sessions"].as_array().unwrap();
         assert!(sessions.iter().any(|s| s["sessionId"] == sid));
 
-        let err_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "unknown/method"
-        }))
+        let err_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "unknown/method"
+            }),
+        )
         .await;
         assert_eq!(err_res["error"]["code"], -32601);
     }
 
     #[tokio::test]
     async fn test_acp_lifecycle_methods_and_event_mapping() {
-        let auth_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 10,
-            "method": "authenticate",
-            "params": {}
-        }))
+        let rt = crate::EngineRuntime::in_memory();
+        let auth_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "authenticate",
+                "params": {}
+            }),
+        )
         .await;
         assert!(auth_res.get("result").is_some());
 
-        let new_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 11,
-            "method": "session/new",
-            "params": { "cwd": "." }
-        }))
+        let new_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "session/new",
+                "params": { "cwd": "." }
+            }),
+        )
         .await;
         let sid = new_res["result"]["sessionId"].as_str().unwrap().to_string();
 
-        let mode_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 12,
-            "method": "session/set_mode",
-            "params": { "sessionId": sid, "modeId": "plan" }
-        }))
+        let mode_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "session/set_mode",
+                "params": { "sessionId": sid, "modeId": "plan" }
+            }),
+        )
         .await;
         assert!(mode_res.get("result").is_some());
 
-        let model_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 13,
-            "method": "session/set_model",
-            "params": { "sessionId": sid, "modelId": "anthropic/claude-sonnet" }
-        }))
+        let model_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "session/set_model",
+                "params": { "sessionId": sid, "modelId": "anthropic/claude-sonnet" }
+            }),
+        )
         .await;
         assert!(model_res.get("result").is_some());
 
-        let fork_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 14,
-            "method": "session/fork",
-            "params": { "sessionId": sid }
-        }))
+        let fork_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 14,
+                "method": "session/fork",
+                "params": { "sessionId": sid }
+            }),
+        )
         .await;
         let forked_sid = fork_res["result"]["sessionId"].as_str().unwrap().to_string();
         assert_ne!(forked_sid, sid);
 
-        let close_res = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 15,
-            "method": "session/close",
-            "params": { "sessionId": forked_sid }
-        }))
+        let close_res = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "session/close",
+                "params": { "sessionId": forked_sid }
+            }),
+        )
         .await;
         assert!(close_res.get("result").is_some());
 
-        let load_closed = handle_rpc(&json!({
-            "jsonrpc": "2.0",
-            "id": 16,
-            "method": "session/load",
-            "params": { "sessionId": forked_sid }
-        }))
+        let load_closed = handle_rpc_on(
+            &rt,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 16,
+                "method": "session/load",
+                "params": { "sessionId": forked_sid }
+            }),
+        )
         .await;
         assert_eq!(load_closed["error"]["code"], -32004);
 
