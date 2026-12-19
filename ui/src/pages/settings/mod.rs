@@ -1105,10 +1105,11 @@ impl SettingsPage {
     fn render_section_card(cx: &App) -> gpui_kit::Div {
         div()
             .v_flex()
+            .flex_shrink_0()
             .gap_3()
             .p_4()
             .rounded_lg()
-            .bg(cx.theme().sidebar)
+            .bg(cx.theme().secondary)
             .border_1()
             .border_color(cx.theme().border)
     }
@@ -2827,14 +2828,24 @@ impl Render for SettingsPage {
                                 ),
                         )
                     })
-                    .child(match self.active_tab {
-                        SettingsTab::Models => self.render_models_tab(cx).into_any_element(),
-                        SettingsTab::Cli => self.render_cli_tab(cx).into_any_element(),
-                        SettingsTab::Apps => self.render_apps_tab(cx).into_any_element(),
-                        SettingsTab::Automation => self.render_automation_tab(cx).into_any_element(),
-                        SettingsTab::Messaging => self.render_messaging_tab(cx).into_any_element(),
-                        SettingsTab::Account => self.render_account_tab(cx).into_any_element(),
-                    }),
+                    .child(
+                        div()
+                            .v_flex()
+                            .w_full()
+                            .p_5()
+                            .rounded_xl()
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .child(match self.active_tab {
+                                SettingsTab::Models => self.render_models_tab(cx).into_any_element(),
+                                SettingsTab::Cli => self.render_cli_tab(cx).into_any_element(),
+                                SettingsTab::Apps => self.render_apps_tab(cx).into_any_element(),
+                                SettingsTab::Automation => self.render_automation_tab(cx).into_any_element(),
+                                SettingsTab::Messaging => self.render_messaging_tab(cx).into_any_element(),
+                                SettingsTab::Account => self.render_account_tab(cx).into_any_element(),
+                            }),
+                    ),
             )
     }
 }

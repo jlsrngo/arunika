@@ -295,10 +295,13 @@ impl TasksBoardPage {
 
         let mut card = div()
             .v_flex()
+            .flex_shrink_0()
             .gap_2()
             .p_3()
-            .rounded_md()
-            .bg(cx.theme().background)
+            .rounded_lg()
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(cx.theme().border)
             .child(
                 div()
                     .h_flex()
@@ -498,6 +501,7 @@ impl Render for TasksBoardPage {
             .child(
                 div()
                     .h_flex()
+                    .flex_shrink_0()
                     .items_center()
                     .justify_between()
                     .gap_3()
@@ -779,7 +783,7 @@ impl Render for TasksBoardPage {
                 )
             })
             .when(!showing_completed, |this| {
-                let mut board = div().h_flex().flex_1().min_w_0().min_h_0().gap_3();
+                let mut board = div().h_flex().flex_1().min_w_0().min_h_0().gap_3().overflow_x_scrollbar();
                 for (cid, title) in active_columns() {
                     let display_title = if *cid == "upcoming" { "Incoming" } else { *title };
                     let dot_color = match *cid {

@@ -4,17 +4,17 @@ use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, uniform_list,
+    prelude::FluentBuilder as _, px,
 };
 use model::{HistoryFilterTab, HistoryFlatRow, HistorySessionItem, filter_and_group_sessions, parse_history_sessions};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::ops::Range;
 
 #[derive(Debug, Clone)]
 pub enum HistoryPageEvent {
@@ -369,249 +369,215 @@ impl Render for HistoryPage {
                         )
                     })
                     .when(row_count > 0, |this| {
-                        this.child(
-                            uniform_list(
-                                "history-session-list",
-                                row_count,
-                                cx.processor(move |_, range: Range<usize>, _, cx| {
-                                    let mut out = Vec::with_capacity(range.len());
-                                    for idx in range {
-                                        match &rows[idx] {
-                                            HistoryFlatRow::GroupHeader {
-                                                label,
-                                                count,
-                                                collapsed,
-                                            } => {
-                                                let grp = label.clone();
-                                                out.push(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "hist-grp-{}",
-                                                            idx
-                                                        )))
-                                                        .h_flex()
-                                                        .items_center()
-                                                        .gap_2()
-                                                        .px_2()
-                                                        .py_1()
-                                                        .mt_1()
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                if !this
-                                                                    .collapsed_groups
-                                                                    .remove(&grp)
-                                                                {
-                                                                    this.collapsed_groups
-                                                                        .insert(grp.clone());
-                                                                }
-                                                                cx.notify();
-                                                            },
-                                                        ))
-                                                        .child(
-                                                            Icon::new(if *collapsed {
-                                                                IconName::ChevronRight
-                                                            } else {
-                                                                IconName::ChevronDown
-                                                            })
-                                                            .xsmall()
-                                                            .text_color(
-                                                                cx.theme().muted_foreground,
-                                                            ),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child(label.clone()),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_xs()
-                                                                .text_color(
-                                                                    cx.theme().muted_foreground,
-                                                                )
-                                                                .font_features(tabular_nums())
-                                                                .child(format!("({})", count)),
-                                                        ),
-                                                );
-                                            }
-                                            HistoryFlatRow::Session(sess) => {
-                                                let sid_open = sess.id.clone();
-                                                let dir_open = sess.directory.clone();
-                                                let sid_ask = sess.id.clone();
-                                                let sid_del = sess.id.clone();
-                                                let confirming = pending_del.as_deref()
-                                                    == Some(sess.id.as_str());
-                                                let folder_label = if sess.directory.is_empty() {
-                                                    "No Folder".to_string()
+                        let mut list = div()
+                            .v_flex()
+                            .w_full()
+                            .gap_2()
+                            .pb_6()
+                            .pr_2();
+                        for (idx, row) in rows.iter().enumerate() {
+                            match row {
+                                HistoryFlatRow::GroupHeader {
+                                    label,
+                                    count,
+                                    collapsed,
+                                } => {
+                                    let grp = label.clone();
+                                    list = list.child(
+                                        div()
+                                            .id(SharedString::from(format!("hist-grp-{}", idx)))
+                                            .h_flex()
+                                            .flex_shrink_0()
+                                            .items_center()
+                                            .gap_2()
+                                            .px_1()
+                                            .pt_2()
+                                            .pb_1()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if !this.collapsed_groups.remove(&grp) {
+                                                    this.collapsed_groups.insert(grp.clone());
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                Icon::new(if *collapsed {
+                                                    IconName::ChevronRight
                                                 } else {
-                                                    std::path::Path::new(&sess.directory)
-                                                        .file_name()
-                                                        .and_then(|n| n.to_str())
-                                                        .filter(|s| !s.is_empty())
-                                                        .unwrap_or(&sess.directory)
-                                                        .to_string()
-                                                };
-                                                out.push(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "hist-row-{}",
-                                                            sess.id
-                                                        )))
-                                                        .h_flex()
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .gap_3()
-                                                        .px_3()
-                                                        .py_3()
-                                                        .mb_2()
-                                                        .rounded_lg()
-                                                        .bg(cx.theme().sidebar)
-                                                        .border_1()
-                                                        .border_color(cx.theme().border)
-                                                        .cursor_pointer()
-                                                        .hover(|s| s.bg(cx.theme().list_hover))
-                                                        .on_click(cx.listener(
-                                                            move |_, _, _, cx| {
-                                                                cx.emit(
-                                                                    HistoryPageEvent::OpenSession {
-                                                                        session_id: sid_open.clone(),
-                                                                        directory: dir_open.clone(),
-                                                                    },
-                                                                );
-                                                            },
-                                                        ))
-                                                        .child(
-                                                            div()
-                                                                .h_flex()
-                                                                .items_center()
-                                                                .gap_3()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .child(
-                                                                    div()
-                                                                        .w(px(32.))
-                                                                        .h(px(32.))
-                                                                        .flex_shrink_0()
-                                                                        .rounded_md()
-                                                                        .bg(cx.theme().secondary)
-                                                                        .flex()
-                                                                        .items_center()
-                                                                        .justify_center()
-                                                                        .child(
-                                                                            Icon::new(AssetIcon::MessageSquare)
-                                                                                .size_4()
-                                                                                .text_color(cx.theme().secondary_foreground),
-                                                                        ),
-                                                                )
-                                                                .child(
-                                                                    div()
-                                                                        .v_flex()
-                                                                        .flex_1()
-                                                                        .min_w_0()
-                                                                        .gap(px(2.))
-                                                                        .child(
-                                                                            div()
-                                                                                .text_sm()
-                                                                                .font_semibold()
-                                                                                .text_color(cx.theme().foreground)
-                                                                                .truncate()
-                                                                                .child(sess.title.clone()),
-                                                                        )
-                                                                        .child(
-                                                                            div()
-                                                                                .h_flex()
-                                                                                .items_center()
-                                                                                .gap_1()
-                                                                                .text_size(px(11.))
-                                                                                .text_color(cx.theme().muted_foreground)
-                                                                                .child(Icon::new(IconName::Folder).size_3())
-                                                                                .child(
-                                                                                    div()
-                                                                                        .truncate()
-                                                                                        .child(folder_label),
-                                                                                ),
-                                                                        ),
-                                                                ),
+                                                    IconName::ChevronDown
+                                                })
+                                                .xsmall()
+                                                .text_color(cx.theme().muted_foreground),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(label.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .font_features(tabular_nums())
+                                                    .child(format!("({})", count)),
+                                            ),
+                                    );
+                                }
+                                HistoryFlatRow::Session(sess) => {
+                                    let sid_open = sess.id.clone();
+                                    let dir_open = sess.directory.clone();
+                                    let sid_ask = sess.id.clone();
+                                    let sid_del = sess.id.clone();
+                                    let confirming = pending_del.as_deref() == Some(sess.id.as_str());
+                                    let folder_label = if sess.directory.is_empty() {
+                                        "No Folder".to_string()
+                                    } else {
+                                        std::path::Path::new(&sess.directory)
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .filter(|s| !s.is_empty())
+                                            .unwrap_or(&sess.directory)
+                                            .to_string()
+                                    };
+                                    list = list.child(
+                                        div()
+                                            .id(SharedString::from(format!("hist-row-{}", sess.id)))
+                                            .h_flex()
+                                            .flex_shrink_0()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_4()
+                                            .px_4()
+                                            .py_3()
+                                            .rounded_lg()
+                                            .bg(cx.theme().sidebar)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(cx.theme().list_hover))
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.emit(HistoryPageEvent::OpenSession {
+                                                    session_id: sid_open.clone(),
+                                                    directory: dir_open.clone(),
+                                                });
+                                            }))
+                                            .child(
+                                                div()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_3()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .child(
+                                                        div()
+                                                            .w(px(34.))
+                                                            .h(px(34.))
+                                                            .flex_shrink_0()
+                                                            .rounded_md()
+                                                            .bg(cx.theme().secondary)
+                                                            .border_1()
+                                                            .border_color(cx.theme().border)
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .child(
+                                                                Icon::new(AssetIcon::MessageSquare)
+                                                                    .size_4()
+                                                                    .text_color(cx.theme().secondary_foreground),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .v_flex()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .font_semibold()
+                                                                    .text_color(cx.theme().foreground)
+                                                                    .truncate()
+                                                                    .child(sess.title.clone()),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .h_flex()
+                                                                    .items_center()
+                                                                    .gap_2()
+                                                                    .text_size(px(11.))
+                                                                    .text_color(cx.theme().muted_foreground)
+                                                                    .child(
+                                                                        div()
+                                                                            .h_flex()
+                                                                            .items_center()
+                                                                            .gap_1()
+                                                                            .child(Icon::new(IconName::Folder).size_3())
+                                                                            .child(div().truncate().child(folder_label)),
+                                                                    ),
+                                                            ),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .flex_shrink_0()
+                                                    .child(
+                                                        div()
+                                                            .px_2()
+                                                            .py(px(2.))
+                                                            .rounded_full()
+                                                            .bg(cx.theme().secondary)
+                                                            .border_1()
+                                                            .border_color(cx.theme().border)
+                                                            .text_size(px(11.))
+                                                            .font_medium()
+                                                            .text_color(cx.theme().foreground)
+                                                            .font_features(tabular_nums())
+                                                            .child(format!("{} msgs", sess.message_count)),
+                                                    )
+                                                    .when(!confirming, |this| {
+                                                        this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "hist-del-ask-{}",
+                                                                sess.id
+                                                            )))
+                                                            .icon(Icon::new(AssetIcon::Trash).xsmall())
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.pending_delete_id = Some(sid_ask.clone());
+                                                                cx.notify();
+                                                            })),
                                                         )
-                                                        .child(
-                                                            div()
-                                                                .h_flex()
-                                                                .items_center()
-                                                                .gap_2()
-                                                                .flex_shrink_0()
-                                                                .child(
-                                                                    div()
-                                                                        .px_2()
-                                                                        .py(px(2.))
-                                                                        .rounded_full()
-                                                                        .bg(cx.theme().secondary)
-                                                                        .text_size(px(11.))
-                                                                        .font_medium()
-                                                                        .text_color(cx.theme().foreground)
-                                                                        .font_features(tabular_nums())
-                                                                        .child(format!(
-                                                                            "{} msgs",
-                                                                            sess.message_count
-                                                                        )),
-                                                                )
-                                                                .when(!confirming, |this| {
-                                                                    this.child(
-                                                                        Button::new(SharedString::from(
-                                                                            format!(
-                                                                                "hist-del-ask-{}",
-                                                                                sess.id
-                                                                            ),
-                                                                        ))
-                                                                        .icon(Icon::new(
-                                                                            AssetIcon::Trash,
-                                                                        )
-                                                                        .xsmall())
-                                                                        .ghost()
-                                                                        .xsmall()
-                                                                        .on_click(cx.listener(
-                                                                            move |this, _, _, cx| {
-                                                                                cx.stop_propagation();
-                                                                                this.pending_delete_id = Some(sid_ask.clone());
-                                                                                cx.notify();
-                                                                            },
-                                                                        )),
-                                                                    )
-                                                                })
-                                                                .when(confirming, |this| {
-                                                                    this.child(
-                                                                        Button::new(SharedString::from(
-                                                                            format!(
-                                                                                "hist-del-ok-{}",
-                                                                                sess.id
-                                                                            ),
-                                                                        ))
-                                                                        .label("Confirm")
-                                                                        .danger()
-                                                                        .xsmall()
-                                                                        .on_click(cx.listener(
-                                                                            move |this, _, _, cx| {
-                                                                                cx.stop_propagation();
-                                                                                this.delete_session(
-                                                                                    sid_del.clone(),
-                                                                                    cx,
-                                                                                );
-                                                                            },
-                                                                        )),
-                                                                    )
-                                                                }),
-                                                        ),
-                                                );
-                                            }
-                                        }
-                                    }
-                                    out
-                                }),
-                            )
-                            .size_full(),
-                        )
+                                                    })
+                                                    .when(confirming, |this| {
+                                                        this.child(
+                                                            Button::new(SharedString::from(format!(
+                                                                "hist-del-ok-{}",
+                                                                sess.id
+                                                            )))
+                                                            .label("Confirm")
+                                                            .danger()
+                                                            .xsmall()
+                                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.delete_session(sid_del.clone(), cx);
+                                                            })),
+                                                        )
+                                                    }),
+                                            ),
+                                    );
+                                }
+                            }
+                        }
+                        this.child(div().size_full().child(list).overflow_y_scrollbar())
                     }),
                 ),
             )
