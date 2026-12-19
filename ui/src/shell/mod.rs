@@ -38,11 +38,14 @@ actions!(
         ToggleRightPanel,
         ToggleTheme,
         ToggleWordWrap,
+        NewSession,
         OpenFolder,
+        CloseFolder,
         OpenQuickOpenFiles,
         OpenQuickOpenSessions,
         OpenWorkspaceSearch,
         SaveActiveTab,
+        ExitWindow,
         NavigateWorkstation,
         NavigateTasks,
         NavigateKnowledge,
@@ -56,6 +59,9 @@ actions!(
 
 pub fn register_shell_keybindings(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("ctrl-n", NewSession, None),
+        KeyBinding::new("ctrl-o", OpenFolder, None),
+        KeyBinding::new("ctrl-,", NavigateSettings, None),
         KeyBinding::new("ctrl-b", ToggleLeftPanel, None),
         KeyBinding::new("ctrl-j", ToggleRightPanel, None),
         KeyBinding::new("ctrl-shift-l", ToggleTheme, None),
@@ -751,8 +757,18 @@ impl Render for WorkstationShell {
             .on_action(cx.listener(|shell, _: &ToggleWordWrap, window, cx| {
                 shell.toggle_word_wrap(window, cx);
             }))
+            .on_action(cx.listener(|shell, _: &NewSession, _, cx| {
+                shell.select_route(AppRoute::Workstation, cx);
+                shell.chat_panel.update(cx, |cp, cx| cp.create_new_chat(cx));
+            }))
             .on_action(cx.listener(|shell, _: &OpenFolder, _, cx| {
                 shell.explorer.update(cx, |exp, cx| exp.pick_folder_native(cx));
+            }))
+            .on_action(cx.listener(|shell, _: &CloseFolder, _, cx| {
+                shell.explorer.update(cx, |exp, cx| exp.set_workspace(None, cx));
+            }))
+            .on_action(cx.listener(|_, _: &ExitWindow, window, _| {
+                window.remove_window();
             }))
             .on_action(cx.listener(|shell, _: &NavigateWorkstation, _, cx| {
                 shell.select_route(AppRoute::Workstation, cx);

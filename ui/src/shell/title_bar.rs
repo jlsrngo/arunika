@@ -1,8 +1,9 @@
 use crate::assets::arunika_logo;
 use crate::shell::{
-    NavigateHistory, NavigateKnowledge, NavigateSettings, NavigateTasks, NavigateWorkstation,
-    OpenFolder, OpenQuickOpenFiles, OpenQuickOpenSessions, OpenWorkspaceSearch, SaveActiveTab,
-    ToggleLeftPanel, ToggleRightPanel, ToggleTheme, ToggleWordWrap,
+    CloseFolder, ExitWindow, NavigateHistory, NavigateKnowledge, NavigateSettings, NavigateTasks,
+    NavigateWorkstation, NewSession, OpenFolder, OpenQuickOpenFiles, OpenQuickOpenSessions,
+    OpenWorkspaceSearch, SaveActiveTab, ToggleLeftPanel, ToggleRightPanel, ToggleTheme,
+    ToggleWordWrap,
 };
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
@@ -122,11 +123,15 @@ where
                                         .xsmall()
                                         .dropdown_menu(move |menu, _, _| {
                                             menu.action_context(file_focus.clone())
-                                                .menu("Open Folder", Box::new(OpenFolder))
-                                                .menu("Quick Open", Box::new(OpenQuickOpenFiles))
-                                                .menu("Search Workspace", Box::new(OpenWorkspaceSearch))
+                                                .menu_with_icon("New Session", IconName::Plus, Box::new(NewSession))
+                                                .menu_with_icon("Open Folder...", IconName::FolderOpen, Box::new(OpenFolder))
+                                                .menu_with_icon("Quick Open File...", IconName::Search, Box::new(OpenQuickOpenFiles))
+                                                .menu_with_icon("Save Document", IconName::Check, Box::new(SaveActiveTab))
                                                 .separator()
-                                                .menu("Save Active Tab", Box::new(SaveActiveTab))
+                                                .menu_with_icon("Close Folder", IconName::FolderClosed, Box::new(CloseFolder))
+                                                .separator()
+                                                .menu_with_icon("Preferences / Settings", IconName::Settings, Box::new(NavigateSettings))
+                                                .menu_with_icon("Exit Window", IconName::Close, Box::new(ExitWindow))
                                         }),
                                 )
                                 .child(
