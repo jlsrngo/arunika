@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+use arunika_ui::assets::ArunikaAssets;
 use arunika_ui::engine_bridge::EngineBridge;
 use arunika_ui::shell::{WorkstationShell, register_shell_keybindings};
 use arunika_ui::theme::apply_arunika_theme;
@@ -9,7 +10,7 @@ use gpui_kit::{AppContext as _, TaskExt as _, WindowOptions};
 fn main() {
     let engine = EngineBridge::shared();
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(ArunikaAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             apply_arunika_theme(cx);

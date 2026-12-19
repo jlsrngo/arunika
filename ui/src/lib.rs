@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod engine_bridge;
 pub mod pages;
 pub mod panels;
