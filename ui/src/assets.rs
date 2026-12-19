@@ -49,7 +49,8 @@ gpui_kit::assets::icon_assets!(
         KeyRound,
         Lock,
         SlidersHorizontal,
-        User
+        User,
+        Globe
     ]
 );
 

@@ -5,20 +5,21 @@ use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    Anchor, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use model::{
     AccountProfile, CliQuotaWindow, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs,
-    PosStatusInfo, ProviderItem, SettingsTab, automation_prefs_patch, format_expiry_date,
-    is_free_model, model_family_tag, parse_automation_prefs, parse_cli_quota_buckets,
-    parse_cli_sources, parse_providers_list, provider_presets,
+    PosStatusInfo, ProviderItem, SettingsTab, automation_prefs_patch, format_cli_model_label,
+    format_expiry_date, is_free_model, model_family_tag, parse_automation_prefs,
+    parse_cli_quota_buckets, parse_cli_sources, parse_providers_list, provider_presets,
 };
 use serde_json::{Value, json};
 
@@ -67,6 +68,10 @@ pub struct SettingsPage {
 
     cli_sources: Vec<CliSourceItem>,
     cli_quotas: std::collections::HashMap<String, Vec<CliQuotaWindow>>,
+    cli_selected_models: std::collections::HashMap<String, String>,
+    cli_model_lists: std::collections::HashMap<String, Vec<String>>,
+    cli_model_menus_open: std::collections::HashMap<String, bool>,
+    cli_ping_busy: Option<String>,
     expanded_cli: std::collections::HashSet<String>,
     cli_busy: bool,
 
@@ -141,6 +146,10 @@ impl SettingsPage {
 
             cli_sources: Vec::new(),
             cli_quotas: std::collections::HashMap::new(),
+            cli_selected_models: std::collections::HashMap::new(),
+            cli_model_lists: std::collections::HashMap::new(),
+            cli_model_menus_open: std::collections::HashMap::new(),
+            cli_ping_busy: None,
             expanded_cli: std::collections::HashSet::new(),
             cli_busy: false,
 
@@ -1112,6 +1121,86 @@ impl SettingsPage {
         .detach();
     }
 
+    fn load_cli_models(&mut self, target: String, cx: &mut Context<Self>) {
+        if self.cli_model_lists.contains_key(&target) {
+            return;
+        }
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json(
+                    "POST",
+                    "/api/providers/local-cli/models",
+                    json!({ "target": target }),
+                )
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if let Ok(v) = res {
+                    let list: Vec<String> = v
+                        .get("data")
+                        .and_then(|d| d.get("models"))
+                        .or_else(|| v.get("models"))
+                        .and_then(|a| a.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|m| m.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                                .map(|s| s.to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !list.is_empty() {
+                        page.cli_selected_models
+                            .entry(target.clone())
+                            .or_insert_with(|| list[0].clone());
+                        page.cli_model_lists.insert(target, list);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn ping_cli_card(&mut self, target: String, model: String, cx: &mut Context<Self>) {
+        if self.cli_ping_busy.is_some() {
+            return;
+        }
+        self.cli_ping_busy = Some(target.clone());
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json(
+                    "POST",
+                    "/api/providers/local-cli/ping",
+                    json!({ "target": target, "model": model }),
+                )
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.cli_ping_busy = None;
+                match res {
+                    Ok(v) => {
+                        let d = v.get("data").unwrap_or(&v);
+                        let ok = d.get("success").and_then(|b| b.as_bool()).unwrap_or(true);
+                        let ms = d.get("timeMs").and_then(|n| n.as_u64());
+                        let msg = d
+                            .get("message")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or(if ok { "Bridge reachable" } else { "Ping failed" });
+                        let full = match ms {
+                            Some(t) => format!("{} ({} ms)", msg, t),
+                            None => msg.to_string(),
+                        };
+                        page.set_banner(ok, full, cx);
+                    }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn sign_out_cli(&mut self, source: String, cx: &mut Context<Self>) {
         if self.cli_busy {
             return;
@@ -1575,7 +1664,9 @@ impl SettingsPage {
                                     .icon(Icon::new(IconName::Plus).xsmall())
                                     .label("Add Provider")
                                     .primary()
-                                    .small()
+                                    .h(px(34.))
+                                    .px_3p5()
+                                    .rounded_lg()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_provider_form(window, cx);
                                     })),
@@ -1698,7 +1789,9 @@ impl SettingsPage {
                         } else {
                             gpui_kit::component::button::ButtonVariant::Ghost
                         })
-                        .xsmall()
+                        .h(px(30.))
+                        .px_3()
+                        .rounded_lg()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.select_preset(&pid_s, &label_s, &url_s, window, cx);
                         })),
@@ -2365,7 +2458,9 @@ impl SettingsPage {
                                         .icon(Icon::new(AssetIcon::Wifi).xsmall())
                                         .label(if ping_busy { "Pinging..." } else { "Test Ping" })
                                         .secondary()
-                                        .small()
+                                        .h(px(34.))
+                                        .px_3p5()
+                                        .rounded_lg()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.ping_provider_card(&item_for_ping, cx);
                                         })),
@@ -2376,7 +2471,9 @@ impl SettingsPage {
                                             .icon(Icon::new(AssetIcon::SlidersHorizontal).xsmall())
                                             .label("Configure")
                                             .secondary()
-                                            .small()
+                                            .h(px(34.))
+                                            .px_3p5()
+                                            .rounded_lg()
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_edit_provider_form(
                                                     &item_for_edit,
@@ -2389,7 +2486,9 @@ impl SettingsPage {
                                         Button::new(SharedString::from(format!("prov-del-{}", item.id)))
                                             .icon(Icon::new(AssetIcon::Trash).xsmall())
                                             .ghost()
-                                            .small()
+                                            .w(px(34.))
+                                            .h(px(34.))
+                                            .rounded_lg()
                                             .tooltip("Delete Provider")
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.delete_provider(id_del.clone(), cx);
@@ -2481,12 +2580,15 @@ impl SettingsPage {
                 .child(
                     div()
                         .h_flex()
+                        .items_center()
                         .gap_2()
                         .child(
                             Button::new("cli-ping-bridge")
                                 .label("Ping Bridge")
                                 .ghost()
-                                .small()
+                                .h(px(34.))
+                                .px_3p5()
+                                .rounded_lg()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_action(
                                         "/api/providers/local-cli/ping",
@@ -2497,14 +2599,16 @@ impl SettingsPage {
                         )
                         .child(
                             Button::new("cli-harvest-all")
-                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                 .label(if self.cli_busy {
                                     "Scanning..."
                                 } else {
                                     "Scan All Agents"
                                 })
                                 .secondary()
-                                .small()
+                                .h(px(34.))
+                                .px_3p5()
+                                .rounded_lg()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_action(
                                         "/api/providers/local-cli/harvest",
@@ -2517,14 +2621,40 @@ impl SettingsPage {
         );
 
         let mut list = div().v_flex().gap_3();
+        let page_entity = cx.entity().clone();
         for cli in &self.cli_sources {
-            let sid_refresh = cli.id.clone();
+            let sid = cli.id.clone();
             let sid_refresh_drawer = cli.id.clone();
             let sid_connect = cli.id.clone();
             let sid_toggle = cli.id.clone();
             let sid_signout = cli.id.clone();
+            let sid_ping = cli.id.clone();
+            let sid_open_model = cli.id.clone();
+            let sid_load_models = cli.id.clone();
+            let docs_url = cli.docs_url.clone();
             let is_expanded = self.expanded_cli.contains(&cli.id);
             let is_ok = cli.connected && !cli.expired;
+            let ping_busy = self.cli_ping_busy.as_deref() == Some(cli.id.as_str());
+            let models = self
+                .cli_model_lists
+                .get(&cli.id)
+                .cloned()
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| cli.models.clone());
+            let selected_model = self
+                .cli_selected_models
+                .get(&cli.id)
+                .cloned()
+                .filter(|m| !m.is_empty())
+                .or_else(|| models.first().cloned())
+                .unwrap_or_else(|| cli.default_model.clone());
+            let selected_model_for_connect = selected_model.clone();
+            let selected_model_for_ping = selected_model.clone();
+            let model_menu_open = self
+                .cli_model_menus_open
+                .get(&cli.id)
+                .copied()
+                .unwrap_or(false);
             let windows = self
                 .cli_quotas
                 .get(&cli.id)
@@ -2544,6 +2674,21 @@ impl SettingsPage {
             } else {
                 "Sign-in needed"
             };
+            let mut subtitle_parts = Vec::new();
+            subtitle_parts.push(cli.vendor.clone());
+            if !cli.account_email.is_empty() {
+                subtitle_parts.push(cli.account_email.clone());
+            } else if !cli.login_command.is_empty() {
+                subtitle_parts.push(cli.login_command.clone());
+            }
+            if !cli.version.is_empty() {
+                subtitle_parts.push(cli.version.clone());
+            }
+            if !cli.quota_summary.is_empty() {
+                subtitle_parts.push(cli.quota_summary.clone());
+            }
+            let subtitle_text = subtitle_parts.join(" · ");
+
             let mut card = div()
                 .v_flex()
                 .flex_shrink_0()
@@ -2553,19 +2698,270 @@ impl SettingsPage {
                 .border_color(cx.theme().border)
                 .overflow_hidden();
 
-            card = card.child(
+            let mut action_left = div().h_flex().items_center().gap_2().flex_wrap();
+            if !models.is_empty() {
+                let page_for_open = page_entity.clone();
+                let page_for_pick = page_entity.clone();
+                let models_for_menu = models.clone();
+                let selected_for_menu = selected_model.clone();
+                let sid_for_pick = sid.clone();
+                let trigger_label = format_cli_model_label(&selected_model);
+                action_left = action_left.child(
+                    Popover::new(SharedString::from(format!("cli-model-pop-{}", cli.id)))
+                        .anchor(Anchor::BottomLeft)
+                        .p_0()
+                        .open(model_menu_open)
+                        .on_open_change(move |open, _, cx| {
+                            let sid_cb = sid_open_model.clone();
+                            let sid_fetch = sid_load_models.clone();
+                            page_for_open.update(cx, |p, cx| {
+                                let prev = p.cli_model_menus_open.get(&sid_cb).copied().unwrap_or(false);
+                                if prev != *open {
+                                    p.cli_model_menus_open.insert(sid_cb, *open);
+                                    if *open {
+                                        p.load_cli_models(sid_fetch, cx);
+                                    }
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .trigger(
+                            Button::new(SharedString::from(format!("cli-model-btn-{}", cli.id)))
+                                .icon(Icon::new(AssetIcon::SlidersHorizontal).size_3p5())
+                                .label(trigger_label)
+                                .dropdown_caret(true)
+                                .secondary()
+                                .h(px(34.))
+                                .px_3p5()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().background)
+                                .text_color(cx.theme().foreground),
+                        )
+                        .content(move |_, _, cx| {
+                            let mut menu = div()
+                                .id(SharedString::from(format!("cli-model-list-{}", sid_for_pick)))
+                                .v_flex()
+                                .min_w(px(240.))
+                                .max_h(px(260.))
+                                .p_1p5()
+                                .gap_1()
+                                .rounded_xl()
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .overflow_y_scroll();
+                            for (m_ix, model_id) in models_for_menu.iter().enumerate() {
+                                let is_cur = *model_id == selected_for_menu;
+                                let m_val = model_id.clone();
+                                let m_label = format_cli_model_label(model_id);
+                                let sid_row = sid_for_pick.clone();
+                                let page_row = page_for_pick.clone();
+                                menu = menu.child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "cli-model-opt-{}-{}",
+                                            sid_row, m_ix
+                                        )))
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .h(px(32.))
+                                        .px_2p5()
+                                        .rounded_lg()
+                                        .cursor_pointer()
+                                        .when(is_cur, |d| d.bg(cx.theme().secondary))
+                                        .hover(|d| d.bg(cx.theme().list_hover))
+                                        .on_click(move |_, _, cx| {
+                                            page_row.update(cx, |p, cx| {
+                                                p.cli_selected_models
+                                                    .insert(sid_row.clone(), m_val.clone());
+                                                p.cli_model_menus_open
+                                                    .insert(sid_row.clone(), false);
+                                                cx.notify();
+                                            });
+                                        })
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().foreground)
+                                                .truncate()
+                                                .child(m_label),
+                                        )
+                                        .when(is_cur, |d| {
+                                            d.child(
+                                                Icon::new(IconName::Check)
+                                                    .size_3p5()
+                                                    .text_color(cx.theme().foreground),
+                                            )
+                                        }),
+                                );
+                            }
+                            menu
+                        }),
+                );
+            }
+
+            action_left = action_left
+                .child(
+                    Button::new(SharedString::from(format!("cli-ping-{}", cli.id)))
+                        .icon(Icon::new(AssetIcon::Wifi).size_3p5())
+                        .label(if ping_busy { "Pinging..." } else { "Test Ping" })
+                        .secondary()
+                        .h(px(34.))
+                        .px_3p5()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .text_color(cx.theme().foreground)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ping_cli_card(
+                                sid_ping.clone(),
+                                selected_model_for_ping.clone(),
+                                cx,
+                            );
+                        })),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("cli-docs-{}", cli.id)))
+                        .icon(Icon::new(AssetIcon::Globe).size_3p5())
+                        .label("Docs")
+                        .secondary()
+                        .h(px(34.))
+                        .px_3p5()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .text_color(cx.theme().foreground)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            if !docs_url.is_empty() {
+                                cx.open_url(&docs_url);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new(SharedString::from(format!("cli-expand-{}", cli.id)))
+                        .icon(if is_expanded {
+                            IconName::ChevronUp
+                        } else {
+                            IconName::ChevronDown
+                        })
+                        .ghost()
+                        .w(px(34.))
+                        .h(px(34.))
+                        .rounded_lg()
+                        .tooltip(if is_expanded {
+                            "Collapse Details"
+                        } else {
+                            "Expand Details"
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.expanded_cli.contains(&sid_toggle) {
+                                this.expanded_cli.remove(&sid_toggle);
+                            } else {
+                                this.expanded_cli.insert(sid_toggle.clone());
+                            }
+                            cx.notify();
+                        })),
+                );
+
+            let connect_btn = if is_ok {
                 div()
+                    .id(SharedString::from(format!("cli-connect-{}", cli.id)))
                     .h_flex()
                     .items_center()
-                    .justify_between()
-                    .gap_3()
+                    .justify_center()
+                    .gap_2()
+                    .h(px(36.))
+                    .px_4()
+                    .rounded(px(10.))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .bg(cx.theme().primary)
+                    .text_color(cx.theme().primary_foreground)
+                    .hover(|d| d.bg(cx.theme().primary_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.refresh_cli_action(
+                            "/api/providers/local-cli/connect",
+                            json!({
+                                "target": sid_connect.clone(),
+                                "model": selected_model_for_connect.clone()
+                            }),
+                            cx,
+                        );
+                    }))
+                    .child(
+                        Icon::new(IconName::Check)
+                            .size_3p5()
+                            .text_color(cx.theme().primary_foreground),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_medium()
+                            .line_height(gpui_kit::relative(1.0))
+                            .whitespace_nowrap()
+                            .child("Connected"),
+                    )
+            } else {
+                div()
+                    .id(SharedString::from(format!("cli-connect-{}", cli.id)))
+                    .h_flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .h(px(36.))
+                    .px_4()
+                    .rounded(px(10.))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().input)
+                    .text_color(cx.theme().foreground)
+                    .hover(|d| d.bg(cx.theme().secondary_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.refresh_cli_action(
+                            "/api/providers/local-cli/connect",
+                            json!({
+                                "target": sid_connect.clone(),
+                                "model": selected_model_for_connect.clone()
+                            }),
+                            cx,
+                        );
+                    }))
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(cx.theme().muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_medium()
+                            .line_height(gpui_kit::relative(1.0))
+                            .whitespace_nowrap()
+                            .child("Connect"),
+                    )
+            };
+
+            card = card.child(
+                div()
+                    .v_flex()
+                    .gap_3p5()
                     .p_4()
                     .child(
                         div()
                             .h_flex()
                             .items_center()
                             .gap_3()
-                            .flex_1()
                             .min_w_0()
                             .child(
                                 div()
@@ -2579,18 +2975,26 @@ impl SettingsPage {
                                         cx.theme().background
                                     })
                                     .border_1()
-                                    .border_color(cx.theme().border)
+                                    .border_color(if is_ok {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().input
+                                    })
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .child(if is_ok {
                                         Icon::new(IconName::Check)
-                                            .size_3()
+                                            .size_3p5()
                                             .text_color(cx.theme().background)
+                                            .into_any_element()
                                     } else {
-                                        Icon::new(IconName::CircleAlert)
-                                            .size_3()
-                                            .text_color(cx.theme().muted_foreground)
+                                        div()
+                                            .w(px(8.))
+                                            .h(px(8.))
+                                            .rounded_full()
+                                            .bg(cx.theme().muted_foreground)
+                                            .into_any_element()
                                     }),
                             )
                             .child(
@@ -2618,8 +3022,10 @@ impl SettingsPage {
                                                     .rounded_full()
                                                     .bg(if is_ok {
                                                         cx.theme().success
-                                                    } else {
+                                                    } else if cli.expired {
                                                         cx.theme().warning
+                                                    } else {
+                                                        cx.theme().muted_foreground
                                                     }),
                                             )
                                             .child(
@@ -2635,20 +3041,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().muted_foreground)
                                             .truncate()
                                             .font_features(tabular_nums())
-                                            .child(format!(
-                                                "{} · {}{}",
-                                                cli.vendor,
-                                                if cli.account_email.is_empty() {
-                                                    cli.login_command.clone()
-                                                } else {
-                                                    cli.account_email.clone()
-                                                },
-                                                if cli.quota_summary.is_empty() {
-                                                    String::new()
-                                                } else {
-                                                    format!(" · {}", cli.quota_summary)
-                                                }
-                                            )),
+                                            .child(subtitle_text),
                                     ),
                             ),
                     )
@@ -2656,62 +3049,10 @@ impl SettingsPage {
                         div()
                             .h_flex()
                             .items_center()
-                            .gap_2()
-                            .flex_shrink_0()
-                            .child(
-                                Button::new(SharedString::from(format!("cli-refresh-{}", cli.id)))
-                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                    .label("Refresh")
-                                    .ghost()
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.refresh_cli_action(
-                                            "/api/providers/local-cli/refresh",
-                                            json!({ "source": sid_refresh.clone() }),
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("cli-expand-{}", cli.id)))
-                                    .icon(if is_expanded {
-                                        IconName::ChevronUp
-                                    } else {
-                                        IconName::ChevronDown
-                                    })
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip(if is_expanded {
-                                        "Collapse Details"
-                                    } else {
-                                        "Expand Details"
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.expanded_cli.contains(&sid_toggle) {
-                                            this.expanded_cli.remove(&sid_toggle);
-                                        } else {
-                                            this.expanded_cli.insert(sid_toggle.clone());
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new(SharedString::from(format!("cli-connect-{}", cli.id)))
-                                    .label(if is_ok { "Connected" } else { "Connect" })
-                                    .with_variant(if is_ok {
-                                        gpui_kit::component::button::ButtonVariant::Primary
-                                    } else {
-                                        gpui_kit::component::button::ButtonVariant::Secondary
-                                    })
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.refresh_cli_action(
-                                            "/api/providers/local-cli/connect",
-                                            json!({ "source": sid_connect.clone() }),
-                                            cx,
-                                        );
-                                    })),
-                            ),
+                            .justify_between()
+                            .gap_3()
+                            .child(action_left)
+                            .child(connect_btn),
                     ),
             );
 
@@ -2758,9 +3099,11 @@ impl SettingsPage {
                                     "cli-quota-refresh-{}",
                                     cli.id
                                 )))
-                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                 .ghost()
-                                .xsmall()
+                                .w(px(30.))
+                                .h(px(30.))
+                                .rounded_lg()
                                 .tooltip("Refresh Rate Limit Windows")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_quotas(cx);
@@ -2839,10 +3182,12 @@ impl SettingsPage {
                         .border_color(cx.theme().border)
                         .child(
                             Button::new(SharedString::from(format!("cli-rtok-{}", cli.id)))
-                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                 .label("Refresh token")
                                 .secondary()
-                                .small()
+                                .h(px(34.))
+                                .px_3p5()
+                                .rounded_lg()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.refresh_cli_action(
                                         "/api/providers/local-cli/refresh",
@@ -2854,10 +3199,12 @@ impl SettingsPage {
                         .when(cli.connected, |d| {
                             d.child(
                                 Button::new(SharedString::from(format!("cli-signout-{}", cli.id)))
-                                    .icon(Icon::new(AssetIcon::LogOut).xsmall())
+                                    .icon(Icon::new(AssetIcon::LogOut).size_3p5())
                                     .label("Sign out")
                                     .ghost()
-                                    .small()
+                                    .h(px(34.))
+                                    .px_3p5()
+                                    .rounded_lg()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.sign_out_cli(sid_signout.clone(), cx);
                                     })),
@@ -3426,7 +3773,9 @@ impl SettingsPage {
                                                 .icon(Icon::new(IconName::CircleCheck).xsmall())
                                                 .label("Test Bot Token")
                                                 .secondary()
-                                                .xsmall()
+                                                .h(px(32.))
+                                                .px_3p5()
+                                                .rounded_lg()
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.test_telegram_token(cx);
                                                 })),
@@ -3470,7 +3819,9 @@ impl SettingsPage {
                                             Button::new("msg-use-current")
                                                 .label("Use Active Folder")
                                                 .ghost()
-                                                .xsmall()
+                                                .h(px(28.))
+                                                .px_2p5()
+                                                .rounded_lg()
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     let cur = this.workspace_path.to_string();
                                                     this.msg_folder_input.update(cx, |st, cx| {

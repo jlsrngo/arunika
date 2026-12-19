@@ -74,6 +74,10 @@ pub struct CliSourceItem {
     pub display_name: String,
     pub vendor: String,
     pub login_command: String,
+    pub docs_url: String,
+    pub version: String,
+    pub models: Vec<String>,
+    pub default_model: String,
     pub connected: bool,
     pub expired: bool,
     pub account_email: String,
@@ -142,15 +146,75 @@ pub fn provider_presets() -> &'static [(&'static str, &'static str, &'static str
     ]
 }
 
-pub fn cli_catalog_descriptors() -> &'static [(&'static str, &'static str, &'static str, &'static str)] {
+pub fn cli_catalog_descriptors() -> &'static [(&'static str, &'static str, &'static str, &'static str, &'static str)] {
     &[
-        ("claude", "Claude Code", "Anthropic", "claude auth login"),
-        ("codex", "Codex CLI", "OpenAI", "codex login"),
-        ("antigravity", "Antigravity CLI", "Google DeepMind", "agy"),
-        ("opencode", "OpenCode CLI", "OpenCode", "opencode auth login"),
-        ("kiro", "Kiro CLI", "AWS", "kiro login"),
-        ("groq", "Groq", "Groq", "groq auth"),
+        ("claude", "Claude Code", "Anthropic", "claude auth login", "https://claude.ai"),
+        ("codex", "Codex CLI", "OpenAI", "codex login", "https://chatgpt.com"),
+        ("antigravity", "Antigravity CLI", "Google DeepMind", "agy", "https://antigravity.google.com"),
+        ("opencode", "OpenCode CLI", "OpenCode", "opencode auth login", "https://opencode.ai"),
+        ("kiro", "Kiro CLI", "AWS", "kiro login", "https://kiro.dev"),
+        ("groq", "Groq", "Groq", "groq auth", "https://console.groq.com/docs"),
     ]
+}
+
+pub fn default_cli_models(id: &str) -> Vec<String> {
+    let list: &[&str] = match id {
+        "claude" => &["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
+        "codex" => &[
+            "gpt-5.6-terra",
+            "gpt-5.4",
+            "gpt-5.4-mini",
+            "gpt-5.3-codex",
+            "gpt-5.2-codex",
+            "gpt-5.2",
+            "gpt-5.1-codex-max",
+            "gpt-5.1-codex-mini",
+        ],
+        "antigravity" => &[
+            "gemini-3.8-pro-high",
+            "gemini-3.8-pro-low",
+            "gemini-3.8-flash-high",
+            "gemini-3.8-flash-medium",
+            "gemini-3.8-flash-low",
+            "gemini-3.8-flash-minimal",
+            "claude-sonnet-4-6-agy",
+            "claude-opus-4-6-thinking",
+            "gpt-oss-120b-medium",
+        ],
+        "opencode" => &[
+            "opencode/big-pickle",
+            "opencode/mimo-v2-pro-free",
+            "opencode/mimo-v2-omni-free",
+            "opencode/nemotron-3-super-free",
+            "opencode/minimax-m2.5-free",
+            "opencode/gpt-5-nano",
+        ],
+        "kiro" => &[
+            "kiro/auto",
+            "kiro/claude-opus-4.6",
+            "kiro/claude-sonnet-4.6",
+            "kiro/claude-sonnet-4.5",
+            "kiro/claude-haiku-4.5",
+            "kiro/deepseek-3.2",
+            "kiro/minimax-m2.5",
+            "kiro/glm-5",
+            "kiro/qwen3-coder-next",
+        ],
+        _ => &[],
+    };
+    list.iter().map(|s| (*s).to_string()).collect()
+}
+
+pub fn format_cli_model_label(model_id: &str) -> String {
+    let trimmed = model_id
+        .split('/')
+        .next_back()
+        .unwrap_or(model_id)
+        .trim();
+    if trimmed.is_empty() {
+        return "Select model".to_string();
+    }
+    trimmed.to_string()
 }
 
 pub fn parse_providers_list(val: &Value) -> Vec<ProviderItem> {
@@ -234,10 +298,19 @@ pub fn parse_providers_list(val: &Value) -> Vec<ProviderItem> {
 
 pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
     let sources = val.get("sources").and_then(|v| v.as_object());
+    let data = val.get("data").and_then(|v| v.as_object());
+    let registry = data
+        .and_then(|d| d.get("registry"))
+        .and_then(|v| v.as_array());
     cli_catalog_descriptors()
         .iter()
-        .map(|(id, name, vendor, cmd)| {
+        .map(|(id, name, vendor, cmd, default_docs)| {
             let entry = sources.and_then(|m| m.get(*id));
+            let slot = data.and_then(|d| d.get(*id));
+            let reg_entry = registry.and_then(|arr| {
+                arr.iter()
+                    .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(*id))
+            });
             let connected = entry
                 .and_then(|e| e.get("connected"))
                 .and_then(|v| v.as_bool())
@@ -251,6 +324,32 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let version = slot
+                .and_then(|s| s.get("version").or_else(|| s.get("agyVersion")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let docs_url = reg_entry
+                .and_then(|r| r.get("docsUrl"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(*default_docs)
+                .to_string();
+            let mut models = default_cli_models(id);
+            if models.is_empty() {
+                if let Some(arr) = reg_entry
+                    .and_then(|r| r.get("models"))
+                    .and_then(|v| v.as_array())
+                {
+                    models = arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                        .map(|s| s.to_string())
+                        .collect();
+                }
+            }
+            let default_model = models.first().cloned().unwrap_or_default();
             let quota_summary = format_quota_summary(entry.and_then(|e| e.get("quota")));
             let expires_at = entry
                 .and_then(|e| e.get("expiresAt"))
@@ -265,6 +364,10 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 display_name: (*name).to_string(),
                 vendor: (*vendor).to_string(),
                 login_command: (*cmd).to_string(),
+                docs_url,
+                version,
+                models,
+                default_model,
                 connected,
                 expired,
                 account_email,
@@ -507,7 +610,19 @@ mod tests {
                     "expired": false,
                     "accountEmail": "dev@arunika.app",
                     "quota": { "remainingPercent": 88.0 }
+                },
+                "codex": {
+                    "connected": true,
+                    "expired": false,
+                    "accountEmail": "dev@openai.test"
                 }
+            },
+            "data": {
+                "antigravity": { "agyVersion": "1.3.1" },
+                "codex": { "version": "0.1.0" },
+                "registry": [
+                    { "id": "codex", "docsUrl": "https://chatgpt.com/codex" }
+                ]
             }
         });
         let clis = parse_cli_sources(&cli_val);
@@ -515,6 +630,15 @@ mod tests {
         assert!(agy.connected);
         assert_eq!(agy.account_email, "dev@arunika.app");
         assert_eq!(agy.quota_summary, "88% remaining");
+        assert_eq!(agy.version, "1.3.1");
+        assert_eq!(agy.docs_url, "https://antigravity.google.com");
+        assert!(!agy.models.is_empty());
+        assert_eq!(agy.default_model, "gemini-3.8-pro-high");
+
+        let codex = clis.iter().find(|c| c.id == "codex").unwrap();
+        assert_eq!(codex.version, "0.1.0");
+        assert_eq!(codex.docs_url, "https://chatgpt.com/codex");
+        assert_eq!(format_cli_model_label("kiro/claude-sonnet-4.6"), "claude-sonnet-4.6");
 
         let quotas = parse_cli_quota_buckets(&json!({
             "data": [{
