@@ -251,7 +251,6 @@ dependencies = [
  "arunika-krilla",
  "kurbo",
  "serde",
- "serde_json",
  "zip 2.6.1",
 ]
 
