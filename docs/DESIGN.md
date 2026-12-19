@@ -1,8 +1,6 @@
 # DESIGN.md — Desktop UI System (GPUI + gpui-component — Strict Flat Edition)
 
-> **Instruction for AI Agents:** This document is the strict design contract for the **native Rust desktop UI** in `ui`, built with **GPUI** (Zed's GPU UI framework) and **gpui-component** (shadcn-style component layer from [GPUI Kit](https://github.com/longbridge/gpui-kit), Apache-2.0). It is **brand-agnostic** (hex values live only in the theme file) and **strictly flat** (zero shadows, zero gradients). There is no WebView, HTML, CSS, or JavaScript in the target UI.
->
-> **Transition:** The legacy React UI in `apps/` is frozen (bug fixes only, no new screens) until each screen is ported. See [`ARCHITECTURE.md`](./ARCHITECTURE.md) §5.
+> **Instruction for AI Agents:** This document is the strict design contract for the **native Rust desktop UI** in `ui`, built with **GPUI** (Zed's GPU UI framework) and **gpui-component** (shadcn-style component layer from [GPUI Kit](https://github.com/longbridge/gpui-kit), Apache-2.0). It is **brand-agnostic** (hex values live only in the theme file) and **strictly flat** (zero shadows, zero gradients). There is no WebView, HTML, CSS, or JavaScript in the UI.
 
 ## 1. Core Philosophy (Desktop-First & Strict Flat)
 

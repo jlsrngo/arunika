@@ -27,4 +27,4 @@
 
 - **LLM Sends JSON IR Only:** For structured grid operations, the LLM emits declarative JSON IR actions (`set_cell`, `set_range`, `add_row`, `remove_row`, `add_column`, `remove_column`, `resize_row`, `resize_column`, `select`, `undo`, `redo`) via the `grid_ir` JSON Schema tool.
 - **Single-Authority Rust Execution:** `arunika-grid::apply_ir` validates every cell/range reference and dimension, returning `[CHECK]` errors on invalid input, and executes deterministically on `GridEngine` (64-row CoW `CellStore` + undo/redo).
-- **UI Isolation:** `apps/src/components/workstation/grid/` only renders virtualized state and syncs edits with Arunika's shared tab state.
+- **UI Isolation:** `ui/src/viewers/` only renders read-only/virtualized state and syncs edits with the engine.

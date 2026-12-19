@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rules for AI agents and humans working in this repository (**Windows-first: Pure-Rust Engine + native GPUI UI**, migrating from legacy Tauri v2 + React). If any rule conflicts with the codebase, **stop and report**.
+Rules for AI agents and humans working in this repository (**Windows-first: Pure-Rust Engine + native GPUI UI**). If any rule conflicts with the codebase, **stop and report**.
 
 ## 1. Core Rules (Mandatory)
 1. **Strictly No Comments in Code:** **FORBIDDEN** to write comments (`//`, `/* ... */`, `///`, `//!`, `{/* ... */}`) in any application code (`core/**`, `ui/**`).
@@ -8,7 +8,7 @@ Rules for AI agents and humans working in this repository (**Windows-first: Pure
 3. **No Terminal Sandbox:** Shell execution via `bash` runs directly without artificial terminal sandboxing or command restrictions. Document/file tools remain scoped to the active project folder via `contains_path` & `resolve_isolated_path`.
 4. **Simple, Surgical & Evidence-Backed:** Make minimal changes and verify with real tests without dummy implementations or mocking the modified layer.
 5. **Approval-Gated Docs:** Do not rewrite crate-boundary rules in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) without explicit user approval.
-6. **Anti-Embed & Source Ownership:** Forbidden to embed third-party prebuilt web apps/WASM/iframes (`apps/public/**`) or opaque black-box engines for document/PDF capabilities. Take and own Pure-Rust source code directly inside `core/` workspace crates (preserving upstream license notices when porting external crates like Krilla), following [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) & [`docs/AUDIT-GUIDE.md`](docs/AUDIT-GUIDE.md).
+6. **Anti-Embed & Source Ownership:** Forbidden to embed third-party prebuilt web apps/WASM/iframes or opaque black-box engines for document/PDF capabilities. Take and own Pure-Rust source code directly inside `core/` workspace crates (preserving upstream license notices when porting external crates like Krilla), following [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) & [`docs/AUDIT-GUIDE.md`](docs/AUDIT-GUIDE.md).
 
 ## 2. Execution & Testing (Batch -> Test -> Push)
 - **Small Batches Only:** Work in small, focused batches (1–2 topics max). For every batch: **implement -> test changed crates/UI -> commit & push** before starting the next batch.
