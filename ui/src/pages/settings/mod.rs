@@ -1056,6 +1056,225 @@ impl SettingsPage {
         .detach();
     }
 
+    fn activate_cli_source(
+        &mut self,
+        target: String,
+        model: String,
+        already_connected: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.cli_busy {
+            return;
+        }
+        self.cli_busy = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let connect_after = if already_connected || target == "9router" || target == "opencode" {
+                true
+            } else {
+                let harvest_res = engine
+                    .dispatch_json(
+                        "POST",
+                        "/api/providers/local-cli/signin",
+                        json!({ "source": target }),
+                    )
+                    .await;
+                harvest_res
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
+                    .unwrap_or(false)
+            };
+
+            if connect_after {
+                let action_res = engine
+                    .dispatch_json(
+                        "POST",
+                        "/api/providers/local-cli/connect",
+                        json!({ "target": target, "model": model }),
+                    )
+                    .await;
+                let status_res = engine
+                    .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
+                    .await;
+                let quota_res = engine
+                    .dispatch_json("GET", "/api/providers/local-cli/quotas", Value::Null)
+                    .await;
+                let _ = this.update(cx, |page, cx| {
+                    page.cli_busy = false;
+                    if let Ok(v) = status_res {
+                        page.cli_sources = parse_cli_sources(&v);
+                    }
+                    if let Ok(q) = quota_res {
+                        page.cli_quotas = parse_cli_quota_buckets(&q);
+                    }
+                    match action_res {
+                        Ok(v) => {
+                            let msg = v
+                                .get("message")
+                                .or_else(|| v.pointer("/data/model"))
+                                .and_then(|s| s.as_str())
+                                .map(|m| format!("Activated {} ({}).", target, m))
+                                .unwrap_or_else(|| format!("Activated {}.", target));
+                            page.set_banner(true, msg, cx);
+                        }
+                        Err(e) => page.set_banner(false, e, cx),
+                    }
+                    cx.notify();
+                });
+                return;
+            }
+
+            if matches!(target.as_str(), "codex" | "claude" | "kiro") {
+                let start_res = engine
+                    .dispatch_json(
+                        "POST",
+                        "/api/providers/local-cli/oauth/start",
+                        json!({ "target": target, "openBrowser": true }),
+                    )
+                    .await;
+                match start_res {
+                    Ok(v) => {
+                        let req_id = v
+                            .pointer("/data/requestId")
+                            .or_else(|| v.get("requestId"))
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if req_id.is_empty() {
+                            let _ = this.update(cx, |page, cx| {
+                                page.cli_busy = false;
+                                page.set_banner(false, "Failed to start browser OAuth flow.", cx);
+                                cx.notify();
+                            });
+                            return;
+                        }
+                        let _ = this.update(cx, |page, cx| {
+                            page.cli_busy = false;
+                            page.set_banner(
+                                true,
+                                format!("Opened browser to sign in to {}...", target),
+                                cx,
+                            );
+                            cx.notify();
+                        });
+                        for _ in 0..120 {
+                            let poll_res = engine
+                                .dispatch_json(
+                                    "POST",
+                                    "/api/providers/local-cli/oauth/status",
+                                    json!({ "requestId": req_id }),
+                                )
+                                .await;
+                            let status_str = poll_res
+                                .as_ref()
+                                .ok()
+                                .and_then(|d| {
+                                    d.pointer("/data/status")
+                                        .or_else(|| d.get("status"))
+                                        .and_then(|s| s.as_str())
+                                })
+                                .unwrap_or("pending")
+                                .to_string();
+                            if status_str == "success" {
+                                let _ = engine
+                                    .dispatch_json(
+                                        "POST",
+                                        "/api/providers/local-cli/connect",
+                                        json!({ "target": target, "model": model }),
+                                    )
+                                    .await;
+                                let status_res = engine
+                                    .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
+                                    .await;
+                                let quota_res = engine
+                                    .dispatch_json("GET", "/api/providers/local-cli/quotas", Value::Null)
+                                    .await;
+                                let _ = this.update(cx, |page, cx| {
+                                    if let Ok(st) = status_res {
+                                        page.cli_sources = parse_cli_sources(&st);
+                                    }
+                                    if let Ok(q) = quota_res {
+                                        page.cli_quotas = parse_cli_quota_buckets(&q);
+                                    }
+                                    page.set_banner(
+                                        true,
+                                        format!("Signed in and activated {}.", target),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            if status_str == "error" {
+                                let err_msg = poll_res
+                                    .as_ref()
+                                    .ok()
+                                    .and_then(|d| {
+                                        d.pointer("/data/message")
+                                            .or_else(|| d.get("message"))
+                                            .and_then(|s| s.as_str())
+                                    })
+                                    .unwrap_or("OAuth sign-in failed.")
+                                    .to_string();
+                                let _ = this.update(cx, |page, cx| {
+                                    page.set_banner(false, err_msg, cx);
+                                    cx.notify();
+                                });
+                                return;
+                            }
+                            let _ = engine
+                                .spawn_blocking(|| {
+                                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                                })
+                                .await;
+                        }
+                        return;
+                    }
+                    Err(e) => {
+                        let _ = this.update(cx, |page, cx| {
+                            page.cli_busy = false;
+                            page.set_banner(false, e, cx);
+                            cx.notify();
+                        });
+                        return;
+                    }
+                }
+            }
+
+            let login_target = if target == "antigravity" {
+                "antigravity-cli"
+            } else {
+                target.as_str()
+            };
+            let login_res = engine
+                .dispatch_json(
+                    "POST",
+                    "/api/providers/local-cli/login",
+                    json!({ "target": login_target }),
+                )
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.cli_busy = false;
+                match login_res {
+                    Ok(v) => {
+                        let msg = v
+                            .pointer("/data/message")
+                            .or_else(|| v.get("message"))
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("Launched sign-in terminal window.")
+                            .to_string();
+                        page.set_banner(true, msg, cx);
+                    }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn refresh_cli_action(&mut self, path: &'static str, body: Value, cx: &mut Context<Self>) {
         if self.cli_busy {
             return;
@@ -2646,6 +2865,7 @@ impl SettingsPage {
             let sid = cli.id.clone();
             let sid_refresh_drawer = cli.id.clone();
             let sid_connect = cli.id.clone();
+            let sid_radio = cli.id.clone();
             let sid_toggle = cli.id.clone();
             let sid_signout = cli.id.clone();
             let sid_ping = cli.id.clone();
@@ -2669,6 +2889,7 @@ impl SettingsPage {
                 .or_else(|| models.first().cloned())
                 .unwrap_or_else(|| cli.default_model.clone());
             let selected_model_for_connect = selected_model.clone();
+            let selected_model_for_radio = selected_model.clone();
             let selected_model_for_ping = selected_model.clone();
             let model_menu_open = self
                 .cli_model_menus_open
@@ -2905,12 +3126,10 @@ impl SettingsPage {
                     .text_color(cx.theme().primary_foreground)
                     .hover(|d| d.bg(cx.theme().primary_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.refresh_cli_action(
-                            "/api/providers/local-cli/connect",
-                            json!({
-                                "target": sid_connect.clone(),
-                                "model": selected_model_for_connect.clone()
-                            }),
+                        this.activate_cli_source(
+                            sid_connect.clone(),
+                            selected_model_for_connect.clone(),
+                            is_ok,
                             cx,
                         );
                     }))
@@ -2945,12 +3164,10 @@ impl SettingsPage {
                     .text_color(cx.theme().foreground)
                     .hover(|d| d.bg(cx.theme().secondary_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.refresh_cli_action(
-                            "/api/providers/local-cli/connect",
-                            json!({
-                                "target": sid_connect.clone(),
-                                "model": selected_model_for_connect.clone()
-                            }),
+                        this.activate_cli_source(
+                            sid_connect.clone(),
+                            selected_model_for_connect.clone(),
+                            is_ok,
                             cx,
                         );
                     }))
@@ -2985,10 +3202,12 @@ impl SettingsPage {
                             .min_w_0()
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("cli-radio-{}", cli.id)))
                                     .w(px(28.))
                                     .h(px(28.))
                                     .flex_shrink_0()
                                     .rounded_full()
+                                    .cursor_pointer()
                                     .bg(if is_ok {
                                         cx.theme().foreground
                                     } else {
@@ -3000,9 +3219,18 @@ impl SettingsPage {
                                     } else {
                                         cx.theme().input
                                     })
+                                    .hover(|d| d.border_color(cx.theme().foreground))
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.activate_cli_source(
+                                            sid_radio.clone(),
+                                            selected_model_for_radio.clone(),
+                                            is_ok,
+                                            cx,
+                                        );
+                                    }))
                                     .child(if is_ok {
                                         Icon::new(IconName::Check)
                                             .size_3p5()
