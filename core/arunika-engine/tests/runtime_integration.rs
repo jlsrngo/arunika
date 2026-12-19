@@ -429,3 +429,102 @@ async fn test_abort_cascades_parent_to_child_subagents_per_runtime() {
     assert!(!rt_a.session_state.is_active_run("ses_tree_child"));
     assert!(rt_b.session_state.is_active_run("ses_tree_child"));
 }
+
+#[tokio::test]
+async fn test_session_without_workspace_rejects_read_write_bash_with_workspace_not_set() {
+    arunika_engine::clear_active_workspace_root();
+    let rt = EngineRuntime::in_memory();
+    let session = rt.create_session(arunika_engine::api::CreateSessionOptions::default());
+    let sid = session["id"].as_str().expect("session id").to_string();
+    let dir = session["directory"].as_str().expect("session directory").to_string();
+    assert_eq!(dir, "");
+
+    let cwd = std::env::current_dir().expect("cwd");
+    let scratch_marker = cwd.join(".arunika").join("scratch");
+    let had_scratch = scratch_marker.exists();
+    let unwanted_file = cwd.join("should_not_exist_no_ws.txt");
+    let _ = std::fs::remove_file(&unwanted_file);
+
+    for (tool, args) in [
+        ("read", json!({ "filePath": "Cargo.toml" })),
+        ("write", json!({ "filePath": "should_not_exist_no_ws.txt", "content": "nope" })),
+        ("bash", json!({ "command": "echo should_not_run > should_not_exist_no_ws.txt" })),
+    ] {
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            rt.tools.execute(
+                ToolExecutionContext {
+                    session_id: sid.clone(),
+                    assistant_msg_id: "msg_no_ws".to_string(),
+                    call_id: tool.to_string(),
+                    workspace_dir: dir.clone(),
+                },
+                tool,
+                &args,
+            ),
+        )
+        .await
+        .expect("tool call must not hang without workspace");
+        assert_eq!(
+            out["error"].as_str(),
+            Some("workspace_not_set"),
+            "tool {tool} returned unexpected output: {out}"
+        );
+    }
+
+    assert!(!unwanted_file.exists(), "must not create file in cwd without workspace");
+    if !had_scratch {
+        assert!(!scratch_marker.exists(), "must not create .arunika/scratch in cwd");
+    }
+}
+
+#[tokio::test]
+async fn test_absolute_write_outside_workspace_creates_no_baseline_and_succeeds() {
+    arunika_engine::clear_active_workspace_root();
+    let rt = EngineRuntime::in_memory();
+    let cwd = std::env::current_dir().expect("cwd");
+    let cwd_baseline = cwd.join(".arunika").join("baseline");
+    let had_cwd_baseline = cwd_baseline.exists();
+
+    let temp_dir = std::env::temp_dir().join(format!(
+        "arunika_abs_write_{}",
+        arunika_engine::paths::now_ms()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let target_file = temp_dir.join("outside.txt");
+    let payload = json!({
+        "filePath": target_file.to_string_lossy().to_string(),
+        "content": "hello absolute outside write"
+    });
+
+    let router = build_router_with_runtime(rt);
+    let resp = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/desktop/write-file")
+                .header("Content-Type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), 16 * 1024)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).expect("json body");
+    assert_eq!(body["success"], json!(true));
+    assert_eq!(
+        std::fs::read_to_string(&target_file).expect("read written file"),
+        "hello absolute outside write"
+    );
+    assert!(!temp_dir.join(".arunika").join("baseline").exists());
+    assert!(!temp_dir.join(".arunika").exists());
+    if !had_cwd_baseline {
+        assert!(!cwd_baseline.exists());
+    }
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

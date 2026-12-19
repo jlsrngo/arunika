@@ -80,6 +80,12 @@ pub async fn execute_bash(
     if command.is_empty() {
         return json!({ "error": "Command is required" });
     }
+    if workspace_dir.trim().is_empty() {
+        return json!({
+            "error": "workspace_not_set",
+            "status": "workspace_not_set"
+        });
+    }
 
     let scratch_dir = Path::new(workspace_dir).join(".arunika").join("scratch");
     let _ = std::fs::create_dir_all(&scratch_dir);

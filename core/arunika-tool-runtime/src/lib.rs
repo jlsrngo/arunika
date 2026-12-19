@@ -292,6 +292,9 @@ pub fn invalid_tool_definition() -> Value {
 }
 
 pub fn resolve_isolated_path(workspace_dir: &str, raw_file: &str) -> Result<PathBuf, String> {
+    if workspace_dir.trim().is_empty() {
+        return Err("workspace_not_set".to_string());
+    }
     let base = Path::new(workspace_dir);
     let normalized_raw = match raw_file.trim().replace('\\', "/").to_lowercase().as_str() {
         "arunika.md"
@@ -372,6 +375,45 @@ fn detect_bash_external_paths(workspace_dir: &str, command: &str, workdir: Optio
     external
 }
 
+fn requires_active_workspace(name: &str) -> bool {
+    matches!(
+        name,
+        "read"
+            | "read_file"
+            | "write"
+            | "write_file"
+            | "create_file"
+            | "edit"
+            | "edit_file"
+            | "apply_patch"
+            | "glob"
+            | "list_files"
+            | "list_directory"
+            | "grep"
+            | "search"
+            | "search_files"
+            | "bash"
+            | "shell"
+            | "terminal"
+            | "execute_code"
+            | "excel_read"
+            | "word_read"
+            | "ppt_read"
+            | "pdf_read"
+            | "image_ocr"
+            | "ocr"
+            | "ocr_image"
+            | "excel_com"
+            | "word_com"
+            | "ppt_com"
+            | "grid_ir"
+            | "word_ir"
+            | "deck_ir"
+            | "pdf_ir"
+            | "lsp"
+    )
+}
+
 pub async fn execute_tool_call(
     host: &dyn ToolHost,
     session_id: &str,
@@ -381,6 +423,12 @@ pub async fn execute_tool_call(
     arguments: &Value,
     workspace_dir: &str,
 ) -> Value {
+    if workspace_dir.trim().is_empty() && requires_active_workspace(name) {
+        return json!({
+            "error": "workspace_not_set",
+            "status": "workspace_not_set"
+        });
+    }
     let mut hooked_args = arguments.clone();
     if let Err(e) = plugin::before_tool_execute(
         workspace_dir,
