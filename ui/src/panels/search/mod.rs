@@ -622,6 +622,7 @@ impl Render for QuickOpenModal {
 
         div()
             .id("quick-open-overlay")
+            .key_context("QuickOpen")
             .absolute()
             .inset_0()
             .bg(cx.theme().overlay)

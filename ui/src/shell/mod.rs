@@ -56,9 +56,9 @@ pub fn register_shell_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-k", OpenQuickOpenSessions, None),
         KeyBinding::new("ctrl-shift-f", OpenWorkspaceSearch, None),
         KeyBinding::new("ctrl-s", SaveActiveTab, None),
-        KeyBinding::new("escape", DismissOverlay, None),
-        KeyBinding::new("up", QuickOpenMoveUp, None),
-        KeyBinding::new("down", QuickOpenMoveDown, None),
+        KeyBinding::new("escape", DismissOverlay, Some("QuickOpen")),
+        KeyBinding::new("up", QuickOpenMoveUp, Some("QuickOpen")),
+        KeyBinding::new("down", QuickOpenMoveDown, Some("QuickOpen")),
     ]);
 }
 

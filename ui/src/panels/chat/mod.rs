@@ -1,14 +1,15 @@
 pub mod model;
 
+use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use arunika_engine::api::{CreateSessionOptions, SendPromptOptions};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString,
+    MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -66,7 +67,7 @@ impl ChatPanel {
     ) -> Self {
         let composer = cx.new(|cx| {
             let mut st = TextareaState::new(window, cx)
-                .placeholder("Ask Arunika... (@ for files, / for commands, Enter to send)");
+                .placeholder("Ask anything, @ for files, / for commands...");
             st.set_auto_grow(2, 6, cx);
             st
         });
@@ -480,14 +481,22 @@ impl ChatPanel {
 }
 
 impl Render for ChatPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let model_label = self
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let full_model_label = self
             .model_choices
             .get(self.model_index)
             .map(|m| m.label.clone())
             .unwrap_or_else(|| "default".into());
+        let short_model_label: SharedString = full_model_label
+            .as_ref()
+            .rsplit('/')
+            .next()
+            .unwrap_or(full_model_label.as_ref())
+            .to_string()
+            .into();
         let effort_label: SharedString = REASONING_EFFORTS[self.effort_index].into();
         let show_thinking = self.show_thinking;
+        let composer_focused = self.composer.read(cx).focus_handle().is_focused(window);
 
         let mention_matches: Vec<String> = match self.mention_query.as_deref() {
             Some(q) => self
@@ -518,28 +527,23 @@ impl Render for ChatPanel {
             .bg(cx.theme().sidebar)
             .child(
                 div()
-                    .h(px(34.))
+                    .h(px(36.))
                     .px_3()
                     .h_flex()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .border_b_1()
                     .border_color(cx.theme().sidebar_border)
                     .child(
                         div()
-                            .h_flex()
-                            .items_center()
-                            .gap_2()
+                            .flex_1()
                             .min_w_0()
-                            .child(Icon::new(IconName::Bot).size_3())
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(self.active_title.clone()),
-                            ),
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .truncate()
+                            .child(self.active_title.clone()),
                     )
                     .child(
                         div()
@@ -606,22 +610,41 @@ impl Render for ChatPanel {
                         this.child(
                             div()
                                 .v_flex()
-                                .p_4()
-                                .gap_1()
+                                .flex_1()
+                                .size_full()
+                                .p_6()
+                                .gap_3()
                                 .items_center()
-                                .child(Icon::new(IconName::Bot).size_6())
+                                .justify_center()
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .child("Start a conversation"),
+                                        .w(px(40.))
+                                        .h(px(40.))
+                                        .rounded_full()
+                                        .bg(cx.theme().secondary)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            arunika_logo(px(18.))
+                                                .text_color(cx.theme().secondary_foreground),
+                                        ),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_sm()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Workspace Agent"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Runs in-process directly against arunika-engine."),
+                                        .text_center()
+                                        .child("Ask anything or provide document instructions."),
                                 ),
                         )
                     })
@@ -861,93 +884,140 @@ impl Render for ChatPanel {
             })
             .child(
                 div()
-                    .v_flex()
-                    .p_2()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(cx.theme().sidebar_border)
-                    .bg(cx.theme().background)
-                    .when(!self.attached_files.is_empty(), |d| {
-                        d.child(div().h_flex().flex_wrap().gap_1().children(
-                            self.attached_files.iter().map(|(name, _)| {
-                                div()
-                                    .px_2()
-                                    .py(px(1.))
-                                    .rounded_md()
-                                    .bg(cx.theme().secondary)
-                                    .text_size(px(11.))
-                                    .child(name.clone())
-                            }),
-                        ))
-                    })
-                    .child(Textarea::new(&self.composer).small())
+                    .p_3()
+                    .bg(cx.theme().sidebar)
                     .child(
                         div()
-                            .h_flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_1()
+                            .id("chat-composer-card")
+                            .v_flex()
+                            .w_full()
+                            .p_2()
+                            .gap_2()
+                            .rounded_xl()
+                            .bg(cx.theme().secondary)
+                            .border_1()
+                            .border_color(if composer_focused {
+                                cx.theme().ring
+                            } else {
+                                cx.theme().input
+                            })
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|panel, _, window, cx| {
+                                    if !window.default_prevented() {
+                                        panel.composer.update(cx, |c, cx| c.focus(window, cx));
+                                    }
+                                }),
+                            )
+                            .when(!self.attached_files.is_empty(), |d| {
+                                d.child(div().h_flex().flex_wrap().gap_1().children(
+                                    self.attached_files.iter().map(|(name, _)| {
+                                        div()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_full()
+                                            .bg(cx.theme().background)
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child(name.clone())
+                                    }),
+                                ))
+                            })
                             .child(
                                 div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap_1()
+                                    .w_full()
                                     .min_w_0()
                                     .child(
-                                        Button::new("chat-attach")
-                                            .icon(IconName::Plus)
-                                            .ghost()
-                                            .xsmall()
-                                            .tooltip("Attach File")
-                                            .on_click(cx.listener(|p, _, _, cx| {
-                                                p.attach_file_native(cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("chat-model-cycle")
-                                            .label(model_label)
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(cx.listener(|p, _, _, cx| {
-                                                p.cycle_model(cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("chat-effort-cycle")
-                                            .label(effort_label)
-                                            .ghost()
-                                            .xsmall()
-                                            .on_click(cx.listener(|p, _, _, cx| {
-                                                p.cycle_effort(cx);
-                                            })),
+                                        Textarea::new(&self.composer)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .w_full()
+                                            .h(px(64.))
+                                            .text_size(px(13.)),
                                     ),
                             )
                             .child(
                                 div()
                                     .h_flex()
+                                    .w_full()
                                     .items_center()
-                                    .gap_1()
-                                    .when(self.is_streaming, |d| {
-                                        d.child(
-                                            Button::new("chat-abort")
-                                                .icon(IconName::Square)
-                                                .label("Stop")
-                                                .danger()
-                                                .xsmall()
-                                                .on_click(cx.listener(|p, _, _, cx| {
-                                                    p.abort_turn(cx);
-                                                })),
-                                        )
-                                    })
+                                    .justify_between()
+                                    .gap_2()
                                     .child(
-                                        Button::new("chat-send")
-                                            .icon(IconName::Play)
-                                            .label(if self.is_streaming { "Queue" } else { "Send" })
-                                            .primary()
-                                            .xsmall()
-                                            .on_click(cx.listener(|p, _, window, cx| {
-                                                p.send_current_prompt(window, cx);
-                                            })),
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .child(
+                                                Button::new("chat-attach")
+                                                    .icon(IconName::Plus)
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .rounded(ButtonRounded::Size(px(999.)))
+                                                    .tooltip("Attach File")
+                                                    .on_click(cx.listener(|p, _, _, cx| {
+                                                        p.attach_file_native(cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("chat-model-cycle")
+                                                    .label(short_model_label)
+                                                    .dropdown_caret(true)
+                                                    .secondary()
+                                                    .xsmall()
+                                                    .rounded(ButtonRounded::Size(px(999.)))
+                                                    .tooltip(full_model_label)
+                                                    .on_click(cx.listener(|p, _, _, cx| {
+                                                        p.cycle_model(cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("chat-effort-cycle")
+                                                    .label(effort_label)
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .tooltip("Cycle Reasoning Effort")
+                                                    .on_click(cx.listener(|p, _, _, cx| {
+                                                        p.cycle_effort(cx);
+                                                    })),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .flex_shrink_0()
+                                            .when(self.is_streaming, |d| {
+                                                d.child(
+                                                    Button::new("chat-abort")
+                                                        .icon(IconName::Square)
+                                                        .danger()
+                                                        .xsmall()
+                                                        .rounded(ButtonRounded::Size(px(999.)))
+                                                        .tooltip("Stop Generation")
+                                                        .on_click(cx.listener(|p, _, _, cx| {
+                                                            p.abort_turn(cx);
+                                                        })),
+                                                )
+                                            })
+                                            .child(
+                                                Button::new("chat-send")
+                                                    .icon(IconName::ArrowUp)
+                                                    .primary()
+                                                    .w(px(28.))
+                                                    .h(px(28.))
+                                                    .rounded(ButtonRounded::Size(px(999.)))
+                                                    .tooltip(if self.is_streaming {
+                                                        "Queue Prompt"
+                                                    } else {
+                                                        "Send Message"
+                                                    })
+                                                    .on_click(cx.listener(|p, _, window, cx| {
+                                                        p.send_current_prompt(window, cx);
+                                                    })),
+                                            ),
                                     ),
                             ),
                     ),
