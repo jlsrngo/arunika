@@ -2,7 +2,7 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -13,7 +13,6 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use model::{HistoryFilterTab, HistoryFlatRow, HistorySessionItem, filter_and_group_sessions, parse_history_sessions};
-use serde_json::Value;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
@@ -37,7 +36,7 @@ pub struct HistoryPage {
     pending_delete_id: Option<String>,
     editing_session_id: Option<String>,
     rename_input: Entity<InputState>,
-    confirm_cleanup: bool,
+    confirm_delete_all: bool,
     banner: Option<(bool, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -64,7 +63,7 @@ impl HistoryPage {
             pending_delete_id: None,
             editing_session_id: None,
             rename_input,
-            confirm_cleanup: false,
+            confirm_delete_all: false,
             banner: None,
             _subscriptions: vec![search_sub],
         };
@@ -179,30 +178,23 @@ impl HistoryPage {
         .detach();
     }
 
-    fn cleanup_empty_sessions(&mut self, cx: &mut Context<Self>) {
-        let engine = self.engine.clone();
+    fn delete_all_sessions(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let ids: Vec<String> = self.sessions.iter().map(|s| s.id.clone()).collect();
+        let rx = self.engine.spawn_blocking(move || {
+            let mut removed = 0usize;
+            for sid in ids {
+                eng.engine().delete_session(&sid);
+                removed += 1;
+            }
+            removed
+        });
         cx.spawn(async move |this, cx| {
-            let res = engine
-                .dispatch_json("POST", "/api/session/cleanup-empty", Value::Null)
-                .await;
+            let removed = rx.await.unwrap_or(0);
             let _ = this.update(cx, |page, cx| {
-                page.confirm_cleanup = false;
-                match res {
-                    Ok(v) => {
-                        let removed = v
-                            .pointer("/data/removed")
-                            .or_else(|| v.get("removed"))
-                            .and_then(|n| n.as_u64())
-                            .unwrap_or(0);
-                        page.banner =
-                            Some((true, format!("Removed {} empty sessions.", removed).into()));
-                        page.refresh(cx);
-                    }
-                    Err(e) => {
-                        page.banner = Some((false, e.into()));
-                        cx.notify();
-                    }
-                }
+                page.confirm_delete_all = false;
+                page.banner = Some((true, format!("Deleted {} sessions.", removed).into()));
+                page.refresh(cx);
             });
         })
         .detach();
@@ -272,22 +264,27 @@ impl Render for HistoryPage {
                                     .gap_2()
                                     .child(
                                         Button::new("hist-refresh")
-                                            .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                            .icon(Icon::new(IconName::RefreshCw).small())
                                             .secondary()
-                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .w(px(36.))
+                                            .h(px(36.))
                                             .tooltip("Refresh History")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.refresh(cx);
                                             })),
                                     )
-                                    .when(empty_cnt > 0 && !self.confirm_cleanup, |this| {
+                                    .when(total_cnt > 0 && !self.confirm_delete_all, |this| {
                                         this.child(
-                                            Button::new("hist-cleanup-req")
-                                                .label(format!("Cleanup Empty ({})", empty_cnt))
-                                                .secondary()
-                                                .small()
+                                            Button::new("hist-delete-all-req")
+                                                .icon(Icon::new(AssetIcon::Trash).xsmall())
+                                                .label(format!("Delete All ({})", total_cnt))
+                                                .danger()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .h(px(36.))
+                                                .px_4()
                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.confirm_cleanup = true;
+                                                    this.confirm_delete_all = true;
                                                     cx.notify();
                                                 })),
                                         )
@@ -299,15 +296,15 @@ impl Render for HistoryPage {
                             .w_full()
                             .child(Input::new(&self.search_input).rounded_lg()),
                     )
-            .when(self.confirm_cleanup, |this| {
+            .when(self.confirm_delete_all, |this| {
                 this.child(
                     div()
                         .h_flex()
                         .items_center()
                         .justify_between()
-                        .px_3()
-                        .py_2()
-                        .rounded(px(6.0))
+                        .px_4()
+                        .py_2p5()
+                        .rounded_xl()
                         .bg(cx.theme().secondary)
                         .border_1()
                         .border_color(cx.theme().danger)
@@ -316,8 +313,8 @@ impl Render for HistoryPage {
                                 .text_xs()
                                 .text_color(cx.theme().foreground)
                                 .child(format!(
-                                    "Delete all {} empty sessions permanently?",
-                                    empty_cnt
+                                    "Delete all {} chat sessions permanently? This cannot be undone.",
+                                    total_cnt
                                 )),
                         )
                         .child(
@@ -325,22 +322,26 @@ impl Render for HistoryPage {
                                 .h_flex()
                                 .gap_2()
                                 .child(
-                                    Button::new("hist-cleanup-cancel")
+                                    Button::new("hist-delete-all-cancel")
                                         .label("Cancel")
                                         .ghost()
-                                        .xsmall()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3p5()
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.confirm_cleanup = false;
+                                            this.confirm_delete_all = false;
                                             cx.notify();
                                         })),
                                 )
                                 .child(
-                                    Button::new("hist-cleanup-confirm")
-                                        .label("Confirm Cleanup")
+                                    Button::new("hist-delete-all-confirm")
+                                        .label("Confirm Delete All")
                                         .danger()
-                                        .xsmall()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3p5()
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.cleanup_empty_sessions(cx);
+                                            this.delete_all_sessions(cx);
                                         })),
                                 ),
                         ),
@@ -368,6 +369,7 @@ impl Render for HistoryPage {
                                 .icon(Icon::new(IconName::Close).xsmall())
                                 .ghost()
                                 .xsmall()
+                                .rounded(ButtonRounded::Size(px(999.)))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.banner = None;
                                     cx.notify();
@@ -379,64 +381,72 @@ impl Render for HistoryPage {
                 div()
                     .h_flex()
                     .items_center()
-                    .gap_2p5()
-                    .font_features(tabular_nums())
-                    .children([
-                        (
-                            "hist-tab-all",
-                            None,
-                            format!("All ({})", total_cnt),
-                            HistoryFilterTab::All,
-                        ),
-                        (
-                            "hist-tab-active",
-                            Some(AssetIcon::MessageSquare),
-                            format!("Active Conversations ({})", active_cnt),
-                            HistoryFilterTab::Active,
-                        ),
-                        (
-                            "hist-tab-empty",
-                            Some(AssetIcon::Trash),
-                            format!("Empty Stubs ({})", empty_cnt),
-                            HistoryFilterTab::Empty,
-                        ),
-                    ].into_iter().map(|(id, icon_opt, label, target)| {
-                        let active = self.filter_tab == target;
+                    .child(
                         div()
-                            .id(id)
-                            .h(px(36.))
-                            .px_4()
                             .h_flex()
                             .items_center()
-                            .gap_2()
-                            .rounded_xl()
+                            .gap_1()
+                            .p_1p5()
+                            .rounded_full()
+                            .bg(cx.theme().sidebar)
                             .border_1()
-                            .border_color(if active {
-                                cx.theme().input
-                            } else {
-                                cx.theme().border
-                            })
-                            .bg(if active {
-                                cx.theme().secondary
-                            } else {
-                                cx.theme().sidebar
-                            })
-                            .text_size(px(13.))
-                            .when(active, |d| d.font_semibold())
-                            .text_color(if active {
-                                cx.theme().foreground
-                            } else {
-                                cx.theme().secondary_foreground
-                            })
-                            .cursor_pointer()
-                            .hover(|s| s.bg(cx.theme().list_hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.filter_tab = target;
-                                cx.notify();
-                            }))
-                            .when_some(icon_opt, |d, ic| d.child(Icon::new(ic).size_3p5()))
-                            .child(label)
-                    })),
+                            .border_color(cx.theme().border)
+                            .font_features(tabular_nums())
+                            .children([
+                                (
+                                    "hist-tab-all",
+                                    None,
+                                    format!("All ({})", total_cnt),
+                                    HistoryFilterTab::All,
+                                ),
+                                (
+                                    "hist-tab-active",
+                                    Some(AssetIcon::MessageSquare),
+                                    format!("Active Conversations ({})", active_cnt),
+                                    HistoryFilterTab::Active,
+                                ),
+                                (
+                                    "hist-tab-empty",
+                                    Some(AssetIcon::Trash),
+                                    format!("Empty Stubs ({})", empty_cnt),
+                                    HistoryFilterTab::Empty,
+                                ),
+                            ].into_iter().map(|(id, icon_opt, label, target)| {
+                                let active = self.filter_tab == target;
+                                div()
+                                    .id(id)
+                                    .h(px(32.))
+                                    .px_4()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(if active {
+                                        cx.theme().input
+                                    } else {
+                                        cx.theme().transparent
+                                    })
+                                    .when(active, |d| d.bg(cx.theme().secondary).font_semibold())
+                                    .text_size(px(13.))
+                                    .text_color(if active {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().secondary_foreground
+                                    })
+                                    .cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(cx.theme().list_hover)
+                                            .text_color(cx.theme().foreground)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.filter_tab = target;
+                                        cx.notify();
+                                    }))
+                                    .when_some(icon_opt, |d, ic| d.child(Icon::new(ic).size_3p5()))
+                                    .child(label)
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -619,7 +629,9 @@ impl Render for HistoryPage {
                                                                         )))
                                                                         .label("Save")
                                                                         .primary()
-                                                                        .xsmall()
+                                                                        .small()
+                                                                        .rounded(ButtonRounded::Size(px(999.)))
+                                                                        .px_3()
                                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                                             cx.stop_propagation();
                                                                             this.commit_rename(sid_ren_save.clone(), cx);
@@ -632,7 +644,9 @@ impl Render for HistoryPage {
                                                                         )))
                                                                         .label("Cancel")
                                                                         .ghost()
-                                                                        .xsmall()
+                                                                        .small()
+                                                                        .rounded(ButtonRounded::Size(px(999.)))
+                                                                        .px_3()
                                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                                             cx.stop_propagation();
                                                                             this.editing_session_id = None;
@@ -695,7 +709,8 @@ impl Render for HistoryPage {
                                                             )))
                                                             .icon(Icon::new(AssetIcon::Pencil).xsmall())
                                                             .ghost()
-                                                            .xsmall()
+                                                            .small()
+                                                            .rounded(ButtonRounded::Size(px(999.)))
                                                             .tooltip("Rename Session")
                                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                                 cx.stop_propagation();
@@ -714,7 +729,8 @@ impl Render for HistoryPage {
                                                             )))
                                                             .icon(Icon::new(AssetIcon::GitFork).xsmall())
                                                             .ghost()
-                                                            .xsmall()
+                                                            .small()
+                                                            .rounded(ButtonRounded::Size(px(999.)))
                                                             .tooltip("Fork Session")
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
@@ -728,7 +744,8 @@ impl Render for HistoryPage {
                                                             )))
                                                             .icon(Icon::new(AssetIcon::Trash).xsmall())
                                                             .ghost()
-                                                            .xsmall()
+                                                            .small()
+                                                            .rounded(ButtonRounded::Size(px(999.)))
                                                             .tooltip("Delete Session")
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
@@ -745,7 +762,9 @@ impl Render for HistoryPage {
                                                             )))
                                                             .label("Confirm")
                                                             .danger()
-                                                            .xsmall()
+                                                            .small()
+                                                            .rounded(ButtonRounded::Size(px(999.)))
+                                                            .px_3()
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
                                                                 this.delete_session(sid_del.clone(), cx);
