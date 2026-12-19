@@ -8,15 +8,21 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::plot::shape::{Arc as RingArc, ArcData};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
-use gpui_kit::{
-    Anchor, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
-    Focusable as _, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Selectable, Sizable as _, StyledExt as _,
 };
+use gpui_kit::{
+    Anchor, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, Context, ElementId,
+    Entity, EventEmitter, Focusable as _, ImageFormat, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, PathPromptOptions, Pixels, Render, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, canvas,
+    div, prelude::FluentBuilder as _, px,
+};
+use std::f32::consts::TAU;
 use model::{
     ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem, PendingQuestionItem,
     SlashSuggestion, detect_at_mention_query, detect_slash_query,
@@ -35,6 +41,216 @@ pub enum ChatPanelEvent {
 }
 
 const REASONING_EFFORTS: [&str; 4] = ["low", "medium", "high", "tiered"];
+
+#[derive(IntoElement)]
+struct ModelPickerTrigger {
+    id: ElementId,
+    label: SharedString,
+    tooltip_text: SharedString,
+    selected: bool,
+    open: bool,
+}
+
+impl ModelPickerTrigger {
+    fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        tooltip_text: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            tooltip_text: tooltip_text.into(),
+            selected: false,
+            open: false,
+        }
+    }
+}
+
+impl Selectable for ModelPickerTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+
+    fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for ModelPickerTrigger {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tooltip_text = self.tooltip_text.clone();
+        let active = self.open || self.selected;
+        div()
+            .id(self.id)
+            .debug_selector(|| "chat-model-picker".into())
+            .h(px(22.))
+            .px_2()
+            .h_flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .max_w_full()
+            .flex_shrink(1.0)
+            .overflow_hidden()
+            .rounded_full()
+            .bg(if active {
+                cx.theme().list_active
+            } else {
+                cx.theme().secondary
+            })
+            .border_1()
+            .border_color(cx.theme().border)
+            .hover(|s| s.bg(cx.theme().list_hover))
+            .cursor_pointer()
+            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.0)
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_xs()
+                    .text_color(cx.theme().secondary_foreground)
+                    .child(self.label),
+            )
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size_3()
+                    .flex_shrink_0()
+                    .text_color(cx.theme().muted_foreground),
+            )
+    }
+}
+
+#[derive(IntoElement)]
+struct ContextRingTrigger {
+    id: ElementId,
+    used: u64,
+    limit: u64,
+    pct: u64,
+    tooltip_text: SharedString,
+    selected: bool,
+    open: bool,
+}
+
+impl ContextRingTrigger {
+    fn new(
+        id: impl Into<ElementId>,
+        used: u64,
+        limit: u64,
+        pct: u64,
+        tooltip_text: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            used,
+            limit,
+            pct,
+            tooltip_text: tooltip_text.into(),
+            selected: false,
+            open: false,
+        }
+    }
+}
+
+impl Selectable for ContextRingTrigger {
+    fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.selected
+    }
+
+    fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for ContextRingTrigger {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tooltip_text = self.tooltip_text.clone();
+        let active = self.open || self.selected;
+        let used = self.used;
+        let limit = self.limit.max(1);
+        let pct = self.pct;
+        let track_color = cx.theme().muted_foreground.opacity(0.45);
+        let fill_color = if pct >= 90 {
+            cx.theme().danger
+        } else if pct >= 75 {
+            cx.theme().primary
+        } else {
+            cx.theme().foreground
+        };
+
+        div()
+            .id(self.id)
+            .debug_selector(|| "chat-context-btn".into())
+            .w(px(22.))
+            .h(px(22.))
+            .flex_shrink_0()
+            .h_flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .when(active, |d| d.bg(cx.theme().list_active))
+            .hover(|s| s.bg(cx.theme().list_hover))
+            .cursor_pointer()
+            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+            .child(
+                canvas(
+                    move |bounds: Bounds<Pixels>, _, _| bounds,
+                    move |_, bounds, window, _| {
+                        let size = bounds.size.width.min(bounds.size.height).as_f32();
+                        let mid_r = (size * 0.5) - 2.0;
+                        let track_half = 0.7f32;
+                        let fill_half = 1.65f32;
+                        let base_arc = RingArc::new()
+                            .inner_radius((mid_r - track_half).max(1.0))
+                            .outer_radius(mid_r + track_half);
+                        base_arc.paint(
+                            &ArcData::new(&(), 0, 100., 0., TAU),
+                            track_color,
+                            &bounds,
+                            window,
+                        );
+                        if used > 0 {
+                            let frac = (used as f32 / limit as f32).clamp(0.08, 1.0);
+                            let active_arc = RingArc::new()
+                                .inner_radius((mid_r - fill_half).max(0.5))
+                                .outer_radius(mid_r + fill_half);
+                            active_arc.paint(
+                                &ArcData::new(&(), 1, frac * 100., 0., frac * TAU),
+                                fill_color,
+                                &bounds,
+                                window,
+                            );
+                        }
+                    },
+                )
+                .w(px(16.))
+                .h(px(16.)),
+            )
+    }
+}
 
 pub struct ChatPanel {
     engine: EngineBridge,
@@ -1230,15 +1446,19 @@ impl Render for ChatPanel {
                                 div()
                                     .h_flex()
                                     .w_full()
+                                    .min_w_0()
+                                    .overflow_hidden()
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
                                     .child(
                                         div()
                                             .h_flex()
-                                            .items_center()
-                                            .gap_2()
+                                            .flex_1()
                                             .min_w_0()
+                                            .overflow_hidden()
+                                            .items_center()
+                                            .gap_1p5()
                                             .child(
                                                 Button::new("chat-attach")
                                                     .icon(AssetIcon::Paperclip)
@@ -1260,27 +1480,35 @@ impl Render for ChatPanel {
                                                 let grouped = group_models_by_provider(&choices);
                                                 let panel_for_open = cx.entity();
                                                 let panel_for_select = cx.entity();
-                                                Popover::new("chat-model-popover")
-                                                    .anchor(Anchor::BottomLeft)
-                                                    .p_0()
-                                                    .open(self.model_menu_open)
-                                                    .on_open_change(move |open, _, cx| {
-                                                        panel_for_open.update(cx, |p, cx| {
-                                                            if p.model_menu_open != *open {
-                                                                p.model_menu_open = *open;
-                                                                cx.notify();
-                                                            }
-                                                        });
-                                                    })
-                                                    .trigger(
-                                                        Button::new("chat-model-picker")
-                                                            .label(short_model_label)
-                                                            .dropdown_caret(true)
-                                                            .secondary()
-                                                            .xsmall()
-                                                            .rounded(ButtonRounded::Size(px(999.)))
-                                                            .tooltip(full_model_label),
-                                                    )
+                                                div()
+                                                    .min_w_0()
+                                                    .flex_shrink(1.0)
+                                                    .overflow_hidden()
+                                                    .child(
+                                                        Popover::new("chat-model-popover")
+                                                            .anchor(Anchor::BottomLeft)
+                                                            .p_0()
+                                                            .trigger_style(
+                                                                StyleRefinement::default()
+                                                                    .min_w_0()
+                                                                    .max_w_full()
+                                                                    .flex_shrink(1.0)
+                                                                    .overflow_hidden(),
+                                                            )
+                                                            .open(self.model_menu_open)
+                                                            .on_open_change(move |open, _, cx| {
+                                                                panel_for_open.update(cx, |p, cx| {
+                                                                    if p.model_menu_open != *open {
+                                                                        p.model_menu_open = *open;
+                                                                        cx.notify();
+                                                                    }
+                                                                });
+                                                            })
+                                                            .trigger(ModelPickerTrigger::new(
+                                                                "chat-model-picker",
+                                                                short_model_label,
+                                                                full_model_label,
+                                                            ))
                                                     .content(move |_, _, cx| {
                                                         let mut scroll_body = div()
                                                             .id("chat-model-scroll")
@@ -1418,36 +1646,42 @@ impl Render for ChatPanel {
                                                                     ),
                                                             )
                                                             .child(scroll_body)
-                                                    })
+                                                    }),
+                                                )
                                             })
                                             .child({
                                                 let active_effort = self.effort_index;
                                                 let panel_entity = cx.entity();
-                                                Button::new("chat-effort-picker")
-                                                    .label(effort_label)
-                                                    .dropdown_caret(true)
-                                                    .secondary()
-                                                    .xsmall()
-                                                    .px_2p5()
-                                                    .rounded(ButtonRounded::Size(px(999.)))
-                                                    .tooltip("Select Reasoning Effort")
-                                                    .dropdown_menu_with_anchor(
-                                                        Anchor::BottomLeft,
-                                                        move |mut menu, _, _| {
-                                                            for (idx, effort) in REASONING_EFFORTS.iter().enumerate() {
-                                                                let entity = panel_entity.clone();
-                                                                menu = menu.item(
-                                                                    PopupMenuItem::new(*effort)
-                                                                        .checked(idx == active_effort)
-                                                                        .on_click(move |_, _, cx| {
-                                                                            entity.update(cx, |p, cx| {
-                                                                                p.select_effort(idx, cx);
-                                                                            });
-                                                                        }),
-                                                                );
-                                                            }
-                                                            menu
-                                                        },
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .debug_selector(|| "chat-effort-picker".into())
+                                                    .child(
+                                                        Button::new("chat-effort-picker")
+                                                            .label(effort_label)
+                                                            .dropdown_caret(true)
+                                                            .secondary()
+                                                            .xsmall()
+                                                            .px_2p5()
+                                                            .rounded(ButtonRounded::Size(px(999.)))
+                                                            .tooltip("Select Reasoning Effort")
+                                                            .dropdown_menu_with_anchor(
+                                                                Anchor::BottomLeft,
+                                                                move |mut menu, _, _| {
+                                                                    for (idx, effort) in REASONING_EFFORTS.iter().enumerate() {
+                                                                        let entity = panel_entity.clone();
+                                                                        menu = menu.item(
+                                                                            PopupMenuItem::new(*effort)
+                                                                                .checked(idx == active_effort)
+                                                                                .on_click(move |_, _, cx| {
+                                                                                    entity.update(cx, |p, cx| {
+                                                                                        p.select_effort(idx, cx);
+                                                                                    });
+                                                                                }),
+                                                                        );
+                                                                    }
+                                                                    menu
+                                                                },
+                                                            ),
                                                     )
                                             }),
                                     )
@@ -1494,7 +1728,6 @@ impl Render for ChatPanel {
                                                     0.0
                                                 };
                                                 let panel_for_ctx = cx.entity().clone();
-                                                let trigger_text = format!("{}%", pct);
                                                 let used_label = format_token_compact(used);
                                                 let limit_label = format_token_compact(limit);
                                                 let inst_label = format_token_compact(inst);
@@ -1516,16 +1749,13 @@ impl Render for ChatPanel {
                                                             }
                                                         });
                                                     })
-                                                    .trigger(
-                                                        Button::new("chat-context-btn")
-                                                            .label(trigger_text)
-                                                            .ghost()
-                                                            .xsmall()
-                                                            .px_2()
-                                                            .rounded(ButtonRounded::Size(px(999.)))
-                                                            .font_features(tabular_nums())
-                                                            .tooltip(tooltip_text),
-                                                    )
+                                                    .trigger(ContextRingTrigger::new(
+                                                        "chat-context-btn",
+                                                        used,
+                                                        limit,
+                                                        pct,
+                                                        tooltip_text,
+                                                    ))
                                                     .content(move |_, _, cx| {
                                                         div()
                                                             .v_flex()
@@ -1703,20 +1933,25 @@ impl Render for ChatPanel {
                                                 )
                                             })
                                             .child(
-                                                Button::new("chat-send")
-                                                    .icon(IconName::ArrowUp)
-                                                    .primary()
-                                                    .w(px(28.))
-                                                    .h(px(28.))
-                                                    .rounded(ButtonRounded::Size(px(999.)))
-                                                    .tooltip(if self.is_streaming {
-                                                        "Queue Prompt"
-                                                    } else {
-                                                        "Send Message"
-                                                    })
-                                                    .on_click(cx.listener(|p, _, window, cx| {
-                                                        p.send_current_prompt(window, cx);
-                                                    })),
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .debug_selector(|| "chat-send-btn".into())
+                                                    .child(
+                                                        Button::new("chat-send")
+                                                            .icon(IconName::ArrowUp)
+                                                            .primary()
+                                                            .w(px(28.))
+                                                            .h(px(28.))
+                                                            .rounded(ButtonRounded::Size(px(999.)))
+                                                            .tooltip(if self.is_streaming {
+                                                                "Queue Prompt"
+                                                            } else {
+                                                                "Send Message"
+                                                            })
+                                                            .on_click(cx.listener(|p, _, window, cx| {
+                                                                p.send_current_prompt(window, cx);
+                                                            })),
+                                                    ),
                                             ),
                                     ),
                             ),
@@ -1971,5 +2206,70 @@ mod tests {
             .expect("pasted image attachment");
         assert!(std::path::Path::new(&pasted.1).exists());
         let _ = std::fs::remove_file(&pasted.1);
+    }
+
+    #[gpui_kit::test]
+    async fn chat_composer_narrow_width_never_overlaps_controls(cx: &mut gpui_kit::TestAppContext) {
+        use super::ChatPanel;
+        use crate::engine_bridge::EngineBridge;
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::{AppContext as _, px, size};
+
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+        });
+
+        let window = cx.add_window(|window, cx| {
+            let panel = cx.new(|cx| {
+                let mut p = ChatPanel::new(bridge.clone(), None, window, cx);
+                p.context_tokens = 25_000;
+                p
+            });
+            gpui_kit::base::Root::new(panel, window, cx)
+        });
+
+        let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        vcx.simulate_resize(size(px(230.), px(520.)));
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let model_b = vcx
+            .debug_bounds("chat-model-picker")
+            .expect("chat-model-picker bounds");
+        let effort_b = vcx
+            .debug_bounds("chat-effort-picker")
+            .expect("chat-effort-picker bounds");
+        let ctx_b = vcx
+            .debug_bounds("chat-context-btn")
+            .expect("chat-context-btn bounds");
+        let send_b = vcx
+            .debug_bounds("chat-send-btn")
+            .expect("chat-send-btn bounds");
+
+        assert!(
+            model_b.right() <= effort_b.left(),
+            "model {:?} overlaps effort {:?}",
+            model_b,
+            effort_b
+        );
+        assert!(
+            effort_b.right() <= ctx_b.left(),
+            "effort {:?} overlaps context ring {:?}",
+            effort_b,
+            ctx_b
+        );
+        assert!(
+            ctx_b.right() <= send_b.left(),
+            "context ring {:?} overlaps send {:?}",
+            ctx_b,
+            send_b
+        );
+        assert!(
+            send_b.right() <= px(230.),
+            "send button {:?} overflows 230px panel",
+            send_b
+        );
     }
 }
