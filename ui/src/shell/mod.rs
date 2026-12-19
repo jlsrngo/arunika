@@ -777,12 +777,6 @@ impl Render for WorkstationShell {
                 view.update(cx, |shell, cx| shell.select_sidebar_view(sidebar, window, cx));
             }
         };
-        let on_open_settings = {
-            let view = view_entity.clone();
-            move |_: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| shell.select_route(AppRoute::Settings, cx));
-            }
-        };
         let on_title_settings = {
             let view = view_entity.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -922,7 +916,6 @@ impl Render for WorkstationShell {
                             left_open,
                             self.status.diff_count,
                             on_select_sidebar,
-                            on_open_settings,
                             cx,
                         ))
                         .child(

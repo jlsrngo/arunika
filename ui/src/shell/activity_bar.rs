@@ -39,17 +39,15 @@ impl SidebarView {
     }
 }
 
-pub fn render_activity_bar<F, G>(
+pub fn render_activity_bar<F>(
     active_view: SidebarView,
     left_open: bool,
     changes_count: usize,
     on_select: F,
-    on_open_settings: G,
     cx: &App,
 ) -> impl IntoElement
 where
     F: Fn(SidebarView, &mut Window, &mut App) + Clone + 'static,
-    G: Fn(&mut Window, &mut App) + 'static,
 {
     let badge_text: SharedString = if changes_count > 99 {
         "99+".into()
@@ -60,7 +58,6 @@ where
     div()
         .id("workstation-activity-bar")
         .v_flex()
-        .justify_between()
         .w(px(48.))
         .h_full()
         .flex_shrink_0()
@@ -118,19 +115,5 @@ where
                             )
                         })
                 })),
-        )
-        .child(
-            div()
-                .v_flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Button::new("activity-settings")
-                        .icon(IconName::Settings)
-                        .ghost()
-                        .small()
-                        .tooltip("Settings")
-                        .on_click(move |_, window, cx| on_open_settings(window, cx)),
-                ),
         )
 }
