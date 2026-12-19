@@ -3,7 +3,7 @@ pub mod model;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -1777,7 +1777,16 @@ impl SettingsPage {
                     ),
             );
 
-            let mut presets_row = div().h_flex().flex_wrap().gap_1p5();
+            let mut presets_row = div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .p_1()
+                .rounded_full()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border);
             for (pid, label, default_url) in provider_presets() {
                 let selected = self.selected_preset == *pid;
                 let pid_s = (*pid).to_string();
@@ -1793,7 +1802,7 @@ impl SettingsPage {
                         })
                         .h(px(30.))
                         .px_3()
-                        .rounded_lg()
+                        .rounded(ButtonRounded::Size(px(999.)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.select_preset(&pid_s, &label_s, &url_s, window, cx);
                         })),
@@ -4598,6 +4607,7 @@ impl SettingsPage {
                 )
                 .child(
                     div()
+                        .w_full()
                         .h_flex()
                         .items_start()
                         .gap_2p5()
@@ -4614,6 +4624,8 @@ impl SettingsPage {
                         )
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_xs()
                                 .text_color(cx.theme().foreground)
                                 .child("Arunika Agent is now ready to query real-time store stock, check prices, and process sales orders directly from your chat prompt."),
@@ -5230,14 +5242,14 @@ impl SettingsPage {
     }
 }
 
-fn tab_icon(tab: SettingsTab) -> IconName {
+fn tab_icon(tab: SettingsTab) -> Icon {
     match tab {
-        SettingsTab::Models => IconName::Cpu,
-        SettingsTab::Cli => IconName::SquareTerminal,
-        SettingsTab::Apps => IconName::LayoutDashboard,
-        SettingsTab::Automation => IconName::Settings2,
-        SettingsTab::Messaging => IconName::Inbox,
-        SettingsTab::Account => IconName::CircleUser,
+        SettingsTab::Models => Icon::new(IconName::Cpu),
+        SettingsTab::Cli => Icon::new(IconName::SquareTerminal),
+        SettingsTab::Apps => Icon::new(IconName::LayoutDashboard),
+        SettingsTab::Automation => Icon::new(IconName::Settings2),
+        SettingsTab::Messaging => Icon::new(AssetIcon::MessageSquare),
+        SettingsTab::Account => Icon::new(IconName::CircleUser),
     }
 }
 
@@ -5246,12 +5258,22 @@ impl Render for SettingsPage {
         let mut tabs_row = div()
             .h_flex()
             .items_center()
-            .gap_2()
+            .gap_1p5()
+            .p_1p5()
+            .rounded_full()
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
             .w_full()
             .flex_shrink_0();
         for tab in SettingsTab::all() {
             let is_active = self.active_tab == *tab;
             let target = *tab;
+            let icon_color = if is_active {
+                cx.theme().foreground
+            } else {
+                cx.theme().muted_foreground
+            };
             tabs_row = tabs_row.child(
                 div()
                     .id(SharedString::from(format!("settings-tab-{}", tab.id())))
@@ -5261,22 +5283,20 @@ impl Render for SettingsPage {
                     .items_center()
                     .justify_center()
                     .gap_2()
-                    .h(px(38.))
+                    .h(px(34.))
                     .px_3p5()
                     .rounded_full()
                     .cursor_pointer()
-                    .border_1()
                     .text_xs()
                     .when(is_active, |d| {
                         d.bg(cx.theme().secondary)
+                            .border_1()
                             .border_color(cx.theme().input)
                             .text_color(cx.theme().foreground)
                             .font_semibold()
                     })
                     .when(!is_active, |d| {
-                        d.bg(cx.theme().sidebar)
-                            .border_color(cx.theme().border)
-                            .text_color(cx.theme().secondary_foreground)
+                        d.text_color(cx.theme().secondary_foreground)
                             .hover(|s| {
                                 s.bg(cx.theme().list_hover)
                                     .text_color(cx.theme().foreground)
@@ -5287,7 +5307,7 @@ impl Render for SettingsPage {
                         this.status_banner = None;
                         cx.notify();
                     }))
-                    .child(Icon::new(tab_icon(target)).xsmall().flex_shrink_0())
+                    .child(tab_icon(target).xsmall().flex_shrink_0().text_color(icon_color))
                     .child(div().truncate().child(target.label())),
             );
         }
