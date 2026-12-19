@@ -160,6 +160,7 @@ where
                                         started.elapsed().as_secs_f64() * 1000.0,
                                         Some(tag),
                                     );
+                                    window.refresh();
                                     window.on_next_frame(move |_, _| {
                                         arunika_engine::perf::record_metric(
                                             "ui.titlebar.menu_next_frame",
@@ -212,6 +213,7 @@ where
                                         started.elapsed().as_secs_f64() * 1000.0,
                                         Some(tag),
                                     );
+                                    window.refresh();
                                     window.on_next_frame(move |_, _| {
                                         arunika_engine::perf::record_metric(
                                             "ui.titlebar.menu_next_frame",
@@ -247,6 +249,7 @@ where
                                         started.elapsed().as_secs_f64() * 1000.0,
                                         Some(tag),
                                     );
+                                    window.refresh();
                                     window.on_next_frame(move |_, _| {
                                         arunika_engine::perf::record_metric(
                                             "ui.titlebar.menu_next_frame",
@@ -283,6 +286,7 @@ where
                                         started.elapsed().as_secs_f64() * 1000.0,
                                         Some(tag),
                                     );
+                                    window.refresh();
                                     window.on_next_frame(move |_, _| {
                                         arunika_engine::perf::record_metric(
                                             "ui.titlebar.menu_next_frame",
@@ -317,6 +321,7 @@ where
                                         started.elapsed().as_secs_f64() * 1000.0,
                                         Some(tag),
                                     );
+                                    window.refresh();
                                     window.on_next_frame(move |_, _| {
                                         arunika_engine::perf::record_metric(
                                             "ui.titlebar.menu_next_frame",

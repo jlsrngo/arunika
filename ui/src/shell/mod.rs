@@ -95,10 +95,10 @@ pub struct WorkstationShell {
     sop_center: Entity<SopCenterView>,
     center_panel: Entity<CenterPanel>,
     chat_panel: Entity<ChatPanel>,
-    history_page: Entity<HistoryPage>,
-    tasks_page: Entity<TasksBoardPage>,
-    settings_page: Entity<SettingsPage>,
-    knowledge_page: Entity<KnowledgePage>,
+    history_page: Option<Entity<HistoryPage>>,
+    tasks_page: Option<Entity<TasksBoardPage>>,
+    settings_page: Option<Entity<SettingsPage>>,
+    knowledge_page: Option<Entity<KnowledgePage>>,
     ingestion_banner: Entity<FolderIngestionBanner>,
     quick_open: Entity<QuickOpenModal>,
     left_host: Entity<LeftSidebarHost>,
@@ -144,13 +144,6 @@ impl WorkstationShell {
         });
         let chat_panel =
             cx.new(|cx| ChatPanel::new(engine.clone(), initial_ws.clone(), window, cx));
-        let history_page = cx.new(|cx| HistoryPage::new(engine.clone(), window, cx));
-        let tasks_page =
-            cx.new(|cx| TasksBoardPage::new(engine.clone(), initial_ws.clone(), window, cx));
-        let settings_page =
-            cx.new(|cx| SettingsPage::new(engine.clone(), initial_ws.clone(), window, cx));
-        let knowledge_page =
-            cx.new(|cx| KnowledgePage::new(engine.clone(), initial_ws.clone(), window, cx));
         let ingestion_banner =
             cx.new(|cx| FolderIngestionBanner::new(engine.clone(), initial_ws.clone(), cx));
         let quick_open =
@@ -201,11 +194,17 @@ impl WorkstationShell {
                 shell.sop_center.update(cx, |sc, _| sc.set_workspace(root_opt.clone()));
                 shell.center_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
                 shell.chat_panel.update(cx, |cp, cx| cp.set_workspace(root_opt.clone(), cx));
-                shell.tasks_page.update(cx, |tp, cx| tp.set_workspace_path(next_ws.clone().into(), cx));
-                shell.settings_page.update(cx, |sp, cx| sp.set_workspace_path(next_ws.clone().into(), cx));
-                shell.knowledge_page.update(cx, |kp, cx| {
-                    kp.set_workspace_path(next_ws.clone().into(), window, cx)
-                });
+                if let Some(ref tasks_page) = shell.tasks_page {
+                    tasks_page.update(cx, |tp, cx| tp.set_workspace_path(next_ws.clone().into(), cx));
+                }
+                if let Some(ref settings_page) = shell.settings_page {
+                    settings_page.update(cx, |sp, cx| sp.set_workspace_path(next_ws.clone().into(), cx));
+                }
+                if let Some(ref knowledge_page) = shell.knowledge_page {
+                    knowledge_page.update(cx, |kp, cx| {
+                        kp.set_workspace_path(next_ws.clone().into(), window, cx)
+                    });
+                }
                 shell.ingestion_banner.update(cx, |b, cx| b.set_workspace(root_opt.clone(), cx));
                 shell.quick_open.update(cx, |qo, cx| qo.set_workspace(root_opt.clone(), cx));
                 shell.workspace_path = next_ws.into();
@@ -399,45 +398,6 @@ impl WorkstationShell {
             }
         });
 
-        let settings_sub = cx.subscribe(&settings_page, |shell, _, event, cx| match event {
-            SettingsPageEvent::CloseRequested => {
-                shell.select_route(AppRoute::Workstation, cx);
-            }
-            SettingsPageEvent::ProviderUpdated => {
-                shell.refresh_default_model_async(cx);
-                shell.chat_panel.update(cx, |cp, cx| cp.refresh_models(cx));
-            }
-        });
-
-        let knowledge_sub = cx.subscribe(&knowledge_page, |shell, _, event, cx| match event {
-            KnowledgePageEvent::CloseRequested => {
-                shell.select_route(AppRoute::Workstation, cx);
-            }
-        });
-
-        let history_sub = cx.subscribe(&history_page, |shell, _, event, cx| match event {
-            HistoryPageEvent::CloseRequested => {
-                shell.select_route(AppRoute::Workstation, cx);
-            }
-            HistoryPageEvent::OpenSession { session_id, .. } => {
-                let sid = session_id.clone();
-                shell.chat_panel.update(cx, |cp, cx| cp.select_session(sid, cx));
-                shell.select_route(AppRoute::Workstation, cx);
-            }
-        });
-
-        let tasks_sub = cx.subscribe_in(&tasks_page, window, |shell, _, event, window, cx| match event {
-            TasksPageEvent::CloseRequested => {
-                shell.select_route(AppRoute::Workstation, cx);
-            }
-            TasksPageEvent::OpenFile { path, name } => {
-                let p = path.clone();
-                let n = name.clone();
-                shell.center_panel.update(cx, |cp, cx| cp.open_file(p, n, window, cx));
-                shell.select_route(AppRoute::Workstation, cx);
-            }
-        });
-
         let left_handle = Arc::new(PanelHandle::new(left_host.clone()));
         let center_handle = Arc::new(PanelHandle::new(center_host.clone()));
         let right_handle = Arc::new(PanelHandle::new(right_host.clone()));
@@ -488,10 +448,10 @@ impl WorkstationShell {
             sop_center,
             center_panel,
             chat_panel,
-            history_page,
-            tasks_page,
-            settings_page,
-            knowledge_page,
+            history_page: None,
+            tasks_page: None,
+            settings_page: None,
+            knowledge_page: None,
             ingestion_banner,
             quick_open,
             left_host,
@@ -520,10 +480,6 @@ impl WorkstationShell {
                 ingest_sub,
                 chat_sub,
                 center_sub,
-                settings_sub,
-                knowledge_sub,
-                history_sub,
-                tasks_sub,
             ],
         };
         shell.sync_hosts(cx);
@@ -720,16 +676,114 @@ impl WorkstationShell {
         self.chat_panel.clone()
     }
 
+    fn ensure_history_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<HistoryPage> {
+        if let Some(ref page) = self.history_page {
+            return page.clone();
+        }
+        let engine = self.engine.clone();
+        let page = cx.new(|cx| HistoryPage::new(engine, window, cx));
+        let sub = cx.subscribe(&page, |shell, _, event, cx| match event {
+            HistoryPageEvent::CloseRequested => {
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+            HistoryPageEvent::OpenSession { session_id, .. } => {
+                let sid = session_id.clone();
+                shell.chat_panel.update(cx, |cp, cx| cp.select_session(sid, cx));
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+        });
+        self._subscriptions.push(sub);
+        self.history_page = Some(page.clone());
+        page
+    }
+
+    fn ensure_tasks_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TasksBoardPage> {
+        if let Some(ref page) = self.tasks_page {
+            return page.clone();
+        }
+        let engine = self.engine.clone();
+        let ws = if self.workspace_path.is_empty() {
+            None
+        } else {
+            Some(self.workspace_path.to_string())
+        };
+        let page = cx.new(|cx| TasksBoardPage::new(engine, ws, window, cx));
+        let sub = cx.subscribe_in(&page, window, |shell, _, event, window, cx| match event {
+            TasksPageEvent::CloseRequested => {
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+            TasksPageEvent::OpenFile { path, name } => {
+                let p = path.clone();
+                let n = name.clone();
+                shell.center_panel.update(cx, |cp, cx| cp.open_file(p, n, window, cx));
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+        });
+        self._subscriptions.push(sub);
+        self.tasks_page = Some(page.clone());
+        page
+    }
+
+    fn ensure_knowledge_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<KnowledgePage> {
+        if let Some(ref page) = self.knowledge_page {
+            return page.clone();
+        }
+        let engine = self.engine.clone();
+        let ws = if self.workspace_path.is_empty() {
+            None
+        } else {
+            Some(self.workspace_path.to_string())
+        };
+        let page = cx.new(|cx| KnowledgePage::new(engine, ws, window, cx));
+        let sub = cx.subscribe(&page, |shell, _, event, cx| match event {
+            KnowledgePageEvent::CloseRequested => {
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+        });
+        self._subscriptions.push(sub);
+        self.knowledge_page = Some(page.clone());
+        page
+    }
+
+    fn ensure_settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<SettingsPage> {
+        if let Some(ref page) = self.settings_page {
+            return page.clone();
+        }
+        let engine = self.engine.clone();
+        let ws = if self.workspace_path.is_empty() {
+            None
+        } else {
+            Some(self.workspace_path.to_string())
+        };
+        let page = cx.new(|cx| SettingsPage::new(engine, ws, window, cx));
+        let sub = cx.subscribe(&page, |shell, _, event, cx| match event {
+            SettingsPageEvent::CloseRequested => {
+                shell.select_route(AppRoute::Workstation, cx);
+            }
+            SettingsPageEvent::ProviderUpdated => {
+                shell.refresh_default_model_async(cx);
+                shell.chat_panel.update(cx, |cp, cx| cp.refresh_models(cx));
+            }
+        });
+        self._subscriptions.push(sub);
+        self.settings_page = Some(page.clone());
+        page
+    }
+
     pub fn select_route(&mut self, route: AppRoute, cx: &mut Context<Self>) {
         let started = std::time::Instant::now();
         if self.active_route != route {
             self.active_route = route;
             if route == AppRoute::History && !self.history_loaded {
-                self.history_loaded = true;
-                self.history_page.update(cx, |hp, cx| hp.refresh(cx));
+                if let Some(ref hp) = self.history_page {
+                    self.history_loaded = true;
+                    hp.update(cx, |hp, cx| hp.refresh(cx));
+                }
             } else if route == AppRoute::Tasks && !self.tasks_loaded {
-                self.tasks_loaded = true;
-                self.tasks_page.update(cx, |tp, cx| tp.refresh(cx));
+                if let Some(ref tp) = self.tasks_page {
+                    self.tasks_loaded = true;
+                    tp.update(cx, |tp, cx| tp.refresh(cx));
+                }
             }
             cx.notify();
         }
@@ -746,23 +800,35 @@ impl WorkstationShell {
         if self.active_route != route {
             self.active_route = route;
             match route {
-                AppRoute::History if !self.history_loaded => {
-                    self.history_loaded = true;
-                    self.history_page.update(cx, |hp, cx| hp.refresh(cx));
+                AppRoute::History => {
+                    let hp = self.ensure_history_page(window, cx);
+                    if !self.history_loaded {
+                        self.history_loaded = true;
+                        hp.update(cx, |hp, cx| hp.refresh(cx));
+                    }
                 }
-                AppRoute::Tasks if !self.tasks_loaded => {
-                    self.tasks_loaded = true;
-                    self.tasks_page.update(cx, |tp, cx| tp.refresh(cx));
+                AppRoute::Tasks => {
+                    let tp = self.ensure_tasks_page(window, cx);
+                    if !self.tasks_loaded {
+                        self.tasks_loaded = true;
+                        tp.update(cx, |tp, cx| tp.refresh(cx));
+                    }
                 }
-                AppRoute::Knowledge if !self.knowledge_loaded => {
-                    self.knowledge_loaded = true;
-                    self.knowledge_page.update(cx, |kp, cx| kp.refresh(window, cx));
+                AppRoute::Knowledge => {
+                    let kp = self.ensure_knowledge_page(window, cx);
+                    if !self.knowledge_loaded {
+                        self.knowledge_loaded = true;
+                        kp.update(cx, |kp, cx| kp.refresh(window, cx));
+                    }
                 }
-                AppRoute::Settings if !self.settings_loaded => {
-                    self.settings_loaded = true;
-                    self.settings_page.update(cx, |sp, cx| sp.refresh_all(window, cx));
+                AppRoute::Settings => {
+                    let sp = self.ensure_settings_page(window, cx);
+                    if !self.settings_loaded {
+                        self.settings_loaded = true;
+                        sp.update(cx, |sp, cx| sp.refresh_all(window, cx));
+                    }
                 }
-                _ => {}
+                AppRoute::Workstation => {}
             }
             cx.notify();
         }
@@ -772,6 +838,7 @@ impl WorkstationShell {
             started.elapsed().as_secs_f64() * 1000.0,
             Some(&note),
         );
+        window.refresh();
         window.on_next_frame(move |_, _| {
             arunika_engine::perf::record_metric(
                 "ui.shell.select_route_next_frame",
@@ -1104,16 +1171,16 @@ impl Render for WorkstationShell {
                         )
                     })
                     .when(self.active_route == AppRoute::History, |this| {
-                        this.child(self.history_page.clone())
+                        this.children(self.history_page.clone())
                     })
                     .when(self.active_route == AppRoute::Tasks, |this| {
-                        this.child(self.tasks_page.clone())
+                        this.children(self.tasks_page.clone())
                     })
                     .when(self.active_route == AppRoute::Settings, |this| {
-                        this.child(self.settings_page.clone())
+                        this.children(self.settings_page.clone())
                     })
                     .when(self.active_route == AppRoute::Knowledge, |this| {
-                        this.child(self.knowledge_page.clone())
+                        this.children(self.knowledge_page.clone())
                     }),
             )
             .child(render_status_bar(self.active_route, &self.status, on_route, cx))
