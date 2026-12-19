@@ -455,6 +455,7 @@ fn build_slide_xml(
                 fill_color,
                 line_color,
                 text,
+                ..
             } => {
                 let prst = match shape {
                     ShapeKind::Rect => "rect",
@@ -954,6 +955,11 @@ pub fn import_pptx_bytes(bytes: &[u8]) -> Result<DeckDocument, String> {
                     fill_color: None,
                     line_color: None,
                     text: txt,
+                    opacity: None,
+                    rotation_deg: None,
+                    gradient_end_color: None,
+                    gradient_angle_deg: None,
+                    line_dashed: None,
                 });
             }
         }

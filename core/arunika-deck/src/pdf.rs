@@ -706,6 +706,11 @@ fn draw_slide_placeholder(
                 fill_color,
                 line_color,
                 text,
+                opacity,
+                rotation_deg,
+                gradient_end_color,
+                gradient_angle_deg,
+                line_dashed,
             } => {
                 let shape_bounds = Rect::new(
                     *x_pt as f64,
@@ -714,13 +719,45 @@ fn draw_slide_placeholder(
                     (*y_pt + *h_pt) as f64,
                 );
                 let path = shape_path(*shape, shape_bounds);
+                let has_rot = rotation_deg.is_some_and(|d| d.abs() > 0.01);
+                if let Some(deg) = rotation_deg.filter(|d| d.abs() > 0.01) {
+                    let cx = *x_pt + *w_pt * 0.5;
+                    let cy = *y_pt + *h_pt * 0.5;
+                    surf.push_transform(&krilla::geom::Transform::from_rotate_at(deg, cx, cy));
+                }
+                let alpha = opacity
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 1.0);
+                let norm_alpha = krilla::num::NormalizedF32::new(alpha)
+                    .unwrap_or(krilla::num::NormalizedF32::ONE);
                 if let Some(color) = fill_color {
-                    surf.set_fill(Some(parse_color(color)));
+                    let fill = if let Some(end_color) = gradient_end_color {
+                        build_linear_gradient_fill(
+                            color,
+                            end_color,
+                            gradient_angle_deg.unwrap_or(0.0),
+                            shape_bounds,
+                            norm_alpha,
+                        )
+                    } else {
+                        let mut f = parse_color(color);
+                        f.opacity = norm_alpha;
+                        f
+                    };
+                    surf.set_fill(Some(fill));
                     surf.draw_path(&path);
                 }
                 if let Some(color) = line_color {
                     surf.set_fill(None);
-                    surf.set_stroke(Some(parse_stroke(color)));
+                    let mut stroke = parse_stroke(color);
+                    stroke.opacity = norm_alpha;
+                    if line_dashed.unwrap_or(false) {
+                        stroke.dash = Some(krilla::paint::StrokeDash {
+                            array: vec![5.0, 3.0],
+                            offset: 0.0,
+                        });
+                    }
+                    surf.set_stroke(Some(stroke));
                     surf.draw_path(&path);
                     surf.set_stroke(None);
                 }
@@ -733,7 +770,9 @@ fn draw_slide_placeholder(
                     } else {
                         &doc.theme.text_color
                     };
-                    surf.set_fill(Some(parse_color(txt_color)));
+                    let mut txt_fill = parse_color(txt_color);
+                    txt_fill.opacity = norm_alpha;
+                    surf.set_fill(Some(txt_fill));
                     surf.draw_text(
                         krilla::geom::Point::from_xy(tx, ty),
                         font.clone(),
@@ -742,6 +781,9 @@ fn draw_slide_placeholder(
                         false,
                         krilla::text::TextDirection::Auto,
                     );
+                }
+                if has_rot {
+                    surf.pop();
                 }
             }
             SlideElement::Table {
@@ -1277,6 +1319,62 @@ fn load_font_set() -> Result<PdfFontSet> {
         italic,
         bold_italic,
     })
+}
+
+fn parse_rgb_color(hex: &str) -> krilla::color::rgb::Color {
+    let hex = hex.trim().trim_start_matches('#');
+    if hex.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&hex[0..2], 16),
+            u8::from_str_radix(&hex[2..4], 16),
+            u8::from_str_radix(&hex[4..6], 16),
+        ) {
+            return krilla::color::rgb::Color::new(r, g, b);
+        }
+    }
+    krilla::color::rgb::Color::new(0, 0, 0)
+}
+
+fn build_linear_gradient_fill(
+    start_hex: &str,
+    end_hex: &str,
+    angle_deg: f32,
+    bounds: Rect,
+    opacity: krilla::num::NormalizedF32,
+) -> krilla::paint::Fill {
+    let rad = angle_deg.to_radians();
+    let cx = (bounds.x0 + bounds.x1) as f32 * 0.5;
+    let cy = (bounds.y0 + bounds.y1) as f32 * 0.5;
+    let hw = bounds.width() as f32 * 0.5;
+    let hh = bounds.height() as f32 * 0.5;
+    let dx = rad.cos() * hw;
+    let dy = rad.sin() * hh;
+    let gradient = krilla::paint::LinearGradient {
+        x1: cx - dx,
+        y1: cy - dy,
+        x2: cx + dx,
+        y2: cy + dy,
+        transform: krilla::geom::Transform::identity(),
+        spread_method: krilla::paint::SpreadMethod::Pad,
+        stops: vec![
+            krilla::paint::Stop {
+                offset: krilla::num::NormalizedF32::ZERO,
+                color: parse_rgb_color(start_hex).into(),
+                opacity: krilla::num::NormalizedF32::ONE,
+            },
+            krilla::paint::Stop {
+                offset: krilla::num::NormalizedF32::ONE,
+                color: parse_rgb_color(end_hex).into(),
+                opacity: krilla::num::NormalizedF32::ONE,
+            },
+        ],
+        anti_alias: true,
+    };
+    krilla::paint::Fill {
+        paint: gradient.into(),
+        opacity,
+        ..Default::default()
+    }
 }
 
 fn parse_stroke(hex: &str) -> krilla::paint::Stroke {
@@ -1950,6 +2048,11 @@ mod tests {
                 fill_color: Some("#2563EB".to_string()),
                 line_color: Some("#0F172A".to_string()),
                 text: format!("{}", idx + 1),
+                opacity: None,
+                rotation_deg: None,
+                gradient_end_color: None,
+                gradient_angle_deg: None,
+                line_dashed: None,
             });
         }
         s1.elements.push(SlideElement::Chart {
@@ -2104,6 +2207,33 @@ mod tests {
             align: TextAlign::Center,
             fill_color: None,
             bullet: true,
+        });
+        deck.slides.push(s1);
+
+        let pdf = export_pdf_bytes(&deck, &PdfOptions::default()).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pdf.len() > 1500);
+    }
+
+    #[test]
+    fn pdf_renders_shape_gradients_opacity_rotation_and_dashed_strokes() {
+        let mut deck = DeckDocument::new("Advanced Shape Effects");
+        let mut s1 = Slide::default();
+        s1.title = "DrawingML Effects".to_string();
+        s1.elements.push(SlideElement::Shape {
+            shape: ShapeKind::RoundRect,
+            x_pt: 80.0,
+            y_pt: 140.0,
+            w_pt: 240.0,
+            h_pt: 120.0,
+            fill_color: Some("#2563EB".to_string()),
+            line_color: Some("#0F172A".to_string()),
+            text: "Rotated Gradient".to_string(),
+            opacity: Some(0.85),
+            rotation_deg: Some(12.0),
+            gradient_end_color: Some("#10B981".to_string()),
+            gradient_angle_deg: Some(45.0),
+            line_dashed: Some(true),
         });
         deck.slides.push(s1);
 

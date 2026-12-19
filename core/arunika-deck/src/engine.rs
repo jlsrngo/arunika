@@ -201,6 +201,11 @@ impl DeckEngine {
             fill_color,
             line_color,
             text,
+            opacity: None,
+            rotation_deg: None,
+            gradient_end_color: None,
+            gradient_angle_deg: None,
+            line_dashed: None,
         });
         Ok(slide.elements.len() - 1)
     }

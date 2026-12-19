@@ -295,6 +295,16 @@ pub enum SlideElement {
         line_color: Option<String>,
         #[serde(default)]
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opacity: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gradient_end_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gradient_angle_deg: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line_dashed: Option<bool>,
     },
     Table {
         x_pt: f32,
