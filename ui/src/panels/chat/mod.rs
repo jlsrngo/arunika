@@ -1243,7 +1243,7 @@ impl Render for ChatPanel {
                                         div()
                                             .h_flex()
                                             .items_center()
-                                            .gap_1()
+                                            .gap_2()
                                             .min_w_0()
                                             .child(
                                                 Button::new("chat-attach")
@@ -1432,8 +1432,10 @@ impl Render for ChatPanel {
                                                 Button::new("chat-effort-picker")
                                                     .label(effort_label)
                                                     .dropdown_caret(true)
-                                                    .ghost()
+                                                    .secondary()
                                                     .xsmall()
+                                                    .px_2p5()
+                                                    .rounded(ButtonRounded::Size(px(999.)))
                                                     .tooltip("Select Reasoning Effort")
                                                     .dropdown_menu_with_anchor(
                                                         Anchor::BottomLeft,

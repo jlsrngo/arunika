@@ -9,8 +9,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use model::{TaskItem, TaskSubtask, active_columns, filter_tasks, parse_tasks_response};
 use serde_json::{Value, json};
@@ -575,41 +576,63 @@ impl Render for TasksBoardPage {
                             .items_center()
                             .gap_2()
                             .flex_shrink_0()
-                            .child(div().w(px(200.)).child(Input::new(&self.search_input).small()))
+                            .child(
+                                div()
+                                    .w(px(220.))
+                                    .child(Input::new(&self.search_input).rounded_lg()),
+                            )
                             .child(
                                 div()
                                     .h_flex()
                                     .items_center()
                                     .gap_1()
                                     .p_1()
-                                    .rounded_md()
+                                    .rounded_xl()
                                     .bg(cx.theme().secondary)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
                                     .children([
                                         ("tasks-flt-all", "All", AgendaFilter::All),
                                         ("tasks-flt-active", "Active", AgendaFilter::Active),
                                         ("tasks-flt-done", "Completed", AgendaFilter::Completed),
                                     ].into_iter().map(|(id, label, target)| {
                                         let active = self.agenda_filter == target && !self.show_history;
-                                        Button::new(id)
-                                            .label(label)
-                                            .with_variant(if active {
-                                                gpui_kit::component::button::ButtonVariant::Secondary
-                                            } else {
-                                                gpui_kit::component::button::ButtonVariant::Ghost
+                                        div()
+                                            .id(id)
+                                            .h(px(28.))
+                                            .px_3()
+                                            .h_flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_lg()
+                                            .cursor_pointer()
+                                            .text_xs()
+                                            .when(active, |d| {
+                                                d.bg(cx.theme().background)
+                                                    .border_1()
+                                                    .border_color(cx.theme().input)
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
                                             })
-                                            .xsmall()
+                                            .when(!active, |d| {
+                                                d.text_color(cx.theme().muted_foreground)
+                                                    .hover(|s| s.text_color(cx.theme().foreground))
+                                            })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.agenda_filter = target;
                                                 this.show_history = target == AgendaFilter::Completed;
                                                 cx.notify();
                                             }))
+                                            .child(label)
                                     })),
                             )
                             .child(
                                 Button::new("tasks-refresh")
                                     .icon(Icon::new(IconName::RefreshCw).xsmall())
                                     .secondary()
-                                    .small()
+                                    .w(px(34.))
+                                    .h(px(34.))
+                                    .rounded(gpui_kit::component::button::ButtonRounded::Size(px(10.)))
                                     .tooltip("Refresh Tasks")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh(cx);
@@ -620,7 +643,9 @@ impl Render for TasksBoardPage {
                                     .icon(Icon::new(AssetIcon::Clock).xsmall())
                                     .label(if showing_completed { "Board" } else { "History" })
                                     .secondary()
-                                    .small()
+                                    .h(px(34.))
+                                    .px_3()
+                                    .rounded(gpui_kit::component::button::ButtonRounded::Size(px(10.)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let next = !this.show_history;
                                         this.show_history = next;
@@ -641,7 +666,9 @@ impl Render for TasksBoardPage {
                                     } else {
                                         gpui_kit::component::button::ButtonVariant::Primary
                                     })
-                                    .small()
+                                    .h(px(34.))
+                                    .px_3p5()
+                                    .rounded(gpui_kit::component::button::ButtonRounded::Size(px(10.)))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_form("today", window, cx);
                                     })),

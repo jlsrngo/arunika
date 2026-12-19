@@ -2,7 +2,7 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -294,7 +294,11 @@ impl Render for HistoryPage {
                                     }),
                             ),
                     )
-                    .child(div().w_full().child(Input::new(&self.search_input).small()))
+                    .child(
+                        div()
+                            .w_full()
+                            .child(Input::new(&self.search_input).rounded_lg()),
+                    )
             .when(self.confirm_cleanup, |this| {
                 this.child(
                     div()
@@ -375,51 +379,64 @@ impl Render for HistoryPage {
                 div()
                     .h_flex()
                     .items_center()
-                    .gap_2()
+                    .gap_2p5()
                     .font_features(tabular_nums())
                     .children([
-                        Button::new("hist-tab-all")
-                            .label(format!("All ({})", total_cnt))
-                            .rounded(ButtonRounded::Size(px(999.)))
-                            .with_variant(if self.filter_tab == HistoryFilterTab::All {
-                                gpui_kit::component::button::ButtonVariant::Secondary
+                        (
+                            "hist-tab-all",
+                            None,
+                            format!("All ({})", total_cnt),
+                            HistoryFilterTab::All,
+                        ),
+                        (
+                            "hist-tab-active",
+                            Some(AssetIcon::MessageSquare),
+                            format!("Active Conversations ({})", active_cnt),
+                            HistoryFilterTab::Active,
+                        ),
+                        (
+                            "hist-tab-empty",
+                            Some(AssetIcon::Trash),
+                            format!("Empty Stubs ({})", empty_cnt),
+                            HistoryFilterTab::Empty,
+                        ),
+                    ].into_iter().map(|(id, icon_opt, label, target)| {
+                        let active = self.filter_tab == target;
+                        div()
+                            .id(id)
+                            .h(px(36.))
+                            .px_4()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(if active {
+                                cx.theme().input
                             } else {
-                                gpui_kit::component::button::ButtonVariant::Ghost
+                                cx.theme().border
                             })
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.filter_tab = HistoryFilterTab::All;
-                                cx.notify();
-                            })),
-                        Button::new("hist-tab-active")
-                            .icon(Icon::new(AssetIcon::MessageSquare).xsmall())
-                            .label(format!("Active Conversations ({})", active_cnt))
-                            .rounded(ButtonRounded::Size(px(999.)))
-                            .with_variant(if self.filter_tab == HistoryFilterTab::Active {
-                                gpui_kit::component::button::ButtonVariant::Secondary
+                            .bg(if active {
+                                cx.theme().secondary
                             } else {
-                                gpui_kit::component::button::ButtonVariant::Ghost
+                                cx.theme().sidebar
                             })
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.filter_tab = HistoryFilterTab::Active;
-                                cx.notify();
-                            })),
-                        Button::new("hist-tab-empty")
-                            .icon(Icon::new(AssetIcon::Trash).xsmall())
-                            .label(format!("Empty Stubs ({})", empty_cnt))
-                            .rounded(ButtonRounded::Size(px(999.)))
-                            .with_variant(if self.filter_tab == HistoryFilterTab::Empty {
-                                gpui_kit::component::button::ButtonVariant::Secondary
+                            .text_size(px(13.))
+                            .when(active, |d| d.font_semibold())
+                            .text_color(if active {
+                                cx.theme().foreground
                             } else {
-                                gpui_kit::component::button::ButtonVariant::Ghost
+                                cx.theme().secondary_foreground
                             })
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.filter_tab = HistoryFilterTab::Empty;
+                            .cursor_pointer()
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.filter_tab = target;
                                 cx.notify();
-                            })),
-                    ]),
+                            }))
+                            .when_some(icon_opt, |d, ic| d.child(Icon::new(ic).size_3p5()))
+                            .child(label)
+                    })),
             )
             .child(
                 div()
