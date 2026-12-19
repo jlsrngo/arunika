@@ -203,7 +203,14 @@ where
                                         .xsmall()
                                         .dropdown_menu(move |menu, _, _| {
                                             menu.action_context(help_focus.clone())
-                                                .menu("Settings", Box::new(NavigateSettings))
+                                                .menu_with_icon("Knowledge & Rules", IconName::BookOpen, Box::new(NavigateKnowledge))
+                                                .separator()
+                                                .link_with_icon("Documentation", IconName::FileText, "https://github.com/jlsrngo/arunika#readme")
+                                                .link_with_icon("GitHub Repository", IconName::Github, "https://github.com/jlsrngo/arunika")
+                                                .link_with_icon("Report an Issue", IconName::TriangleAlert, "https://github.com/jlsrngo/arunika/issues")
+                                                .separator()
+                                                .menu_with_icon("Settings", IconName::Settings, Box::new(NavigateSettings))
+                                                .label("About Arunika · Native GPUI")
                                         }),
                                 ),
                         ),
