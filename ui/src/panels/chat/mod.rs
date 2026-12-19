@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
@@ -30,6 +31,7 @@ pub enum ChatPanelEvent {
     OpenSearchSessions,
     ModelChanged(SharedString),
     MessagesUpdated,
+    RequestClosePanel,
 }
 
 const REASONING_EFFORTS: [&str; 4] = ["low", "medium", "high", "tiered"];
@@ -46,6 +48,7 @@ pub struct ChatPanel {
     model_choices: Vec<ModelChoice>,
     cached_default_model: serde_json::Value,
     model_index: usize,
+    model_menu_open: bool,
     effort_index: usize,
     show_thinking: bool,
     is_streaming: bool,
@@ -101,6 +104,7 @@ impl ChatPanel {
             model_choices: Vec::new(),
             cached_default_model: json!({ "providerID": "default", "id": "auto" }),
             model_index: 0,
+            model_menu_open: false,
             effort_index: 1,
             show_thinking: true,
             is_streaming: false,
@@ -714,7 +718,7 @@ impl Render for ChatPanel {
                             )
                             .child(
                                 Button::new("chat-compact")
-                                    .icon(IconName::Inbox)
+                                    .icon(AssetIcon::Minimize2)
                                     .ghost()
                                     .xsmall()
                                     .tooltip("Compact Session")
@@ -734,12 +738,23 @@ impl Render for ChatPanel {
                             )
                             .child(
                                 Button::new("chat-new")
-                                    .icon(IconName::Plus)
+                                    .icon(AssetIcon::MessageSquarePlus)
                                     .ghost()
                                     .xsmall()
                                     .tooltip("New Chat")
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.create_new_chat(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("chat-close-panel")
+                                    .debug_selector(|| "chat-close-panel".into())
+                                    .icon(IconName::PanelRightClose)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Hide Chat Panel (Ctrl+J)")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(ChatPanelEvent::RequestClosePanel);
                                     })),
                             ),
                     ),
@@ -1078,6 +1093,7 @@ impl Render for ChatPanel {
                 for (ix, cmd) in slash_matches.iter().enumerate() {
                     let token = format!("/{}", cmd.name);
                     let is_active = mention_matches.is_empty() && ix == 0;
+                    let cmd_icon = slash_command_icon(&cmd.name);
                     list = list.child(
                         div()
                             .id(("chat-slash", ix))
@@ -1096,7 +1112,7 @@ impl Render for ChatPanel {
                                 p.insert_suggestion(&token, window, cx);
                             }))
                             .child(
-                                Icon::new(AssetIcon::MessageSquare)
+                                Icon::new(cmd_icon)
                                     .size_3p5()
                                     .flex_shrink_0()
                                     .text_color(if is_active {
@@ -1231,7 +1247,7 @@ impl Render for ChatPanel {
                                             .min_w_0()
                                             .child(
                                                 Button::new("chat-attach")
-                                                    .icon(IconName::Plus)
+                                                    .icon(AssetIcon::Paperclip)
                                                     .ghost()
                                                     .xsmall()
                                                     .rounded(ButtonRounded::Size(px(999.)))
@@ -1243,36 +1259,172 @@ impl Render for ChatPanel {
                                             .child({
                                                 let choices = self.model_choices.clone();
                                                 let active_idx = self.model_index;
-                                                let panel_entity = cx.entity();
-                                                Button::new("chat-model-picker")
-                                                    .label(short_model_label)
-                                                    .dropdown_caret(true)
-                                                    .secondary()
-                                                    .xsmall()
-                                                    .rounded(ButtonRounded::Size(px(999.)))
-                                                    .tooltip(full_model_label)
-                                                    .dropdown_menu_with_anchor(
-                                                        Anchor::BottomLeft,
-                                                        move |mut menu, _, _| {
-                                                            if choices.is_empty() {
-                                                                return menu.label("No models available");
+                                                let active_provider = choices
+                                                    .get(active_idx)
+                                                    .map(|c| c.provider_id.to_ascii_uppercase())
+                                                    .unwrap_or_else(|| "MODEL".to_string());
+                                                let grouped = group_models_by_provider(&choices);
+                                                let panel_for_open = cx.entity();
+                                                let panel_for_select = cx.entity();
+                                                Popover::new("chat-model-popover")
+                                                    .anchor(Anchor::BottomLeft)
+                                                    .p_0()
+                                                    .open(self.model_menu_open)
+                                                    .on_open_change(move |open, _, cx| {
+                                                        panel_for_open.update(cx, |p, cx| {
+                                                            if p.model_menu_open != *open {
+                                                                p.model_menu_open = *open;
+                                                                cx.notify();
                                                             }
-                                                            for (idx, choice) in choices.iter().enumerate() {
-                                                                let entity = panel_entity.clone();
-                                                                let label = choice.label.clone();
-                                                                menu = menu.item(
-                                                                    PopupMenuItem::new(label)
-                                                                        .checked(idx == active_idx)
-                                                                        .on_click(move |_, _, cx| {
-                                                                            entity.update(cx, |p, cx| {
-                                                                                p.select_model(idx, cx);
-                                                                            });
-                                                                        }),
-                                                                );
-                                                            }
-                                                            menu
-                                                        },
+                                                        });
+                                                    })
+                                                    .trigger(
+                                                        Button::new("chat-model-picker")
+                                                            .label(short_model_label)
+                                                            .dropdown_caret(true)
+                                                            .secondary()
+                                                            .xsmall()
+                                                            .rounded(ButtonRounded::Size(px(999.)))
+                                                            .tooltip(full_model_label),
                                                     )
+                                                    .content(move |_, _, cx| {
+                                                        let mut scroll_body = div()
+                                                            .id("chat-model-scroll")
+                                                            .v_flex()
+                                                            .w_full()
+                                                            .max_h(px(300.))
+                                                            .overflow_y_scroll()
+                                                            .p_1()
+                                                            .gap_0p5();
+                                                        if grouped.is_empty() {
+                                                            scroll_body = scroll_body.child(
+                                                                div()
+                                                                    .px_2()
+                                                                    .py_2()
+                                                                    .text_xs()
+                                                                    .text_color(cx.theme().muted_foreground)
+                                                                    .child("No models available"),
+                                                            );
+                                                        } else {
+                                                            for (g_ix, (provider, items)) in grouped.iter().enumerate() {
+                                                                scroll_body = scroll_body.child(
+                                                                    div()
+                                                                        .h_flex()
+                                                                        .items_center()
+                                                                        .justify_between()
+                                                                        .px_2()
+                                                                        .pt(if g_ix == 0 { px(4.) } else { px(8.) })
+                                                                        .pb_1()
+                                                                        .when(g_ix > 0, |d| {
+                                                                            d.mt_1().border_t_1().border_color(cx.theme().border)
+                                                                        })
+                                                                        .child(
+                                                                            div()
+                                                                                .px_1p5()
+                                                                                .py(px(1.))
+                                                                                .rounded_sm()
+                                                                                .bg(cx.theme().secondary)
+                                                                                .border_1()
+                                                                                .border_color(cx.theme().border)
+                                                                                .text_size(px(10.))
+                                                                                .font_semibold()
+                                                                                .text_color(cx.theme().secondary_foreground)
+                                                                                .child(provider.to_ascii_uppercase()),
+                                                                        )
+                                                                        .child(
+                                                                            div()
+                                                                                .text_size(px(10.))
+                                                                                .font_features(tabular_nums())
+                                                                                .text_color(cx.theme().muted_foreground)
+                                                                                .child(format!("{}", items.len())),
+                                                                        ),
+                                                                );
+                                                                for (idx, choice) in items {
+                                                                    let idx = *idx;
+                                                                    let is_active = idx == active_idx;
+                                                                    let entity = panel_for_select.clone();
+                                                                    let model_name = choice.id.clone();
+                                                                    scroll_body = scroll_body.child(
+                                                                        div()
+                                                                            .id(("chat-model-opt", idx))
+                                                                            .h_flex()
+                                                                            .w_full()
+                                                                            .min_w_0()
+                                                                            .items_center()
+                                                                            .justify_between()
+                                                                            .gap_2()
+                                                                            .px_2()
+                                                                            .py_1p5()
+                                                                            .rounded_md()
+                                                                            .cursor_pointer()
+                                                                            .when(is_active, |d| d.bg(cx.theme().list_active))
+                                                                            .hover(|s| s.bg(cx.theme().list_hover))
+                                                                            .on_click(move |_, _, cx| {
+                                                                                entity.update(cx, |p, cx| {
+                                                                                    p.model_menu_open = false;
+                                                                                    p.select_model(idx, cx);
+                                                                                });
+                                                                            })
+                                                                            .child(
+                                                                                div()
+                                                                                    .flex_1()
+                                                                                    .min_w_0()
+                                                                                    .truncate()
+                                                                                    .text_xs()
+                                                                                    .when(is_active, |d| d.font_semibold())
+                                                                                    .text_color(cx.theme().foreground)
+                                                                                    .child(model_name),
+                                                                            )
+                                                                            .when(is_active, |d| {
+                                                                                d.child(
+                                                                                    Icon::new(IconName::Check)
+                                                                                        .size_3()
+                                                                                        .flex_shrink_0()
+                                                                                        .text_color(cx.theme().foreground),
+                                                                                )
+                                                                            }),
+                                                                    );
+                                                                }
+                                                            }
+                                                        }
+                                                        div()
+                                                            .v_flex()
+                                                            .w(px(272.))
+                                                            .rounded_xl()
+                                                            .overflow_hidden()
+                                                            .bg(cx.theme().popover)
+                                                            .child(
+                                                                div()
+                                                                    .h_flex()
+                                                                    .items_center()
+                                                                    .justify_between()
+                                                                    .px_3()
+                                                                    .py_2()
+                                                                    .border_b_1()
+                                                                    .border_color(cx.theme().border)
+                                                                    .child(
+                                                                        div()
+                                                                            .text_xs()
+                                                                            .font_semibold()
+                                                                            .text_color(cx.theme().secondary_foreground)
+                                                                            .child("Model"),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .px_2()
+                                                                            .py(px(1.))
+                                                                            .rounded_sm()
+                                                                            .bg(cx.theme().secondary)
+                                                                            .border_1()
+                                                                            .border_color(cx.theme().border)
+                                                                            .text_size(px(10.))
+                                                                            .font_semibold()
+                                                                            .text_color(cx.theme().foreground)
+                                                                            .child(active_provider.clone()),
+                                                                    ),
+                                                            )
+                                                            .child(scroll_body)
+                                                    })
                                             })
                                             .child({
                                                 let active_effort = self.effort_index;
@@ -1342,6 +1494,30 @@ impl Render for ChatPanel {
                             ),
                     ),
             )
+    }
+}
+
+fn group_models_by_provider(
+    choices: &[ModelChoice],
+) -> Vec<(String, Vec<(usize, ModelChoice)>)> {
+    let mut map: std::collections::BTreeMap<String, Vec<(usize, ModelChoice)>> =
+        std::collections::BTreeMap::new();
+    for (idx, choice) in choices.iter().enumerate() {
+        let key = if choice.provider_id.trim().is_empty() {
+            "other".to_string()
+        } else {
+            choice.provider_id.clone()
+        };
+        map.entry(key).or_default().push((idx, choice.clone()));
+    }
+    map.into_iter().collect()
+}
+
+fn slash_command_icon(name: &str) -> AssetIcon {
+    match name.to_ascii_lowercase().as_str() {
+        "init" => AssetIcon::Sparkles,
+        "review" => AssetIcon::GitPullRequest,
+        _ => AssetIcon::Terminal,
     }
 }
 

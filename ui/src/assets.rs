@@ -35,7 +35,16 @@ gpui_kit::assets::icon_assets!(
         Maximize2,
         MessageSquare,
         Kanban,
-        Wifi
+        Wifi,
+        Minimize2,
+        Paperclip,
+        FolderPlus,
+        FilePlus,
+        Pencil,
+        GitFork,
+        Sparkles,
+        GitPullRequest,
+        Terminal
     ]
 );
 

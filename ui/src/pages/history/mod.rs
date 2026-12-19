@@ -676,7 +676,7 @@ impl Render for HistoryPage {
                                                                 "hist-ren-{}",
                                                                 sess.id
                                                             )))
-                                                            .icon(Icon::new(IconName::Settings2).xsmall())
+                                                            .icon(Icon::new(AssetIcon::Pencil).xsmall())
                                                             .ghost()
                                                             .xsmall()
                                                             .tooltip("Rename Session")
@@ -695,7 +695,7 @@ impl Render for HistoryPage {
                                                                 "hist-fork-{}",
                                                                 sess.id
                                                             )))
-                                                            .icon(Icon::new(IconName::Copy).xsmall())
+                                                            .icon(Icon::new(AssetIcon::GitFork).xsmall())
                                                             .ghost()
                                                             .xsmall()
                                                             .tooltip("Fork Session")

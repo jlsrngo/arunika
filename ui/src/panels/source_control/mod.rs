@@ -22,6 +22,7 @@ pub enum SourceControlEvent {
     Reverted { path: String },
     Accepted { path: String },
     RequestOpenFolder,
+    RequestClosePanel,
 }
 
 pub struct SourceControlPanel {
@@ -227,14 +228,30 @@ impl Render for SourceControlPanel {
                             ),
                     )
                     .child(
-                        Button::new("sc-refresh")
-                            .icon(IconName::RefreshCw)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Refresh Changes")
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                panel.refresh(cx);
-                            })),
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("sc-refresh")
+                                    .icon(IconName::RefreshCw)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Refresh Changes")
+                                    .on_click(cx.listener(|panel, _, _, cx| {
+                                        panel.refresh(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("sc-close-panel")
+                                    .icon(IconName::PanelLeftClose)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Hide Panel (Ctrl+B)")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SourceControlEvent::RequestClosePanel);
+                                    })),
+                            ),
                     ),
             )
             .child(

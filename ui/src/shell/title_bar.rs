@@ -95,8 +95,6 @@ where
     let file_focus = action_focus.clone();
     let view_focus = action_focus.clone();
     let apps_focus = action_focus.clone();
-    let left_toggle_focus = action_focus.clone();
-    let right_toggle_focus = action_focus.clone();
     let help_focus = action_focus;
     let on_settings_menu = actions.on_open_settings.clone();
     let on_settings_btn = actions.on_open_settings;
@@ -310,44 +308,6 @@ where
                 .items_center()
                 .gap_2()
                 .pr_2()
-                .child(
-                    Button::new("title-toggle-left")
-                        .debug_selector(|| "title-toggle-left".into())
-                        .icon(if left_open {
-                            IconName::PanelLeftClose
-                        } else {
-                            IconName::PanelLeftOpen
-                        })
-                        .ghost()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .tooltip("Toggle Left Panel (Ctrl+B)")
-                        .on_click(move |_, window, cx| {
-                            left_toggle_focus.dispatch_action(&ToggleLeftPanel, window, cx);
-                        }),
-                )
-                .child(
-                    Button::new("title-toggle-right")
-                        .debug_selector(|| "title-toggle-right".into())
-                        .icon(if right_open {
-                            IconName::PanelRightClose
-                        } else {
-                            IconName::PanelRightOpen
-                        })
-                        .ghost()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .tooltip("Toggle Right Panel (Ctrl+J)")
-                        .on_click(move |_, window, cx| {
-                            right_toggle_focus.dispatch_action(&ToggleRightPanel, window, cx);
-                        }),
-                )
-                .child(
-                    div()
-                        .w(px(1.))
-                        .h(px(16.))
-                        .bg(cx.theme().border),
-                )
                 .child(
                     Button::new("title-toggle-theme")
                         .icon(theme_icon)

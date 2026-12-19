@@ -2,6 +2,7 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -23,6 +24,7 @@ pub enum ExplorerEvent {
     OpenFile { path: String, name: String },
     OpenCanvas(RecentCanvasItem),
     WorkspaceChanged(Option<String>),
+    RequestClosePanel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -534,7 +536,7 @@ impl Render for ExplorerPanel {
                             .when(has_ws, |this| {
                                 this.child(
                                     Button::new("exp-new-file")
-                                        .icon(IconName::Plus)
+                                        .icon(AssetIcon::FilePlus)
                                         .ghost()
                                         .xsmall()
                                         .tooltip("New File")
@@ -550,7 +552,7 @@ impl Render for ExplorerPanel {
                                 )
                                 .child(
                                     Button::new("exp-new-folder")
-                                        .icon(IconName::Folder)
+                                        .icon(AssetIcon::FolderPlus)
                                         .ghost()
                                         .xsmall()
                                         .tooltip("New Folder")
@@ -567,7 +569,7 @@ impl Render for ExplorerPanel {
                                 .when(has_selected, |this| {
                                     this.child(
                                         Button::new("exp-rename")
-                                            .icon(IconName::Replace)
+                                            .icon(AssetIcon::Pencil)
                                             .ghost()
                                             .xsmall()
                                             .tooltip("Rename Selected")
@@ -588,7 +590,7 @@ impl Render for ExplorerPanel {
                                     )
                                     .child(
                                         Button::new("exp-delete")
-                                            .icon(IconName::Delete)
+                                            .icon(AssetIcon::Trash)
                                             .ghost()
                                             .xsmall()
                                             .tooltip("Delete Selected")
@@ -609,7 +611,7 @@ impl Render for ExplorerPanel {
                                 )
                                 .child(
                                     Button::new("exp-close-folder")
-                                        .icon(IconName::Close)
+                                        .icon(AssetIcon::FolderX)
                                         .ghost()
                                         .xsmall()
                                         .tooltip("Close Folder")
@@ -626,6 +628,17 @@ impl Render for ExplorerPanel {
                                     .tooltip("Open Folder")
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.pick_folder_native(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("exp-close-panel")
+                                    .debug_selector(|| "exp-close-panel".into())
+                                    .icon(IconName::PanelLeftClose)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Hide Panel (Ctrl+B)")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(ExplorerEvent::RequestClosePanel);
                                     })),
                             ),
                     ),

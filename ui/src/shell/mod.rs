@@ -220,6 +220,11 @@ impl WorkstationShell {
                 shell.refresh_metrics_async("explorer.workspace_changed", cx);
                 cx.notify();
             }
+            ExplorerEvent::RequestClosePanel => {
+                if shell.dock_area.read(cx).is_dock_open(DockPlacement::Left) {
+                    shell.toggle_dock(DockPlacement::Left, window, cx);
+                }
+            }
         });
 
         let search_sub = cx.subscribe_in(&search_panel, window, |shell, _, event, window, cx| match event {
@@ -233,6 +238,11 @@ impl WorkstationShell {
                     shell.status.cursor_line = *ln;
                 }
                 cx.notify();
+            }
+            SearchPanelEvent::RequestClosePanel => {
+                if shell.dock_area.read(cx).is_dock_open(DockPlacement::Left) {
+                    shell.toggle_dock(DockPlacement::Left, window, cx);
+                }
             }
         });
 
@@ -253,7 +263,7 @@ impl WorkstationShell {
             }
         });
 
-        let sc_sub = cx.subscribe(&source_control, |shell, _, event, cx| match event {
+        let sc_sub = cx.subscribe_in(&source_control, window, |shell, _, event, window, cx| match event {
             SourceControlEvent::OpenDiff(item) => {
                 let it = item.clone();
                 shell.center_panel.update(cx, |cp, cx| cp.open_diff(it, cx));
@@ -274,6 +284,11 @@ impl WorkstationShell {
             SourceControlEvent::RequestOpenFolder => {
                 shell.explorer.update(cx, |exp, cx| exp.pick_folder_native(cx));
             }
+            SourceControlEvent::RequestClosePanel => {
+                if shell.dock_area.read(cx).is_dock_open(DockPlacement::Left) {
+                    shell.toggle_dock(DockPlacement::Left, window, cx);
+                }
+            }
         });
 
         let sop_panel_sub = cx.subscribe_in(&sop_panel, window, |shell, _, event, window, cx| match event {
@@ -282,6 +297,11 @@ impl WorkstationShell {
                     cp.open_sop(*mode, playbook.clone(), window, cx);
                 });
                 cx.notify();
+            }
+            SopPanelEvent::RequestClosePanel => {
+                if shell.dock_area.read(cx).is_dock_open(DockPlacement::Left) {
+                    shell.toggle_dock(DockPlacement::Left, window, cx);
+                }
             }
         });
 
@@ -402,6 +422,11 @@ impl WorkstationShell {
             }
             ChatPanelEvent::MessagesUpdated => {
                 shell.refresh_metrics_async("chat.messages_updated", cx);
+            }
+            ChatPanelEvent::RequestClosePanel => {
+                if shell.dock_area.read(cx).is_dock_open(DockPlacement::Right) {
+                    shell.toggle_dock(DockPlacement::Right, window, cx);
+                }
             }
         });
 

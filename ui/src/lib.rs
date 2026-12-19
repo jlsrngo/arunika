@@ -704,7 +704,7 @@ mod tests {
     ) {
         use crate::shell::{WorkstationShell, register_shell_keybindings};
         use crate::theme::apply_arunika_theme;
-        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::test::{TestAppContextExt, TestWindowExt};
         use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
         let bridge = EngineBridge::in_memory();
@@ -737,14 +737,32 @@ mod tests {
         cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(root_view.read(cx).dock_open_states(cx), (true, true));
-            window.click("title-toggle-left", cx);
+            window.click("exp-close-panel", cx);
+        })
+        .unwrap();
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_millis(500),
+            |_, cx| root_view.read(cx).dock_open_states(cx) == (false, true),
+        )
+        .await;
+        cx.update_window(handle.into(), |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(root_view.read(cx).dock_open_states(cx), (false, true));
-            window.click("title-toggle-right", cx);
+            window.click("chat-close-panel", cx);
+        })
+        .unwrap();
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_millis(500),
+            |_, cx| root_view.read(cx).dock_open_states(cx) == (false, false),
+        )
+        .await;
+        cx.update_window(handle.into(), |_, window, cx| {
+            let focus = root_view.read(cx).focus_handle_for_test();
+            window.focus(&focus, cx);
             window.render_frame(cx);
-            assert_eq!(root_view.read(cx).dock_open_states(cx), (false, false));
-            window.click("title-toggle-left", cx);
-            window.click("title-toggle-right", cx);
+            focus.dispatch_action(&crate::shell::ToggleLeftPanel, window, cx);
+            focus.dispatch_action(&crate::shell::ToggleRightPanel, window, cx);
             window.render_frame(cx);
             assert_eq!(root_view.read(cx).dock_open_states(cx), (true, true));
         })

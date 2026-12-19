@@ -22,6 +22,7 @@ pub enum SopPanelEvent {
         mode: SopCenterMode,
         playbook: Option<SopPlaybookDef>,
     },
+    RequestClosePanel,
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +208,16 @@ impl Render for SopPlaybookPanel {
                                     .tooltip("Refresh Playbooks")
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.refresh(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("sop-close-panel")
+                                    .icon(IconName::PanelLeftClose)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Hide Panel (Ctrl+B)")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SopPanelEvent::RequestClosePanel);
                                     })),
                             ),
                     ),

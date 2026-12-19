@@ -25,6 +25,7 @@ pub enum SearchPanelEvent {
         name: String,
         line: Option<usize>,
     },
+    RequestClosePanel,
 }
 
 #[derive(Debug, Clone)]
@@ -276,6 +277,16 @@ impl Render for WorkspaceSearchPanel {
                                     .tooltip("Refresh Search")
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.run_search_now(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("search-close-panel")
+                                    .icon(IconName::PanelLeftClose)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Hide Panel (Ctrl+B)")
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(SearchPanelEvent::RequestClosePanel);
                                     })),
                             ),
                     ),
