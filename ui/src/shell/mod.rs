@@ -37,10 +37,17 @@ actions!(
         ToggleLeftPanel,
         ToggleRightPanel,
         ToggleTheme,
+        ToggleWordWrap,
+        OpenFolder,
         OpenQuickOpenFiles,
         OpenQuickOpenSessions,
         OpenWorkspaceSearch,
         SaveActiveTab,
+        NavigateWorkstation,
+        NavigateTasks,
+        NavigateKnowledge,
+        NavigateHistory,
+        NavigateSettings,
         DismissOverlay,
         QuickOpenMoveUp,
         QuickOpenMoveDown
@@ -699,37 +706,12 @@ impl Focusable for WorkstationShell {
 impl Render for WorkstationShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let left_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Left);
-        let right_open = self.dock_area.read(cx).is_dock_open(DockPlacement::Right);
         let view_entity = cx.entity().clone();
 
         let on_route = {
             let view = view_entity.clone();
             move |route: AppRoute, _: &mut Window, cx: &mut App| {
                 view.update(cx, |shell, cx| shell.select_route(route, cx));
-            }
-        };
-        let on_quick_open = {
-            let view = view_entity.clone();
-            move |window: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| {
-                    shell.quick_open.update(cx, |m, cx| {
-                        m.open_mode(QuickOpenMode::Files, window, cx);
-                    });
-                });
-            }
-        };
-        let on_toggle_left = {
-            let view = view_entity.clone();
-            move |window: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| shell.toggle_dock(DockPlacement::Left, window, cx));
-            }
-        };
-        let on_toggle_right = {
-            let view = view_entity.clone();
-            move |window: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| {
-                    shell.toggle_dock(DockPlacement::Right, window, cx)
-                });
             }
         };
         let on_toggle_theme = |window: &mut Window, cx: &mut App| {
@@ -747,10 +729,10 @@ impl Render for WorkstationShell {
                 view.update(cx, |shell, cx| shell.select_route(AppRoute::Settings, cx));
             }
         };
-        let on_word_wrap = {
+        let on_title_settings = {
             let view = view_entity.clone();
-            move |window: &mut Window, cx: &mut App| {
-                view.update(cx, |shell, cx| shell.toggle_word_wrap(window, cx));
+            move |_: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| shell.select_route(AppRoute::Settings, cx));
             }
         };
 
@@ -765,6 +747,27 @@ impl Render for WorkstationShell {
             }))
             .on_action(cx.listener(|_, _: &ToggleTheme, window, cx| {
                 toggle_theme_mode(window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &ToggleWordWrap, window, cx| {
+                shell.toggle_word_wrap(window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenFolder, _, cx| {
+                shell.explorer.update(cx, |exp, cx| exp.pick_folder_native(cx));
+            }))
+            .on_action(cx.listener(|shell, _: &NavigateWorkstation, _, cx| {
+                shell.select_route(AppRoute::Workstation, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NavigateTasks, _, cx| {
+                shell.select_route(AppRoute::Tasks, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NavigateKnowledge, _, cx| {
+                shell.select_route(AppRoute::Knowledge, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NavigateHistory, _, cx| {
+                shell.select_route(AppRoute::History, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NavigateSettings, _, cx| {
+                shell.select_route(AppRoute::Settings, cx);
             }))
             .on_action(cx.listener(|shell, _: &OpenQuickOpenFiles, window, cx| {
                 shell.quick_open.update(cx, |m, cx| {
@@ -808,17 +811,10 @@ impl Render for WorkstationShell {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(render_title_bar(
-                self.active_route,
-                self.status.workspace_label.clone(),
-                self.model_label.clone(),
-                left_open,
-                right_open,
+                self.focus_handle.clone(),
                 TitleBarActions {
-                    on_select_route: on_route,
-                    on_quick_open,
-                    on_toggle_left,
-                    on_toggle_right,
                     on_toggle_theme,
+                    on_open_settings: on_title_settings,
                 },
                 cx,
             ))
@@ -863,7 +859,7 @@ impl Render for WorkstationShell {
                         this.child(self.knowledge_page.clone())
                     }),
             )
-            .child(render_status_bar(&self.status, on_word_wrap, cx))
+            .child(render_status_bar(self.active_route, &self.status, on_route, cx))
             .child(self.quick_open.clone())
     }
 }

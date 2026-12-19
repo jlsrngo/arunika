@@ -1,16 +1,23 @@
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, TitleBar};
+use crate::assets::arunika_logo;
+use crate::shell::{
+    NavigateHistory, NavigateKnowledge, NavigateSettings, NavigateTasks, NavigateWorkstation,
+    OpenFolder, OpenQuickOpenFiles, OpenQuickOpenSessions, OpenWorkspaceSearch, SaveActiveTab,
+    ToggleLeftPanel, ToggleRightPanel, ToggleTheme, ToggleWordWrap,
+};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _, TitleBar};
 use gpui_kit::{
-    App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    App, FocusHandle, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppRoute {
     #[default]
     Workstation,
+    Tasks,
     Knowledge,
     History,
-    Tasks,
     Settings,
 }
 
@@ -18,64 +25,58 @@ impl AppRoute {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Workstation => "Workstation",
+            Self::Tasks => "Tasks",
             Self::Knowledge => "Knowledge",
             Self::History => "History",
-            Self::Tasks => "Tasks",
             Self::Settings => "Settings",
+        }
+    }
+
+    pub fn icon(&self) -> IconName {
+        match self {
+            Self::Workstation => IconName::LayoutDashboard,
+            Self::Tasks => IconName::CircleCheck,
+            Self::Knowledge => IconName::BookOpen,
+            Self::History => IconName::Inbox,
+            Self::Settings => IconName::Settings,
         }
     }
 
     pub fn all() -> [Self; 5] {
         [
             Self::Workstation,
+            Self::Tasks,
             Self::Knowledge,
             Self::History,
-            Self::Tasks,
             Self::Settings,
         ]
     }
 }
 
-pub struct TitleBarActions<R, Q, L, C, T> {
-    pub on_select_route: R,
-    pub on_quick_open: Q,
-    pub on_toggle_left: L,
-    pub on_toggle_right: C,
+pub struct TitleBarActions<T, S> {
     pub on_toggle_theme: T,
+    pub on_open_settings: S,
 }
 
-pub fn render_title_bar<R, Q, L, C, T>(
-    active_route: AppRoute,
-    workspace_name: SharedString,
-    model_label: SharedString,
-    left_open: bool,
-    right_open: bool,
-    actions: TitleBarActions<R, Q, L, C, T>,
+pub fn render_title_bar<T, S>(
+    action_focus: FocusHandle,
+    actions: TitleBarActions<T, S>,
     cx: &App,
 ) -> impl IntoElement
 where
-    R: Fn(AppRoute, &mut Window, &mut App) + Clone + 'static,
-    Q: Fn(&mut Window, &mut App) + 'static,
-    L: Fn(&mut Window, &mut App) + 'static,
-    C: Fn(&mut Window, &mut App) + 'static,
     T: Fn(&mut Window, &mut App) + 'static,
+    S: Fn(&mut Window, &mut App) + 'static,
 {
-    let is_dark = cx.theme().mode.is_dark();
-    let left_icon = if left_open {
-        IconName::PanelLeftClose
-    } else {
-        IconName::PanelLeftOpen
-    };
-    let right_icon = if right_open {
-        IconName::PanelRightClose
-    } else {
-        IconName::PanelRightOpen
-    };
-    let theme_icon = if is_dark {
+    let theme_icon = if cx.theme().mode.is_dark() {
         IconName::Sun
     } else {
         IconName::Moon
     };
+    let file_focus = action_focus.clone();
+    let edit_focus = action_focus.clone();
+    let view_focus = action_focus.clone();
+    let apps_focus = action_focus.clone();
+    let help_focus = action_focus;
 
     TitleBar::new()
         .bg(cx.theme().title_bar)
@@ -98,8 +99,9 @@ where
                             div()
                                 .h_flex()
                                 .items_center()
-                                .gap_1()
-                                .child(Icon::new(IconName::Bot).size_4())
+                                .gap_2()
+                                .pr_1()
+                                .child(arunika_logo(px(16.)).text_color(cx.theme().foreground))
                                 .child(
                                     div()
                                         .text_sm()
@@ -110,35 +112,70 @@ where
                         )
                         .child(
                             div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_md()
-                                .bg(cx.theme().secondary)
-                                .text_xs()
-                                .text_color(cx.theme().secondary_foreground)
-                                .truncate()
-                                .max_w(px(200.))
-                                .child(workspace_name),
-                        )
-                        .child(
-                            div()
                                 .h_flex()
                                 .items_center()
                                 .gap_1()
-                                .children(AppRoute::all().into_iter().map(|route| {
-                                    let on_select = actions.on_select_route.clone();
-                                    let id_str: SharedString =
-                                        format!("nav-{}", route.label()).into();
-                                    let btn = Button::new(id_str)
-                                        .label(route.label())
+                                .child(
+                                    Button::new("menu-file")
+                                        .label("File")
+                                        .ghost()
                                         .xsmall()
-                                        .on_click(move |_, window, cx| on_select(route, window, cx));
-                                    if route == active_route {
-                                        btn.secondary()
-                                    } else {
-                                        btn.ghost()
-                                    }
-                                })),
+                                        .dropdown_menu(move |menu, _, _| {
+                                            menu.action_context(file_focus.clone())
+                                                .menu("Open Folder", Box::new(OpenFolder))
+                                                .menu("Quick Open", Box::new(OpenQuickOpenFiles))
+                                                .menu("Search Workspace", Box::new(OpenWorkspaceSearch))
+                                                .separator()
+                                                .menu("Save Active Tab", Box::new(SaveActiveTab))
+                                        }),
+                                )
+                                .child(
+                                    Button::new("menu-edit")
+                                        .label("Edit")
+                                        .ghost()
+                                        .xsmall()
+                                        .dropdown_menu(move |menu, _, _| {
+                                            menu.action_context(edit_focus.clone())
+                                                .menu("Toggle Word Wrap", Box::new(ToggleWordWrap))
+                                                .menu("Search Sessions", Box::new(OpenQuickOpenSessions))
+                                        }),
+                                )
+                                .child(
+                                    Button::new("menu-view")
+                                        .label("View")
+                                        .ghost()
+                                        .xsmall()
+                                        .dropdown_menu(move |menu, _, _| {
+                                            menu.action_context(view_focus.clone())
+                                                .menu("Toggle Left Sidebar", Box::new(ToggleLeftPanel))
+                                                .menu("Toggle Chat Panel", Box::new(ToggleRightPanel))
+                                                .separator()
+                                                .menu("Toggle Theme", Box::new(ToggleTheme))
+                                        }),
+                                )
+                                .child(
+                                    Button::new("menu-apps")
+                                        .label("Apps")
+                                        .ghost()
+                                        .xsmall()
+                                        .dropdown_menu(move |menu, _, _| {
+                                            menu.action_context(apps_focus.clone())
+                                                .menu("Workstation", Box::new(NavigateWorkstation))
+                                                .menu("Tasks", Box::new(NavigateTasks))
+                                                .menu("Knowledge", Box::new(NavigateKnowledge))
+                                                .menu("History", Box::new(NavigateHistory))
+                                        }),
+                                )
+                                .child(
+                                    Button::new("menu-help")
+                                        .label("Help")
+                                        .ghost()
+                                        .xsmall()
+                                        .dropdown_menu(move |menu, _, _| {
+                                            menu.action_context(help_focus.clone())
+                                                .menu("Settings", Box::new(NavigateSettings))
+                                        }),
+                                ),
                         ),
                 )
                 .child(
@@ -146,50 +183,24 @@ where
                         .h_flex()
                         .items_center()
                         .gap_1()
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .text_size(px(11.))
-                                .text_color(cx.theme().secondary_foreground)
-                                .truncate()
-                                .max_w(px(180.))
-                                .child(model_label),
-                        )
-                        .child(
-                            Button::new("title-quick-open")
-                                .icon(IconName::Search)
-                                .ghost()
-                                .xsmall()
-                                .tooltip("Quick Open (Ctrl+P)")
-                                .on_click(move |_, window, cx| (actions.on_quick_open)(window, cx)),
-                        )
-                        .child(
-                            Button::new("title-toggle-left")
-                                .icon(left_icon)
-                                .ghost()
-                                .xsmall()
-                                .tooltip("Toggle Left Sidebar")
-                                .on_click(move |_, window, cx| (actions.on_toggle_left)(window, cx)),
-                        )
-                        .child(
-                            Button::new("title-toggle-right")
-                                .icon(right_icon)
-                                .ghost()
-                                .xsmall()
-                                .tooltip("Toggle Chat Panel")
-                                .on_click(move |_, window, cx| (actions.on_toggle_right)(window, cx)),
-                        )
+                        .flex_shrink_0()
                         .child(
                             Button::new("title-toggle-theme")
                                 .icon(theme_icon)
                                 .ghost()
                                 .xsmall()
-                                .tooltip("Toggle Theme")
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .tooltip("Toggle Theme (Ctrl+Shift+L)")
                                 .on_click(move |_, window, cx| (actions.on_toggle_theme)(window, cx)),
+                        )
+                        .child(
+                            Button::new("title-profile")
+                                .icon(IconName::CircleUser)
+                                .ghost()
+                                .xsmall()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .tooltip("Settings")
+                                .on_click(move |_, window, cx| (actions.on_open_settings)(window, cx)),
                         ),
                 ),
         )

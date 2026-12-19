@@ -1,8 +1,11 @@
+use crate::shell::title_bar::AppRoute;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::status_bar::StatusBar;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
-use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use gpui_kit::{
+    App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+};
 
 #[derive(Debug, Clone)]
 pub struct ShellStatusState {
@@ -29,79 +32,85 @@ impl Default for ShellStatusState {
     }
 }
 
-pub fn render_status_bar<F>(
+pub fn render_status_bar<R>(
+    active_route: AppRoute,
     status: &ShellStatusState,
-    on_toggle_word_wrap: F,
+    on_select_route: R,
     cx: &App,
 ) -> impl IntoElement
 where
-    F: Fn(&mut Window, &mut App) + 'static,
+    R: Fn(AppRoute, &mut Window, &mut App) + Clone + 'static,
 {
-    let cursor_text: SharedString =
-        format!("Ln {}, Col {}", status.cursor_line, status.cursor_col).into();
-    let wrap_text: SharedString = if status.word_wrap { "Wrap" } else { "No Wrap" }.into();
-    let diff_text: SharedString = status.diff_count.to_string().into();
     let run_text: SharedString = if status.active_runs > 0 {
         format!("Running: {}", status.active_runs).into()
     } else {
-        "In-Process".into()
+        "Online".into()
     };
 
     StatusBar::new()
-        .h(px(22.))
+        .h(px(40.))
         .px_3()
         .bg(cx.theme().tab_bar)
         .border_t_1()
         .border_color(cx.theme().border)
-        .text_size(px(11.))
+        .text_xs()
         .text_color(cx.theme().secondary_foreground)
         .left(
             div()
                 .h_flex()
                 .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap_1()
-                        .child(Icon::new(IconName::Folder).size_3())
-                        .child(status.workspace_label.clone()),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap_1()
-                        .font_features(tabular_nums())
-                        .child(Icon::new(IconName::Network).size_3())
-                        .child(diff_text),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap_1()
-                        .font_features(tabular_nums())
-                        .child(run_text),
-                ),
+                .gap_1()
+                .px_2()
+                .py(px(4.))
+                .rounded_full()
+                .bg(cx.theme().secondary)
+                .border_1()
+                .border_color(cx.theme().border)
+                .text_xs()
+                .text_color(cx.theme().secondary_foreground)
+                .max_w(px(180.))
+                .child(Icon::new(IconName::Folder).size_3())
+                .child(div().truncate().child(status.workspace_label.clone())),
+        )
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_1()
+                .p_1()
+                .rounded_full()
+                .bg(cx.theme().background)
+                .children(AppRoute::all().into_iter().map(|route| {
+                    let on_select = on_select_route.clone();
+                    let id_str: SharedString = format!("nav-{}", route.label()).into();
+                    let btn = Button::new(id_str)
+                        .icon(route.icon())
+                        .label(route.label())
+                        .small()
+                        .rounded(ButtonRounded::Size(px(999.)))
+                        .on_click(move |_, window, cx| on_select(route, window, cx));
+                    if route == active_route {
+                        btn.secondary()
+                    } else {
+                        btn.ghost()
+                    }
+                })),
         )
         .right(
             div()
                 .h_flex()
                 .items_center()
-                .gap_3()
-                .child(div().font_features(tabular_nums()).child(cursor_text))
-                .child("Spaces: 4")
-                .child("UTF-8")
-                .child("CRLF")
-                .child(
-                    Button::new("status-word-wrap")
-                        .label(wrap_text)
-                        .ghost()
-                        .xsmall()
-                        .on_click(move |_, window, cx| on_toggle_word_wrap(window, cx)),
-                )
-                .child(div().font_semibold().child(status.lang_mode.clone())),
+                .gap_1()
+                .px_2()
+                .py(px(4.))
+                .rounded_full()
+                .bg(cx.theme().secondary)
+                .border_1()
+                .border_color(cx.theme().border)
+                .text_xs()
+                .text_color(cx.theme().secondary_foreground)
+                .font_features(tabular_nums())
+                .child(Icon::new(IconName::Globe).size_3())
+                .child(run_text),
         )
 }
