@@ -7,8 +7,35 @@ use std::sync::OnceLock;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-static CACHED_SYSTEM_FONT: OnceLock<std::result::Result<krilla::text::Font, String>> =
-    OnceLock::new();
+#[derive(Clone)]
+struct PdfFontSet {
+    regular: krilla::text::Font,
+    bold: krilla::text::Font,
+    italic: krilla::text::Font,
+    bold_italic: krilla::text::Font,
+}
+
+impl PdfFontSet {
+    fn from_single(font: krilla::text::Font) -> Self {
+        Self {
+            regular: font.clone(),
+            bold: font.clone(),
+            italic: font.clone(),
+            bold_italic: font,
+        }
+    }
+
+    fn pick(&self, bold: bool, italic: bool) -> &krilla::text::Font {
+        match (bold, italic) {
+            (true, true) => &self.bold_italic,
+            (true, false) => &self.bold,
+            (false, true) => &self.italic,
+            (false, false) => &self.regular,
+        }
+    }
+}
+
+static CACHED_FONT_SET: OnceLock<std::result::Result<PdfFontSet, String>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageLayout {
@@ -192,7 +219,8 @@ pub fn export_pdf_bytes(doc: &DeckDocument, opts: &PdfOptions) -> Result<Vec<u8>
         return Err("nothing to export (no slides in range)".to_string());
     }
 
-    let font = resolve_font(opts.font_bytes.as_deref())?;
+    let font_set = resolve_font_set(opts.font_bytes.as_deref())?;
+    let font = &font_set.regular;
     let title = opts.title.clone().unwrap_or_else(|| doc.title.clone());
     let metadata = krilla::metadata::Metadata::new()
         .title(title)
@@ -226,7 +254,7 @@ pub fn export_pdf_bytes(doc: &DeckDocument, opts: &PdfOptions) -> Result<Vec<u8>
                     total_selected,
                     *b,
                     doc,
-                    &font,
+                    &font_set,
                 )?;
                 match opts.layout {
                     PageLayout::Slides => {}
@@ -576,8 +604,9 @@ fn draw_slide_placeholder(
     total_selected: usize,
     bounds: Rect,
     doc: &DeckDocument,
-    font: &krilla::text::Font,
+    font_set: &PdfFontSet,
 ) -> Result<()> {
+    let font = &font_set.regular;
     let slide = &doc.slides[slide_idx];
     let (sw, sh) = doc.aspect.dimensions_pt();
     let sx = bounds.width() as f32 / sw.max(1.0);
@@ -636,6 +665,9 @@ fn draw_slide_placeholder(
                         .find_map(|run| run.color.as_deref())
                         .unwrap_or(&doc.theme.text_color);
                     let has_underline = paragraph.iter().any(|run| run.underline);
+                    let is_bold = paragraph.iter().any(|run| run.bold);
+                    let is_italic = paragraph.iter().any(|run| run.italic);
+                    let para_font = font_set.pick(is_bold, is_italic);
                     let full = if *bullet {
                         format!("• {raw_text}")
                     } else {
@@ -650,7 +682,7 @@ fn draw_slide_placeholder(
                         surf.set_fill(Some(parse_color(color_hex)));
                         surf.draw_text(
                             krilla::geom::Point::from_xy(x, y),
-                            font.clone(),
+                            para_font.clone(),
                             size,
                             &line,
                             false,
@@ -785,20 +817,43 @@ fn draw_slide_placeholder(
                 y_pt,
                 w_pt,
                 h_pt,
-                ..
+                alt,
             } => {
-                if let Some(bytes) = doc.media.get(media_id) {
-                    let image = krilla::image::Image::from_png(bytes.clone().into(), true)
+                let decoded = doc.media.get(media_id).and_then(|bytes| {
+                    krilla::image::Image::from_png(bytes.clone().into(), true)
                         .or_else(|_| krilla::image::Image::from_jpeg(bytes.clone().into(), true))
                         .or_else(|_| krilla::image::Image::from_gif(bytes.clone().into(), true))
                         .or_else(|_| krilla::image::Image::from_webp(bytes.clone().into(), true))
-                        .map_err(|e| format!("image {media_id}: {e}"))?;
+                        .ok()
+                });
+                if let (Some(image), Some(sz)) = (decoded, krilla::geom::Size::from_wh(*w_pt, *h_pt)) {
                     surf.push_transform(&krilla::geom::Transform::from_translate(*x_pt, *y_pt));
-                    surf.draw_image(
-                        image,
-                        krilla::geom::Size::from_wh(*w_pt, *h_pt).ok_or("invalid image size")?,
-                    );
+                    surf.draw_image(image, sz);
                     surf.pop();
+                } else {
+                    let rect = Rect::new(
+                        *x_pt as f64,
+                        *y_pt as f64,
+                        (*x_pt + *w_pt) as f64,
+                        (*y_pt + *h_pt) as f64,
+                    );
+                    surf.set_fill(Some(parse_color("#F1F5F9")));
+                    surf.draw_path(&rect_path(rect));
+                    stroke_rect(surf, rect, "#CBD5E1", 1.0);
+                    let label = if alt.trim().is_empty() {
+                        format!("[image: {}]", media_id)
+                    } else {
+                        format!("[image: {}]", alt.trim())
+                    };
+                    surf.set_fill(Some(parse_color("#64748B")));
+                    surf.draw_text(
+                        krilla::geom::Point::from_xy(*x_pt + 10.0, *y_pt + (*h_pt * 0.5).max(16.0)),
+                        font.clone(),
+                        11.0,
+                        &label,
+                        false,
+                        krilla::text::TextDirection::Auto,
+                    );
                 }
             }
             SlideElement::Media {
@@ -1064,50 +1119,92 @@ fn draw_smartart(
     }
 }
 
-fn resolve_font(custom_bytes: Option<&[u8]>) -> Result<krilla::text::Font> {
+fn resolve_font_set(custom_bytes: Option<&[u8]>) -> Result<PdfFontSet> {
     if let Some(bytes) = custom_bytes {
-        return krilla::text::Font::new(bytes.to_vec().into(), 0)
-            .ok_or_else(|| "failed to parse provided PDF font bytes".to_string());
+        let font = krilla::text::Font::new(bytes.to_vec().into(), 0)
+            .ok_or_else(|| "failed to parse provided PDF font bytes".to_string())?;
+        return Ok(PdfFontSet::from_single(font));
     }
-    CACHED_SYSTEM_FONT.get_or_init(load_system_font).clone()
+    CACHED_FONT_SET.get_or_init(load_font_set).clone()
 }
 
-fn load_system_font() -> Result<krilla::text::Font> {
+fn load_font_variant(names: &[&str], fixed_paths: &[&str]) -> Option<krilla::text::Font> {
     let mut candidates = Vec::new();
     if let Some(windir) = std::env::var_os("WINDIR") {
         let fonts_dir = std::path::PathBuf::from(windir).join("Fonts");
-        for name in [
-            "arial.ttf",
-            "segoeui.ttf",
-            "calibri.ttf",
-            "tahoma.ttf",
-            "verdana.ttf",
-        ] {
+        for name in names {
             candidates.push(fonts_dir.join(name));
         }
     }
-    for fixed in [
-        "C:\\Windows\\Fonts\\arial.ttf",
-        "C:\\Windows\\Fonts\\segoeui.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/Library/Fonts/Arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    ] {
+    for fixed in fixed_paths {
         candidates.push(std::path::PathBuf::from(fixed));
     }
-
     for path in candidates {
         if let Ok(data) = std::fs::read(&path) {
             if let Some(font) = krilla::text::Font::new(data.into(), 0) {
-                return Ok(font);
+                return Some(font);
             }
         }
     }
-    Err("no usable system TrueType/OpenType font found for PDF text rendering".to_string())
+    None
+}
+
+fn load_font_set() -> Result<PdfFontSet> {
+    let regular = load_font_variant(
+        &["arial.ttf", "segoeui.ttf", "calibri.ttf", "tahoma.ttf", "verdana.ttf"],
+        &[
+            "C:\\Windows\\Fonts\\arial.ttf",
+            "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/Library/Fonts/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        ],
+    )
+    .ok_or_else(|| "no usable system TrueType/OpenType font found for PDF text rendering".to_string())?;
+
+    let bold = load_font_variant(
+        &["arialbd.ttf", "segoeuib.ttf", "calibrib.ttf", "tahomabd.ttf", "verdanab.ttf"],
+        &[
+            "C:\\Windows\\Fonts\\arialbd.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ],
+    )
+    .unwrap_or_else(|| regular.clone());
+
+    let italic = load_font_variant(
+        &["ariali.ttf", "segoeuii.ttf", "calibrii.ttf", "verdanai.ttf"],
+        &[
+            "C:\\Windows\\Fonts\\ariali.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+        ],
+    )
+    .unwrap_or_else(|| regular.clone());
+
+    let bold_italic = load_font_variant(
+        &["arialbi.ttf", "segoeuiz.ttf", "calibriz.ttf", "verdanaz.ttf"],
+        &[
+            "C:\\Windows\\Fonts\\arialbi.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+        ],
+    )
+    .unwrap_or_else(|| bold.clone());
+
+    Ok(PdfFontSet {
+        regular,
+        bold,
+        italic,
+        bold_italic,
+    })
 }
 
 fn parse_stroke(hex: &str) -> krilla::paint::Stroke {
@@ -1838,5 +1935,64 @@ mod tests {
         let pdf = export_pdf_bytes(&deck, &PdfOptions::default()).unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
         assert!(pdf.len() > 2000);
+    }
+
+    #[test]
+    fn pdf_supports_bold_italic_runs_and_handles_missing_or_invalid_media() {
+        let mut deck = DeckDocument::new("Font & Media Resilience");
+        deck.media
+            .insert("bad_img".to_string(), b"not-a-valid-png".to_vec());
+        let mut s1 = Slide::default();
+        s1.title = "Styled Text & Media".to_string();
+        s1.elements.push(SlideElement::TextBox {
+            x_pt: 48.0,
+            y_pt: 110.0,
+            w_pt: 400.0,
+            h_pt: 140.0,
+            paragraphs: vec![
+                vec![TextRun {
+                    text: "Bold Heading".to_string(),
+                    bold: true,
+                    font_size_pt: Some(18.0),
+                    ..Default::default()
+                }],
+                vec![TextRun {
+                    text: "Italic Note".to_string(),
+                    italic: true,
+                    font_size_pt: Some(14.0),
+                    ..Default::default()
+                }],
+                vec![TextRun {
+                    text: "Bold Italic Emphasis".to_string(),
+                    bold: true,
+                    italic: true,
+                    font_size_pt: Some(14.0),
+                    ..Default::default()
+                }],
+            ],
+            align: TextAlign::Left,
+            fill_color: None,
+            bullet: false,
+        });
+        s1.elements.push(SlideElement::Image {
+            media_id: "missing_img".to_string(),
+            x_pt: 48.0,
+            y_pt: 280.0,
+            w_pt: 200.0,
+            h_pt: 120.0,
+            alt: "Missing".to_string(),
+        });
+        s1.elements.push(SlideElement::Image {
+            media_id: "bad_img".to_string(),
+            x_pt: 280.0,
+            y_pt: 280.0,
+            w_pt: 200.0,
+            h_pt: 120.0,
+            alt: "Corrupt".to_string(),
+        });
+        deck.slides.push(s1);
+
+        let pdf = export_pdf_bytes(&deck, &PdfOptions::default()).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
     }
 }
