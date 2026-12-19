@@ -1907,6 +1907,7 @@ impl SettingsPage {
                         .h_flex()
                         .items_center()
                         .justify_between()
+                        .gap_3()
                         .child(
                             div()
                                 .v_flex()
@@ -1916,7 +1917,7 @@ impl SettingsPage {
                                         .text_sm()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Telegram Bot Gateway"),
+                                        .child("Enable Telegram Bot Bridge"),
                                 )
                                 .child(
                                     div()
@@ -1925,20 +1926,20 @@ impl SettingsPage {
                                         .child(if self.msg_status.telegram_connected {
                                             format!("Connected as @{}", self.msg_status.bot_username)
                                         } else {
-                                            "Receive agent updates and trigger remote tasks via Telegram."
-                                                .to_string()
+                                            "Turn on to let Arunika poll Telegram for incoming chat instructions and send progress updates.".to_string()
                                         }),
                                 ),
                         )
                         .child(
                             Button::new("msg-enable-toggle")
-                                .label(if self.msg_enabled {
-                                    "Gateway Active"
+                                .label(if self.msg_enabled { "ON" } else { "OFF" })
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .with_variant(if self.msg_enabled {
+                                    gpui_kit::component::button::ButtonVariant::Secondary
                                 } else {
-                                    "Gateway Disabled"
+                                    gpui_kit::component::button::ButtonVariant::Ghost
                                 })
-                                .secondary()
-                                .small()
+                                .xsmall()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.msg_enabled = !this.msg_enabled;
                                     cx.notify();
@@ -1948,38 +1949,32 @@ impl SettingsPage {
                 .child(
                     div()
                         .v_flex()
-                        .gap_2()
+                        .gap_3()
                         .child(
                             div()
-                                .h_flex()
-                                .gap_2()
+                                .v_flex()
+                                .gap_1()
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .v_flex()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child("Bot Token"),
-                                        )
-                                        .child(Input::new(&self.msg_token_input).small()),
+                                        .text_xs()
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child("Telegram Bot Token"),
                                 )
+                                .child(Input::new(&self.msg_token_input).small())
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .v_flex()
-                                        .gap_1()
+                                        .h_flex()
+                                        .pt_1()
                                         .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child("Allowed Telegram User ID"),
-                                        )
-                                        .child(Input::new(&self.msg_user_input).small()),
+                                            Button::new("msg-test-token")
+                                                .icon(Icon::new(IconName::CircleCheck).xsmall())
+                                                .label("Test Bot Token")
+                                                .secondary()
+                                                .xsmall()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.test_telegram_token(cx);
+                                                })),
+                                        ),
                                 ),
                         )
                         .child(
@@ -1989,8 +1984,44 @@ impl SettingsPage {
                                 .child(
                                     div()
                                         .text_xs()
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child("Allowed Telegram User ID (Whitelist)"),
+                                )
+                                .child(Input::new(&self.msg_user_input).small())
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Target Workspace Folder"),
+                                        .child("Only messages sent by this Telegram User ID will be executed. All other accounts are rejected."),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().secondary_foreground)
+                                                .child("Target Workspace Folder"),
+                                        )
+                                        .child(
+                                            Button::new("msg-use-current")
+                                                .label("Use Active Folder")
+                                                .ghost()
+                                                .xsmall()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    let cur = this.workspace_path.to_string();
+                                                    this.msg_folder_input.update(cx, |st, cx| {
+                                                        st.set_value(cur, window, cx)
+                                                    });
+                                                })),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -1998,27 +2029,21 @@ impl SettingsPage {
                                         .gap_2()
                                         .child(div().flex_1().min_w_0().child(Input::new(&self.msg_folder_input).small()))
                                         .child(
-                                            Button::new("msg-use-current")
-                                                .label("Current Folder")
-                                                .secondary()
-                                                .small()
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    let cur = this.workspace_path.to_string();
-                                                    this.msg_folder_input.update(cx, |st, cx| {
-                                                        st.set_value(cur, window, cx)
-                                                    });
-                                                })),
-                                        )
-                                        .child(
                                             Button::new("msg-browse-folder")
                                                 .icon(Icon::new(IconName::FolderOpen).xsmall())
-                                                .label("Browse")
+                                                .label("Browse...")
                                                 .secondary()
                                                 .small()
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.browse_messaging_folder(window, cx);
                                                 })),
                                         ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("All files, spreadsheets, and documents edited via Telegram will be bound strictly to this folder."),
                                 ),
                         ),
                 )
@@ -2026,20 +2051,14 @@ impl SettingsPage {
                     div()
                         .h_flex()
                         .items_center()
-                        .justify_between()
-                        .child(
-                            Button::new("msg-test-token")
-                                .label("Verify Bot Token")
-                                .secondary()
-                                .small()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.test_telegram_token(cx);
-                                })),
-                        )
+                        .justify_end()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
                         .child(
                             Button::new("msg-save")
                                 .icon(Icon::new(IconName::Check).xsmall())
-                                .label("Save Messaging")
+                                .label("Save Configuration")
                                 .primary()
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
