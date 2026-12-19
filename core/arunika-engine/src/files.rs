@@ -958,6 +958,58 @@ pub fn compute_workspace_diffs(base_dir: &Path) -> Vec<Value> {
     out
 }
 
+fn git_show_head_bytes(base_dir: &Path, rel_str: &str) -> Option<Vec<u8>> {
+    let mut show = std::process::Command::new("git");
+    show.arg("-C")
+        .arg(base_dir)
+        .args(["show", &format!("HEAD:{}", rel_str)]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        show.creation_flags(0x08000000);
+    }
+    show.output()
+        .ok()
+        .filter(|o| o.status.success() && (o.stdout.len() as u64) <= MAX_DIFF_FILE_BYTES)
+        .map(|o| o.stdout)
+}
+
+fn collect_baseline_files_recursive(
+    dir: &Path,
+    baseline_root: &Path,
+    out: &mut Vec<PathBuf>,
+    max_files: usize,
+) {
+    if out.len() >= max_files {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= max_files {
+            break;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == ".initialized" || name.ends_with(".__new__") {
+            continue;
+        }
+        let path = entry.path();
+        if !contains_path(baseline_root, &path) {
+            continue;
+        }
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if is_dir {
+            if WorkspaceIgnore::is_ignored_dir_name(&name) {
+                continue;
+            }
+            collect_baseline_files_recursive(&path, baseline_root, out, max_files);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
 fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
     if !base_dir.join(".git").exists() {
         return None;
@@ -982,12 +1034,42 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
             continue;
         }
         let code = &line[0..2];
-        let raw_rel = line[3..].trim().trim_matches('"');
+        let raw_segment = line[3..].trim();
+        let raw_rel = if code.contains('R') {
+            raw_segment
+                .rsplit_once(" -> ")
+                .map(|(_, new_p)| new_p)
+                .unwrap_or(raw_segment)
+        } else {
+            raw_segment
+        }
+        .trim_matches('"');
         let rel_str = raw_rel.replace('\\', "/");
         if is_ignored_change_path(&rel_str) {
             continue;
         }
         let full = base_dir.join(&rel_str);
+        let file_name = Path::new(&rel_str)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| rel_str.clone());
+        let is_deleted = code.contains('D') || (!full.exists() && code != "??");
+        if is_deleted {
+            let before = git_show_head_bytes(base_dir, &rel_str)
+                .map(|b| extract_diffable_text_from_bytes(&full, &b))
+                .unwrap_or_default();
+            items.push(json!({
+                "path": rel_str,
+                "name": file_name,
+                "status": "deleted",
+                "before": before,
+                "after": "",
+                "before_content": before,
+                "after_content": "",
+                "timestamp": crate::paths::now_ms(),
+            }));
+            continue;
+        }
         if !full.is_file() {
             continue;
         }
@@ -995,28 +1077,13 @@ fn compute_git_workspace_diffs(base_dir: &Path) -> Option<Vec<Value>> {
         if size > MAX_DIFF_FILE_BYTES {
             continue;
         }
-        let file_name = full
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| rel_str.clone());
         let is_untracked = code == "??" || code.contains('A');
         let after = extract_diffable_text(&full);
         let before = if is_untracked {
             String::new()
         } else {
-            let mut show = std::process::Command::new("git");
-            show.arg("-C")
-                .arg(base_dir)
-                .args(["show", &format!("HEAD:{}", rel_str)]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                show.creation_flags(0x08000000);
-            }
-            show.output()
-                .ok()
-                .filter(|o| o.status.success() && (o.stdout.len() as u64) <= MAX_DIFF_FILE_BYTES)
-                .map(|o| extract_diffable_text_from_bytes(&full, &o.stdout))
+            git_show_head_bytes(base_dir, &rel_str)
+                .map(|b| extract_diffable_text_from_bytes(&full, &b))
                 .unwrap_or_default()
         };
         if before == after {
@@ -1127,6 +1194,41 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> Vec<Value> {
                     }
                 }
             }
+        }
+        let ignore = WorkspaceIgnore::load(base_dir);
+        let mut baseline_files = Vec::new();
+        collect_baseline_files_recursive(&baseline_dir, &baseline_dir, &mut baseline_files, MAX_DIFF_FILES);
+        for bf in baseline_files {
+            let Ok(rel) = bf.strip_prefix(&baseline_dir) else {
+                continue;
+            };
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            let file_name = rel
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel_str.clone());
+            if is_ignored_change_path(&rel_str) || ignore.is_ignored(&rel_str, &file_name, false) {
+                continue;
+            }
+            let current_file = base_dir.join(&rel_str);
+            if current_file.exists() {
+                continue;
+            }
+            let bf_size = bf.metadata().map(|m| m.len()).unwrap_or(0);
+            if bf_size > MAX_DIFF_FILE_BYTES {
+                continue;
+            }
+            let before = extract_diffable_text(&bf);
+            items.push(json!({
+                "path": rel_str,
+                "name": file_name,
+                "status": "deleted",
+                "before": before,
+                "after": "",
+                "before_content": before,
+                "after_content": "",
+                "timestamp": crate::paths::now_ms(),
+            }));
         }
     }
 
@@ -1605,5 +1707,137 @@ mod tests {
         assert!(docx_after.contains("Updated paragraph"));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn regression_non_git_workspace_tracks_added_modified_and_deleted_after_baseline() {
+        let temp_dir = std::env::temp_dir().join(format!("arunika_reg_nongit_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        std::fs::write(temp_dir.join("keep.md"), "unchanged\n").unwrap();
+        std::fs::write(temp_dir.join("edit.md"), "before line\n").unwrap();
+        std::fs::write(temp_dir.join("remove.md"), "to be deleted\n").unwrap();
+
+        ensure_workspace_baseline(&temp_dir);
+        assert!(temp_dir.join(".arunika").join("baseline").join(".initialized").exists());
+        assert!(compute_workspace_diffs(&temp_dir).is_empty());
+
+        std::fs::write(temp_dir.join("added.md"), "brand new file\n").unwrap();
+        std::fs::write(temp_dir.join("edit.md"), "after line\n").unwrap();
+        std::fs::remove_file(temp_dir.join("remove.md")).unwrap();
+
+        let diffs = compute_workspace_diffs(&temp_dir);
+        let status_of = |name: &str| -> Option<String> {
+            diffs
+                .iter()
+                .find(|v| v.get("path").and_then(|x| x.as_str()) == Some(name))
+                .and_then(|v| v.get("status").and_then(|x| x.as_str()))
+                .map(|s| s.to_string())
+        };
+
+        assert_eq!(status_of("added.md").as_deref(), Some("new"));
+        assert_eq!(status_of("edit.md").as_deref(), Some("modified"));
+        assert_eq!(status_of("remove.md").as_deref(), Some("deleted"));
+        assert_eq!(status_of("keep.md"), None);
+        assert_eq!(diffs.len(), 3);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn regression_git_workspace_tracks_untracked_modified_and_deleted() {
+        let temp_dir = std::env::temp_dir().join(format!("arunika_reg_git_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            cmd.arg("-C").arg(&temp_dir).args(args);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let out = cmd.output().expect("git command failed");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        run_git(&["init"]);
+        run_git(&["config", "user.email", "test@arunika.local"]);
+        run_git(&["config", "user.name", "Arunika Test"]);
+
+        std::fs::write(temp_dir.join("keep.md"), "base\n").unwrap();
+        std::fs::write(temp_dir.join("edit.md"), "v1\n").unwrap();
+        std::fs::write(temp_dir.join("remove.md"), "gone soon\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+
+        std::fs::write(temp_dir.join("untracked.md"), "new untracked\n").unwrap();
+        std::fs::write(temp_dir.join("edit.md"), "v2\n").unwrap();
+        std::fs::remove_file(temp_dir.join("remove.md")).unwrap();
+
+        let diffs = compute_workspace_diffs(&temp_dir);
+        let status_of = |name: &str| -> Option<String> {
+            diffs
+                .iter()
+                .find(|v| v.get("path").and_then(|x| x.as_str()) == Some(name))
+                .and_then(|v| v.get("status").and_then(|x| x.as_str()))
+                .map(|s| s.to_string())
+        };
+
+        assert_eq!(status_of("untracked.md").as_deref(), Some("new"));
+        assert_eq!(status_of("edit.md").as_deref(), Some("modified"));
+        assert_eq!(status_of("remove.md").as_deref(), Some("deleted"));
+        assert_eq!(status_of("keep.md"), None);
+        assert_eq!(diffs.len(), 3);
+        assert!(!temp_dir.join(".arunika").join("baseline").exists());
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn regression_workspace_diffs_ignore_gitignore_target_and_node_modules() {
+        let temp_dir = std::env::temp_dir().join(format!("arunika_reg_ignore_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(temp_dir.join("target").join("debug")).unwrap();
+        std::fs::create_dir_all(temp_dir.join("node_modules").join("pkg")).unwrap();
+        std::fs::create_dir_all(temp_dir.join("ignored_folder")).unwrap();
+
+        std::fs::write(temp_dir.join(".gitignore"), "*.log\nignored_folder/\nsecret.txt\n").unwrap();
+        std::fs::write(temp_dir.join("visible.md"), "initial\n").unwrap();
+        ensure_workspace_baseline(&temp_dir);
+
+        std::fs::write(temp_dir.join("visible.md"), "updated\n").unwrap();
+        std::fs::write(temp_dir.join("app.log"), "noisy log\n").unwrap();
+        std::fs::write(temp_dir.join("secret.txt"), "top secret\n").unwrap();
+        std::fs::write(temp_dir.join("ignored_folder").join("draft.md"), "ignored\n").unwrap();
+        std::fs::write(temp_dir.join("target").join("debug").join("artifact.txt"), "build\n").unwrap();
+        std::fs::write(temp_dir.join("node_modules").join("pkg").join("index.js"), "module\n").unwrap();
+
+        let diffs = compute_workspace_diffs(&temp_dir);
+        let paths: Vec<&str> = diffs
+            .iter()
+            .filter_map(|v| v.get("path").and_then(|x| x.as_str()))
+            .collect();
+
+        assert_eq!(paths, vec!["visible.md"]);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn regression_unset_workspace_performs_no_baseline_and_no_scan() {
+        let diffs = compute_workspace_diffs(Path::new(""));
+        assert!(diffs.is_empty());
+        let missing = std::env::temp_dir().join(format!("arunika_nonexistent_{}", crate::paths::now_ms()));
+        let diffs_missing = compute_workspace_diffs(&missing);
+        assert!(diffs_missing.is_empty());
+        assert!(!missing.join(".arunika").join("baseline").exists());
     }
 }
