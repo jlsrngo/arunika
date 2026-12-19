@@ -313,10 +313,7 @@ fn run_agent_turn_inner(
         .collect();
 
     let req_timeout_ms = provider_timeout_ms(&cfg, provider_id);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_millis(req_timeout_ms))
-        .build()
-        .unwrap();
+    let client = crate::bridge::shared_http_client();
 
     if let Some(bg_handle) = rt
         .bg_compactions
@@ -526,6 +523,7 @@ fn run_agent_turn_inner(
 
             let mut req_builder = client
                 .post(format!("{}/chat/completions", base_url))
+                .timeout(std::time::Duration::from_millis(req_timeout_ms))
                 .header("Content-Type", "application/json")
                 .header("Authorization", format!("Bearer {}", api_key));
             for (k, v) in &extra_headers {
@@ -663,6 +661,7 @@ fn run_agent_turn_inner(
 
                         let mut retry_req = client
                             .post(format!("{}/chat/completions", base_url))
+                            .timeout(std::time::Duration::from_millis(req_timeout_ms))
                             .header("Content-Type", "application/json")
                             .header("Authorization", format!("Bearer {}", api_key));
                         for (k, v) in &extra_headers {

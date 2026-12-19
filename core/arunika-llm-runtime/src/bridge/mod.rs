@@ -26,6 +26,20 @@ use kiro::handle_kiro_request;
 
 pub const LOCAL_CLI_BRIDGE_PORT: u16 = 20188;
 
+pub fn shared_http_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(90))
+                .pool_idle_timeout(std::time::Duration::from_secs(90))
+                .tcp_keepalive(std::time::Duration::from_secs(30))
+                .build()
+                .expect("failed to build shared HTTP client")
+        })
+        .clone()
+}
+
 async fn origin_guard_middleware(req: Request, next: Next) -> Response {
     if let Some(origin) = req.headers().get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         let allowed = origin == "http://localhost"

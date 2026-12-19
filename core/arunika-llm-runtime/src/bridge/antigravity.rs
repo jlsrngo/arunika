@@ -58,10 +58,7 @@ async fn get_antigravity_project_id(access_token: &str) -> String {
         }
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .unwrap();
+    let client = super::shared_http_client();
 
     if let Ok(resp) = client
         .post("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
@@ -336,10 +333,7 @@ pub(crate) async fn handle_antigravity_request(body: Value, model: &str, is_stre
     });
 
     let url = "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse";
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
-        .build()
-        .unwrap();
+    let client = super::shared_http_client();
 
     let mut resp = match client
         .post(url)

@@ -168,10 +168,7 @@ pub(crate) async fn handle_codex_request(body: Value, model: &str, is_stream: bo
         }
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(90))
-        .build()
-        .unwrap();
+    let client = super::shared_http_client();
 
     let mut req_builder = client
         .post("https://chatgpt.com/backend-api/codex/responses")
