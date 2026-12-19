@@ -541,7 +541,12 @@ pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> 
         set_cached_live_models(norm, &[]);
         return (false, Vec::new());
     };
+    if cred.expires_at.map(|exp| now_ms() >= exp).unwrap_or(false) && norm != "opencode" {
+        set_cached_live_models(norm, &[]);
+        return (false, Vec::new());
+    }
 
+    let mut auth_rejected = false;
     let models: Vec<String> = match norm {
         "codex" => {
             let mut req = client
@@ -578,6 +583,10 @@ pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> 
                             .collect()
                     })
                     .unwrap_or_default(),
+                Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+                    auth_rejected = true;
+                    Vec::new()
+                }
                 _ => Vec::new(),
             }
         }
@@ -598,6 +607,10 @@ pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> 
                     .and_then(|v| v.get("models").and_then(|m| m.as_object()).cloned())
                     .map(|map| filter_antigravity_model_ids(map.keys().cloned()))
                     .unwrap_or_default(),
+                Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+                    auth_rejected = true;
+                    Vec::new()
+                }
                 _ => Vec::new(),
             }
         }
@@ -620,6 +633,10 @@ pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> 
                             .collect()
                     })
                     .unwrap_or_default(),
+                Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+                    auth_rejected = true;
+                    Vec::new()
+                }
                 _ => Vec::new(),
             }
         }
@@ -655,6 +672,10 @@ pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> 
                             .collect()
                     })
                     .unwrap_or_default(),
+                Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+                    auth_rejected = true;
+                    Vec::new()
+                }
                 _ => Vec::new(),
             }
         }
@@ -684,12 +705,20 @@ pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> 
                             .collect()
                     })
                     .unwrap_or_default(),
+                Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+                    auth_rejected = true;
+                    Vec::new()
+                }
                 _ => Vec::new(),
             }
         }
         _ => Vec::new(),
     };
 
+    if auth_rejected {
+        set_cached_live_models(norm, &[]);
+        return (false, Vec::new());
+    }
     if !models.is_empty() {
         set_cached_live_models(norm, &models);
     }

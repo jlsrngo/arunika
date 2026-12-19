@@ -906,18 +906,23 @@ mod origin_tests {
 
     #[tokio::test]
     async fn local_dispatch_accepts_large_multimodal_image_payload() {
-        let (create_status, _, create_body) = super::handle_local_request(
-            "POST",
-            "/api/session",
-            vec![("content-type".to_string(), "application/json".to_string())],
-            Some(serde_json::to_vec(&serde_json::json!({
-                "model": { "providerID": "local-cli", "id": "gemini-3.8-flash-low" }
-            })).unwrap()),
-        )
-        .await;
+        let rt = super::EngineRuntime::in_memory();
+        let (create_status, _, create_body) = rt
+            .dispatch_local(
+                "POST",
+                "/api/session",
+                vec![("content-type".to_string(), "application/json".to_string())],
+                Some(
+                    serde_json::to_vec(&serde_json::json!({
+                        "model": { "providerID": "local-cli", "id": "gemini-3.8-flash-low" }
+                    }))
+                    .unwrap(),
+                ),
+            )
+            .await;
         assert_eq!(create_status, 200);
         let sess_json: serde_json::Value = serde_json::from_slice(&create_body).unwrap();
-        let sid = sess_json["data"]["id"].as_str().unwrap();
+        let sid = sess_json["data"]["id"].as_str().unwrap().to_string();
 
         let large_b64 = format!("data:image/png;base64,{}", "A".repeat(5 * 1024 * 1024));
         let prompt_payload = serde_json::json!({
@@ -930,13 +935,20 @@ mod origin_tests {
                 }]
             }
         });
-        let (prompt_status, _, resp_body) = super::handle_local_request(
-            "POST",
-            &format!("/api/session/{}/prompt", sid),
-            vec![("content-type".to_string(), "application/json".to_string())],
-            Some(serde_json::to_vec(&prompt_payload).unwrap()),
-        )
-        .await;
+        let (prompt_status, _, resp_body) = rt
+            .dispatch_local(
+                "POST",
+                &format!("/api/session/{}/prompt", sid),
+                vec![("content-type".to_string(), "application/json".to_string())],
+                Some(serde_json::to_vec(&prompt_payload).unwrap()),
+            )
+            .await;
+        let _ = rt
+            .dispatch_local("POST", &format!("/api/session/{}/abort", sid), vec![], None)
+            .await;
+        let _ = rt
+            .dispatch_local("DELETE", &format!("/api/session/{}", sid), vec![], None)
+            .await;
         assert_ne!(prompt_status, 413, "Should NOT reject with 413 Payload Too Large");
         assert_eq!(prompt_status, 200, "Should accept 5MB image prompt: {}", String::from_utf8_lossy(&resp_body));
     }
