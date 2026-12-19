@@ -509,13 +509,6 @@ impl KnowledgePage {
         .detach();
     }
 
-    fn node_edge_count(&self, id: &str) -> usize {
-        self.edges
-            .iter()
-            .filter(|e| e.source_id == id || e.target_id == id)
-            .count()
-    }
-
     fn render_graph_canvas(
         &self,
         filtered: &[&KnowledgeNode],

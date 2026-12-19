@@ -122,7 +122,7 @@ impl EngineRuntime {
         let clamped_limit = limit.clamp(1, 500);
 
         self.session_state.with_store(|store| {
-            let mut items: Vec<Value> = store
+            let mut refs: Vec<&Value> = store
                 .sessions
                 .values()
                 .filter(|s| {
@@ -138,17 +138,8 @@ impl EngineRuntime {
                         true
                     }
                 })
-                .map(|s| {
-                    let mut obj = s.clone();
-                    let sid = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                    let (msg_count, short_preview) =
-                        session::stats::compute_session_stats(store.messages.get(sid));
-                    obj["messageCount"] = json!(msg_count);
-                    obj["lastMessagePreview"] = Value::String(short_preview);
-                    obj
-                })
                 .collect();
-            items.sort_by(|a, b| {
+            refs.sort_by(|a, b| {
                 let ta = a
                     .pointer("/time/updated")
                     .and_then(|v| v.as_u64())
@@ -159,10 +150,20 @@ impl EngineRuntime {
                     .unwrap_or(0);
                 tb.cmp(&ta)
             });
-            if items.len() > clamped_limit {
-                items.truncate(clamped_limit);
+            if refs.len() > clamped_limit {
+                refs.truncate(clamped_limit);
             }
-            items
+            refs.into_iter()
+                .map(|s| {
+                    let mut obj = s.clone();
+                    let sid = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    let (msg_count, short_preview) =
+                        session::stats::compute_session_stats(store.messages.get(sid));
+                    obj["messageCount"] = json!(msg_count);
+                    obj["lastMessagePreview"] = Value::String(short_preview);
+                    obj
+                })
+                .collect()
         })
     }
 
