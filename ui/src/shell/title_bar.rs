@@ -12,7 +12,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div,
+    prelude::FluentBuilder as _, px,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,7 +86,8 @@ where
     } else {
         IconName::Moon
     };
-    let max_icon = if window.is_maximized() {
+    let is_fullscreen = window.is_fullscreen();
+    let max_icon = if is_fullscreen || window.is_maximized() {
         IconName::WindowRestore
     } else {
         IconName::WindowMaximize
@@ -295,7 +297,9 @@ where
                 .flex_1()
                 .h_full()
                 .min_w(px(24.))
-                .window_control_area(WindowControlArea::Drag),
+                .when(!is_fullscreen, |d| {
+                    d.window_control_area(WindowControlArea::Drag)
+                }),
         )
         .child(
             div()
@@ -346,10 +350,19 @@ where
                         .flex()
                         .items_center()
                         .justify_center()
+                        .cursor_pointer()
                         .text_color(cx.theme().secondary_foreground)
                         .hover(|s| s.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
                         .active(|s| s.bg(cx.theme().secondary_active))
-                        .window_control_area(WindowControlArea::Min)
+                        .when(!is_fullscreen, |d| {
+                            d.window_control_area(WindowControlArea::Min)
+                        })
+                        .on_click(|_, window, _| {
+                            if window.is_fullscreen() {
+                                window.toggle_fullscreen();
+                            }
+                            window.minimize_window();
+                        })
                         .child(Icon::new(IconName::WindowMinimize).small()),
                 )
                 .child(
@@ -360,10 +373,20 @@ where
                         .flex()
                         .items_center()
                         .justify_center()
+                        .cursor_pointer()
                         .text_color(cx.theme().secondary_foreground)
                         .hover(|s| s.bg(cx.theme().secondary_hover).text_color(cx.theme().foreground))
                         .active(|s| s.bg(cx.theme().secondary_active))
-                        .window_control_area(WindowControlArea::Max)
+                        .when(!is_fullscreen, |d| {
+                            d.window_control_area(WindowControlArea::Max)
+                        })
+                        .on_click(|_, window, _| {
+                            if window.is_fullscreen() {
+                                window.toggle_fullscreen();
+                            } else {
+                                window.zoom_window();
+                            }
+                        })
                         .child(Icon::new(max_icon).small()),
                 )
                 .child(
@@ -374,10 +397,16 @@ where
                         .flex()
                         .items_center()
                         .justify_center()
+                        .cursor_pointer()
                         .text_color(cx.theme().secondary_foreground)
                         .hover(|s| s.bg(cx.theme().danger).text_color(cx.theme().danger_foreground))
                         .active(|s| s.bg(cx.theme().danger_active).text_color(cx.theme().danger_foreground))
-                        .window_control_area(WindowControlArea::Close)
+                        .when(!is_fullscreen, |d| {
+                            d.window_control_area(WindowControlArea::Close)
+                        })
+                        .on_click(|_, window, _| {
+                            window.remove_window();
+                        })
                         .child(Icon::new(IconName::WindowClose).small()),
                 ),
         )
