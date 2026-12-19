@@ -2,13 +2,12 @@ use crate::assets::arunika_logo;
 use crate::shell::{
     CloseFolder, ExitWindow, NavigateHistory, NavigateKnowledge, NavigateSettings, NavigateTasks,
     NavigateWorkstation, NewSession, OpenDeckFile, OpenFolder, OpenGridFile, OpenPdfFile,
-    OpenQuickOpenFiles, OpenQuickOpenSessions, OpenWordFile, OpenWorkspaceSearch, SaveActiveTab,
-    SetThemeDark, SetThemeLight, ToggleFullscreen, ToggleLeftPanel, ToggleRightPanel,
-    ToggleWordWrap,
+    OpenQuickOpenFiles, OpenWordFile, SaveActiveTab, SetThemeDark, SetThemeLight,
+    ToggleFullscreen, ToggleLeftPanel, ToggleRightPanel, ToggleWordWrap,
 };
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -57,23 +56,27 @@ impl AppRoute {
     }
 }
 
-pub struct TitleBarActions<T, S> {
+pub struct TitleBarActions<T, S, Fs, Sw> {
     pub on_toggle_theme: T,
     pub on_open_settings: S,
+    pub on_find_in_session: Fs,
+    pub on_search_workspace: Sw,
 }
 
-pub fn render_title_bar<T, S>(
+pub fn render_title_bar<T, S, Fs, Sw>(
     action_focus: FocusHandle,
     left_open: bool,
     right_open: bool,
     word_wrap: bool,
-    actions: TitleBarActions<T, S>,
+    actions: TitleBarActions<T, S, Fs, Sw>,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement
 where
     T: Fn(&mut Window, &mut App) + 'static,
-    S: Fn(&mut Window, &mut App) + 'static,
+    S: Fn(&mut Window, &mut App) + Clone + 'static,
+    Fs: Fn(&mut Window, &mut App) + Clone + 'static,
+    Sw: Fn(&mut Window, &mut App) + Clone + 'static,
 {
     let is_dark = cx.theme().mode.is_dark();
     let theme_icon = if is_dark {
@@ -90,6 +93,10 @@ where
     let view_focus = action_focus.clone();
     let apps_focus = action_focus.clone();
     let help_focus = action_focus;
+    let on_settings_menu = actions.on_open_settings.clone();
+    let on_settings_btn = actions.on_open_settings;
+    let on_find_session = actions.on_find_in_session;
+    let on_search_ws = actions.on_search_workspace;
 
     div()
         .id("arunika-title-bar")
@@ -151,6 +158,9 @@ where
                                 .ghost()
                                 .small()
                                 .dropdown_menu(move |menu, _, _| {
+                                    let on_find = on_find_session.clone();
+                                    let on_search = on_search_ws.clone();
+                                    let on_pref = on_settings_menu.clone();
                                     menu.menu_with_icon("Undo", IconName::Undo, Box::new(Undo))
                                         .menu_with_icon("Redo", IconName::Redo, Box::new(Redo))
                                         .separator()
@@ -159,10 +169,22 @@ where
                                         .menu_with_icon("Paste", IconName::Inbox, Box::new(Paste))
                                         .menu_with_icon("Select All", IconName::Check, Box::new(SelectAll))
                                         .separator()
-                                        .menu_with_icon("Find in Session...", IconName::Search, Box::new(OpenQuickOpenSessions))
-                                        .menu_with_icon("Search in Workspace...", IconName::Search, Box::new(OpenWorkspaceSearch))
+                                        .item(
+                                            PopupMenuItem::new("Find in Session...")
+                                                .icon(Icon::new(IconName::Search))
+                                                .on_click(move |_, window, cx| on_find(window, cx)),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new("Search in Workspace...")
+                                                .icon(Icon::new(IconName::Search))
+                                                .on_click(move |_, window, cx| on_search(window, cx)),
+                                        )
                                         .separator()
-                                        .menu_with_icon("Preferences / Settings", IconName::Settings, Box::new(NavigateSettings))
+                                        .item(
+                                            PopupMenuItem::new("Preferences / Settings")
+                                                .icon(Icon::new(IconName::Settings))
+                                                .on_click(move |_, window, cx| on_pref(window, cx)),
+                                        )
                                 }),
                         )
                         .child(
@@ -254,7 +276,7 @@ where
                         .h(px(28.))
                         .rounded(ButtonRounded::Size(px(999.)))
                         .tooltip("Settings")
-                        .on_click(move |_, window, cx| (actions.on_open_settings)(window, cx)),
+                        .on_click(move |_, window, cx| on_settings_btn(window, cx)),
                 )
                 .child(
                     div()

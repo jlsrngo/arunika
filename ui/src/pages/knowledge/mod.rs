@@ -1152,26 +1152,14 @@ impl Render for KnowledgePage {
                     .min_w_0()
                     .min_h_0()
                     .h_full()
-                    .child(match self.view_mode {
-                        KnowledgeViewMode::Graph => {
-                            self.render_graph_canvas(&filtered, cx).into_any_element()
-                        }
-                        KnowledgeViewMode::List => div()
-                            .flex_1()
-                            .min_h_0()
-                            .p_5()
-                            .pt(px(64.))
-                            .child(self.render_list_view(cx))
-                            .into_any_element(),
-                    })
                     .child(
                         div()
-                            .absolute()
-                            .top_4()
-                            .left_0()
-                            .right_0()
+                            .w_full()
                             .flex()
                             .justify_center()
+                            .flex_shrink_0()
+                            .pt_4()
+                            .pb_2()
                             .px_4()
                             .child(
                                 div()
@@ -1262,6 +1250,17 @@ impl Render for KnowledgePage {
                                     ),
                             ),
                     )
+                    .child(match self.view_mode {
+                        KnowledgeViewMode::Graph => {
+                            self.render_graph_canvas(&filtered, cx).into_any_element()
+                        }
+                        KnowledgeViewMode::List => div()
+                            .flex_1()
+                            .min_h_0()
+                            .p_5()
+                            .child(self.render_list_view(cx))
+                            .into_any_element(),
+                    })
                     .when_some(self.banner.clone(), |this, (ok, msg)| {
                         this.child(
                             div()

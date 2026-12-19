@@ -824,6 +824,31 @@ impl Render for WorkstationShell {
                 });
             }
         };
+        let on_find_in_session = {
+            let view = view_entity.clone();
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| {
+                    shell.quick_open.update(cx, |m, cx| {
+                        m.open_mode(QuickOpenMode::Sessions, window, cx);
+                    });
+                });
+            }
+        };
+        let on_search_workspace = {
+            let view = view_entity.clone();
+            move |window: &mut Window, cx: &mut App| {
+                view.update(cx, |shell, cx| {
+                    shell.active_route = AppRoute::Workstation;
+                    shell.active_sidebar = SidebarView::Search;
+                    if !shell.dock_area.read(cx).is_dock_open(DockPlacement::Left) {
+                        shell.toggle_dock(DockPlacement::Left, window, cx);
+                    }
+                    shell.sync_hosts(cx);
+                    shell.search_panel.update(cx, |sp, cx| sp.focus_input(window, cx));
+                    cx.notify();
+                });
+            }
+        };
 
         div()
             .relative()
@@ -938,6 +963,8 @@ impl Render for WorkstationShell {
                 TitleBarActions {
                     on_toggle_theme,
                     on_open_settings: on_title_settings,
+                    on_find_in_session,
+                    on_search_workspace,
                 },
                 window,
                 cx,
