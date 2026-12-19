@@ -6,6 +6,7 @@ use crate::theme::tabular_nums;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
@@ -519,7 +520,7 @@ impl Render for TasksBoardPage {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(IconName::CircleCheck).size_4()),
+                                    .child(Icon::new(AssetIcon::Kanban).size_4()),
                             )
                             .child(
                                 div()
@@ -612,7 +613,7 @@ impl Render for TasksBoardPage {
                             )
                             .child(
                                 Button::new("tasks-toggle-history")
-                                    .icon(Icon::new(IconName::Inbox).xsmall())
+                                    .icon(Icon::new(AssetIcon::Clock).xsmall())
                                     .label(if showing_completed { "Board" } else { "History" })
                                     .secondary()
                                     .small()

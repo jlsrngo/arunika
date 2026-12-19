@@ -5,6 +5,7 @@ use crate::shell::{
     OpenPdfFile, OpenQuickOpenFiles, OpenWordFile, SaveActiveTab, SetThemeDark, SetThemeLight,
     ToggleFullscreen, ToggleLeftPanel, ToggleRightPanel, ToggleWordWrap,
 };
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -35,13 +36,13 @@ impl AppRoute {
         }
     }
 
-    pub fn icon(&self) -> IconName {
+    pub fn icon(&self) -> AssetIcon {
         match self {
-            Self::Workstation => IconName::LayoutDashboard,
-            Self::Tasks => IconName::CircleCheck,
-            Self::Knowledge => IconName::BookOpen,
-            Self::History => IconName::Inbox,
-            Self::Settings => IconName::Settings,
+            Self::Workstation => AssetIcon::MessageSquare,
+            Self::Tasks => AssetIcon::Kanban,
+            Self::Knowledge => AssetIcon::BookOpen,
+            Self::History => AssetIcon::Clock,
+            Self::Settings => AssetIcon::Settings,
         }
     }
 
@@ -143,15 +144,15 @@ where
                                 .small()
                                 .dropdown_menu(move |menu, _, _| {
                                     menu.action_context(file_focus.clone())
-                                        .menu_with_icon("New Session", IconName::Plus, Box::new(NewSession))
+                                        .menu_with_icon("New Session", AssetIcon::MessageSquarePlus, Box::new(NewSession))
                                         .menu_with_icon("Open Folder...", IconName::FolderOpen, Box::new(OpenFolder))
-                                        .menu_with_icon("Quick Open File...", IconName::Search, Box::new(OpenQuickOpenFiles))
-                                        .menu_with_icon("Save Document", IconName::Check, Box::new(SaveActiveTab))
+                                        .menu_with_icon("Quick Open File...", AssetIcon::FileSearch, Box::new(OpenQuickOpenFiles))
+                                        .menu_with_icon("Save Document", AssetIcon::Save, Box::new(SaveActiveTab))
                                         .separator()
-                                        .menu_with_icon("Close Folder", IconName::FolderClosed, Box::new(CloseFolder))
+                                        .menu_with_icon("Close Folder", AssetIcon::FolderX, Box::new(CloseFolder))
                                         .separator()
                                         .menu_with_icon("Preferences / Settings", IconName::Settings, Box::new(NavigateSettings))
-                                        .menu_with_icon("Exit Window", IconName::Close, Box::new(ExitWindow))
+                                        .menu_with_icon("Exit Window", AssetIcon::LogOut, Box::new(ExitWindow))
                                 })
                                 .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=File,open=true" } else { "menu=File,open=false" };
@@ -175,10 +176,10 @@ where
                                     menu.menu_with_icon("Undo", IconName::Undo, Box::new(Undo))
                                         .menu_with_icon("Redo", IconName::Redo, Box::new(Redo))
                                         .separator()
-                                        .menu_with_icon("Cut", IconName::Dash, Box::new(Cut))
+                                        .menu_with_icon("Cut", AssetIcon::Scissors, Box::new(Cut))
                                         .menu_with_icon("Copy", IconName::Copy, Box::new(Copy))
-                                        .menu_with_icon("Paste", IconName::Inbox, Box::new(Paste))
-                                        .menu_with_icon("Select All", IconName::Check, Box::new(SelectAll))
+                                        .menu_with_icon("Paste", AssetIcon::ClipboardPaste, Box::new(Paste))
+                                        .menu_with_icon("Select All", AssetIcon::CheckCheck, Box::new(SelectAll))
                                         .separator()
                                         .item(
                                             PopupMenuItem::new("Find in Session...")
@@ -187,7 +188,7 @@ where
                                         )
                                         .item(
                                             PopupMenuItem::new("Search in Workspace...")
-                                                .icon(Icon::new(IconName::Search))
+                                                .icon(Icon::new(AssetIcon::FolderSearch))
                                                 .on_click(move |_, window, cx| on_search(window, cx)),
                                         )
                                         .separator()
@@ -222,7 +223,7 @@ where
                                         .menu_with_check("Light", !is_dark, Box::new(SetThemeLight))
                                         .menu_with_check("Dark", is_dark, Box::new(SetThemeDark))
                                         .separator()
-                                        .menu_with_icon("Toggle Fullscreen", IconName::Maximize, Box::new(ToggleFullscreen))
+                                        .menu_with_icon("Toggle Fullscreen", AssetIcon::Maximize2, Box::new(ToggleFullscreen))
                                 })
                                 .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=View,open=true" } else { "menu=View,open=false" };
@@ -241,15 +242,15 @@ where
                                 .small()
                                 .dropdown_menu(move |menu, _, _| {
                                     menu.action_context(apps_focus.clone())
-                                        .menu_with_icon("GridCraft  (.xlsx / .csv)", IconName::LayoutDashboard, Box::new(OpenGridFile))
+                                        .menu_with_icon("GridCraft  (.xlsx / .csv)", AssetIcon::Table2, Box::new(OpenGridFile))
                                         .menu_with_icon("WordCraft  (.docx / .md)", IconName::FileText, Box::new(OpenWordFile))
-                                        .menu_with_icon("PdfCraft  (.pdf)", IconName::BookOpen, Box::new(OpenPdfFile))
-                                        .menu_with_icon("DeckCraft  (.pptx)", IconName::Frame, Box::new(OpenDeckFile))
+                                        .menu_with_icon("PdfCraft  (.pdf)", AssetIcon::FileType, Box::new(OpenPdfFile))
+                                        .menu_with_icon("DeckCraft  (.pptx)", AssetIcon::Presentation, Box::new(OpenDeckFile))
                                         .separator()
-                                        .menu_with_icon("Workstation", IconName::LayoutDashboard, Box::new(NavigateWorkstation))
-                                        .menu_with_icon("Tasks", IconName::CircleCheck, Box::new(NavigateTasks))
-                                        .menu_with_icon("Knowledge", IconName::BookOpen, Box::new(NavigateKnowledge))
-                                        .menu_with_icon("History", IconName::Inbox, Box::new(NavigateHistory))
+                                        .menu_with_icon("Workstation", AppRoute::Workstation.icon(), Box::new(NavigateWorkstation))
+                                        .menu_with_icon("Tasks", AppRoute::Tasks.icon(), Box::new(NavigateTasks))
+                                        .menu_with_icon("Knowledge", AppRoute::Knowledge.icon(), Box::new(NavigateKnowledge))
+                                        .menu_with_icon("History", AppRoute::History.icon(), Box::new(NavigateHistory))
                                 })
                                 .on_open_change(|open, _, _| {
                                     let tag = if *open { "menu=Apps,open=true" } else { "menu=Apps,open=false" };
@@ -268,9 +269,9 @@ where
                                 .small()
                                 .dropdown_menu(move |menu, _, _| {
                                     menu.action_context(help_focus.clone())
-                                        .menu_with_icon("Knowledge & Rules", IconName::BookOpen, Box::new(NavigateKnowledge))
+                                        .menu_with_icon("Knowledge & Rules", AssetIcon::BookOpenCheck, Box::new(NavigateKnowledge))
                                         .separator()
-                                        .link_with_icon("Documentation", IconName::FileText, "https://github.com/jlsrngo/arunika#readme")
+                                        .link_with_icon("Documentation", AssetIcon::FileCode, "https://github.com/jlsrngo/arunika#readme")
                                         .link_with_icon("GitHub Repository", IconName::Github, "https://github.com/jlsrngo/arunika")
                                         .link_with_icon("Report an Issue", IconName::TriangleAlert, "https://github.com/jlsrngo/arunika/issues")
                                         .separator()

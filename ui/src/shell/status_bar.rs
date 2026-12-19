@@ -1,6 +1,6 @@
-use crate::assets::{history_icon, kanban_icon, message_square_icon, wifi_icon};
 use crate::shell::title_bar::AppRoute;
 use crate::theme::tabular_nums;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _};
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -135,21 +135,11 @@ where
                         .text_xs()
                         .text_color(text_color)
                         .on_click(move |_, window, cx| on_select(route, window, cx))
-                        .child(match route {
-                            AppRoute::Workstation => message_square_icon(px(14.))
-                                .text_color(icon_color)
-                                .into_any_element(),
-                            AppRoute::Tasks => kanban_icon(px(14.))
-                                .text_color(icon_color)
-                                .into_any_element(),
-                            AppRoute::History => history_icon(px(14.))
-                                .text_color(icon_color)
-                                .into_any_element(),
-                            _ => Icon::new(route.icon())
+                        .child(
+                            Icon::new(route.icon())
                                 .size(px(14.))
-                                .text_color(icon_color)
-                                .into_any_element(),
-                        })
+                                .text_color(icon_color),
+                        )
                         .child(route.label())
                 })),
         )
@@ -175,7 +165,8 @@ where
                         .text_color(cx.theme().secondary_foreground)
                         .font_features(tabular_nums())
                         .child(
-                            wifi_icon(px(14.))
+                            Icon::new(AssetIcon::Wifi)
+                                .size(px(14.))
                                 .text_color(cx.theme().secondary_foreground),
                         )
                         .child(run_text),

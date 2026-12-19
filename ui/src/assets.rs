@@ -13,6 +13,32 @@ const HISTORY_ICON_SVG: &[u8] = include_bytes!("../assets/history.svg");
 const MESSAGE_SQUARE_ICON_SVG: &[u8] = include_bytes!("../assets/message-square.svg");
 const KANBAN_ICON_SVG: &[u8] = include_bytes!("../assets/kanban.svg");
 
+gpui_kit::assets::icon_assets!(
+    ExtraLucideAssets,
+    [
+        Scissors,
+        ClipboardPaste,
+        Save,
+        FileSearch,
+        FolderSearch,
+        Presentation,
+        Table2,
+        FileType,
+        LogOut,
+        CheckCheck,
+        FolderX,
+        MessageSquarePlus,
+        BookOpenCheck,
+        FileCode,
+        Clock,
+        Trash,
+        Maximize2,
+        MessageSquare,
+        Kanban,
+        Wifi
+    ]
+);
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ArunikaAssets;
 
@@ -24,7 +50,12 @@ impl AssetSource for ArunikaAssets {
             HISTORY_ICON_PATH => Ok(Some(Cow::Borrowed(HISTORY_ICON_SVG))),
             MESSAGE_SQUARE_ICON_PATH => Ok(Some(Cow::Borrowed(MESSAGE_SQUARE_ICON_SVG))),
             KANBAN_ICON_PATH => Ok(Some(Cow::Borrowed(KANBAN_ICON_SVG))),
-            _ => gpui_kit::assets::Assets.load(path),
+            _ => {
+                if let Some(bytes) = ExtraLucideAssets.load(path)? {
+                    return Ok(Some(bytes));
+                }
+                gpui_kit::assets::Assets.load(path)
+            }
         }
     }
 
@@ -41,6 +72,7 @@ impl AssetSource for ArunikaAssets {
                 items.push(extra.into());
             }
         }
+        items.extend(ExtraLucideAssets.list(path)?);
         Ok(items)
     }
 }

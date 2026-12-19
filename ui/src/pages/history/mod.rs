@@ -4,6 +4,7 @@ use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -310,7 +311,7 @@ impl Render for HistoryPage {
                                 cx.notify();
                             })),
                         Button::new("hist-tab-active")
-                            .icon(Icon::new(IconName::Inbox).xsmall())
+                            .icon(Icon::new(AssetIcon::MessageSquare).xsmall())
                             .label(format!("Active Conversations ({})", active_cnt))
                             .rounded(ButtonRounded::Size(px(999.)))
                             .with_variant(if self.filter_tab == HistoryFilterTab::Active {
@@ -324,7 +325,7 @@ impl Render for HistoryPage {
                                 cx.notify();
                             })),
                         Button::new("hist-tab-empty")
-                            .icon(Icon::new(IconName::Delete).xsmall())
+                            .icon(Icon::new(AssetIcon::Trash).xsmall())
                             .label(format!("Empty Stubs ({})", empty_cnt))
                             .rounded(ButtonRounded::Size(px(999.)))
                             .with_variant(if self.filter_tab == HistoryFilterTab::Empty {
@@ -500,7 +501,7 @@ impl Render for HistoryPage {
                                                                         .items_center()
                                                                         .justify_center()
                                                                         .child(
-                                                                            Icon::new(IconName::Inbox)
+                                                                            Icon::new(AssetIcon::MessageSquare)
                                                                                 .size_4()
                                                                                 .text_color(cx.theme().secondary_foreground),
                                                                         ),
@@ -565,7 +566,7 @@ impl Render for HistoryPage {
                                                                             ),
                                                                         ))
                                                                         .icon(Icon::new(
-                                                                            IconName::Delete,
+                                                                            AssetIcon::Trash,
                                                                         )
                                                                         .xsmall())
                                                                         .ghost()
