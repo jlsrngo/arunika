@@ -252,7 +252,16 @@ pub fn is_zen_active() -> bool {
     {
         return true;
     }
-    detect_active_pos_port().is_some()
+    if let Some(cache) = POS_SCAN_CACHE.get() {
+        if let Ok(guard) = cache.lock() {
+            if let Some((ts, Some(_))) = &*guard {
+                if ts.elapsed() < POS_SCAN_CACHE_TTL {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 pub fn zen_tool_definitions() -> Vec<Value> {
