@@ -648,51 +648,52 @@ fn draw_slide_placeholder(
                 let max_y = *y_pt + *h_pt;
                 let mut y = *y_pt + 18.0;
                 for paragraph in paragraphs {
-                    let raw_text = paragraph
-                        .iter()
-                        .map(|run| run.text.as_str())
-                        .collect::<String>();
-                    if raw_text.is_empty() {
+                    let has_text = paragraph.iter().any(|run| !run.text.is_empty());
+                    if !has_text {
                         y += 10.0;
                         continue;
                     }
-                    let size = paragraph
-                        .iter()
-                        .find_map(|run| run.font_size_pt)
-                        .unwrap_or(18.0);
-                    let color_hex = paragraph
-                        .iter()
-                        .find_map(|run| run.color.as_deref())
-                        .unwrap_or(&doc.theme.text_color);
-                    let has_underline = paragraph.iter().any(|run| run.underline);
-                    let is_bold = paragraph.iter().any(|run| run.bold);
-                    let is_italic = paragraph.iter().any(|run| run.italic);
-                    let para_font = font_set.pick(is_bold, is_italic);
-                    let full = if *bullet {
-                        format!("• {raw_text}")
-                    } else {
-                        raw_text
-                    };
-                    let max_chars = ((*w_pt / (size * 0.54).max(4.0)).floor() as usize).max(8);
-                    for line in wrap_lines(&full, max_chars) {
+                    let lines = layout_styled_paragraph_lines(
+                        paragraph,
+                        *bullet,
+                        *w_pt,
+                        &doc.theme.text_color,
+                    );
+                    for line in lines {
                         if *h_pt > 0.0 && y > max_y {
                             break;
                         }
-                        let x = aligned_x(*x_pt, *w_pt, &line, size, *align);
-                        surf.set_fill(Some(parse_color(color_hex)));
-                        surf.draw_text(
-                            krilla::geom::Point::from_xy(x, y),
-                            para_font.clone(),
-                            size,
-                            &line,
-                            false,
-                            krilla::text::TextDirection::Auto,
-                        );
-                        if has_underline {
-                            let uw = estimate_text_width(&line, size);
-                            draw_line(surf, x, y + 2.0, x + uw, y + 2.0, color_hex, 0.8);
+                        let line_max_size = line
+                            .iter()
+                            .map(|seg| seg.size)
+                            .fold(14.0_f32, f32::max);
+                        let line_width: f32 = line
+                            .iter()
+                            .map(|seg| estimate_text_width(&seg.text, seg.size))
+                            .sum();
+                        let mut cur_x = match align {
+                            TextAlign::Left => *x_pt,
+                            TextAlign::Center => *x_pt + ((*w_pt - line_width) * 0.5).max(0.0),
+                            TextAlign::Right => *x_pt + (*w_pt - line_width).max(0.0),
+                        };
+                        for seg in &line {
+                            let seg_font = font_set.pick(seg.bold, seg.italic);
+                            surf.set_fill(Some(parse_color(&seg.color)));
+                            surf.draw_text(
+                                krilla::geom::Point::from_xy(cur_x, y),
+                                seg_font.clone(),
+                                seg.size,
+                                &seg.text,
+                                false,
+                                krilla::text::TextDirection::Auto,
+                            );
+                            let seg_w = estimate_text_width(&seg.text, seg.size);
+                            if seg.underline {
+                                draw_line(surf, cur_x, y + 2.0, cur_x + seg_w, y + 2.0, &seg.color, 0.8);
+                            }
+                            cur_x += seg_w;
                         }
-                        y += size * 1.35;
+                        y += line_max_size * 1.35;
                     }
                 }
             }
@@ -1117,6 +1118,77 @@ fn draw_smartart(
             }
         }
     }
+}
+
+struct StyledLineSegment {
+    text: String,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    color: String,
+    size: f32,
+}
+
+fn layout_styled_paragraph_lines(
+    paragraph: &[crate::model::TextRun],
+    bullet: bool,
+    max_width_pt: f32,
+    default_color: &str,
+) -> Vec<Vec<StyledLineSegment>> {
+    let limit = max_width_pt.max(24.0);
+    let mut lines: Vec<Vec<StyledLineSegment>> = vec![Vec::new()];
+    let mut cur_w = 0.0_f32;
+    let mut need_bullet = bullet;
+
+    for run in paragraph {
+        if run.text.is_empty() && !need_bullet {
+            continue;
+        }
+        let size = run.font_size_pt.unwrap_or(18.0);
+        let color = run.color.as_deref().unwrap_or(default_color).to_string();
+        let mut raw = run.text.clone();
+        if need_bullet {
+            raw = format!("• {}", raw);
+            need_bullet = false;
+        }
+
+        for word in raw.split_inclusive(' ') {
+            let word_w = estimate_text_width(word, size);
+            let current_line = lines.last().unwrap();
+            if !current_line.is_empty() && cur_w + word_w > limit {
+                lines.push(Vec::new());
+                cur_w = 0.0;
+            }
+            let target_line = lines.last_mut().unwrap();
+            if let Some(last_seg) = target_line.last_mut() {
+                if last_seg.bold == run.bold
+                    && last_seg.italic == run.italic
+                    && last_seg.underline == run.underline
+                    && last_seg.color == color
+                    && (last_seg.size - size).abs() < 0.01
+                {
+                    last_seg.text.push_str(word);
+                    cur_w += word_w;
+                    continue;
+                }
+            }
+            target_line.push(StyledLineSegment {
+                text: word.to_string(),
+                bold: run.bold,
+                italic: run.italic,
+                underline: run.underline,
+                color: color.clone(),
+                size,
+            });
+            cur_w += word_w;
+        }
+    }
+
+    lines.retain(|l| !l.is_empty());
+    if lines.is_empty() {
+        lines.push(Vec::new());
+    }
+    lines
 }
 
 fn resolve_font_set(custom_bytes: Option<&[u8]>) -> Result<PdfFontSet> {
@@ -1994,5 +2066,49 @@ mod tests {
 
         let pdf = export_pdf_bytes(&deck, &PdfOptions::default()).unwrap();
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    #[test]
+    fn pdf_renders_mixed_inline_styled_runs_in_single_paragraph() {
+        let mut deck = DeckDocument::new("Mixed Inline Runs");
+        let mut s1 = Slide::default();
+        s1.title = "Inline Styling".to_string();
+        s1.elements.push(SlideElement::TextBox {
+            x_pt: 48.0,
+            y_pt: 120.0,
+            w_pt: 320.0,
+            h_pt: 160.0,
+            paragraphs: vec![vec![
+                TextRun {
+                    text: "Bold Red ".to_string(),
+                    bold: true,
+                    color: Some("#DC2626".to_string()),
+                    font_size_pt: Some(16.0),
+                    ..Default::default()
+                },
+                TextRun {
+                    text: "Italic Blue ".to_string(),
+                    italic: true,
+                    color: Some("#2563EB".to_string()),
+                    font_size_pt: Some(14.0),
+                    ..Default::default()
+                },
+                TextRun {
+                    text: "Underlined Green across wrapping boundary".to_string(),
+                    underline: true,
+                    color: Some("#16A34A".to_string()),
+                    font_size_pt: Some(14.0),
+                    ..Default::default()
+                },
+            ]],
+            align: TextAlign::Center,
+            fill_color: None,
+            bullet: true,
+        });
+        deck.slides.push(s1);
+
+        let pdf = export_pdf_bytes(&deck, &PdfOptions::default()).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(pdf.len() > 1500);
     }
 }
