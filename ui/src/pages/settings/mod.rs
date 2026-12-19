@@ -7,8 +7,9 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
-    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use model::{
     AccountProfile, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs, PosStatusInfo,
@@ -1477,7 +1478,9 @@ impl SettingsPage {
                                                         .px_2()
                                                         .py(px(1.))
                                                         .rounded_md()
-                                                        .bg(cx.theme().secondary)
+                                                        .bg(cx.theme().background)
+                                                        .border_1()
+                                                        .border_color(cx.theme().border)
                                                         .text_size(px(11.))
                                                         .text_color(cx.theme().secondary_foreground)
                                                         .child(item.provider_type.clone()),
@@ -1835,7 +1838,9 @@ impl SettingsPage {
                                         .h(px(36.))
                                         .flex_shrink_0()
                                         .rounded_md()
-                                        .bg(cx.theme().secondary)
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -1867,7 +1872,9 @@ impl SettingsPage {
                                                         .px_2()
                                                         .py(px(1.))
                                                         .rounded_full()
-                                                        .bg(cx.theme().secondary)
+                                                        .bg(cx.theme().background)
+                                                        .border_1()
+                                                        .border_color(cx.theme().border)
                                                         .text_size(px(11.))
                                                         .text_color(if self.pos_status.connected {
                                                             cx.theme().success
@@ -2471,7 +2478,9 @@ impl SettingsPage {
                                         .h(px(36.))
                                         .flex_shrink_0()
                                         .rounded_md()
-                                        .bg(cx.theme().secondary)
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -2532,7 +2541,9 @@ impl SettingsPage {
                                     .h(px(36.))
                                     .flex_shrink_0()
                                     .rounded_md()
-                                    .bg(cx.theme().secondary)
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -2696,29 +2707,45 @@ impl Render for SettingsPage {
             .items_center()
             .flex_wrap()
             .gap_2()
-            .p_1()
-            .rounded_full()
-            .bg(cx.theme().sidebar)
+            .w_full()
             .flex_shrink_0();
         for tab in SettingsTab::all() {
             let is_active = self.active_tab == *tab;
             let target = *tab;
             tabs_row = tabs_row.child(
-                Button::new(SharedString::from(format!("settings-tab-{}", tab.id())))
-                    .icon(Icon::new(tab_icon(target)).xsmall())
-                    .label(target.label())
-                    .rounded(ButtonRounded::Size(px(999.)))
-                    .with_variant(if is_active {
-                        gpui_kit::component::button::ButtonVariant::Secondary
-                    } else {
-                        gpui_kit::component::button::ButtonVariant::Ghost
+                div()
+                    .id(SharedString::from(format!("settings-tab-{}", tab.id())))
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(36.))
+                    .px_4()
+                    .rounded_lg()
+                    .cursor_pointer()
+                    .border_1()
+                    .text_xs()
+                    .when(is_active, |d| {
+                        d.bg(cx.theme().secondary)
+                            .border_color(cx.theme().input)
+                            .text_color(cx.theme().foreground)
+                            .font_semibold()
                     })
-                    .small()
+                    .when(!is_active, |d| {
+                        d.bg(cx.theme().sidebar)
+                            .border_color(cx.theme().border)
+                            .text_color(cx.theme().secondary_foreground)
+                            .hover(|s| {
+                                s.bg(cx.theme().list_hover)
+                                    .text_color(cx.theme().foreground)
+                            })
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.active_tab = target;
                         this.status_banner = None;
                         cx.notify();
-                    })),
+                    }))
+                    .child(Icon::new(tab_icon(target)).xsmall())
+                    .child(target.label()),
             );
         }
 
@@ -2735,9 +2762,10 @@ impl Render for SettingsPage {
                 div()
                     .v_flex()
                     .w_full()
-                    .max_w(px(960.0))
+                    .max_w(px(1020.0))
                     .mx_auto()
-                    .gap_4()
+                    .gap_5()
+                    .pb_6()
                     .child(
                         div()
                             .v_flex()
@@ -2832,7 +2860,7 @@ impl Render for SettingsPage {
                         div()
                             .v_flex()
                             .w_full()
-                            .p_5()
+                            .p_6()
                             .rounded_xl()
                             .bg(cx.theme().sidebar)
                             .border_1()
