@@ -1088,6 +1088,13 @@ impl SettingsPage {
             };
 
             if connect_after {
+                let target_opt = target.clone();
+                let _ = this.update(cx, |page, cx| {
+                    for s in &mut page.cli_sources {
+                        s.active = s.id == target_opt;
+                    }
+                    cx.notify();
+                });
                 let action_res = engine
                     .dispatch_json(
                         "POST",
@@ -1095,20 +1102,8 @@ impl SettingsPage {
                         json!({ "target": target, "model": model }),
                     )
                     .await;
-                let status_res = engine
-                    .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
-                    .await;
-                let quota_res = engine
-                    .dispatch_json("GET", "/api/providers/local-cli/quotas", Value::Null)
-                    .await;
                 let _ = this.update(cx, |page, cx| {
                     page.cli_busy = false;
-                    if let Ok(v) = status_res {
-                        page.cli_sources = parse_cli_sources(&v);
-                    }
-                    if let Ok(q) = quota_res {
-                        page.cli_quotas = parse_cli_quota_buckets(&q);
-                    }
                     match action_res {
                         Ok(v) => {
                             let msg = v

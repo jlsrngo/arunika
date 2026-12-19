@@ -793,7 +793,9 @@ pub async fn handle_local_cli_connect(Json(body): Json<Value>) -> Response {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| default_mods.first().copied().unwrap_or("kiro/auto"));
 
-    harvest_all();
+    if get_credential(target).is_none() {
+        harvest_all();
+    }
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
 
     let base_url = format!("http://127.0.0.1:{}/v1", LOCAL_CLI_BRIDGE_PORT);
