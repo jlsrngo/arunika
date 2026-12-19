@@ -1557,7 +1557,17 @@ impl SettingsPage {
                 )
                 .await;
             let _ = this.update(cx, |page, cx| match res {
-                Ok(_) => page.set_banner(true, "Test notification sent.", cx),
+                Ok(v) => {
+                    if v.get("ok").and_then(|b| b.as_bool()) == Some(false) {
+                        let msg = v
+                            .get("error")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or("Failed to show desktop notification.");
+                        page.set_banner(false, format!("Notification error: {}", msg), cx);
+                    } else {
+                        page.set_banner(true, "Test notification sent.", cx);
+                    }
+                }
                 Err(e) => page.set_banner(false, format!("Notification error: {}", e), cx),
             });
         })
@@ -4012,10 +4022,13 @@ impl SettingsPage {
                                     Button::new("auto-check-updates")
                                         .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                         .label("Check Updates")
-                                        .ghost()
+                                        .secondary()
                                         .h(px(34.))
                                         .px_4()
                                         .rounded_full()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().input)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.check_for_updates(cx);
                                         })),

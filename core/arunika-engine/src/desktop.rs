@@ -1284,7 +1284,7 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
         .unwrap_or("Document response completed.")
         .to_string();
 
-    tokio::task::spawn_blocking(move || {
+    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
         #[cfg(windows)]
         {
             const ARUNIKA_ICON_BYTES: &[u8] = include_bytes!("../assets/128x128.png");
@@ -1314,28 +1314,55 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
             let b_xml = ps_escape(&xml_escape(&body));
             let icon_win_escaped = ps_escape(&icon_win_path);
             let icon_uri_escaped = ps_escape(&xml_escape(&icon_file_uri));
+            let tag = format!("arunika-{}", crate::paths::now_ms());
             let script = format!(
-                "try {{\n\
+                "$ErrorActionPreference = 'Stop'\n\
+                try {{\n\
                     New-Item -Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Arunika' -Force | Out-Null\n\
                     Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Arunika' -Name 'DisplayName' -Value 'Arunika' -Force\n\
                     Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Arunika' -Name 'IconUri' -Value '{}' -Force\n\
                     Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Arunika' -Name 'IconBackgroundColor' -Value '00000000' -Force\n\
                     [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null\n\
-                    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null\n\
+                    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null\n\
+                    $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Arunika')\n\
+                    if ($notifier.Setting -ne 'Enabled') {{\n\
+                        Write-Output ('SETTING:' + $notifier.Setting)\n\
+                        exit 0\n\
+                    }}\n\
                     $xml = New-Object Windows.Data.Xml.Dom.XmlDocument\n\
                     $xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text><image placement=\"appLogoOverride\" src=\"{}\"/></binding></visual></toast>')\n\
                     $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)\n\
-                    $toast.Tag = 'arunika-status'\n\
+                    $toast.Tag = '{}'\n\
                     $toast.Group = 'arunika'\n\
-                    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Arunika').Show($toast)\n\
-                }} catch {{}}",
-                icon_win_escaped, t_xml, b_xml, icon_uri_escaped
+                    $notifier.Show($toast)\n\
+                    Write-Output 'OK'\n\
+                }} catch {{\n\
+                    Write-Output ('ERR:' + $_.Exception.Message)\n\
+                }}",
+                icon_win_escaped, t_xml, b_xml, icon_uri_escaped, tag
             );
-            let _ = arunika_docs::run_powershell_script("notify", &script);
+            let out = arunika_docs::run_powershell_script("notify", &script)?;
+            if let Some(setting) = out.strip_prefix("SETTING:") {
+                return Err(format!("Windows notifications are disabled ({}).", setting.trim()));
+            }
+            if let Some(err) = out.strip_prefix("ERR:") {
+                return Err(err.trim().to_string());
+            }
+            Ok(out)
         }
-    });
+        #[cfg(not(windows))]
+        {
+            let _ = (&title, &body);
+            Ok("skipped".to_string())
+        }
+    })
+    .await;
 
-    Json(json!({ "ok": true }))
+    match result {
+        Ok(Ok(_)) => Json(json!({ "ok": true })),
+        Ok(Err(e)) => Json(json!({ "ok": false, "error": e })),
+        Err(e) => Json(json!({ "ok": false, "error": e.to_string() })),
+    }
 }
 
 async fn handle_check_updates() -> impl IntoResponse {
