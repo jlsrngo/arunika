@@ -2,6 +2,7 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -13,9 +14,10 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use model::{
-    AccountProfile, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs, PosStatusInfo,
-    ProviderItem, SettingsTab, automation_prefs_patch, mask_secret, parse_automation_prefs,
-    parse_cli_sources, parse_providers_list, provider_presets,
+    AccountProfile, CliQuotaWindow, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs,
+    PosStatusInfo, ProviderItem, SettingsTab, automation_prefs_patch, format_expiry_date,
+    mask_secret, parse_automation_prefs, parse_cli_quota_buckets, parse_cli_sources,
+    parse_providers_list, provider_presets,
 };
 use serde_json::{Value, json};
 
@@ -59,6 +61,8 @@ pub struct SettingsPage {
     provider_test_msg: Option<(bool, SharedString)>,
 
     cli_sources: Vec<CliSourceItem>,
+    cli_quotas: std::collections::HashMap<String, Vec<CliQuotaWindow>>,
+    expanded_cli: std::collections::HashSet<String>,
     cli_busy: bool,
 
     pos_host_input: Entity<InputState>,
@@ -120,6 +124,8 @@ impl SettingsPage {
             provider_test_msg: None,
 
             cli_sources: Vec::new(),
+            cli_quotas: std::collections::HashMap::new(),
+            expanded_cli: std::collections::HashSet::new(),
             cli_busy: false,
 
             pos_host_input: cx
@@ -220,6 +226,14 @@ impl SettingsPage {
                         timeout,
                     )
                     .await;
+                let quota_res = engine
+                    .dispatch_json_timeout(
+                        "GET",
+                        "/api/providers/local-cli/quotas",
+                        Value::Null,
+                        timeout,
+                    )
+                    .await;
                 let _ = this.update(cx, |page, cx| {
                     match cli_res {
                         Ok(v) => {
@@ -229,6 +243,9 @@ impl SettingsPage {
                         Err(e) => {
                             page.cli_state = SectionLoadState::Failed(e.into());
                         }
+                    }
+                    if let Ok(q) = quota_res {
+                        page.cli_quotas = parse_cli_quota_buckets(&q);
                     }
                     cx.notify();
                 });
@@ -857,10 +874,16 @@ impl SettingsPage {
             let status_res = engine
                 .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
                 .await;
+            let quota_res = engine
+                .dispatch_json("GET", "/api/providers/local-cli/quotas", Value::Null)
+                .await;
             let _ = this.update(cx, |page, cx| {
                 page.cli_busy = false;
                 if let Ok(v) = status_res {
                     page.cli_sources = parse_cli_sources(&v);
+                }
+                if let Ok(q) = quota_res {
+                    page.cli_quotas = parse_cli_quota_buckets(&q);
                 }
                 match action_res {
                     Ok(v) => {
@@ -872,6 +895,66 @@ impl SettingsPage {
                             .to_string();
                         page.set_banner(true, msg, cx);
                     }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_cli_quotas(&mut self, cx: &mut Context<Self>) {
+        if self.cli_busy {
+            return;
+        }
+        self.cli_busy = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let quota_res = engine
+                .dispatch_json("GET", "/api/providers/local-cli/quotas", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.cli_busy = false;
+                match quota_res {
+                    Ok(q) => {
+                        page.cli_quotas = parse_cli_quota_buckets(&q);
+                        page.set_banner(true, "Rate limit windows refreshed.", cx);
+                    }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn sign_out_cli(&mut self, source: String, cx: &mut Context<Self>) {
+        if self.cli_busy {
+            return;
+        }
+        self.cli_busy = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let del_res = engine
+                .dispatch_json(
+                    "DELETE",
+                    &format!("/api/providers/local-cli/{}", source),
+                    Value::Null,
+                )
+                .await;
+            let status_res = engine
+                .dispatch_json("GET", "/api/providers/local-cli/status", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.cli_busy = false;
+                if let Ok(v) = status_res {
+                    page.cli_sources = parse_cli_sources(&v);
+                }
+                page.cli_quotas.remove(&source);
+                match del_res {
+                    Ok(_) => page.set_banner(true, format!("Signed out of {}.", source), cx),
                     Err(e) => page.set_banner(false, e, cx),
                 }
                 cx.notify();
@@ -1779,8 +1862,22 @@ impl SettingsPage {
         let mut list = div().v_flex().gap_3();
         for cli in &self.cli_sources {
             let sid_refresh = cli.id.clone();
+            let sid_refresh_drawer = cli.id.clone();
             let sid_connect = cli.id.clone();
+            let sid_toggle = cli.id.clone();
+            let sid_signout = cli.id.clone();
+            let is_expanded = self.expanded_cli.contains(&cli.id);
             let is_ok = cli.connected && !cli.expired;
+            let windows = self
+                .cli_quotas
+                .get(&cli.id)
+                .cloned()
+                .filter(|w| !w.is_empty())
+                .unwrap_or_else(|| cli.quota_windows.clone());
+            let expiry_label = cli
+                .expires_at
+                .map(format_expiry_date)
+                .unwrap_or_else(|| "—".to_string());
             let status_label = if cli.connected {
                 if cli.expired {
                     "Expired"
@@ -1790,17 +1887,22 @@ impl SettingsPage {
             } else {
                 "Sign-in needed"
             };
-            list = list.child(
+            let mut card = div()
+                .v_flex()
+                .flex_shrink_0()
+                .rounded_xl()
+                .bg(cx.theme().secondary)
+                .border_1()
+                .border_color(cx.theme().border)
+                .overflow_hidden();
+
+            card = card.child(
                 div()
                     .h_flex()
                     .items_center()
                     .justify_between()
                     .gap_3()
                     .p_4()
-                    .rounded_lg()
-                    .bg(cx.theme().sidebar)
-                    .border_1()
-                    .border_color(cx.theme().border)
                     .child(
                         div()
                             .h_flex()
@@ -1817,8 +1919,10 @@ impl SettingsPage {
                                     .bg(if is_ok {
                                         cx.theme().foreground
                                     } else {
-                                        cx.theme().secondary
+                                        cx.theme().background
                                     })
+                                    .border_1()
+                                    .border_color(cx.theme().border)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -1912,12 +2016,35 @@ impl SettingsPage {
                                     })),
                             )
                             .child(
+                                Button::new(SharedString::from(format!("cli-expand-{}", cli.id)))
+                                    .icon(if is_expanded {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip(if is_expanded {
+                                        "Collapse Details"
+                                    } else {
+                                        "Expand Details"
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.expanded_cli.contains(&sid_toggle) {
+                                            this.expanded_cli.remove(&sid_toggle);
+                                        } else {
+                                            this.expanded_cli.insert(sid_toggle.clone());
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
                                 Button::new(SharedString::from(format!("cli-connect-{}", cli.id)))
                                     .label(if is_ok { "Connected" } else { "Connect" })
                                     .with_variant(if is_ok {
-                                        gpui_kit::component::button::ButtonVariant::Secondary
+                                        gpui_kit::component::button::ButtonVariant::Primary
                                     } else {
-                                        gpui_kit::component::button::ButtonVariant::Ghost
+                                        gpui_kit::component::button::ButtonVariant::Secondary
                                     })
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1930,6 +2057,161 @@ impl SettingsPage {
                             ),
                     ),
             );
+
+            if is_expanded {
+                let mut drawer = div()
+                    .v_flex()
+                    .gap_3()
+                    .p_4()
+                    .bg(cx.theme().background)
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .font_features(tabular_nums())
+                            .child(format!("Token expires: {}", expiry_label))
+                            .when(!cli.login_command.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_size(px(11.))
+                                        .child(cli.login_command.clone()),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Rate Limit Windows"),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "cli-quota-refresh-{}",
+                                    cli.id
+                                )))
+                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Refresh Rate Limit Windows")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.refresh_cli_quotas(cx);
+                                })),
+                            ),
+                    );
+
+                if windows.is_empty() {
+                    drawer = drawer.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(if cli.connected {
+                                "No quota windows reported yet. Click refresh to check."
+                            } else {
+                                "Sign in to view live rate limit windows."
+                            }),
+                    );
+                } else {
+                    for w in &windows {
+                        let pct = w.remaining.clamp(0.0, 100.0);
+                        let fill_pct = pct / 100.0;
+                        drawer = drawer.child(
+                            div()
+                                .v_flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_xs()
+                                        .font_features(tabular_nums())
+                                        .child(
+                                            div()
+                                                .text_color(cx.theme().secondary_foreground)
+                                                .child(w.label.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .child(format!("{:.0}%", pct)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(6.))
+                                        .rounded_full()
+                                        .bg(cx.theme().secondary)
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui_kit::relative(fill_pct as f32))
+                                                .rounded_full()
+                                                .bg(if w.exhausted {
+                                                    cx.theme().danger
+                                                } else {
+                                                    cx.theme().foreground
+                                                }),
+                                        ),
+                                ),
+                        );
+                    }
+                }
+
+                drawer = drawer.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            Button::new(SharedString::from(format!("cli-rtok-{}", cli.id)))
+                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .label("Refresh token")
+                                .secondary()
+                                .small()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.refresh_cli_action(
+                                        "/api/providers/local-cli/refresh",
+                                        json!({ "source": sid_refresh_drawer.clone() }),
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .when(cli.connected, |d| {
+                            d.child(
+                                Button::new(SharedString::from(format!("cli-signout-{}", cli.id)))
+                                    .icon(Icon::new(AssetIcon::LogOut).xsmall())
+                                    .label("Sign out")
+                                    .ghost()
+                                    .small()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.sign_out_cli(sid_signout.clone(), cx);
+                                    })),
+                            )
+                        }),
+                );
+
+                card = card.child(drawer);
+            }
+
+            list = list.child(card);
         }
         container.child(list)
     }

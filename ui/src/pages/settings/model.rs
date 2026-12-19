@@ -60,7 +60,14 @@ pub struct ProviderItem {
     pub is_cli: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CliQuotaWindow {
+    pub label: String,
+    pub remaining: f64,
+    pub exhausted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct CliSourceItem {
     pub id: String,
     pub display_name: String,
@@ -70,6 +77,9 @@ pub struct CliSourceItem {
     pub expired: bool,
     pub account_email: String,
     pub quota_summary: String,
+    pub expires_at: Option<u64>,
+    pub has_refresh_token: bool,
+    pub quota_windows: Vec<CliQuotaWindow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +237,14 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 .unwrap_or("")
                 .to_string();
             let quota_summary = format_quota_summary(entry.and_then(|e| e.get("quota")));
+            let expires_at = entry
+                .and_then(|e| e.get("expiresAt"))
+                .and_then(|v| v.as_u64());
+            let has_refresh_token = entry
+                .and_then(|e| e.get("hasRefreshToken"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let quota_windows = parse_windows_from_quota_value(entry.and_then(|e| e.get("quota")));
             CliSourceItem {
                 id: (*id).to_string(),
                 display_name: (*name).to_string(),
@@ -236,9 +254,102 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 expired,
                 account_email,
                 quota_summary,
+                expires_at,
+                has_refresh_token,
+                quota_windows,
             }
         })
         .collect()
+}
+
+fn parse_windows_from_quota_value(quota: Option<&Value>) -> Vec<CliQuotaWindow> {
+    let Some(q) = quota else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if let Some(arr) = q.get("windows").and_then(|v| v.as_array()) {
+        for w in arr {
+            let label = w
+                .get("label")
+                .or_else(|| w.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Usage")
+                .to_string();
+            let remaining = w
+                .get("remaining")
+                .or_else(|| w.get("remainingPercent"))
+                .or_else(|| w.get("remaining_percent"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .clamp(0.0, 100.0);
+            let exhausted = w
+                .get("exhausted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(remaining <= 0.0);
+            out.push(CliQuotaWindow {
+                label,
+                remaining,
+                exhausted,
+            });
+        }
+    }
+    out
+}
+
+pub fn parse_cli_quota_buckets(
+    val: &Value,
+) -> std::collections::HashMap<String, Vec<CliQuotaWindow>> {
+    let mut map = std::collections::HashMap::new();
+    let Some(list) = val.get("data").and_then(|v| v.as_array()) else {
+        return map;
+    };
+    for entry in list {
+        let Some(provider) = entry.get("provider").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let mut windows = Vec::new();
+        if let Some(buckets) = entry.get("buckets").and_then(|v| v.as_array()) {
+            for b in buckets {
+                let label = b
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Usage")
+                    .to_string();
+                let remaining = b
+                    .get("remaining")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 100.0);
+                let exhausted = b
+                    .get("exhausted")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(remaining <= 0.0);
+                windows.push(CliQuotaWindow {
+                    label,
+                    remaining,
+                    exhausted,
+                });
+            }
+        }
+        map.insert(provider.to_string(), windows);
+    }
+    map
+}
+
+pub fn format_expiry_date(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{:02}/{:02}/{}", d, m, year)
 }
 
 fn format_quota_summary(quota: Option<&Value>) -> String {
@@ -357,6 +468,22 @@ mod tests {
         assert!(agy.connected);
         assert_eq!(agy.account_email, "dev@arunika.app");
         assert_eq!(agy.quota_summary, "88% remaining");
+
+        let quotas = parse_cli_quota_buckets(&json!({
+            "data": [{
+                "provider": "kiro",
+                "ok": true,
+                "buckets": [{
+                    "label": "Credit (49/50)",
+                    "remaining": 98,
+                    "exhausted": false
+                }]
+            }]
+        }));
+        assert_eq!(quotas.get("kiro").unwrap().len(), 1);
+        assert_eq!(quotas["kiro"][0].label, "Credit (49/50)");
+        assert_eq!(quotas["kiro"][0].remaining, 98.0);
+        assert_eq!(format_expiry_date(1_797_638_400_000), "19/12/2026");
     }
 
     #[cfg(all(feature = "engine", not(feature = "no-engine")))]
