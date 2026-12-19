@@ -2,9 +2,10 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -1214,6 +1215,25 @@ impl SettingsPage {
             .border_color(cx.theme().border)
     }
 
+    fn render_input_box(state: &Entity<InputState>, cx: &App) -> impl IntoElement {
+        div()
+            .h(px(38.))
+            .w_full()
+            .h_flex()
+            .items_center()
+            .px_2p5()
+            .rounded_lg()
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().input)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(state).appearance(false).bordered(false)),
+            )
+    }
+
     fn render_models_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut container = div().v_flex().gap_4().w_full();
 
@@ -1350,7 +1370,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().muted_foreground)
                                             .child("Display Name"),
                                     )
-                                    .child(Input::new(&self.prov_name_input).small()),
+                                    .child(Self::render_input_box(&self.prov_name_input, cx)),
                             )
                             .child(
                                 div()
@@ -1364,7 +1384,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().muted_foreground)
                                             .child("Default Model"),
                                     )
-                                    .child(Input::new(&self.prov_model_input).small()),
+                                    .child(Self::render_input_box(&self.prov_model_input, cx)),
                             ),
                     )
                     .child(
@@ -1377,7 +1397,7 @@ impl SettingsPage {
                                     .text_color(cx.theme().muted_foreground)
                                     .child("Base URL"),
                             )
-                            .child(Input::new(&self.prov_url_input).small()),
+                            .child(Self::render_input_box(&self.prov_url_input, cx)),
                     )
                     .child(
                         div()
@@ -1389,7 +1409,7 @@ impl SettingsPage {
                                     .text_color(cx.theme().muted_foreground)
                                     .child("API Key"),
                             )
-                            .child(Input::new(&self.prov_key_input).small()),
+                            .child(Self::render_input_box(&self.prov_key_input, cx)),
                     ),
             );
 
@@ -1537,22 +1557,23 @@ impl SettingsPage {
                                 .flex_1()
                                 .min_w_0()
                                 .child(
-                                    Button::new(SharedString::from(format!("prov-toggle-{}", item.id)))
-                                        .label(if item.active { "ON" } else { "OFF" })
-                                        .rounded(ButtonRounded::Size(px(999.)))
-                                        .with_variant(if item.active {
-                                            gpui_kit::component::button::ButtonVariant::Primary
-                                        } else {
-                                            gpui_kit::component::button::ButtonVariant::Secondary
-                                        })
-                                        .xsmall()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.toggle_provider_active(
-                                                id_toggle.clone(),
-                                                next_active,
-                                                cx,
-                                            );
-                                        })),
+                                    div()
+                                        .pt_0p5()
+                                        .flex_shrink_0()
+                                        .child(
+                                            Switch::new(SharedString::from(format!(
+                                                "prov-toggle-{}",
+                                                item.id
+                                            )))
+                                            .checked(item.active)
+                                            .on_change(cx.listener(move |this, _, _, cx| {
+                                                this.toggle_provider_active(
+                                                    id_toggle.clone(),
+                                                    next_active,
+                                                    cx,
+                                                );
+                                            })),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -2060,7 +2081,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().secondary_foreground)
                                             .child("Host URL / Server Endpoint"),
                                     )
-                                    .child(Input::new(&self.pos_host_input).small()),
+                                    .child(Self::render_input_box(&self.pos_host_input, cx)),
                             )
                             .child(
                                 div()
@@ -2072,7 +2093,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().secondary_foreground)
                                             .child("API Key / Access Token"),
                                     )
-                                    .child(Input::new(&self.pos_key_input).small()),
+                                    .child(Self::render_input_box(&self.pos_key_input, cx)),
                             )
                             .child(
                                 div()
@@ -2090,7 +2111,7 @@ impl SettingsPage {
                                                     .text_color(cx.theme().secondary_foreground)
                                                     .child("Operator Username"),
                                             )
-                                            .child(Input::new(&self.pos_user_input).small()),
+                                            .child(Self::render_input_box(&self.pos_user_input, cx)),
                                     )
                                     .child(
                                         div()
@@ -2104,7 +2125,7 @@ impl SettingsPage {
                                                     .text_color(cx.theme().secondary_foreground)
                                                     .child("Operator Password / PIN"),
                                             )
-                                            .child(Input::new(&self.pos_pass_input).small()),
+                                            .child(Self::render_input_box(&self.pos_pass_input, cx)),
                                     ),
                             ),
                     )
@@ -2213,18 +2234,13 @@ impl SettingsPage {
                     ),
             )
             .child(
-                Button::new(SharedString::from(format!("auto-toggle-{}", id)))
-                    .label(if enabled { "ON" } else { "OFF" })
-                    .rounded(ButtonRounded::Size(px(999.)))
-                    .with_variant(if enabled {
-                        gpui_kit::component::button::ButtonVariant::Secondary
-                    } else {
-                        gpui_kit::component::button::ButtonVariant::Ghost
-                    })
-                    .xsmall()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_automation_pref(id, cx);
-                    })),
+                div().flex_shrink_0().child(
+                    Switch::new(SharedString::from(format!("auto-toggle-{}", id)))
+                        .checked(enabled)
+                        .on_change(cx.listener(move |this, _, _, cx| {
+                            this.toggle_automation_pref(id, cx);
+                        })),
+                ),
             )
     }
 
@@ -2370,19 +2386,14 @@ impl SettingsPage {
                                 ),
                         )
                         .child(
-                            Button::new("msg-enable-toggle")
-                                .label(if self.msg_enabled { "ON" } else { "OFF" })
-                                .rounded(ButtonRounded::Size(px(999.)))
-                                .with_variant(if self.msg_enabled {
-                                    gpui_kit::component::button::ButtonVariant::Secondary
-                                } else {
-                                    gpui_kit::component::button::ButtonVariant::Ghost
-                                })
-                                .xsmall()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.msg_enabled = !this.msg_enabled;
-                                    cx.notify();
-                                })),
+                            div().flex_shrink_0().child(
+                                Switch::new("msg-enable-toggle")
+                                    .checked(self.msg_enabled)
+                                    .on_change(cx.listener(|this, checked, _, cx| {
+                                        this.msg_enabled = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
                         ),
                 )
                 .child(
@@ -2399,7 +2410,7 @@ impl SettingsPage {
                                         .text_color(cx.theme().secondary_foreground)
                                         .child("Telegram Bot Token"),
                                 )
-                                .child(Input::new(&self.msg_token_input).small())
+                                .child(Self::render_input_box(&self.msg_token_input, cx))
                                 .child(
                                     div()
                                         .h_flex()
@@ -2426,7 +2437,7 @@ impl SettingsPage {
                                         .text_color(cx.theme().secondary_foreground)
                                         .child("Allowed Telegram User ID (Whitelist)"),
                                 )
-                                .child(Input::new(&self.msg_user_input).small())
+                                .child(Self::render_input_box(&self.msg_user_input, cx))
                                 .child(
                                     div()
                                         .text_size(px(11.))
@@ -2466,7 +2477,12 @@ impl SettingsPage {
                                     div()
                                         .h_flex()
                                         .gap_2()
-                                        .child(div().flex_1().min_w_0().child(Input::new(&self.msg_folder_input).small()))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(Self::render_input_box(&self.msg_folder_input, cx)),
+                                        )
                                         .child(
                                             Button::new("msg-browse-folder")
                                                 .icon(Icon::new(IconName::FolderOpen).xsmall())
@@ -2735,7 +2751,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().secondary_foreground)
                                             .child("Display Name"),
                                     )
-                                    .child(Input::new(&self.acc_name_input).small()),
+                                    .child(Self::render_input_box(&self.acc_name_input, cx)),
                             )
                             .child(
                                 div()
@@ -2747,7 +2763,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().secondary_foreground)
                                             .child("Email Address"),
                                     )
-                                    .child(Input::new(&self.acc_email_input).small()),
+                                    .child(Self::render_input_box(&self.acc_email_input, cx)),
                             )
                             .child(
                                 div()
@@ -2759,7 +2775,7 @@ impl SettingsPage {
                                             .text_color(cx.theme().secondary_foreground)
                                             .child("License Plan"),
                                     )
-                                    .child(Input::new(&self.acc_plan_input).small()),
+                                    .child(Self::render_input_box(&self.acc_plan_input, cx)),
                             ),
                     )
                     .child(
@@ -2867,9 +2883,9 @@ impl Render for SettingsPage {
                     .h_flex()
                     .items_center()
                     .gap_2()
-                    .h(px(36.))
+                    .h(px(38.))
                     .px_4()
-                    .rounded_lg()
+                    .rounded_xl()
                     .cursor_pointer()
                     .border_1()
                     .text_xs()
