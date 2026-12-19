@@ -267,6 +267,9 @@ impl WorkstationShell {
                 shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
                 shell.refresh_metrics_async("source_control.reverted_or_accepted", cx);
             }
+            SourceControlEvent::RequestOpenFolder => {
+                shell.explorer.update(cx, |exp, cx| exp.pick_folder_native(cx));
+            }
         });
 
         let sop_panel_sub = cx.subscribe_in(&sop_panel, window, |shell, _, event, window, cx| match event {

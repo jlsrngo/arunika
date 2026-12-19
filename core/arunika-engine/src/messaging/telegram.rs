@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Mutex, OnceLock,
@@ -225,11 +225,10 @@ pub async fn handle_telegram_message_on(
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.to_string())
         .or_else(|| get_active_session_folder())
-        .unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .to_string_lossy()
-                .to_string()
+        .or_else(|| {
+            crate::desktop::require_workspace_root()
+                .ok()
+                .map(|p| p.to_string_lossy().to_string())
         });
 
     if let Ok(mut guard) = TG_STATE
@@ -238,6 +237,21 @@ pub async fn handle_telegram_message_on(
     {
         guard.last_active = Some(now_iso());
     }
+
+    let Some(target_dir) = target_dir else {
+        let _ = client
+            .post(format!(
+                "https://api.telegram.org/bot{}/sendMessage",
+                token
+            ))
+            .json(&json!({
+                "chat_id": chat_id,
+                "text": "workspace_not_set: Pilih folder kerja di Arunika Desktop terlebih dahulu."
+            }))
+            .send()
+            .await;
+        return;
+    };
 
     let reply_text = match text.as_str() {
         "/start" | "/help" => format!(

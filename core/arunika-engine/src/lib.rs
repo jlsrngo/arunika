@@ -1,5 +1,9 @@
 pub use arunika_contracts::perf;
 pub use arunika_llm_runtime::{arunika, bridge, cred_store, provider};
+pub use desktop::{
+    WorkspaceNotSet, clear_active_workspace_root, fallback_current_dir_for_tool,
+    require_workspace_root,
+};
 pub mod account;
 pub mod acp;
 pub mod api;

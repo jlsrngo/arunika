@@ -43,12 +43,15 @@ pub fn router() -> Router {
         .route("/files/table/parse-and-stats", post(formula_eval::handle_parse_and_stats))
 }
 
-fn resolve_base_dir(q: &HashMap<String, String>, headers: &HeaderMap) -> PathBuf {
+fn resolve_base_dir(
+    q: &HashMap<String, String>,
+    headers: &HeaderMap,
+) -> Result<PathBuf, crate::desktop::WorkspaceNotSet> {
     if let Some(dir) = q.get("directory").or_else(|| q.get("workspacePath")) {
         if !dir.trim().is_empty() {
             let norm = normalize_workspace_path(dir);
             crate::desktop::set_active_workspace_root(&norm);
-            return PathBuf::from(norm);
+            return Ok(PathBuf::from(norm));
         }
     }
     if let Some(hdr) = headers
@@ -60,15 +63,21 @@ fn resolve_base_dir(q: &HashMap<String, String>, headers: &HeaderMap) -> PathBuf
             let decoded = urlencoding_decode(hdr);
             let norm = normalize_workspace_path(&decoded);
             crate::desktop::set_active_workspace_root(&norm);
-            return PathBuf::from(norm);
+            return Ok(PathBuf::from(norm));
         }
     }
-    if let Some(root) = crate::desktop::get_active_workspace_root() {
-        if !root.trim().is_empty() {
-            return PathBuf::from(root);
-        }
-    }
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    crate::desktop::require_workspace_root()
+}
+
+fn workspace_not_set_error_response() -> Response {
+    (
+        StatusCode::PRECONDITION_FAILED,
+        Json(json!({
+            "error": "workspace_not_set",
+            "status": "workspace_not_set"
+        })),
+    )
+        .into_response()
 }
 
 pub fn urlencoding_decode(s: &str) -> String {
@@ -169,7 +178,13 @@ async fn handle_list(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return Json(json!({
+            "data": [],
+            "status": "workspace_not_set"
+        }))
+        .into_response();
+    };
     match list_dir_entries(&base_dir, q.get("path").map(|s| s.as_str())) {
         Ok(nodes) => Json(Value::Array(nodes)).into_response(),
         Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
@@ -259,7 +274,9 @@ async fn handle_content(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return workspace_not_set_error_response();
+    };
     let Some(req_path) = q.get("path") else {
         return (
             StatusCode::BAD_REQUEST,
@@ -316,7 +333,9 @@ async fn handle_write_content(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return workspace_not_set_error_response();
+    };
     let req_path = q
         .get("path")
         .map(|s| s.as_str())
@@ -764,6 +783,13 @@ pub fn extract_diffable_text_from_bytes(file_path: &Path, bytes: &[u8]) -> Strin
     }
 }
 
+static BASELINE_SPAWN_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+pub fn baseline_spawn_count() -> usize {
+    BASELINE_SPAWN_COUNT.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn ensure_workspace_baseline(base_dir: &Path) {
     if !base_dir.exists() || base_dir.join(".git").exists() {
         return;
@@ -773,6 +799,7 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
     if init_marker.exists() {
         return;
     }
+    BASELINE_SPAWN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _ = std::fs::create_dir_all(&baseline_root);
     let mut existing_files = Vec::new();
     collect_files_recursive(base_dir, base_dir, &mut existing_files, MAX_BASELINE_FILES);
@@ -808,6 +835,7 @@ pub fn schedule_workspace_baseline_bg(base_dir: PathBuf) {
     if init_marker.exists() {
         return;
     }
+    BASELINE_SPAWN_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _ = std::thread::Builder::new()
         .name("arunika-baseline".to_string())
         .spawn(move || {
@@ -1300,7 +1328,18 @@ async fn handle_status(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return Json(json!({
+            "data": [],
+            "items": [],
+            "status": "workspace_not_set",
+            "truncated": false,
+            "skipped_large": 0,
+            "skipped_over_cap": 0,
+            "reason": "workspace_not_set"
+        }))
+        .into_response();
+    };
     let items = compute_workspace_diffs(&base_dir);
     Json(json!({ "data": items })).into_response()
 }
@@ -1391,7 +1430,9 @@ async fn handle_revert(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return workspace_not_set_error_response();
+    };
     let req_path = body
         .get("path")
         .or_else(|| body.get("filePath"))
@@ -1462,7 +1503,9 @@ async fn handle_accept(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return workspace_not_set_error_response();
+    };
     let req_path = body
         .get("path")
         .or_else(|| body.get("filePath"))
@@ -1556,7 +1599,13 @@ async fn handle_find_file(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return Json(json!({
+            "data": [],
+            "status": "workspace_not_set"
+        }))
+        .into_response();
+    };
     let query_str = q.get("query").map(|s| s.as_str()).unwrap_or("");
     let limit = q
         .get("limit")
@@ -1644,7 +1693,13 @@ async fn handle_find_text(
     Query(q): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    let base_dir = resolve_base_dir(&q, &headers);
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return Json(json!({
+            "data": [],
+            "status": "workspace_not_set"
+        }))
+        .into_response();
+    };
     let raw_pattern = q.get("pattern").cloned().unwrap_or_default();
     let case_sensitive = q
         .get("caseSensitive")
@@ -1657,6 +1712,13 @@ async fn handle_find_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn baseline_test_guard() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn extract_diffable_text_handles_docx_binary_and_markdown_tables() {
@@ -1679,6 +1741,7 @@ mod tests {
 
     #[test]
     fn workspace_baseline_tracks_markdown_word_and_text_changes_and_reverts_cleanly() {
+        let _guard = baseline_test_guard();
         let temp_dir = std::env::temp_dir().join(format!("arunika_diff_test_{}", crate::paths::now_ms()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
@@ -1711,6 +1774,7 @@ mod tests {
 
     #[test]
     fn regression_non_git_workspace_tracks_added_modified_and_deleted_after_baseline() {
+        let _guard = baseline_test_guard();
         let temp_dir = std::env::temp_dir().join(format!("arunika_reg_nongit_{}", crate::paths::now_ms()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(&temp_dir).unwrap();
@@ -1803,6 +1867,7 @@ mod tests {
 
     #[test]
     fn regression_workspace_diffs_ignore_gitignore_target_and_node_modules() {
+        let _guard = baseline_test_guard();
         let temp_dir = std::env::temp_dir().join(format!("arunika_reg_ignore_{}", crate::paths::now_ms()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         std::fs::create_dir_all(temp_dir.join("target").join("debug")).unwrap();
@@ -1839,5 +1904,69 @@ mod tests {
         let diffs_missing = compute_workspace_diffs(&missing);
         assert!(diffs_missing.is_empty());
         assert!(!missing.join(".arunika").join("baseline").exists());
+    }
+
+    #[tokio::test]
+    async fn no_baseline_thread_or_cwd_baseline_when_workspace_unset() {
+        let _guard = baseline_test_guard();
+        crate::desktop::clear_active_workspace_root();
+        assert_eq!(
+            crate::desktop::require_workspace_root(),
+            Err(crate::desktop::WorkspaceNotSet)
+        );
+        let cwd = std::env::current_dir().expect("cwd");
+        let cwd_baseline = cwd.join(".arunika").join("baseline");
+        let had_cwd_baseline = cwd_baseline.exists();
+        let before_spawns = baseline_spawn_count();
+
+        let rt = crate::EngineRuntime::in_memory();
+        let (st_status, _, body_status) = rt.dispatch_local("GET", "/file/status", vec![], None).await;
+        assert_eq!(st_status, 200);
+        let v_status: Value = serde_json::from_slice(&body_status).expect("status json");
+        assert_eq!(v_status["status"], "workspace_not_set");
+        assert_eq!(v_status["data"].as_array().map(|a| a.len()), Some(0));
+
+        let (st_list, _, body_list) = rt.dispatch_local("GET", "/file", vec![], None).await;
+        assert_eq!(st_list, 200);
+        let v_list: Value = serde_json::from_slice(&body_list).expect("list json");
+        assert_eq!(v_list["status"], "workspace_not_set");
+
+        let (st_ff, _, body_ff) = rt.dispatch_local("GET", "/find/file?query=a", vec![], None).await;
+        assert_eq!(st_ff, 200);
+        let v_ff: Value = serde_json::from_slice(&body_ff).expect("find file json");
+        assert_eq!(v_ff["status"], "workspace_not_set");
+
+        let (st_ft, _, body_ft) = rt.dispatch_local("GET", "/find?pattern=a", vec![], None).await;
+        assert_eq!(st_ft, 200);
+        let v_ft: Value = serde_json::from_slice(&body_ft).expect("find text json");
+        assert_eq!(v_ft["status"], "workspace_not_set");
+
+        let (st_wr, _, body_wr) = rt
+            .dispatch_local(
+                "POST",
+                "/api/desktop/write-file",
+                vec![("content-type".to_string(), "application/json".to_string())],
+                Some(br#"{"filePath":"relative_only.txt","content":"x"}"#.to_vec()),
+            )
+            .await;
+        assert_eq!(st_wr, 412);
+        let v_wr: Value = serde_json::from_slice(&body_wr).expect("write json");
+        assert_eq!(v_wr["status"], "workspace_not_set");
+
+        let sess = rt.create_session(crate::api::CreateSessionOptions::default());
+        assert_eq!(sess["directory"].as_str(), Some(""));
+        let sid = sess["id"].as_str().expect("sid");
+        let (st_diff, _, body_diff) = rt
+            .dispatch_local("GET", &format!("/session/{}/diff", sid), vec![], None)
+            .await;
+        assert_eq!(st_diff, 200);
+        let v_diff: Value = serde_json::from_slice(&body_diff).expect("session diff json");
+        assert_eq!(v_diff["status"], "workspace_not_set");
+        assert!(rt.get_session_diffs(sid, None).is_empty());
+
+        assert_eq!(baseline_spawn_count(), before_spawns);
+        if !had_cwd_baseline {
+            assert!(!cwd_baseline.exists());
+        }
     }
 }

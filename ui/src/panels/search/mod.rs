@@ -302,12 +302,19 @@ impl Render for WorkspaceSearchPanel {
                     .min_h_0()
                     .overflow_hidden()
                     .when(row_count == 0 && !self.is_searching, |this| {
+                        let has_ws = self
+                            .workspace_root
+                            .as_deref()
+                            .map(|s| !s.trim().is_empty())
+                            .unwrap_or(false);
                         this.child(
                             div()
                                 .p_4()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(if query_empty {
+                                .child(if !has_ws {
+                                    "Pilih folder kerja untuk mencari file dan isi dokumen."
+                                } else if query_empty {
                                     "Enter text to search file names and document content."
                                 } else {
                                     "No matching lines found."

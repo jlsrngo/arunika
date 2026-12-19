@@ -18,6 +18,7 @@ pub enum SourceControlEvent {
     CountChanged(usize),
     Reverted { path: String },
     Accepted { path: String },
+    RequestOpenFolder,
 }
 
 pub struct SourceControlPanel {
@@ -145,6 +146,11 @@ impl SourceControlPanel {
 
 impl Render for SourceControlPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_ws = self
+            .workspace_root
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
         let count = self.changes.len();
         let count_label: SharedString = count.to_string().into();
 
@@ -238,7 +244,46 @@ impl Render for SourceControlPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .when(count == 0, |this| {
+                    .when(!has_ws, |this| {
+                        this.child(
+                            div()
+                                .v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .p_4()
+                                .gap_2()
+                                .child(
+                                    Icon::new(IconName::Folder)
+                                        .size_6()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Pilih folder kerja"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Pilih folder proyek untuk memantau perubahan dokumen."),
+                                )
+                                .child(
+                                    Button::new("sc-empty-open-folder")
+                                        .label("Pilih Folder Kerja")
+                                        .secondary()
+                                        .small()
+                                        .mt_1()
+                                        .on_click(cx.listener(|_, _, _, cx| {
+                                            cx.emit(SourceControlEvent::RequestOpenFolder);
+                                        })),
+                                ),
+                        )
+                    })
+                    .when(has_ws && count == 0, |this| {
                         this.child(
                             div()
                                 .v_flex()
@@ -267,7 +312,7 @@ impl Render for SourceControlPanel {
                                 ),
                         )
                     })
-                    .when(count > 0, |this| {
+                    .when(has_ws && count > 0, |this| {
                         this.child(
                             uniform_list(
                                 "source-control-list",

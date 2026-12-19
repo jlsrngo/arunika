@@ -13,6 +13,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 static ACTIVE_WORKSPACE_ROOT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static CWD_FALLBACK_WARNED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkspaceNotSet;
+
+impl std::fmt::Display for WorkspaceNotSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("workspace_not_set")
+    }
+}
+
+impl std::error::Error for WorkspaceNotSet {}
 
 pub fn get_active_workspace_root() -> Option<String> {
     let wait_start = std::time::Instant::now();
@@ -27,6 +40,38 @@ pub fn get_active_workspace_root() -> Option<String> {
         None,
     );
     res
+}
+
+pub fn require_workspace_root() -> Result<PathBuf, WorkspaceNotSet> {
+    match get_active_workspace_root() {
+        Some(root) if !root.trim().is_empty() => Ok(PathBuf::from(root)),
+        _ => Err(WorkspaceNotSet),
+    }
+}
+
+pub fn clear_active_workspace_root() {
+    if let Ok(mut guard) = ACTIVE_WORKSPACE_ROOT
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+    {
+        *guard = None;
+    }
+}
+
+pub fn fallback_current_dir_for_tool(caller: &str) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    if !CWD_FALLBACK_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        let note = format!(
+            "warn: current_dir fallback used by {} -> {}",
+            caller,
+            cwd.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "<unavailable>".to_string())
+        );
+        eprintln!("[arunika-engine] {}", note);
+        arunika_contracts::perf::record_metric("engine.cwd_fallback_warn", 0.0, Some(&note));
+    }
+    cwd
 }
 
 pub fn set_active_workspace_root(dir: &str) {
@@ -324,22 +369,31 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
         Ok(p) => p,
         Err(e) => return Json(json!({ "error": e })).into_response(),
     };
+    let ws_root = match require_workspace_root() {
+        Ok(root) => {
+            let root_str = root.to_string_lossy().to_string();
+            crate::files::capture_baseline_before_write(&root_str, &path.to_string_lossy());
+            root_str
+        }
+        Err(WorkspaceNotSet) => {
+            if !path.is_absolute() {
+                return (
+                    StatusCode::PRECONDITION_FAILED,
+                    Json(json!({
+                        "error": "workspace_not_set",
+                        "status": "workspace_not_set"
+                    })),
+                )
+                    .into_response();
+            }
+            String::new()
+        }
+    };
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             let _ = std::fs::create_dir_all(parent);
         }
     }
-    let ws_root = get_active_workspace_root().unwrap_or_else(|| {
-        path.parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_else(|| {
-                std::env::current_dir()
-                    .map(|c| c.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            })
-    });
-    crate::files::capture_baseline_before_write(&ws_root, &path.to_string_lossy());
 
     let ext = path
         .extension()
@@ -865,7 +919,7 @@ pub fn locate_web_dist() -> Option<PathBuf> {
             }
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
+    if let Some(cwd) = fallback_current_dir_for_tool("desktop::locate_web_dist") {
         candidates.push(cwd.join("apps/dist"));
         candidates.push(cwd.join("apps/web/dist"));
         candidates.push(cwd.join("apps/desktop/web"));

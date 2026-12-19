@@ -267,10 +267,13 @@ async fn handle_summarize_route(
     summary::handle_summarize(&llm, axum_path, Json(body)).await
 }
 
-fn resolve_dir(q: &HashMap<String, String>, headers: &HeaderMap) -> String {
+fn resolve_dir(
+    q: &HashMap<String, String>,
+    headers: &HeaderMap,
+) -> Result<PathBuf, crate::desktop::WorkspaceNotSet> {
     if let Some(d) = q.get("directory").or_else(|| q.get("workspacePath")) {
         if !d.trim().is_empty() {
-            return normalize_workspace_path(&urlencoding_decode(d));
+            return Ok(PathBuf::from(normalize_workspace_path(&urlencoding_decode(d))));
         }
     }
     if let Some(h) = headers
@@ -279,13 +282,10 @@ fn resolve_dir(q: &HashMap<String, String>, headers: &HeaderMap) -> String {
         .and_then(|v| v.to_str().ok())
     {
         if !h.trim().is_empty() {
-            return normalize_workspace_path(&urlencoding_decode(h));
+            return Ok(PathBuf::from(normalize_workspace_path(&urlencoding_decode(h))));
         }
     }
-    std::env::current_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .to_string_lossy()
-        .to_string()
+    crate::desktop::require_workspace_root()
 }
 
 async fn handle_todo(
@@ -336,19 +336,26 @@ async fn handle_diff(
         Some(Extension(ref r)) => r.session_state.as_ref(),
         None => EngineSessionState::shared(),
     };
-    let dir = state.with_store(|store| {
-        store
-            .sessions
-            .get(&id)
-            .and_then(|s| s.get("directory"))
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    })
-    .unwrap_or_else(|| resolve_dir(&q, &headers));
-    if dir.trim().is_empty() {
-        return Json(json!([])).into_response();
-    }
-    let diffs = crate::files::compute_workspace_diffs(std::path::Path::new(&dir));
+    let dir = state
+        .with_store(|store| {
+            store
+                .sessions
+                .get(&id)
+                .and_then(|s| s.get("directory"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| resolve_dir(&q, &headers).ok());
+    let Some(dir) = dir else {
+        return Json(json!({
+            "data": [],
+            "items": [],
+            "status": "workspace_not_set"
+        }))
+        .into_response();
+    };
+    let diffs = crate::files::compute_workspace_diffs(&dir);
     Json(Value::Array(diffs)).into_response()
 }
 
@@ -600,8 +607,14 @@ async fn handle_create(
         .pointer("/location/directory")
         .or_else(|| body.get("directory"))
         .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
         .map(normalize_workspace_path)
-        .unwrap_or_else(|| resolve_dir(&q, &headers));
+        .or_else(|| {
+            resolve_dir(&q, &headers)
+                .ok()
+                .map(|p| p.to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
 
     let id = gen_id("ses");
     let now = now_ms();

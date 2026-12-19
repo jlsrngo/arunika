@@ -105,6 +105,14 @@ impl EngineRuntime {
         desktop::get_active_workspace_root()
     }
 
+    pub fn require_workspace_root(&self) -> Result<std::path::PathBuf, desktop::WorkspaceNotSet> {
+        desktop::require_workspace_root()
+    }
+
+    pub fn clear_active_workspace_root(&self) {
+        desktop::clear_active_workspace_root();
+    }
+
     pub fn set_active_workspace_root(&self, dir: &str) -> String {
         desktop::set_active_workspace_root(dir);
         normalize_workspace_path(dir)
@@ -174,13 +182,12 @@ impl EngineRuntime {
             .map(|d| d.trim())
             .filter(|d| !d.is_empty())
             .map(normalize_workspace_path)
-            .or_else(|| desktop::get_active_workspace_root())
-            .unwrap_or_else(|| {
-                std::env::current_dir()
-                    .unwrap_or_else(|_| Path::new(".").to_path_buf())
-                    .to_string_lossy()
-                    .to_string()
-            });
+            .or_else(|| {
+                desktop::require_workspace_root()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string())
+            })
+            .unwrap_or_default();
 
         let id = gen_id("ses");
         let now = now_ms();
@@ -462,10 +469,15 @@ impl EngineRuntime {
                     .get(session_id)
                     .and_then(|s| s.get("directory"))
                     .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
                     .map(|s| s.to_string())
             })
-            .or_else(|| fallback_dir.map(|s| s.to_string()))
-            .or_else(|| desktop::get_active_workspace_root())
+            .or_else(|| fallback_dir.filter(|s| !s.trim().is_empty()).map(|s| s.to_string()))
+            .or_else(|| {
+                desktop::require_workspace_root()
+                    .ok()
+                    .map(|p| p.to_string_lossy().to_string())
+            })
             .unwrap_or_default();
         if dir.trim().is_empty() {
             return Vec::new();
