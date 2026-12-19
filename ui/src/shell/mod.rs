@@ -679,13 +679,27 @@ impl WorkstationShell {
                             || evt_type.starts_with("permission.")
                         {
                             let evt_owned = evt_type.to_string();
+                            let evt_props = evt
+                                .pointer("/payload/properties")
+                                .or_else(|| evt.get("properties"))
+                                .cloned()
+                                .unwrap_or(serde_json::Value::Null);
+                            let is_delta = matches!(
+                                evt_owned.as_str(),
+                                "session.next.text.delta"
+                                    | "session.next.reasoning.delta"
+                                    | "session.next.text.started"
+                                    | "session.next.text.ended"
+                                    | "session.next.reasoning.started"
+                                    | "session.next.reasoning.ended"
+                            );
                             let ok = this
                                 .update(cx, |shell, cx| {
-                                    if !evt_owned.starts_with("message.") {
+                                    if !evt_owned.starts_with("message.") && !is_delta {
                                         shell.refresh_metrics_async(&format!("event:{}", evt_owned), cx);
                                     }
                                     shell.chat_panel.update(cx, |cp, cx| {
-                                        cp.handle_engine_event(&evt_owned, cx);
+                                        cp.handle_engine_event_payload(&evt_owned, &evt_props, cx);
                                     });
                                     if evt_owned == "file.edited" {
                                         shell.explorer.update(cx, |exp, cx| exp.refresh(cx));

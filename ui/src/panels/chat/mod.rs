@@ -503,12 +503,62 @@ impl ChatPanel {
     }
 
     pub fn handle_engine_event(&mut self, evt_type: &str, cx: &mut Context<Self>) {
-        if evt_type.starts_with("message.")
-            || evt_type.starts_with("session.")
-            || evt_type.starts_with("question.")
-            || evt_type.starts_with("permission.")
-        {
-            self.refresh_session_view(cx);
+        self.handle_engine_event_payload(evt_type, &serde_json::Value::Null, cx);
+    }
+
+    pub fn handle_engine_event_payload(
+        &mut self,
+        evt_type: &str,
+        props: &serde_json::Value,
+        cx: &mut Context<Self>,
+    ) {
+        let evt_sid = props
+            .get("sessionID")
+            .or_else(|| props.get("sessionId"))
+            .and_then(|v| v.as_str());
+        if let (Some(active), Some(sid)) = (self.active_session_id.as_deref(), evt_sid) {
+            if active != sid {
+                return;
+            }
+        }
+        match evt_type {
+            "session.next.text.delta" => {
+                if let Some(delta) = props.get("delta").and_then(|v| v.as_str()) {
+                    if !delta.is_empty() {
+                        self.is_streaming = true;
+                        apply_streaming_delta(&mut self.messages, delta, false);
+                        cx.notify();
+                    }
+                }
+            }
+            "session.next.reasoning.delta" => {
+                if let Some(delta) = props.get("delta").and_then(|v| v.as_str()) {
+                    if !delta.is_empty() {
+                        self.is_streaming = true;
+                        apply_streaming_delta(&mut self.messages, delta, true);
+                        cx.notify();
+                    }
+                }
+            }
+            "session.next.step.started"
+            | "session.next.text.started"
+            | "session.next.reasoning.started" => {
+                if !self.is_streaming {
+                    self.is_streaming = true;
+                    cx.notify();
+                }
+            }
+            "session.next.text.ended"
+            | "session.next.reasoning.ended"
+            | "session.next.step.ended" => {}
+            _ if evt_type.starts_with("message.")
+                || evt_type.starts_with("session.")
+                || evt_type.starts_with("question.")
+                || evt_type.starts_with("permission.") =>
+            {
+                self.refresh_session_view(cx);
+            }
+            _ => {}
         }
     }
 
@@ -2007,6 +2057,44 @@ impl Render for ChatPanel {
     }
 }
 
+fn apply_streaming_delta(messages: &mut Vec<ChatMessageView>, delta: &str, is_reasoning: bool) {
+    if let Some(last) = messages
+        .last_mut()
+        .filter(|m| m.role == ChatRole::Assistant && m.id == "streaming-assistant")
+    {
+        if is_reasoning {
+            let mut buf = last
+                .reasoning
+                .as_ref()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            buf.push_str(delta);
+            last.reasoning = Some(buf.into());
+        } else {
+            let mut buf = last.content.to_string();
+            buf.push_str(delta);
+            last.content = buf.into();
+        }
+        return;
+    }
+    messages.push(ChatMessageView {
+        id: "streaming-assistant".to_string(),
+        role: ChatRole::Assistant,
+        content: if is_reasoning {
+            SharedString::default()
+        } else {
+            delta.to_string().into()
+        },
+        reasoning: if is_reasoning {
+            Some(delta.to_string().into())
+        } else {
+            None
+        },
+        steps: Vec::new(),
+        files: Vec::new(),
+    });
+}
+
 fn group_models_by_provider(
     choices: &[ModelChoice],
 ) -> Vec<(String, Vec<(usize, ModelChoice)>)> {
@@ -2318,5 +2406,18 @@ mod tests {
             "send button {:?} overflows 230px panel",
             send_b
         );
+    }
+
+    #[test]
+    fn apply_streaming_delta_appends_text_and_reasoning_incrementally() {
+        let mut msgs = Vec::new();
+        super::apply_streaming_delta(&mut msgs, "Thinking...", true);
+        super::apply_streaming_delta(&mut msgs, " done.", true);
+        super::apply_streaming_delta(&mut msgs, "Halo", false);
+        super::apply_streaming_delta(&mut msgs, " dunia!", false);
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].id, "streaming-assistant");
+        assert_eq!(msgs[0].reasoning.as_deref(), Some("Thinking... done."));
+        assert_eq!(msgs[0].content.as_ref(), "Halo dunia!");
     }
 }
