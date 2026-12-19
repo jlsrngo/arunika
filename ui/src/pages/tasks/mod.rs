@@ -3,7 +3,7 @@ pub mod model;
 use crate::engine_bridge::EngineBridge;
 use crate::pages::knowledge::model::encode_dir_query;
 use crate::theme::tabular_nums;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -22,11 +22,20 @@ pub enum TasksPageEvent {
 
 impl gpui_kit::EventEmitter<TasksPageEvent> for TasksBoardPage {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum AgendaFilter {
+    #[default]
+    All,
+    Active,
+    Completed,
+}
+
 pub struct TasksBoardPage {
     engine: EngineBridge,
     workspace_path: SharedString,
     tasks: Vec<TaskItem>,
     show_history: bool,
+    agenda_filter: AgendaFilter,
     search_input: Entity<InputState>,
     search_query: String,
 
@@ -51,7 +60,7 @@ impl TasksBoardPage {
             .unwrap_or_default()
             .into();
         let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter tasks or attached file..."));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search agenda..."));
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
             if let InputEvent::Change = event {
                 this.search_query = state.read(cx).value().to_string();
@@ -75,6 +84,7 @@ impl TasksBoardPage {
             workspace_path,
             tasks: Vec::new(),
             show_history: false,
+            agenda_filter: AgendaFilter::All,
             search_input,
             search_query: String::new(),
             show_form: false,
@@ -286,10 +296,8 @@ impl TasksBoardPage {
             .v_flex()
             .gap_2()
             .p_3()
-            .rounded(px(8.0))
+            .rounded_md()
             .bg(cx.theme().background)
-            .border_1()
-            .border_color(cx.theme().border)
             .child(
                 div()
                     .h_flex()
@@ -462,8 +470,20 @@ impl TasksBoardPage {
 
 impl Render for TasksBoardPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let filtered = filter_tasks(&self.tasks, &self.search_query, self.show_history);
-        let done_count = self.tasks.iter().filter(|t| t.column_id == "done").count();
+        let showing_completed = self.show_history || self.agenda_filter == AgendaFilter::Completed;
+        let filtered = if self.agenda_filter == AgendaFilter::All && !self.show_history {
+            let mut items = filter_tasks(&self.tasks, &self.search_query, false);
+            items.extend(filter_tasks(&self.tasks, &self.search_query, true));
+            items
+        } else {
+            filter_tasks(&self.tasks, &self.search_query, showing_completed)
+        };
+        let total_count = self.tasks.len();
+        let ws_display: SharedString = if self.workspace_path.as_ref().trim().is_empty() {
+            "No workspace selected".into()
+        } else {
+            self.workspace_path.clone()
+        };
 
         div()
             .v_flex()
@@ -480,31 +500,68 @@ impl Render for TasksBoardPage {
                     .items_center()
                     .justify_between()
                     .gap_3()
+                    .flex_wrap()
                     .child(
                         div()
-                            .v_flex()
-                            .gap_1()
+                            .h_flex()
+                            .items_center()
+                            .gap_3()
+                            .min_w_0()
                             .child(
                                 div()
-                                    .text_lg()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(if self.show_history {
-                                        "Completed Tasks History"
-                                    } else {
-                                        "Tasks Board"
-                                    }),
+                                    .w(px(32.))
+                                    .h(px(32.))
+                                    .flex_shrink_0()
+                                    .rounded_md()
+                                    .bg(cx.theme().secondary)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(Icon::new(IconName::CircleCheck).size_4()),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .font_features(tabular_nums())
-                                    .child(format!(
-                                        "{} active · {} completed",
-                                        self.tasks.len().saturating_sub(done_count),
-                                        done_count
-                                    )),
+                                    .v_flex()
+                                    .gap(px(2.))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_base()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(if showing_completed {
+                                                        "Agenda History"
+                                                    } else {
+                                                        "Operational Agenda"
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px_2()
+                                                    .py(px(1.))
+                                                    .rounded_full()
+                                                    .bg(cx.theme().secondary)
+                                                    .text_size(px(11.))
+                                                    .font_medium()
+                                                    .text_color(cx.theme().secondary_foreground)
+                                                    .font_features(tabular_nums())
+                                                    .child(format!("{} Tasks", total_count)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .truncate()
+                                            .child(ws_display),
+                                    ),
                             ),
                     )
                     .child(
@@ -512,19 +569,35 @@ impl Render for TasksBoardPage {
                             .h_flex()
                             .items_center()
                             .gap_2()
-                            .child(div().w(px(220.0)).child(Input::new(&self.search_input).small()))
+                            .flex_shrink_0()
+                            .child(div().w(px(200.)).child(Input::new(&self.search_input).small()))
                             .child(
-                                Button::new("tasks-toggle-history")
-                                    .label(if self.show_history {
-                                        "Back to Board"
-                                    } else {
-                                        "Completed"
-                                    })
-                                    .secondary()
-                                    .small()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.show_history = !this.show_history;
-                                        cx.notify();
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .p_1()
+                                    .rounded_md()
+                                    .bg(cx.theme().secondary)
+                                    .children([
+                                        ("tasks-flt-all", "All", AgendaFilter::All),
+                                        ("tasks-flt-active", "Active", AgendaFilter::Active),
+                                        ("tasks-flt-done", "Completed", AgendaFilter::Completed),
+                                    ].into_iter().map(|(id, label, target)| {
+                                        let active = self.agenda_filter == target && !self.show_history;
+                                        Button::new(id)
+                                            .label(label)
+                                            .with_variant(if active {
+                                                gpui_kit::component::button::ButtonVariant::Secondary
+                                            } else {
+                                                gpui_kit::component::button::ButtonVariant::Ghost
+                                            })
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.agenda_filter = target;
+                                                this.show_history = target == AgendaFilter::Completed;
+                                                cx.notify();
+                                            }))
                                     })),
                             )
                             .child(
@@ -532,14 +605,32 @@ impl Render for TasksBoardPage {
                                     .icon(Icon::new(IconName::RefreshCw).xsmall())
                                     .secondary()
                                     .small()
+                                    .tooltip("Refresh Tasks")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh(cx);
                                     })),
                             )
                             .child(
+                                Button::new("tasks-toggle-history")
+                                    .icon(Icon::new(IconName::Inbox).xsmall())
+                                    .label(if showing_completed { "Board" } else { "History" })
+                                    .secondary()
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let next = !this.show_history;
+                                        this.show_history = next;
+                                        this.agenda_filter = if next {
+                                            AgendaFilter::Completed
+                                        } else {
+                                            AgendaFilter::All
+                                        };
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
                                 Button::new("tasks-new")
                                     .icon(Icon::new(IconName::Plus).xsmall())
-                                    .label("New Task")
+                                    .label("New Agenda")
                                     .with_variant(if self.show_form {
                                         gpui_kit::component::button::ButtonVariant::Secondary
                                     } else {
@@ -548,15 +639,6 @@ impl Render for TasksBoardPage {
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_form("today", window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("tasks-back-ws")
-                                    .label("Workstation")
-                                    .ghost()
-                                    .small()
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(TasksPageEvent::CloseRequested);
                                     })),
                             ),
                     ),
@@ -676,7 +758,7 @@ impl Render for TasksBoardPage {
                         ),
                 )
             })
-            .when(self.show_history, |this| {
+            .when(showing_completed, |this| {
                 let mut list = div().v_flex().gap_2();
                 for t in &filtered {
                     list = list.child(self.render_task_card(t, cx));
@@ -687,17 +769,24 @@ impl Render for TasksBoardPage {
                         .min_w_0()
                         .min_h_0()
                         .p_3()
-                        .rounded(px(8.0))
-                        .bg(cx.theme().secondary)
+                        .rounded_lg()
+                        .bg(cx.theme().sidebar)
                         .border_1()
                         .border_color(cx.theme().border)
                         .child(list)
                         .overflow_y_scrollbar(),
                 )
             })
-            .when(!self.show_history, |this| {
+            .when(!showing_completed, |this| {
                 let mut board = div().h_flex().flex_1().min_w_0().min_h_0().gap_3();
                 for (cid, title) in active_columns() {
+                    let display_title = if *cid == "upcoming" { "Incoming" } else { *title };
+                    let dot_color = match *cid {
+                        "overdue" => cx.theme().danger,
+                        "today" => cx.theme().foreground,
+                        "inprogress" => cx.theme().info,
+                        _ => cx.theme().primary,
+                    };
                     let col_tasks: Vec<&TaskItem> = filtered
                         .iter()
                         .copied()
@@ -705,9 +794,42 @@ impl Render for TasksBoardPage {
                         .collect();
                     let count = col_tasks.len();
                     let col_for_add = (*cid).to_string();
+                    let col_for_empty = (*cid).to_string();
+                    let is_empty = col_tasks.is_empty();
                     let mut col_body = div().v_flex().gap_2();
-                    for t in col_tasks {
-                        col_body = col_body.child(self.render_task_card(t, cx));
+                    if is_empty {
+                        col_body = col_body.child(
+                            div()
+                                .v_flex()
+                                .items_center()
+                                .justify_center()
+                                .p_6()
+                                .gap_2()
+                                .rounded_md()
+                                .bg(cx.theme().background)
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .text_center()
+                                        .child("No agenda scheduled for this section"),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!("col-empty-add-{}", cid)))
+                                        .icon(Icon::new(IconName::Plus).xsmall())
+                                        .label("Create Agenda")
+                                        .ghost()
+                                        .xsmall()
+                                        .text_color(cx.theme().link)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_new_form(&col_for_empty, window, cx);
+                                        })),
+                                ),
+                        );
+                    } else {
+                        for t in col_tasks {
+                            col_body = col_body.child(self.render_task_card(t, cx));
+                        }
                     }
                     board = board.child(
                         div()
@@ -717,9 +839,9 @@ impl Render for TasksBoardPage {
                             .h_full()
                             .min_h_0()
                             .p_3()
-                            .gap_2()
-                            .rounded(px(8.0))
-                            .bg(cx.theme().secondary)
+                            .gap_3()
+                            .rounded_lg()
+                            .bg(cx.theme().sidebar)
                             .border_1()
                             .border_color(cx.theme().border)
                             .child(
@@ -737,15 +859,26 @@ impl Render for TasksBoardPage {
                                             .gap_2()
                                             .child(
                                                 div()
-                                                    .text_sm()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(*title),
+                                                    .w(px(8.))
+                                                    .h(px(8.))
+                                                    .rounded_full()
+                                                    .bg(dot_color),
                                             )
                                             .child(
                                                 div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(display_title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px_2()
+                                                    .py(px(1.))
+                                                    .rounded_full()
+                                                    .bg(cx.theme().secondary)
+                                                    .text_size(px(11.))
+                                                    .text_color(cx.theme().secondary_foreground)
                                                     .font_features(tabular_nums())
                                                     .child(format!("{}", count)),
                                             ),
@@ -755,6 +888,7 @@ impl Render for TasksBoardPage {
                                             .icon(Icon::new(IconName::Plus).xsmall())
                                             .ghost()
                                             .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_new_form(&col_for_add, window, cx);
                                             })),
