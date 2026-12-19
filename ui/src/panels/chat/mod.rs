@@ -8,8 +8,8 @@ use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
+    AppContext as _, Context, Entity, EventEmitter, Focusable as _, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -496,7 +496,7 @@ impl Render for ChatPanel {
             .into();
         let effort_label: SharedString = REASONING_EFFORTS[self.effort_index].into();
         let show_thinking = self.show_thinking;
-        let composer_focused = self.composer.read(cx).focus_handle().is_focused(window);
+        let composer_focused = self.composer.read(cx).focus_handle(cx).is_focused(window);
 
         let mention_matches: Vec<String> = match self.mention_query.as_deref() {
             Some(q) => self
