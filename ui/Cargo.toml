@@ -23,10 +23,10 @@ arunika-grid = { path = "../core/arunika-grid" }
 arunika-word = { path = "../core/arunika-word" }
 arunika-deck = { path = "../core/arunika-deck" }
 arunika-pdf = { path = "../core/arunika-pdf" }
-gpui-kit = { version = "1", default-features = false, features = ["gpui-fast", "component", "assets"] }
+gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"], optional = true }
 
 [dev-dependencies]
-gpui-kit = { version = "1", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }
+gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }

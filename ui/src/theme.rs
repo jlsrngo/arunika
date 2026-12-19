@@ -1,5 +1,6 @@
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, FontFeatureTag, FontFeatures, Window};
+use gpui_kit::{App, FontFeatures, Window};
+use std::sync::Arc;
 
 pub const ARUNIKA_THEME_JSON: &str = include_str!("../themes/arunika.json");
 
@@ -39,5 +40,5 @@ pub fn toggle_theme_mode(window: &mut Window, cx: &mut App) {
 }
 
 pub fn tabular_nums() -> FontFeatures {
-    FontFeatures::new([(FontFeatureTag::expect_valid(*b"tnum"), 1)])
+    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
