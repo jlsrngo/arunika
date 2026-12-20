@@ -5,11 +5,13 @@ use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
+};
 use gpui_kit::{
     Anchor, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, Render, SharedString,
@@ -17,10 +19,15 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use model::{
-    AccountProfile, CliQuotaWindow, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs,
-    PosStatusInfo, ProviderItem, SettingsTab, automation_prefs_patch, format_cli_model_label,
-    format_expiry_date, is_free_model, model_family_tag, parse_automation_prefs,
-    parse_cli_quota_buckets, parse_cli_sources, parse_providers_list, provider_presets,
+    AccountProfile, CliQuotaWindow, CliSourceItem, DEFAULT_MCP_TIMEOUT_MS, McpResourceItem,
+    McpServerConfigItem, McpServerItem, McpToolItem, McpTransportKind, MessagingStatusInfo,
+    OfficeAutomationPrefs, PosStatusInfo, ProviderItem, SettingsTab, automation_prefs_patch,
+    encode_mcp_path_segment, format_cli_model_label, format_command_line, format_expiry_date,
+    format_key_value_lines, format_resource_preview, is_free_model, mcp_remove_patch,
+    mcp_status_label, mcp_toggle_patch, mcp_upsert_patch, merge_mcp_servers, model_family_tag,
+    parse_automation_prefs, parse_cli_quota_buckets, parse_cli_sources, parse_mcp_resources,
+    parse_mcp_settings, parse_mcp_status, parse_providers_list, provider_presets,
+    validate_mcp_form, validate_mcp_server_name,
 };
 use serde_json::{Value, json};
 
@@ -91,6 +98,26 @@ pub struct SettingsPage {
     msg_user_input: Entity<InputState>,
     msg_folder_input: Entity<InputState>,
     msg_status: MessagingStatusInfo,
+
+    mcp_state: SectionLoadState,
+    mcp_configs: Vec<McpServerConfigItem>,
+    mcp_servers: Vec<McpServerItem>,
+    mcp_tools: Vec<McpToolItem>,
+    mcp_resources: Vec<McpResourceItem>,
+    mcp_auth: std::collections::HashMap<String, bool>,
+    mcp_busy_server: Option<String>,
+    mcp_show_form: bool,
+    mcp_editing_name: Option<String>,
+    mcp_form_mode: McpTransportKind,
+    mcp_form_name_input: Entity<InputState>,
+    mcp_form_command_input: Entity<InputState>,
+    mcp_form_url_input: Entity<InputState>,
+    mcp_form_kv_input: Entity<TextareaState>,
+    mcp_form_timeout_input: Entity<InputState>,
+    mcp_form_enabled: bool,
+    mcp_remove_confirm: Option<String>,
+    mcp_resource_preview: Option<(String, String)>,
+    mcp_resource_loading: Option<String>,
 
     active_account: Option<AccountProfile>,
     stored_accounts: Vec<AccountProfile>,
@@ -186,6 +213,40 @@ impl SettingsPage {
                 .new(|cx| InputState::new(window, cx).placeholder("Target workspace folder")),
             msg_status: MessagingStatusInfo::default(),
 
+            mcp_state: SectionLoadState::Idle,
+            mcp_configs: Vec::new(),
+            mcp_servers: Vec::new(),
+            mcp_tools: Vec::new(),
+            mcp_resources: Vec::new(),
+            mcp_auth: std::collections::HashMap::new(),
+            mcp_busy_server: None,
+            mcp_show_form: false,
+            mcp_editing_name: None,
+            mcp_form_mode: McpTransportKind::Local,
+            mcp_form_name_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("e.g. filesystem")),
+            mcp_form_command_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("npx -y @modelcontextprotocol/server-filesystem C:\\workspace")
+            }),
+            mcp_form_url_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("https://mcp.example.com/mcp")),
+            mcp_form_kv_input: cx.new(|cx| {
+                let mut st =
+                    TextareaState::new(window, cx).placeholder("KEY=VALUE (one per line)");
+                st.set_auto_grow(2, 5, cx);
+                st
+            }),
+            mcp_form_timeout_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("15000")
+                    .default_value(DEFAULT_MCP_TIMEOUT_MS.to_string())
+            }),
+            mcp_form_enabled: true,
+            mcp_remove_confirm: None,
+            mcp_resource_preview: None,
+            mcp_resource_loading: None,
+
             active_account: None,
             stored_accounts: Vec::new(),
             acc_name_input: cx.new(|cx| InputState::new(window, cx).placeholder("Display Name")),
@@ -207,7 +268,14 @@ impl SettingsPage {
     }
 
     pub fn set_workspace_path(&mut self, path: SharedString, cx: &mut Context<Self>) {
+        let changed = self.workspace_path != path;
         self.workspace_path = path;
+        if changed {
+            self.mcp_state = SectionLoadState::Idle;
+            if self.active_tab == SettingsTab::Mcp {
+                self.load_mcp(cx);
+            }
+        }
         cx.notify();
     }
 
@@ -223,7 +291,11 @@ impl SettingsPage {
         self.pos_state = SectionLoadState::Loading;
         self.messaging_state = SectionLoadState::Loading;
         self.account_state = SectionLoadState::Loading;
+        self.mcp_state = SectionLoadState::Idle;
         cx.notify();
+        if self.active_tab == SettingsTab::Mcp {
+            self.load_mcp(cx);
+        }
 
         let remaining = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(5));
         let mark_done = move |rem: &std::sync::Arc<std::sync::atomic::AtomicUsize>| {
@@ -661,6 +733,7 @@ impl SettingsPage {
             SettingsTab::Models => &self.providers_state,
             SettingsTab::Cli => &self.cli_state,
             SettingsTab::Apps => &self.pos_state,
+            SettingsTab::Mcp => &self.mcp_state,
             SettingsTab::Automation | SettingsTab::Account => &self.account_state,
             SettingsTab::Messaging => &self.messaging_state,
         }
@@ -1786,6 +1859,1307 @@ impl SettingsPage {
         });
         self.active_account = None;
         self.set_banner(true, "Signed out. Local offline mode active.", cx);
+    }
+
+    fn mcp_dir_qs(&self) -> String {
+        let ws = self.workspace_path.to_string();
+        if ws.trim().is_empty() {
+            String::new()
+        } else {
+            format!(
+                "?directory={}",
+                crate::pages::knowledge::model::encode_dir_query(&ws)
+            )
+        }
+    }
+
+    fn load_mcp(&mut self, cx: &mut Context<Self>) {
+        self.mcp_state = SectionLoadState::Loading;
+        cx.notify();
+        let engine = self.engine.clone();
+        let qs = self.mcp_dir_qs();
+        let status_path = format!("/api/mcp{}", qs);
+        let resources_path = format!("/api/mcp/resources{}", qs);
+        cx.spawn(async move |this, cx| {
+            let status_res = engine.dispatch_json("GET", &status_path, Value::Null).await;
+            let resources_res = engine
+                .dispatch_json("GET", &resources_path, Value::Null)
+                .await;
+            let settings = {
+                let eng = engine.clone();
+                engine
+                    .spawn_blocking(move || eng.engine().read_settings())
+                    .await
+                    .unwrap_or(Value::Null)
+            };
+            let configs = parse_mcp_settings(&settings);
+            let (statuses, tools, mut load_err) = match status_res {
+                Ok(v) => {
+                    let (servers, tool_specs) = parse_mcp_status(&v);
+                    (servers, tool_specs, None)
+                }
+                Err(e) => (Vec::new(), Vec::new(), Some(e)),
+            };
+            let resources = match resources_res {
+                Ok(v) => parse_mcp_resources(&v),
+                Err(e) => {
+                    if load_err.is_none() {
+                        load_err = Some(e);
+                    }
+                    Vec::new()
+                }
+            };
+            let mut auth = std::collections::HashMap::new();
+            for cfg in configs
+                .iter()
+                .filter(|c| c.transport == McpTransportKind::Remote)
+            {
+                let seg = encode_mcp_path_segment(&cfg.name);
+                if let Ok(v) = engine
+                    .dispatch_json("GET", &format!("/api/mcp/{}/auth", seg), Value::Null)
+                    .await
+                {
+                    let authed = v
+                        .get("authenticated")
+                        .and_then(|b| b.as_bool())
+                        .unwrap_or(false);
+                    auth.insert(cfg.name.clone(), authed);
+                }
+            }
+            let servers = merge_mcp_servers(&configs, &statuses);
+            let _ = this.update(cx, |page, cx| {
+                page.mcp_configs = configs;
+                page.mcp_servers = servers;
+                page.mcp_tools = tools;
+                page.mcp_resources = resources;
+                page.mcp_auth = auth;
+                page.mcp_state = match load_err {
+                    Some(e) => SectionLoadState::Failed(e.into()),
+                    None => SectionLoadState::Ready,
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_mcp_new_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mcp_show_form = true;
+        self.mcp_editing_name = None;
+        self.mcp_form_mode = McpTransportKind::Local;
+        self.mcp_form_enabled = true;
+        self.mcp_remove_confirm = None;
+        self.mcp_form_name_input
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        self.mcp_form_command_input
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        self.mcp_form_url_input
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        self.mcp_form_kv_input
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        self.mcp_form_timeout_input.update(cx, |st, cx| {
+            st.set_value(DEFAULT_MCP_TIMEOUT_MS.to_string(), window, cx)
+        });
+        cx.notify();
+    }
+
+    fn open_mcp_edit_form(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.mcp_servers.iter().find(|s| s.name == name).cloned() else {
+            return;
+        };
+        let timeout = self
+            .mcp_configs
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| c.timeout_ms)
+            .unwrap_or(item.timeout_ms);
+        self.mcp_show_form = true;
+        self.mcp_editing_name = Some(item.name.clone());
+        self.mcp_form_mode = item.transport;
+        self.mcp_form_enabled = item.enabled;
+        self.mcp_remove_confirm = None;
+        let cmd = format_command_line(&item.command);
+        let kv = match item.transport {
+            McpTransportKind::Local => format_key_value_lines(&item.environment),
+            McpTransportKind::Remote => format_key_value_lines(&item.headers),
+        };
+        self.mcp_form_name_input.update(cx, |st, cx| {
+            st.set_value(item.name.clone(), window, cx)
+        });
+        self.mcp_form_command_input
+            .update(cx, |st, cx| st.set_value(cmd, window, cx));
+        self.mcp_form_url_input
+            .update(cx, |st, cx| st.set_value(item.url.clone(), window, cx));
+        self.mcp_form_kv_input
+            .update(cx, |st, cx| st.set_value(kv, window, cx));
+        self.mcp_form_timeout_input
+            .update(cx, |st, cx| st.set_value(timeout.to_string(), window, cx));
+        cx.notify();
+    }
+
+    fn save_mcp_form(&mut self, cx: &mut Context<Self>) {
+        let name = self.mcp_form_name_input.read(cx).value().trim().to_string();
+        if let Err(e) =
+            validate_mcp_server_name(&name, &self.mcp_configs, self.mcp_editing_name.as_deref())
+        {
+            self.set_banner(false, e, cx);
+            return;
+        }
+        let command_line = self.mcp_form_command_input.read(cx).value().to_string();
+        let url = self.mcp_form_url_input.read(cx).value().to_string();
+        let kv_text = self.mcp_form_kv_input.read(cx).value().to_string();
+        let timeout_text = self.mcp_form_timeout_input.read(cx).value().to_string();
+        let item = match validate_mcp_form(
+            self.mcp_form_mode,
+            &name,
+            &command_line,
+            &url,
+            &kv_text,
+            &timeout_text,
+            self.mcp_form_enabled,
+        ) {
+            Ok(item) => item,
+            Err(e) => {
+                self.set_banner(false, e, cx);
+                return;
+            }
+        };
+        let editing_name = self.mcp_editing_name.clone();
+        let old = editing_name
+            .as_deref()
+            .and_then(|n| self.mcp_configs.iter().find(|c| c.name == n))
+            .cloned();
+        let patch = mcp_upsert_patch(&item, old.as_ref(), editing_name.as_deref());
+        let saved_name = item.name.clone();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let eng = engine.clone();
+            let _ = engine
+                .spawn_blocking(move || {
+                    let _ = eng.engine().patch_settings(&patch);
+                })
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.mcp_show_form = false;
+                page.mcp_editing_name = None;
+                page.set_banner(true, format!("Saved MCP server '{}'.", saved_name), cx);
+                page.load_mcp(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_mcp_server(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
+        let patch = mcp_toggle_patch(&name, enabled);
+        let label = if enabled { "Enabled" } else { "Disabled" };
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let eng = engine.clone();
+            let _ = engine
+                .spawn_blocking(move || {
+                    let _ = eng.engine().patch_settings(&patch);
+                })
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.set_banner(
+                    true,
+                    format!("{} MCP server '{}'.", label, name),
+                    cx,
+                );
+                page.load_mcp(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn remove_mcp_server(&mut self, name: String, cx: &mut Context<Self>) {
+        self.mcp_remove_confirm = None;
+        let patch = mcp_remove_patch(&name);
+        let engine = self.engine.clone();
+        let auth_seg = encode_mcp_path_segment(&name);
+        cx.spawn(async move |this, cx| {
+            let _ = engine
+                .dispatch_json(
+                    "DELETE",
+                    &format!("/api/mcp/{}/auth", auth_seg),
+                    Value::Null,
+                )
+                .await;
+            let eng = engine.clone();
+            let _ = engine
+                .spawn_blocking(move || {
+                    let _ = eng.engine().patch_settings(&patch);
+                })
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if page.mcp_editing_name.as_deref() == Some(name.as_str()) {
+                    page.mcp_show_form = false;
+                    page.mcp_editing_name = None;
+                }
+                page.mcp_resource_preview = None;
+                page.set_banner(true, format!("Removed MCP server '{}'.", name), cx);
+                page.load_mcp(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn start_mcp_oauth(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.mcp_busy_server.is_some() {
+            return;
+        }
+        self.mcp_busy_server = Some(name.clone());
+        cx.notify();
+        let engine = self.engine.clone();
+        let seg = encode_mcp_path_segment(&name);
+        cx.spawn(async move |this, cx| {
+            let start_res = engine
+                .dispatch_json("POST", &format!("/api/mcp/{}/auth/start", seg), json!({}))
+                .await;
+            let auth_url = match start_res {
+                Ok(v) => v
+                    .get("authorizationUrl")
+                    .or_else(|| v.get("authorization_url"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                Err(e) => {
+                    let _ = this.update(cx, |page, cx| {
+                        page.mcp_busy_server = None;
+                        page.set_banner(false, format!("OAuth start failed: {}", e), cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            if auth_url.is_empty() {
+                let _ = this.update(cx, |page, cx| {
+                    page.mcp_busy_server = None;
+                    page.set_banner(
+                        false,
+                        "OAuth response did not include an authorization URL.",
+                        cx,
+                    );
+                    cx.notify();
+                });
+                return;
+            }
+            let opened = this.update(cx, |page, cx| {
+                cx.open_url(&auth_url);
+                page.set_banner(
+                    true,
+                    format!(
+                        "Opened browser for '{}' OAuth sign-in. Waiting for authorization...",
+                        name
+                    ),
+                    cx,
+                );
+                cx.notify();
+            });
+            if opened.is_err() {
+                return;
+            }
+            let status_seg = encode_mcp_path_segment(&name);
+            for _ in 0..60 {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let st = engine
+                    .dispatch_json(
+                        "GET",
+                        &format!("/api/mcp/{}/auth", status_seg),
+                        Value::Null,
+                    )
+                    .await;
+                let authed = st
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v.get("authenticated").and_then(|b| b.as_bool()))
+                    .unwrap_or(false);
+                if authed {
+                    let _ = this.update(cx, |page, cx| {
+                        page.mcp_busy_server = None;
+                        page.mcp_auth.insert(name.clone(), true);
+                        page.set_banner(true, format!("MCP server '{}' authorized.", name), cx);
+                        page.load_mcp(cx);
+                    });
+                    return;
+                }
+            }
+            let _ = this.update(cx, |page, cx| {
+                page.mcp_busy_server = None;
+                page.set_banner(
+                    false,
+                    format!(
+                        "OAuth for '{}' was not completed. Refresh to check status.",
+                        name
+                    ),
+                    cx,
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn disconnect_mcp_oauth(&mut self, name: String, cx: &mut Context<Self>) {
+        let engine = self.engine.clone();
+        let seg = encode_mcp_path_segment(&name);
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("DELETE", &format!("/api/mcp/{}/auth", seg), Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(_) => {
+                        page.mcp_auth.insert(name.clone(), false);
+                        page.set_banner(
+                            true,
+                            format!("Removed stored OAuth tokens for '{}'.", name),
+                            cx,
+                        );
+                        page.load_mcp(cx);
+                    }
+                    Err(e) => page.set_banner(false, e, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn read_mcp_resource(&mut self, resource: McpResourceItem, cx: &mut Context<Self>) {
+        self.mcp_resource_loading = Some(resource.key.clone());
+        cx.notify();
+        let engine = self.engine.clone();
+        let qs = self.mcp_dir_qs();
+        let label = format!("{} · {}", resource.server, resource.name);
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json(
+                    "POST",
+                    &format!("/api/mcp/resources/read{}", qs),
+                    json!({ "server": resource.server, "uri": resource.uri }),
+                )
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.mcp_resource_loading = None;
+                match res {
+                    Ok(v) => {
+                        page.mcp_resource_preview = Some((label, format_resource_preview(&v)));
+                    }
+                    Err(e) => {
+                        page.set_banner(false, format!("Resource read failed: {}", e), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_mcp_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_editing = self.mcp_editing_name.is_some();
+        let is_local = self.mcp_form_mode == McpTransportKind::Local;
+        let mode_local = Button::new("mcp-mode-local")
+            .label("Local (stdio)")
+            .with_variant(if is_local {
+                gpui_kit::component::button::ButtonVariant::Secondary
+            } else {
+                gpui_kit::component::button::ButtonVariant::Ghost
+            })
+            .small()
+            .rounded(ButtonRounded::Size(px(999.)))
+            .px_3()
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.mcp_form_mode != McpTransportKind::Local {
+                    this.mcp_form_mode = McpTransportKind::Local;
+                    this.mcp_form_kv_input.update(cx, |st, cx| {
+                        st.set_value(String::new(), window, cx)
+                    });
+                }
+                cx.notify();
+            }));
+        let mode_remote = Button::new("mcp-mode-remote")
+            .label("Remote (HTTP/SSE)")
+            .with_variant(if is_local {
+                gpui_kit::component::button::ButtonVariant::Ghost
+            } else {
+                gpui_kit::component::button::ButtonVariant::Secondary
+            })
+            .small()
+            .rounded(ButtonRounded::Size(px(999.)))
+            .px_3()
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.mcp_form_mode != McpTransportKind::Remote {
+                    this.mcp_form_mode = McpTransportKind::Remote;
+                    this.mcp_form_kv_input.update(cx, |st, cx| {
+                        st.set_value(String::new(), window, cx)
+                    });
+                }
+                cx.notify();
+            }));
+        let kv_label = if is_local {
+            "Environment Variables (KEY=VALUE, one per line)"
+        } else {
+            "HTTP Headers (KEY=VALUE, one per line)"
+        };
+        Self::render_section_card(cx)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child(if is_editing {
+                                "Edit MCP Server"
+                            } else {
+                                "Add MCP Server"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(mode_local)
+                            .child(mode_remote),
+                    ),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Server Name"),
+                    )
+                    .child(Self::render_input_box(&self.mcp_form_name_input, cx)),
+            )
+            .when(is_local, |d| {
+                d.child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().secondary_foreground)
+                                .child("Command + Args"),
+                        )
+                        .child(Self::render_input_box(&self.mcp_form_command_input, cx))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Executable followed by arguments, for example: npx -y @modelcontextprotocol/server-filesystem C:\\workspace"),
+                        ),
+                )
+            })
+            .when(!is_local, |d| {
+                d.child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().secondary_foreground)
+                                .child("Remote URL"),
+                        )
+                        .child(Self::render_input_box(&self.mcp_form_url_input, cx))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("HTTP or HTTPS endpoint for Streamable HTTP or SSE MCP transport."),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child(kv_label),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .p_2()
+                            .rounded_lg()
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().input)
+                            .child(
+                                Textarea::new(&self.mcp_form_kv_input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .small(),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_end()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .w(px(180.))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child("Timeout (ms)"),
+                            )
+                            .child(Self::render_input_box(&self.mcp_form_timeout_input, cx)),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .h(px(38.))
+                            .child(
+                                Switch::new("mcp-form-enabled")
+                                    .checked(self.mcp_form_enabled)
+                                    .on_change(cx.listener(|this, checked, _, cx| {
+                                        this.mcp_form_enabled = *checked;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child("Enable server immediately"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("mcp-form-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .px_4()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.mcp_show_form = false;
+                                this.mcp_editing_name = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("mcp-form-save")
+                            .icon(Icon::new(IconName::Check).xsmall())
+                            .label("Save Server")
+                            .primary()
+                            .small()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .px_4()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_mcp_form(cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn render_mcp_server_row(
+        &self,
+        item: &McpServerItem,
+        idx: usize,
+        divider: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let status = item.status.as_str();
+        let status_color = match status {
+            "connected" => cx.theme().success,
+            "needs_auth" => cx.theme().warning,
+            "failed" => cx.theme().danger,
+            _ => cx.theme().muted_foreground,
+        };
+        let status_text_color = match status {
+            "connected" | "needs_auth" => cx.theme().foreground,
+            "failed" => cx.theme().danger_foreground,
+            _ => cx.theme().secondary_foreground,
+        };
+        let name_toggle = item.name.clone();
+        let name_edit = item.name.clone();
+        let name_oauth = item.name.clone();
+        let name_disconnect = item.name.clone();
+        let name_remove = item.name.clone();
+        let name_confirm = item.name.clone();
+        let is_remote = item.transport == McpTransportKind::Remote;
+        let authed = self.mcp_auth.get(&item.name).copied().unwrap_or(false);
+        let busy = self.mcp_busy_server.as_deref() == Some(item.name.as_str());
+        let confirming = self.mcp_remove_confirm.as_deref() == Some(item.name.as_str());
+        let summary = match item.transport {
+            McpTransportKind::Local => format_command_line(&item.command),
+            McpTransportKind::Remote => item.url.clone(),
+        };
+        div()
+            .v_flex()
+            .w_full()
+            .gap_2()
+            .py_3()
+            .when(divider, |d| {
+                d.border_b_1().border_color(cx.theme().border)
+            })
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(item.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child(item.transport.label()),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .w(px(7.))
+                                            .h(px(7.))
+                                            .rounded_full()
+                                            .bg(status_color),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .font_medium()
+                                            .text_color(status_text_color)
+                                            .child(mcp_status_label(status)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!("{} Tools", item.tools.len())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                Switch::new(SharedString::from(format!("mcp-enable-{}", idx)))
+                                    .checked(item.enabled)
+                                    .on_change(cx.listener(move |this, checked, _, cx| {
+                                        this.toggle_mcp_server(name_toggle.clone(), *checked, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!("mcp-edit-{}", idx)))
+                                    .icon(Icon::new(AssetIcon::Pencil).xsmall())
+                                    .label("Edit")
+                                    .secondary()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .px_3()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_mcp_edit_form(&name_edit, window, cx);
+                                    })),
+                            )
+                            .when(is_remote, |d| {
+                                if authed {
+                                    d.child(
+                                        Button::new(SharedString::from(format!(
+                                            "mcp-disconnect-{}",
+                                            idx
+                                        )))
+                                        .label("Disconnect")
+                                        .secondary()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.disconnect_mcp_oauth(name_disconnect.clone(), cx);
+                                        })),
+                                    )
+                                } else {
+                                    d.child(
+                                        Button::new(SharedString::from(format!(
+                                            "mcp-login-{}",
+                                            idx
+                                        )))
+                                        .label(if busy { "Waiting..." } else { "OAuth Login" })
+                                        .secondary()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3()
+                                        .disabled(busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.start_mcp_oauth(name_oauth.clone(), cx);
+                                        })),
+                                    )
+                                }
+                            })
+                            .child(
+                                Button::new(SharedString::from(format!("mcp-remove-{}", idx)))
+                                    .icon(Icon::new(AssetIcon::Trash).xsmall())
+                                    .label("Remove")
+                                    .secondary()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .px_3()
+                                    .text_color(cx.theme().danger_foreground)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.mcp_remove_confirm = Some(name_remove.clone());
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().muted_foreground)
+                    .truncate()
+                    .child(summary),
+            )
+            .when_some(item.error.clone(), |d, err| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger_foreground)
+                        .child(err),
+                )
+            })
+            .when(confirming, |d| {
+                d.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().danger)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(format!(
+                                    "Remove '{}' from global MCP configuration?",
+                                    name_confirm
+                                )),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "mcp-remove-cancel-{}",
+                                        idx
+                                    )))
+                                    .label("Cancel")
+                                    .ghost()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .px_3()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.mcp_remove_confirm = None;
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "mcp-remove-confirm-{}",
+                                        idx
+                                    )))
+                                    .label("Confirm Remove")
+                                    .danger()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .px_3()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_mcp_server(name_confirm.clone(), cx);
+                                    })),
+                                ),
+                        ),
+                )
+            })
+    }
+
+    fn render_mcp_servers_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut card = Self::render_section_card(cx).child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Configured Servers"),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py(px(1.))
+                                .rounded_full()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .text_size(px(11.))
+                                .font_medium()
+                                .text_color(cx.theme().secondary_foreground)
+                                .font_features(tabular_nums())
+                                .child(format!("{} Servers", self.mcp_servers.len())),
+                        ),
+                )
+                .when_some(self.mcp_busy_server.clone(), |d, name| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("Authorizing {}...", name)),
+                    )
+                }),
+        );
+        if self.mcp_servers.is_empty() {
+            card = card.child(
+                div()
+                    .py_2()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No MCP servers configured yet. Use Add Server to register a local command or remote HTTP/SSE endpoint."),
+            );
+        } else {
+            let total = self.mcp_servers.len();
+            let mut list = div().v_flex().w_full();
+            for (idx, item) in self.mcp_servers.iter().enumerate() {
+                list = list.child(self.render_mcp_server_row(item, idx, idx + 1 < total, cx));
+            }
+            card = card.child(list);
+        }
+        card
+    }
+
+    fn render_mcp_tools_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut card = Self::render_section_card(cx).child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Discovered Tools"),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_size(px(11.))
+                        .font_medium()
+                        .text_color(cx.theme().secondary_foreground)
+                        .font_features(tabular_nums())
+                        .child(format!("{} Tools", self.mcp_tools.len())),
+                ),
+        );
+        if self.mcp_tools.is_empty() {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No tools discovered yet. Connected MCP servers expose their tools here."),
+            );
+        } else {
+            let total = self.mcp_tools.len();
+            let mut list = div().v_flex().w_full();
+            for (idx, tool) in self.mcp_tools.iter().enumerate() {
+                list = list.child(
+                    div()
+                        .v_flex()
+                        .w_full()
+                        .gap_1()
+                        .py_2()
+                        .when(idx + 1 < total, |d| {
+                            d.border_b_1().border_color(cx.theme().border)
+                        })
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_color(cx.theme().foreground)
+                                        .child(tool.remote_name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py(px(1.))
+                                        .rounded_full()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().secondary_foreground)
+                                        .child(tool.server.clone()),
+                                ),
+                        )
+                        .when(!tool.description.trim().is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child(tool.description.clone()),
+                            )
+                        }),
+                );
+            }
+            card = card.child(list);
+        }
+        card
+    }
+
+    fn render_mcp_resources_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut card = Self::render_section_card(cx).child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("MCP Resources"),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_size(px(11.))
+                        .font_medium()
+                        .text_color(cx.theme().secondary_foreground)
+                        .font_features(tabular_nums())
+                        .child(format!("{} Resources", self.mcp_resources.len())),
+                ),
+        );
+        if self.mcp_resources.is_empty() {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No resources exposed by connected MCP servers."),
+            );
+        } else {
+            let total = self.mcp_resources.len();
+            let mut list = div().v_flex().w_full();
+            for (idx, res) in self.mcp_resources.iter().enumerate() {
+                let loading = self.mcp_resource_loading.as_deref() == Some(res.key.as_str());
+                let res_for_click = res.clone();
+                let mut meta = format!("{} · {}", res.server, res.uri);
+                if !res.mime_type.trim().is_empty() {
+                    meta = format!("{} · {}", meta, res.mime_type);
+                }
+                list = list.child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .py_2()
+                        .when(idx + 1 < total, |d| {
+                            d.border_b_1().border_color(cx.theme().border)
+                        })
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .truncate()
+                                        .child(res.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_family(cx.theme().mono_font_family.clone())
+                                        .text_color(cx.theme().muted_foreground)
+                                        .truncate()
+                                        .child(meta),
+                                )
+                                .when(!res.description.trim().is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().secondary_foreground)
+                                            .child(res.description.clone()),
+                                    )
+                                }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("mcp-res-preview-{}", idx)))
+                                .icon(Icon::new(IconName::Eye).xsmall())
+                                .label(if loading { "Reading..." } else { "Preview" })
+                                .secondary()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .disabled(loading)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.read_mcp_resource(res_for_click.clone(), cx);
+                                })),
+                        ),
+                );
+            }
+            card = card.child(list);
+        }
+        if let Some((label, text)) = self.mcp_resource_preview.clone() {
+            let copy_text = text.clone();
+            card = card.child(
+                div()
+                    .v_flex()
+                    .w_full()
+                    .gap_2()
+                    .p_3()
+                    .rounded_lg()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .truncate()
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .flex_shrink_0()
+                                    .child(
+                                        Button::new("mcp-preview-copy")
+                                            .icon(Icon::new(IconName::Copy).xsmall())
+                                            .label("Copy")
+                                            .ghost()
+                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .px_3()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.write_to_clipboard(
+                                                    ClipboardItem::new_string(copy_text.clone()),
+                                                );
+                                                this.set_banner(
+                                                    true,
+                                                    "Copied resource preview to clipboard.",
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("mcp-preview-close")
+                                            .icon(Icon::new(IconName::Close).xsmall())
+                                            .ghost()
+                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.mcp_resource_preview = None;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .max_h(px(240.))
+                            .overflow_y_scrollbar()
+                            .text_size(px(11.))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(cx.theme().secondary_foreground)
+                            .child(text),
+                    ),
+            );
+        }
+        card
+    }
+
+    fn render_mcp_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut container = div().v_flex().gap_4().w_full();
+        let add_variant = if self.mcp_show_form {
+            gpui_kit::component::button::ButtonVariant::Secondary
+        } else {
+            gpui_kit::component::button::ButtonVariant::Primary
+        };
+        container = container.child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .flex_wrap()
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .flex_1()
+                        .min_w(px(260.))
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("MCP Servers"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Connect Arunika to local stdio or remote HTTP/SSE Model Context Protocol servers. Changes are saved to global arunika.json."),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(
+                            Button::new("mcp-refresh")
+                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .label("Refresh")
+                                .secondary()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.load_mcp(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("mcp-add")
+                                .icon(Icon::new(IconName::Plus).xsmall())
+                                .label(if self.mcp_show_form {
+                                    "Close Form"
+                                } else {
+                                    "Add Server"
+                                })
+                                .with_variant(add_variant)
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.mcp_show_form {
+                                        this.mcp_show_form = false;
+                                        this.mcp_editing_name = None;
+                                        cx.notify();
+                                    } else {
+                                        this.open_mcp_new_form(window, cx);
+                                    }
+                                })),
+                        ),
+                ),
+        );
+        if self.mcp_show_form {
+            container = container.child(self.render_mcp_form(cx));
+        }
+        container = container.child(self.render_mcp_servers_card(cx));
+        container = container.child(self.render_mcp_tools_card(cx));
+        container = container.child(self.render_mcp_resources_card(cx));
+        container
     }
 
     fn render_section_card(cx: &App) -> gpui_kit::Div {
@@ -5476,6 +6850,7 @@ fn tab_icon(tab: SettingsTab) -> Icon {
         SettingsTab::Models => Icon::new(IconName::Cpu),
         SettingsTab::Cli => Icon::new(IconName::SquareTerminal),
         SettingsTab::Apps => Icon::new(IconName::LayoutDashboard),
+        SettingsTab::Mcp => Icon::new(IconName::Network),
         SettingsTab::Automation => Icon::new(IconName::Settings2),
         SettingsTab::Messaging => Icon::new(AssetIcon::MessageSquare),
         SettingsTab::Account => Icon::new(IconName::CircleUser),
@@ -5486,10 +6861,11 @@ impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tabs_row = div()
             .h_flex()
+            .flex_wrap()
             .items_center()
             .gap_1p5()
             .p_1p5()
-            .rounded_full()
+            .rounded_xl()
             .bg(cx.theme().sidebar)
             .border_1()
             .border_color(cx.theme().border)
@@ -5506,8 +6882,7 @@ impl Render for SettingsPage {
             tabs_row = tabs_row.child(
                 div()
                     .id(SharedString::from(format!("settings-tab-{}", tab.id())))
-                    .flex_1()
-                    .min_w_0()
+                    .flex_shrink_0()
                     .h_flex()
                     .items_center()
                     .justify_center()
@@ -5534,6 +6909,9 @@ impl Render for SettingsPage {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.active_tab = target;
                         this.status_banner = None;
+                        if target == SettingsTab::Mcp && this.mcp_state == SectionLoadState::Idle {
+                            this.load_mcp(cx);
+                        }
                         cx.notify();
                     }))
                     .child(tab_icon(target).xsmall().flex_shrink_0().text_color(icon_color))
@@ -5681,6 +7059,7 @@ impl Render for SettingsPage {
                                 SettingsTab::Models => self.render_models_tab(cx).into_any_element(),
                                 SettingsTab::Cli => self.render_cli_tab(cx).into_any_element(),
                                 SettingsTab::Apps => self.render_apps_tab(cx).into_any_element(),
+                                SettingsTab::Mcp => self.render_mcp_tab(cx).into_any_element(),
                                 SettingsTab::Automation => self.render_automation_tab(cx).into_any_element(),
                                 SettingsTab::Messaging => self.render_messaging_tab(cx).into_any_element(),
                                 SettingsTab::Account => self.render_account_tab(cx).into_any_element(),

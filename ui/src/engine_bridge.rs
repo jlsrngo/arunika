@@ -214,7 +214,7 @@ mod stub {
             StubEventReceiver
         }
 
-        pub fn spawn_bg<F, T>(&self, fut: F) -> impl Future<Output = Result<T, ()>> + Send + 'static
+        pub fn spawn_bg<F, T>(&self, fut: F) -> impl Future<Output = Result<T, String>> + Send + 'static
         where
             F: Future<Output = T> + Send + 'static,
             T: Send + 'static,
