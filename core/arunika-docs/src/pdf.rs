@@ -225,18 +225,27 @@ pub fn detect_tables_from_text(page_text: &str) -> Vec<PdfExtractedTable> {
     tables
 }
 
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
 pub fn build_pdf_map_from_bytes(file_path: &str, data: &[u8], max_pages: Option<usize>) -> Result<String, String> {
     if !data.starts_with(b"%PDF") {
         return Err("Not a valid PDF file (missing %PDF header)".to_string());
     }
-    let raw_latin1: String = data.iter().map(|&b| b as char).collect();
 
     let mut page_count = 0usize;
     let mut search_idx = 0;
-    while let Some(pos) = raw_latin1[search_idx..].find("/Type") {
+    while let Some(pos) = find_bytes(&data[search_idx..], b"/Type") {
         let abs = search_idx + pos + 5;
-        let rest = raw_latin1[abs..].trim_start();
-        if rest.starts_with("/Page") && !rest.starts_with("/Pages") {
+        let mut ws = abs;
+        while ws < data.len() && data[ws].is_ascii_whitespace() {
+            ws += 1;
+        }
+        if data[ws..].starts_with(b"/Page") && !data[ws..].starts_with(b"/Pages") {
             page_count += 1;
         }
         search_idx = abs;
@@ -247,14 +256,14 @@ pub fn build_pdf_map_from_bytes(file_path: &str, data: &[u8], max_pages: Option<
 
     let mut page_texts: Vec<String> = Vec::new();
     let mut s_pos = 0;
-    while let Some(rel_stream) = raw_latin1[s_pos..].find("stream") {
+    while let Some(rel_stream) = find_bytes(&data[s_pos..], b"stream") {
         let abs_stream = s_pos + rel_stream;
-        if abs_stream >= 3 && &raw_latin1[abs_stream - 3..abs_stream] == "end" {
+        if abs_stream >= 3 && &data[abs_stream - 3..abs_stream] == b"end" {
             s_pos = abs_stream + 6;
             continue;
         }
-        let header_slice = &raw_latin1[s_pos..abs_stream];
-        let is_flate = header_slice.contains("/FlateDecode");
+        let header_slice = &data[s_pos..abs_stream];
+        let is_flate = find_bytes(header_slice, b"/FlateDecode").is_some();
         let mut data_start = abs_stream + 6;
         if data_start < data.len() && data[data_start] == b'\r' {
             data_start += 1;
@@ -262,7 +271,7 @@ pub fn build_pdf_map_from_bytes(file_path: &str, data: &[u8], max_pages: Option<
         if data_start < data.len() && data[data_start] == b'\n' {
             data_start += 1;
         }
-        let Some(rel_end) = raw_latin1[data_start..].find("endstream") else {
+        let Some(rel_end) = find_bytes(&data[data_start..], b"endstream") else {
             break;
         };
         let data_end = data_start + rel_end;
