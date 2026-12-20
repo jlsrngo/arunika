@@ -1,51 +1,48 @@
 pub mod model;
 
-use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px, uniform_list,
+    AppContext as _, Bounds, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    relative,
 };
 use model::{
-    KnowledgeEdge, KnowledgeNode, KnowledgeViewMode, MemorySnapshot, encode_dir_query,
-    filter_knowledge_nodes, parse_knowledge_edges, parse_knowledge_nodes, parse_memory_snapshot,
+    GraphSnapshot, KnowledgeViewMode, MemorySnapshot, build_path_edge_set, compute_cluster_layout,
+    encode_dir_query, filter_graph_nodes, parse_graph_snapshot, parse_memory_snapshot,
 };
 use serde_json::{Value, json};
-use std::ops::Range;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone)]
 pub enum KnowledgePageEvent {
     CloseRequested,
 }
 
-impl gpui_kit::EventEmitter<KnowledgePageEvent> for KnowledgePage {}
+impl EventEmitter<KnowledgePageEvent> for KnowledgePage {}
 
 pub struct KnowledgePage {
     engine: EngineBridge,
     workspace_path: SharedString,
-    nodes: Vec<KnowledgeNode>,
-    edges: Vec<KnowledgeEdge>,
-    selected_id: Option<String>,
+    graph: GraphSnapshot,
     view_mode: KnowledgeViewMode,
-    active_only: bool,
+    kind_filter: &'static str,
+    cluster_filter: Option<usize>,
+    selected_node_id: Option<String>,
+    path_start_id: Option<String>,
+    highlighted_path: Vec<String>,
+    affected_ids: BTreeSet<String>,
     search_input: Entity<InputState>,
     search_query: String,
     zoom_scale: f32,
-    nodes_locked: bool,
-
-    title_input: Entity<InputState>,
-    city_input: Entity<InputState>,
-    content_input: Entity<TextareaState>,
-    urls_input: Entity<TextareaState>,
-
-    syncing: bool,
+    rebuilding: bool,
     banner: Option<(bool, SharedString)>,
     memory_snapshot: MemorySnapshot,
     memory_target: &'static str,
@@ -61,52 +58,39 @@ impl KnowledgePage {
         cx: &mut Context<Self>,
     ) -> Self {
         let workspace_path: SharedString = initial_workspace.unwrap_or_default().into();
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search knowledge..."));
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter nodes, symbols, files..."));
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
             if let InputEvent::Change = event {
                 this.search_query = state.read(cx).value().to_string();
                 cx.notify();
             }
         });
-        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Node title"));
-        let city_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tag / Location (optional)"));
-        let content_input = cx.new(|cx| {
-            let mut st = TextareaState::new(window, cx).placeholder("Knowledge content, SOP rules, or context...");
-            st.set_auto_grow(4, 14, cx);
-            st
+        let memory_entry_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Add concise imperative memory note...")
         });
-        let urls_input = cx.new(|cx| {
-            let mut st = TextareaState::new(window, cx).placeholder("One URL per line (Google Sheets or reference links)");
-            st.set_auto_grow(2, 6, cx);
-            st
-        });
-        let memory_entry_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Add concise imperative memory note..."));
 
-        let page = Self {
+        Self {
             engine,
             workspace_path,
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            selected_id: None,
+            graph: GraphSnapshot::default(),
             view_mode: KnowledgeViewMode::Graph,
-            active_only: false,
+            kind_filter: "all",
+            cluster_filter: None,
+            selected_node_id: None,
+            path_start_id: None,
+            highlighted_path: Vec::new(),
+            affected_ids: BTreeSet::new(),
             search_input,
             search_query: String::new(),
             zoom_scale: 1.0,
-            nodes_locked: false,
-            title_input,
-            city_input,
-            content_input,
-            urls_input,
-            syncing: false,
+            rebuilding: false,
             banner: None,
             memory_snapshot: MemorySnapshot::default(),
             memory_target: "workspace",
             memory_entry_input,
             _subscriptions: vec![search_sub],
-        };
-        page
+        }
     }
 
     pub fn set_workspace_path(
@@ -117,28 +101,208 @@ impl KnowledgePage {
     ) {
         if self.workspace_path != path {
             self.workspace_path = path;
-            self.selected_id = None;
+            self.selected_node_id = None;
+            self.cluster_filter = None;
+            self.path_start_id = None;
+            self.highlighted_path.clear();
+            self.affected_ids.clear();
             self.refresh(window, cx);
         }
     }
 
-    fn dir_qs(&self) -> String {
+    fn ws_qs(&self) -> String {
         let ws = self.workspace_path.to_string();
         if ws.trim().is_empty() {
             String::new()
         } else {
-            format!("?directory={}", encode_dir_query(&ws))
+            format!("?workspace={}", encode_dir_query(&ws))
         }
     }
 
-    fn refresh_memory(&mut self, cx: &mut Context<Self>) {
-        let ws = self.workspace_path.to_string();
-        let path = if ws.trim().is_empty() {
-            "/api/memory".to_string()
-        } else {
-            format!("/api/memory?workspace={}", encode_dir_query(&ws))
-        };
+    pub fn refresh(&self, _window: &mut Window, cx: &mut Context<Self>) {
         let eng = self.engine.clone();
+        let qs = self.ws_qs();
+        let mem_path = format!("/api/memory{}", qs);
+        let graph_path = format!("/api/graph{}", qs);
+        cx.spawn(async move |this, cx| {
+            let g_res = eng.dispatch_json("GET", &graph_path, Value::Null).await;
+            let m_res = eng.dispatch_json("GET", &mem_path, Value::Null).await;
+            _ = this.update(cx, |page, cx| {
+                if let Ok(v) = g_res {
+                    if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
+                        page.graph = parse_graph_snapshot(&v);
+                    } else if let Some(msg) = v.get("error").and_then(|x| x.as_str()) {
+                        page.banner = Some((false, msg.to_string().into()));
+                    }
+                }
+                if let Ok(v) = m_res {
+                    page.memory_snapshot = parse_memory_snapshot(&v);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn rebuild_graph(&mut self, force: bool, cx: &mut Context<Self>) {
+        if self.rebuilding {
+            return;
+        }
+        self.rebuilding = true;
+        self.banner = Some((true, "Scanning workspace graph (SHA-256)...".into()));
+        cx.notify();
+        let eng = self.engine.clone();
+        let body = json!({
+            "workspace": self.workspace_path.to_string(),
+            "force": force
+        });
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("POST", "/api/graph/rebuild", body).await;
+            _ = this.update(cx, |page, cx| {
+                page.rebuilding = false;
+                match res {
+                    Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
+                        page.graph = parse_graph_snapshot(&v);
+                        let reparsed = v
+                            .pointer("/stats/reparsed_files")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(0);
+                        let reused = v
+                            .pointer("/stats/reused_files")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(0);
+                        page.banner = Some((
+                            true,
+                            format!(
+                                "Graph updated: {} nodes, {} edges ({} parsed, {} cached).",
+                                page.graph.nodes.len(),
+                                page.graph.edges.len(),
+                                reparsed,
+                                reused
+                            )
+                            .into(),
+                        ));
+                    }
+                    Ok(v) => {
+                        let err = v
+                            .get("error")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Graph rebuild failed.");
+                        page.banner = Some((false, err.to_string().into()));
+                    }
+                    Err(e) => page.banner = Some((false, e.into())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn export_wiki(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let body = json!({ "workspace": self.workspace_path.to_string() });
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("POST", "/api/graph/export", body).await;
+            _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
+                        let msg = v
+                            .get("message")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Exported graph wiki.");
+                        page.banner = Some((true, msg.to_string().into()));
+                    }
+                    Ok(v) => {
+                        let err = v
+                            .get("error")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Export failed.");
+                        page.banner = Some((false, err.to_string().into()));
+                    }
+                    Err(e) => page.banner = Some((false, e.into())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn load_affected(&mut self, node_id: String, cx: &mut Context<Self>) {
+        let ws = self.workspace_path.to_string();
+        let route = format!(
+            "/api/graph/affected?workspace={}&node={}&depth=3",
+            encode_dir_query(&ws),
+            encode_dir_query(&node_id)
+        );
+        let eng = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("GET", &route, Value::Null).await;
+            _ = this.update(cx, |page, cx| {
+                if let Ok(v) = res {
+                    let list: BTreeSet<String> = v
+                        .get("affected")
+                        .and_then(|a| a.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let count = list.len();
+                    page.affected_ids = list;
+                    page.highlighted_path.clear();
+                    page.banner = Some((
+                        true,
+                        format!("Blast radius: {} impacted node(s).", count).into(),
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn load_shortest_path(&mut self, from_id: String, to_id: String, cx: &mut Context<Self>) {
+        let ws = self.workspace_path.to_string();
+        let route = format!(
+            "/api/graph/path?workspace={}&from={}&to={}",
+            encode_dir_query(&ws),
+            encode_dir_query(&from_id),
+            encode_dir_query(&to_id)
+        );
+        let eng = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("GET", &route, Value::Null).await;
+            _ = this.update(cx, |page, cx| {
+                if let Ok(v) = res {
+                    let path: Vec<String> = v
+                        .get("path")
+                        .and_then(|a| a.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    page.affected_ids.clear();
+                    if path.is_empty() {
+                        page.highlighted_path.clear();
+                        page.banner = Some((false, "No connection path found between those nodes.".into()));
+                    } else {
+                        let hops = path.len().saturating_sub(1);
+                        page.highlighted_path = path;
+                        page.banner = Some((true, format!("Shortest path found ({} hop(s)).", hops).into()));
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn refresh_memory(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let path = format!("/api/memory{}", self.ws_qs());
         cx.spawn(async move |this, cx| {
             let res = eng.dispatch_json("GET", &path, Value::Null).await;
             _ = this.update(cx, |page, cx| {
@@ -160,17 +324,15 @@ impl KnowledgePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ws = self.workspace_path.to_string();
         let body = json!({
-            "workspace": ws,
+            "workspace": self.workspace_path.to_string(),
             "action": action,
             "target": target,
             "content": content,
             "old_text": old_text
         });
         let eng = self.engine.clone();
-        let clear_input = action == "add";
-        if clear_input {
+        if action == "add" {
             self.memory_entry_input
                 .update(cx, |s, cx| s.set_value("", window, cx));
         }
@@ -182,21 +344,17 @@ impl KnowledgePage {
                         let msg = val
                             .get("message")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Memory updated.")
-                            .to_string();
-                        page.banner = Some((true, msg.into()));
+                            .unwrap_or("Memory updated.");
+                        page.banner = Some((true, msg.to_string().into()));
                     }
                     Ok(val) => {
                         let err = val
                             .get("error")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Memory operation failed.")
-                            .to_string();
-                        page.banner = Some((false, err.into()));
+                            .unwrap_or("Memory operation failed.");
+                        page.banner = Some((false, err.to_string().into()));
                     }
-                    Err(e) => {
-                        page.banner = Some((false, e.into()));
-                    }
+                    Err(e) => page.banner = Some((false, e.into())),
                 }
                 page.refresh_memory(cx);
                 cx.notify();
@@ -206,8 +364,10 @@ impl KnowledgePage {
     }
 
     fn resolve_proposal(&mut self, id: String, approve: bool, cx: &mut Context<Self>) {
-        let ws = self.workspace_path.to_string();
-        let body = json!({ "workspace": ws, "approve": approve });
+        let body = json!({
+            "workspace": self.workspace_path.to_string(),
+            "approve": approve
+        });
         let route = format!("/api/memory/proposals/{}/resolve", id);
         let eng = self.engine.clone();
         cx.spawn(async move |this, cx| {
@@ -218,17 +378,15 @@ impl KnowledgePage {
                         let msg = val
                             .get("message")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Proposal updated.")
-                            .to_string();
-                        page.banner = Some((true, msg.into()));
+                            .unwrap_or("Proposal updated.");
+                        page.banner = Some((true, msg.to_string().into()));
                     }
                     Ok(val) => {
                         let err = val
                             .get("error")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Failed to update proposal.")
-                            .to_string();
-                        page.banner = Some((false, err.into()));
+                            .unwrap_or("Failed to update proposal.");
+                        page.banner = Some((false, err.to_string().into()));
                     }
                     Err(e) => page.banner = Some((false, e.into())),
                 }
@@ -237,6 +395,659 @@ impl KnowledgePage {
             });
         })
         .detach();
+    }
+
+    fn cluster_accent(&self, cluster_id: usize, cx: &Context<Self>) -> gpui_kit::Hsla {
+        match cluster_id % 5 {
+            0 => cx.theme().primary,
+            1 => cx.theme().info,
+            2 => cx.theme().success,
+            3 => cx.theme().warning,
+            _ => cx.theme().secondary_foreground,
+        }
+    }
+
+    fn render_graph_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let filtered = filter_graph_nodes(
+            &self.graph.nodes,
+            &self.search_query,
+            self.kind_filter,
+            self.cluster_filter,
+            72,
+        );
+        let visible_ids: BTreeSet<String> = filtered.iter().map(|n| n.id.clone()).collect();
+        let canvas_w = 1280.0 * self.zoom_scale;
+        let canvas_h = 840.0 * self.zoom_scale;
+        let layout = compute_cluster_layout(&filtered, canvas_w, canvas_h);
+        let path_edges = build_path_edge_set(&self.highlighted_path);
+        let path_nodes: BTreeSet<String> = self.highlighted_path.iter().cloned().collect();
+        let selected_id = self.selected_node_id.clone();
+        let affected_ids = self.affected_ids.clone();
+
+        let edge_segments: Vec<((f32, f32), (f32, f32), gpui_kit::Hsla, f32)> = self
+            .graph
+            .edges
+            .iter()
+            .filter(|e| visible_ids.contains(&e.source) && visible_ids.contains(&e.target))
+            .filter_map(|e| {
+                let p0 = *layout.get(&e.source)?;
+                let p1 = *layout.get(&e.target)?;
+                let is_path = path_edges.contains(&(e.source.clone(), e.target.clone()));
+                let is_sel = selected_id
+                    .as_deref()
+                    .map(|s| s == e.source || s == e.target)
+                    .unwrap_or(false);
+                let is_aff = affected_ids.contains(&e.source) || affected_ids.contains(&e.target);
+                let (color, width) = if is_path {
+                    (cx.theme().success, 2.4)
+                } else if is_sel {
+                    (cx.theme().primary, 2.0)
+                } else if is_aff {
+                    (cx.theme().warning.opacity(0.85), 1.6)
+                } else {
+                    (cx.theme().border.opacity(0.8), 1.0)
+                };
+                Some((p0, p1, color, width))
+            })
+            .collect();
+
+        let selected_node = selected_id
+            .as_deref()
+            .and_then(|id| self.graph.nodes.iter().find(|n| n.id == id))
+            .cloned();
+
+        let kind_pills: [(&'static str, &'static str); 5] = [
+            ("all", "All"),
+            ("code", "Code"),
+            ("doc", "Docs"),
+            ("data", "Data"),
+            ("symbol", "Symbols"),
+        ];
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .h_flex()
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .v_flex()
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_4()
+                            .pt_16()
+                            .pb_2()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .children(kind_pills.into_iter().enumerate().map(|(ix, (k, label))| {
+                                        let active = self.kind_filter == k;
+                                        Button::new(("kg-kind", ix))
+                                            .label(label)
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .when(active, |b| b.primary())
+                                            .when(!active, |b| b.ghost())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.kind_filter = k;
+                                                cx.notify();
+                                            }))
+                                    }))
+                                    .when_some(self.cluster_filter, |d, cid| {
+                                        d.child(
+                                            Button::new("kg-clear-cluster")
+                                                .label(format!("Cluster {} x", cid + 1))
+                                                .secondary()
+                                                .xsmall()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.cluster_filter = None;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_xs()
+                                    .font_features(tabular_nums())
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{} nodes · {} edges · {} clusters",
+                                        self.graph.nodes.len(),
+                                        self.graph.edges.len(),
+                                        self.graph.clusters.len()
+                                    ))
+                                    .child(
+                                        Button::new("kg-zoom-out")
+                                            .label("-")
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.zoom_scale = (this.zoom_scale - 0.15).max(0.6);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-zoom-in")
+                                            .label("+")
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.zoom_scale = (this.zoom_scale + 0.15).min(1.8);
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .child(if self.graph.nodes.is_empty() {
+                        div()
+                            .flex_1()
+                            .flex()
+                            .v_flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_3()
+                            .child(Icon::new(AssetIcon::Brain).size_8().text_color(cx.theme().muted_foreground))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Workspace Knowledge Graph Belum Dibangun"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Buka folder workspace lalu klik Rebuild untuk memetakan node kode & dokumen."),
+                            )
+                            .child(
+                                Button::new("kg-empty-rebuild")
+                                    .label("Rebuild Graph")
+                                    .primary()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.rebuild_graph(false, cx);
+                                    })),
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .id("kg-graph-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_scroll()
+                            .p_4()
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(canvas_w))
+                                    .h(px(canvas_h))
+                                    .rounded_xl()
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().background)
+                                    .child(
+                                        canvas(
+                                            move |bounds: Bounds<Pixels>, _, _| bounds,
+                                            move |_, bounds, window, _| {
+                                                let ox = bounds.origin.x.as_f32();
+                                                let oy = bounds.origin.y.as_f32();
+                                                for (p0, p1, color, width) in &edge_segments {
+                                                    let mut pb = PathBuilder::stroke(px(*width));
+                                                    pb.move_to(point(px(ox + p0.0), px(oy + p0.1)));
+                                                    pb.line_to(point(px(ox + p1.0), px(oy + p1.1)));
+                                                    if let Ok(path) = pb.build() {
+                                                        window.paint_path(path, *color);
+                                                    }
+                                                }
+                                            },
+                                        )
+                                        .absolute()
+                                        .inset_0(),
+                                    )
+                                    .children(filtered.iter().enumerate().filter_map(|(ix, node)| {
+                                        let (nx, ny) = *layout.get(&node.id)?;
+                                        let is_sel = selected_id.as_deref() == Some(node.id.as_str());
+                                        let is_path = path_nodes.contains(&node.id);
+                                        let is_aff = affected_ids.contains(&node.id);
+                                        let accent = self.cluster_accent(node.cluster, cx);
+                                        let border_col = if is_path {
+                                            cx.theme().success
+                                        } else if is_sel {
+                                            cx.theme().primary
+                                        } else if is_aff {
+                                            cx.theme().warning
+                                        } else {
+                                            accent.opacity(0.6)
+                                        };
+                                        let nid = node.id.clone();
+                                        let short_label: SharedString = node
+                                            .label
+                                            .chars()
+                                            .take(22)
+                                            .collect::<String>()
+                                            .into();
+                                        let kind_badge = node.kind.clone();
+                                        Some(
+                                            div()
+                                                .id(("kg-node", ix))
+                                                .absolute()
+                                                .left(px((nx - 66.0).max(8.0)))
+                                                .top(px((ny - 20.0).max(8.0)))
+                                                .w(px(132.))
+                                                .px_2p5()
+                                                .py_1p5()
+                                                .rounded_lg()
+                                                .border_1()
+                                                .border_color(border_col)
+                                                .bg(if is_sel {
+                                                    cx.theme().list_active
+                                                } else {
+                                                    cx.theme().popover
+                                                })
+                                                .cursor_pointer()
+                                                .hover(|s| s.bg(cx.theme().list_hover))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.selected_node_id = Some(nid.clone());
+                                                    cx.notify();
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            div()
+                                                                .w(px(7.))
+                                                                .h(px(7.))
+                                                                .flex_shrink_0()
+                                                                .rounded_full()
+                                                                .bg(accent),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .truncate()
+                                                                .text_size(px(11.))
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(short_label),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .text_size(px(9.))
+                                                        .font_features(tabular_nums())
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(kind_badge)
+                                                        .child(format!("d:{}", node.degree)),
+                                                ),
+                                        )
+                                    })),
+                            )
+                            .into_any_element()
+                    }),
+            )
+            .when_some(selected_node, |this, node| {
+                let incoming: Vec<_> = self
+                    .graph
+                    .edges
+                    .iter()
+                    .filter(|e| e.target == node.id)
+                    .take(12)
+                    .cloned()
+                    .collect();
+                let outgoing: Vec<_> = self
+                    .graph
+                    .edges
+                    .iter()
+                    .filter(|e| e.source == node.id)
+                    .take(12)
+                    .cloned()
+                    .collect();
+                let nid_aff = node.id.clone();
+                let nid_start = node.id.clone();
+                let nid_end = node.id.clone();
+                let has_start = self.path_start_id.clone();
+
+                this.child(
+                    div()
+                        .id("kg-inspector")
+                        .w(px(290.))
+                        .h_full()
+                        .border_l_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().sidebar)
+                        .p_4()
+                        .pt_16()
+                        .v_flex()
+                        .gap_3()
+                        .overflow_y_scrollbar()
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(node.label.clone()),
+                                )
+                                .child(
+                                    Button::new("kg-insp-close")
+                                        .icon(IconName::Close)
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.selected_node_id = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("{} · {}:{}", node.kind, node.path, node.line)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().secondary_foreground)
+                                .child(node.summary.clone()),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .child(
+                                    Button::new("kg-btn-affected")
+                                        .label("Affected")
+                                        .secondary()
+                                        .xsmall()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.load_affected(nid_aff.clone(), cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("kg-btn-path-start")
+                                        .label("Path Start")
+                                        .secondary()
+                                        .xsmall()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.path_start_id = Some(nid_start.clone());
+                                            this.banner = Some((true, "Start node set. Select another node and click Path End.".into()));
+                                            cx.notify();
+                                        })),
+                                )
+                                .when_some(has_start, |d, start_id| {
+                                    d.child(
+                                        Button::new("kg-btn-path-end")
+                                            .label("Path End")
+                                            .primary()
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.load_shortest_path(start_id.clone(), nid_end.clone(), cx);
+                                            })),
+                                    )
+                                })
+                                .when(!self.affected_ids.is_empty() || !self.highlighted_path.is_empty(), |d| {
+                                    d.child(
+                                        Button::new("kg-btn-clear-hl")
+                                            .label("Clear")
+                                            .ghost()
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.affected_ids.clear();
+                                                this.highlighted_path.clear();
+                                                this.path_start_id = None;
+                                                cx.notify();
+                                            })),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(format!("Incoming ({})", incoming.len())),
+                                )
+                                .children(incoming.into_iter().enumerate().map(|(ix, e)| {
+                                    let jump = e.source.clone();
+                                    div()
+                                        .id(("kg-in", ix))
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .cursor_pointer()
+                                        .hover(|s| s.text_color(cx.theme().foreground))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_node_id = Some(jump.clone());
+                                            cx.notify();
+                                        }))
+                                        .child(format!("<- {} ({})", e.source, e.kind))
+                                })),
+                        )
+                        .child(
+                            div()
+                                .v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(format!("Outgoing ({})", outgoing.len())),
+                                )
+                                .children(outgoing.into_iter().enumerate().map(|(ix, e)| {
+                                    let jump = e.target.clone();
+                                    div()
+                                        .id(("kg-out", ix))
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .cursor_pointer()
+                                        .hover(|s| s.text_color(cx.theme().foreground))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_node_id = Some(jump.clone());
+                                            cx.notify();
+                                        }))
+                                        .child(format!("-> {} ({})", e.target, e.kind))
+                                })),
+                        ),
+                )
+            })
+    }
+
+    fn render_report_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let report_text = if self.graph.summary_report.trim().is_empty() {
+            "No graph report available yet. Click **Rebuild** to scan your workspace.".to_string()
+        } else {
+            self.graph.summary_report.clone()
+        };
+        let clusters = self.graph.clusters.clone();
+        div()
+            .id("kg-report-view")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .p_6()
+            .pt_16()
+            .v_flex()
+            .gap_4()
+            .child(
+                div()
+                    .p_5()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .child(TextView::markdown("kg-report-md", report_text).selectable(true)),
+            )
+            .when(!clusters.is_empty(), |this| {
+                this.child(
+                    div()
+                        .v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Cluster Summaries (Click to focus on Graph)"),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .children(clusters.into_iter().map(|c| {
+                                    let cid = c.id;
+                                    let accent = self.cluster_accent(cid, cx);
+                                    div()
+                                        .id(("kg-rep-cluster", cid))
+                                        .w(px(250.))
+                                        .p_3()
+                                        .rounded_xl()
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .bg(cx.theme().popover)
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(cx.theme().list_hover))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.cluster_filter = Some(cid);
+                                            this.view_mode = KnowledgeViewMode::Graph;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(accent))
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(format!("{} ({})", c.label, c.node_count)),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .pt_1()
+                                                .text_size(px(11.))
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(c.summary),
+                                        )
+                                })),
+                        ),
+                )
+            })
+    }
+
+    fn render_clusters_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let filtered = filter_graph_nodes(
+            &self.graph.nodes,
+            &self.search_query,
+            self.kind_filter,
+            self.cluster_filter,
+            200,
+        );
+        div()
+            .id("kg-clusters-view")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .p_6()
+            .pt_16()
+            .v_flex()
+            .gap_2()
+            .children(filtered.into_iter().enumerate().map(|(ix, n)| {
+                let nid = n.id.clone();
+                let accent = self.cluster_accent(n.cluster, cx);
+                div()
+                    .id(("kg-list-row", ix))
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(cx.theme().list_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_node_id = Some(nid.clone());
+                        this.view_mode = KnowledgeViewMode::Graph;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().w(px(7.)).h(px(7.)).flex_shrink_0().rounded_full().bg(accent))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(n.label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(n.summary.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_features(tabular_nums())
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{} · d:{}", n.kind, n.degree)),
+                    )
+            }))
     }
 
     fn render_memory_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -406,9 +1217,7 @@ impl KnowledgePage {
                                     .h_full()
                                     .rounded_full()
                                     .bg(bar_color)
-                                    .w(gpui_kit::relative(
-                                        (layer.usage_pct.min(100) as f32) / 100.0,
-                                    )),
+                                    .w(relative((layer.usage_pct.min(100) as f32) / 100.0)),
                             ),
                     )
                     .child(
@@ -416,12 +1225,7 @@ impl KnowledgePage {
                             .h_flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div().flex_1().child(
-                                    Input::new(&self.memory_entry_input)
-                                        .small(),
-                                ),
-                            )
+                            .child(div().flex_1().child(Input::new(&self.memory_entry_input).small()))
                             .child(
                                 Button::new("mem-add-btn")
                                     .label("Add Note")
@@ -611,1218 +1415,153 @@ impl KnowledgePage {
                     })),
             )
     }
-
-    pub fn refresh(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let nodes_res = engine
-                .dispatch_json("GET", &format!("/api/knowledge{}", qs), Value::Null)
-                .await;
-            let edges_res = engine
-                .dispatch_json("GET", &format!("/api/knowledge/edges{}", qs), Value::Null)
-                .await;
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| {
-                    if let Ok(v) = nodes_res {
-                        page.nodes = parse_knowledge_nodes(&v);
-                    }
-                    if let Ok(v) = edges_res {
-                        page.edges = parse_knowledge_edges(&v);
-                    }
-                    if let Some(sel) = page.selected_id.clone() {
-                        if let Some(node) = page.nodes.iter().find(|n| n.id == sel).cloned() {
-                            page.load_inspector(&node, window, cx);
-                        } else {
-                            page.selected_id = None;
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn load_inspector(&self, node: &KnowledgeNode, window: &mut Window, cx: &mut Context<Self>) {
-        self.title_input
-            .update(cx, |st, cx| st.set_value(node.title.clone(), window, cx));
-        self.city_input
-            .update(cx, |st, cx| st.set_value(node.city.clone(), window, cx));
-        self.content_input
-            .update(cx, |st, cx| st.set_value(node.content.clone(), window, cx));
-        self.urls_input
-            .update(cx, |st, cx| st.set_value(node.urls.join("\n"), window, cx));
-    }
-
-    fn select_node(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(node) = self.nodes.iter().find(|n| n.id == id).cloned() {
-            self.selected_id = Some(id);
-            self.load_inspector(&node, window, cx);
-            cx.notify();
-        }
-    }
-
-    fn create_node(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let count = self.nodes.len();
-        let px_pos = 140.0 + ((count % 4) as f64) * 210.0;
-        let py_pos = 110.0 + ((count / 4) as f64) * 145.0;
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let created = engine
-                .dispatch_json(
-                    "POST",
-                    &format!("/api/knowledge{}", qs),
-                    json!({
-                        "title": format!("Knowledge Note {}", count + 1),
-                        "content": "",
-                        "type": "note",
-                        "positionX": px_pos,
-                        "positionY": py_pos,
-                    }),
-                )
-                .await;
-            if let Ok(v) = &created {
-                if let Some(nid) = v.pointer("/data/id").and_then(|s| s.as_str()) {
-                    let _ = engine
-                        .dispatch_json(
-                            "POST",
-                            &format!("/api/knowledge/edges{}", qs),
-                            json!({
-                                "sourceId": nid,
-                                "targetId": "main-ai-node",
-                            }),
-                        )
-                        .await;
-                }
-            }
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| {
-                    match created {
-                        Ok(v) => {
-                            if let Some(nid) = v.pointer("/data/id").and_then(|s| s.as_str()) {
-                                page.selected_id = Some(nid.to_string());
-                            }
-                            page.banner = Some((true, "Created knowledge node.".into()));
-                            page.refresh(window, cx);
-                        }
-                        Err(e) => {
-                            page.banner = Some((false, e.into()));
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn save_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_id.clone() else {
-            return;
-        };
-        if id == "main-ai-node" {
-            self.banner = Some((false, "Agent Core root node cannot be overwritten.".into()));
-            cx.notify();
-            return;
-        }
-        let title = self.title_input.read(cx).value().trim().to_string();
-        let city = self.city_input.read(cx).value().trim().to_string();
-        let content = self.content_input.read(cx).value().to_string();
-        let urls: Vec<String> = self
-            .urls_input
-            .read(cx)
-            .value()
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect();
-        let payload = json!({
-            "title": if title.is_empty() { "Untitled".to_string() } else { title },
-            "city": city,
-            "content": content,
-            "urls": urls,
-        });
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let res = engine
-                .dispatch_json("PATCH", &format!("/api/knowledge/{}{}", id, qs), payload)
-                .await;
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| {
-                    match res {
-                        Ok(_) => {
-                            page.banner = Some((true, "Knowledge node saved.".into()));
-                            page.refresh(window, cx);
-                        }
-                        Err(e) => {
-                            page.banner = Some((false, e.into()));
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn toggle_node(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if id == "main-ai-node" {
-            return;
-        }
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let _ = engine
-                .dispatch_json(
-                    "PATCH",
-                    &format!("/api/knowledge/{}/toggle{}", id, qs),
-                    json!({}),
-                )
-                .await;
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| page.refresh(window, cx));
-            });
-        })
-        .detach();
-    }
-
-    fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_id.clone() else {
-            return;
-        };
-        if id == "main-ai-node" {
-            return;
-        }
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let res = engine
-                .dispatch_json(
-                    "DELETE",
-                    &format!("/api/knowledge/{}{}", id, qs),
-                    Value::Null,
-                )
-                .await;
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| {
-                    match res {
-                        Ok(_) => {
-                            page.selected_id = None;
-                            page.banner = Some((true, "Knowledge node deleted.".into()));
-                            page.refresh(window, cx);
-                        }
-                        Err(e) => {
-                            page.banner = Some((false, e.into()));
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn link_node(&mut self, source_id: String, target_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if source_id == target_id {
-            return;
-        }
-        let already = self.edges.iter().any(|e| {
-            (e.source_id == source_id && e.target_id == target_id)
-                || (e.source_id == target_id && e.target_id == source_id)
-        });
-        if already {
-            return;
-        }
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let _ = engine
-                .dispatch_json(
-                    "POST",
-                    &format!("/api/knowledge/edges{}", qs),
-                    json!({ "sourceId": source_id, "targetId": target_id }),
-                )
-                .await;
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| page.refresh(window, cx));
-            });
-        })
-        .detach();
-    }
-
-    fn delete_edge(&mut self, edge_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let _ = engine
-                .dispatch_json(
-                    "DELETE",
-                    &format!("/api/knowledge/edges/{}{}", edge_id, qs),
-                    Value::Null,
-                )
-                .await;
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| page.refresh(window, cx));
-            });
-        })
-        .detach();
-    }
-
-    fn sync_urls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.syncing {
-            return;
-        }
-        self.syncing = true;
-        cx.notify();
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let win = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let res = engine
-                .dispatch_json("POST", &format!("/api/knowledge/sync{}", qs), json!({}))
-                .await;
-            let _ = cx.update_window(win, |_, window, app| {
-                let _ = this.update(app, |page, cx| {
-                    page.syncing = false;
-                    match res {
-                        Ok(v) => {
-                            let cnt = v
-                                .pointer("/data/syncedCount")
-                                .and_then(|n| n.as_u64())
-                                .unwrap_or(0);
-                            let errs = v
-                                .pointer("/data/errors")
-                                .and_then(|a| a.as_array())
-                                .map(|a| a.len())
-                                .unwrap_or(0);
-                            page.banner = Some((
-                                errs == 0,
-                                format!("Synced {} URLs ({} errors).", cnt, errs).into(),
-                            ));
-                            page.refresh(window, cx);
-                        }
-                        Err(e) => {
-                            page.banner = Some((false, e.into()));
-                            cx.notify();
-                        }
-                    }
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn import_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let win = window.window_handle();
-        let engine = self.engine.clone();
-        let qs = self.dir_qs();
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Select text, markdown, CSV, or JSON document to import".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
-                if let Some(first) = paths.into_iter().next() {
-                    let read_rx = engine.spawn_blocking(move || {
-                        let title = first
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("Document")
-                            .to_string();
-                        let text = std::fs::read_to_string(&first)
-                            .unwrap_or_else(|e| format!("Failed to read file: {}", e));
-                        (title, text)
-                    });
-                    if let Ok((title, text)) = read_rx.await {
-                        let created = engine
-                            .dispatch_json(
-                                "POST",
-                                &format!("/api/knowledge{}", qs),
-                                json!({
-                                    "title": title,
-                                    "content": text.chars().take(60_000).collect::<String>(),
-                                    "type": "document",
-                                    "positionX": 360.0,
-                                    "positionY": 320.0,
-                                }),
-                            )
-                            .await;
-                        if let Ok(v) = &created {
-                            if let Some(nid) = v.pointer("/data/id").and_then(|s| s.as_str()) {
-                                let _ = engine
-                                    .dispatch_json(
-                                        "POST",
-                                        &format!("/api/knowledge/edges{}", qs),
-                                        json!({
-                                            "sourceId": nid,
-                                            "targetId": "main-ai-node",
-                                        }),
-                                    )
-                                    .await;
-                            }
-                        }
-                        let _ = cx.update_window(win, |_, window, app| {
-                            let _ = this.update(app, |page, cx| {
-                                match created {
-                                    Ok(v) => {
-                                        if let Some(nid) =
-                                            v.pointer("/data/id").and_then(|s| s.as_str())
-                                        {
-                                            page.selected_id = Some(nid.to_string());
-                                        }
-                                        page.banner =
-                                            Some((true, "Imported file into Knowledge Graph.".into()));
-                                        page.refresh(window, cx);
-                                    }
-                                    Err(e) => {
-                                        page.banner = Some((false, e.into()));
-                                        cx.notify();
-                                    }
-                                }
-                            });
-                        });
-                    }
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn render_graph_canvas(
-        &self,
-        filtered: &[&KnowledgeNode],
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let scale = self.zoom_scale.clamp(0.6, 1.6);
-        let canvas_w = 1100.0 * scale;
-        let canvas_h = 680.0 * scale;
-        let mut inner = div().relative().w(px(canvas_w)).h(px(canvas_h));
-        let mut minimap_dots = Vec::with_capacity(filtered.len());
-
-        for (idx, node) in filtered.iter().enumerate() {
-            let selected = self.selected_id.as_deref() == Some(node.id.as_str());
-            let is_core = node.id == "main-ai-node";
-            let raw_left = if is_core {
-                514.0
-            } else if node.position_x > 10.0 {
-                node.position_x
-            } else {
-                120.0 + ((idx % 4) as f32) * 230.0
-            };
-            let raw_top = if is_core {
-                304.0
-            } else if node.position_y > 10.0 {
-                node.position_y
-            } else {
-                100.0 + ((idx / 4) as f32) * 140.0
-            };
-            let left_px = (raw_left * scale).clamp(16.0, (canvas_w - 190.0).max(16.0));
-            let top_px = (raw_top * scale).clamp(16.0, (canvas_h - 84.0).max(16.0));
-            let dot_x = (raw_left / 1100.0 * 132.0).clamp(4.0, 126.0);
-            let dot_y = (raw_top / 680.0 * 72.0).clamp(4.0, 66.0);
-            minimap_dots.push((dot_x, dot_y, is_core, node.active));
-
-            let node_id = node.id.clone();
-
-            if is_core {
-                inner = inner.child(
-                    div()
-                        .id(SharedString::from(format!("kg-card-{}", node.id)))
-                        .absolute()
-                        .left(px(left_px))
-                        .top(px(top_px))
-                        .w(px(72.))
-                        .h(px(72.))
-                        .rounded_full()
-                        .bg(cx.theme().background)
-                        .border_1()
-                        .border_color(if selected {
-                            cx.theme().ring
-                        } else {
-                            cx.theme().background
-                        })
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(cx.theme().secondary))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select_node(node_id.clone(), window, cx);
-                        }))
-                        .child(arunika_logo(px(36.)).text_color(cx.theme().foreground)),
-                );
-            } else {
-                inner = inner.child(
-                    div()
-                        .id(SharedString::from(format!("kg-card-{}", node.id)))
-                        .absolute()
-                        .left(px(left_px))
-                        .top(px(top_px))
-                        .h_flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
-                        .w(px(184.))
-                        .rounded_lg()
-                        .bg(cx.theme().popover)
-                        .border_1()
-                        .border_color(if selected {
-                            cx.theme().ring
-                        } else {
-                            cx.theme().border
-                        })
-                        .cursor_pointer()
-                        .hover(|s| s.bg(cx.theme().list_hover))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.select_node(node_id.clone(), window, cx);
-                        }))
-                        .child(
-                            div()
-                                .w(px(28.))
-                                .h(px(28.))
-                                .flex_shrink_0()
-                                .rounded_md()
-                                .bg(cx.theme().secondary)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(IconName::HardDrive)
-                                        .size_4()
-                                        .text_color(if node.active {
-                                            cx.theme().foreground
-                                        } else {
-                                            cx.theme().muted_foreground
-                                        }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .truncate()
-                                        .child(node.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .truncate()
-                                        .child(node.node_type.clone()),
-                                ),
-                        ),
-                );
-            }
-        }
-
-        div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .bg(cx.theme().background)
-            .child(div().size_full().child(inner).overflow_scrollbar())
-            .child(
-                div()
-                    .absolute()
-                    .left_4()
-                    .bottom_4()
-                    .v_flex()
-                    .p_1()
-                    .gap_1()
-                    .rounded_lg()
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        Button::new("kg-zoom-in")
-                            .icon(IconName::Plus)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Zoom In")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom_scale = (this.zoom_scale + 0.15).min(1.6);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("kg-zoom-out")
-                            .icon(IconName::Minus)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Zoom Out")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom_scale = (this.zoom_scale - 0.15).max(0.6);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("kg-zoom-fit")
-                            .icon(IconName::Maximize)
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Reset Zoom")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom_scale = 1.0;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("kg-toggle-lock")
-                            .icon(if self.nodes_locked {
-                                IconName::CircleCheck
-                            } else {
-                                IconName::CircleAlert
-                            })
-                            .with_variant(if self.nodes_locked {
-                                gpui_kit::component::button::ButtonVariant::Secondary
-                            } else {
-                                gpui_kit::component::button::ButtonVariant::Ghost
-                            })
-                            .xsmall()
-                            .tooltip(if self.nodes_locked {
-                                "Unlock Canvas"
-                            } else {
-                                "Lock Canvas"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.nodes_locked = !this.nodes_locked;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .right_4()
-                    .bottom_4()
-                    .w(px(152.))
-                    .h(px(92.))
-                    .p_2()
-                    .rounded_lg()
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .relative()
-                            .size_full()
-                            .rounded_sm()
-                            .bg(cx.theme().background)
-                            .children(minimap_dots.into_iter().map(|(x, y, is_core, active)| {
-                                let w = if is_core { px(8.) } else { px(12.) };
-                                let h = if is_core { px(8.) } else { px(5.) };
-                                div()
-                                    .absolute()
-                                    .left(px(x))
-                                    .top(px(y))
-                                    .w(w)
-                                    .h(h)
-                                    .rounded(px(2.))
-                                    .bg(if is_core {
-                                        cx.theme().foreground
-                                    } else if active {
-                                        cx.theme().secondary_foreground
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                            })),
-                    ),
-            )
-    }
-
-    fn render_list_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let filtered: Vec<KnowledgeNode> = filter_knowledge_nodes(
-            &self.nodes,
-            &self.search_query,
-            self.active_only,
-        )
-        .into_iter()
-        .cloned()
-        .collect();
-        let count = filtered.len();
-        let edges = self.edges.clone();
-        let selected_id = self.selected_id.clone();
-
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .rounded(px(8.0))
-            .bg(cx.theme().secondary)
-            .border_1()
-            .border_color(cx.theme().border)
-            .p_2()
-            .child(
-                uniform_list(
-                    "knowledge-node-list",
-                    count,
-                    cx.processor(move |_, range: Range<usize>, _, cx| {
-                        let mut rows = Vec::with_capacity(range.len());
-                        for idx in range {
-                            let node = &filtered[idx];
-                            let is_sel = selected_id.as_deref() == Some(node.id.as_str());
-                            let link_cnt = edges
-                                .iter()
-                                .filter(|e| e.source_id == node.id || e.target_id == node.id)
-                                .count();
-                            let nid = node.id.clone();
-                            rows.push(
-                                div()
-                                    .id(SharedString::from(format!("kg-row-{}", node.id)))
-                                    .h_flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .px_3()
-                                    .py_2()
-                                    .mb_1()
-                                    .rounded(px(6.0))
-                                    .bg(cx.theme().background)
-                                    .border_1()
-                                    .border_color(if is_sel {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().border
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.select_node(nid.clone(), window, cx);
-                                    }))
-                                    .child(
-                                        div()
-                                            .v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .truncate()
-                                                    .child(node.title.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .truncate()
-                                                    .child(format!(
-                                                        "{} · {} links · {} URLs",
-                                                        node.node_type,
-                                                        link_cnt,
-                                                        node.urls.len()
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded(px(4.0))
-                                            .bg(cx.theme().secondary)
-                                            .text_xs()
-                                            .text_color(if node.active {
-                                                cx.theme().primary
-                                            } else {
-                                                cx.theme().muted_foreground
-                                            })
-                                            .child(if node.active { "Active" } else { "Paused" }),
-                                    ),
-                            );
-                        }
-                        rows
-                    }),
-                )
-                .size_full(),
-            )
-    }
-
-    fn render_inspector(&self, node: &KnowledgeNode, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_core = node.id == "main-ai-node";
-        let node_id = node.id.clone();
-        let node_id_toggle = node.id.clone();
-        let node_id_link = node.id.clone();
-        let connected_edges: Vec<KnowledgeEdge> = self
-            .edges
-            .iter()
-            .filter(|e| e.source_id == node.id || e.target_id == node.id)
-            .cloned()
-            .collect();
-
-        let mut panel = div()
-            .v_flex()
-            .w(px(360.0))
-            .flex_shrink_0()
-            .h_full()
-            .min_h_0()
-            .p_4()
-            .gap_3()
-            .rounded(px(8.0))
-            .bg(cx.theme().secondary)
-            .border_1()
-            .border_color(cx.theme().border);
-
-        panel = panel.child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child(if is_core {
-                                    "Agent Core Hub".to_string()
-                                } else {
-                                    node.title.clone()
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!("Type: {} · ID: {}", node.node_type, node.id)),
-                        ),
-                )
-                .child(
-                    Button::new("kg-insp-close")
-                        .icon(Icon::new(IconName::Close).xsmall())
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.selected_id = None;
-                            cx.notify();
-                        })),
-                ),
-        );
-
-        if !is_core {
-            panel = panel
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Include in Agent Prompt Context"),
-                        )
-                        .child(
-                            Button::new("kg-insp-toggle")
-                                .label(if node.active { "Active" } else { "Paused" })
-                                .secondary()
-                                .xsmall()
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.toggle_node(node_id_toggle.clone(), window, cx);
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Title"),
-                        )
-                        .child(Input::new(&self.title_input).small()),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Location / Category"),
-                        )
-                        .child(Input::new(&self.city_input).small()),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Knowledge Content"),
-                        )
-                        .child(Textarea::new(&self.content_input).small()),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Sync URLs (Google Sheets / Reference Links)"),
-                        )
-                        .child(Textarea::new(&self.urls_input).small()),
-                );
-        } else {
-            panel = panel.child(
-                div()
-                    .p_3()
-                    .rounded(px(6.0))
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Central Agent Hub aggregates all active linked nodes automatically during chat turns."),
-            );
-        }
-
-        let mut links_box = div().v_flex().gap_1().child(
-            div()
-                .h_flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!("Edges ({})", connected_edges.len()))
-                        .font_features(tabular_nums()),
-                )
-                .when(!is_core, |this| {
-                    this.child(
-                        Button::new("kg-link-core")
-                            .label("Link to Core")
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.link_node(
-                                    node_id_link.clone(),
-                                    "main-ai-node".to_string(),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                }),
-        );
-        for edge in &connected_edges {
-            let other_id = if edge.source_id == node_id {
-                edge.target_id.clone()
-            } else {
-                edge.source_id.clone()
-            };
-            let other_title = self
-                .nodes
-                .iter()
-                .find(|n| n.id == other_id)
-                .map(|n| n.title.clone())
-                .unwrap_or(other_id);
-            let eid = edge.id.clone();
-            links_box = links_box.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(4.0))
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().foreground)
-                            .truncate()
-                            .child(other_title),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("kg-unedge-{}", edge.id)))
-                            .icon(Icon::new(IconName::Close).xsmall())
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.delete_edge(eid.clone(), window, cx);
-                            })),
-                    ),
-            );
-        }
-        panel = panel.child(links_box);
-
-        if !is_core {
-            panel = panel.child(
-                div()
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        Button::new("kg-insp-delete")
-                            .icon(Icon::new(IconName::Delete).xsmall())
-                            .label("Delete")
-                            .danger()
-                            .small()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.delete_selected(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("kg-insp-save")
-                            .icon(Icon::new(IconName::Check).xsmall())
-                            .label("Save Node")
-                            .primary()
-                            .small()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.save_selected(window, cx);
-                            })),
-                    ),
-            );
-        }
-
-        panel.overflow_y_scrollbar()
-    }
 }
 
 impl Render for KnowledgePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let filtered = filter_knowledge_nodes(&self.nodes, &self.search_query, self.active_only);
-        let selected_node = self
-            .selected_id
-            .as_deref()
-            .and_then(|sid| self.nodes.iter().find(|n| n.id == sid))
-            .cloned();
+        let mode = self.view_mode;
+        let nav_tabs: [(KnowledgeViewMode, &'static str); 4] = [
+            (KnowledgeViewMode::Graph, "Graph"),
+            (KnowledgeViewMode::Report, "Report"),
+            (KnowledgeViewMode::Clusters, "Clusters"),
+            (KnowledgeViewMode::Memory, "Memory"),
+        ];
 
         div()
+            .id("knowledge-page")
             .relative()
-            .h_flex()
-            .flex_1()
             .size_full()
-            .min_w_0()
             .min_h_0()
+            .v_flex()
             .bg(cx.theme().background)
             .child(
                 div()
-                    .relative()
-                    .v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .h_full()
+                    .absolute()
+                    .top_3()
+                    .left_4()
+                    .right_4()
+                    .flex()
+                    .justify_center()
                     .child(
                         div()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .flex_shrink_0()
-                            .pt_4()
-                            .pb_2()
-                            .px_4()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(cx.theme().popover)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                div()
+                                    .w(px(190.))
+                                    .child(
+                                        Input::new(&self.search_input)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .small(),
+                                    ),
+                            )
+                            .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
                             .child(
                                 div()
                                     .h_flex()
                                     .items_center()
-                                    .gap_2()
-                                    .px_3()
-                                    .py_1()
+                                    .gap_0p5()
+                                    .p_0p5()
                                     .rounded_full()
-                                    .bg(cx.theme().popover)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .child(
-                                        div()
-                                            .w(px(210.))
-                                            .child(
-                                                Input::new(&self.search_input)
-                                                    .appearance(false)
-                                                    .bordered(false)
-                                                    .small(),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(1.))
-                                            .h(px(18.))
-                                            .bg(cx.theme().border),
-                                    )
-                                    .child(
-                                        Button::new("kg-new-node")
-                                            .icon(Icon::new(IconName::Plus).xsmall())
-                                            .label("Add Node")
-                                            .secondary()
+                                    .bg(cx.theme().tab_bar)
+                                    .children(nav_tabs.into_iter().enumerate().map(|(ix, (m, label))| {
+                                        let active = mode == m;
+                                        Button::new(("kg-mode-tab", ix))
+                                            .label(label)
                                             .xsmall()
                                             .rounded(ButtonRounded::Size(px(999.)))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.create_node(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("kg-mode-toggle")
-                                            .icon(if self.view_mode == KnowledgeViewMode::Graph {
-                                                IconName::LayoutDashboard
-                                            } else {
-                                                IconName::Network
-                                            })
-                                            .ghost()
-                                            .xsmall()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .tooltip(if self.view_mode == KnowledgeViewMode::Graph {
-                                                "Directory View"
-                                            } else {
-                                                "Graph View"
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.view_mode = match this.view_mode {
-                                                    KnowledgeViewMode::Graph => KnowledgeViewMode::List,
-                                                    KnowledgeViewMode::List => KnowledgeViewMode::Graph,
-                                                    KnowledgeViewMode::Memory => KnowledgeViewMode::Graph,
-                                                };
+                                            .when(active, |b| b.primary())
+                                            .when(!active, |b| b.ghost())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.view_mode = m;
+                                                if m == KnowledgeViewMode::Memory {
+                                                    this.refresh_memory(cx);
+                                                }
                                                 cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("kg-memory-tab")
-                                            .icon(AssetIcon::Brain)
-                                            .label("Memory")
-                                            .xsmall()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .when(self.view_mode == KnowledgeViewMode::Memory, |b| b.primary())
-                                            .when(self.view_mode != KnowledgeViewMode::Memory, |b| b.ghost())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.view_mode = KnowledgeViewMode::Memory;
-                                                this.refresh_memory(cx);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("kg-sync-urls")
-                                            .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                            .ghost()
-                                            .xsmall()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .tooltip(if self.syncing {
-                                                "Syncing..."
-                                            } else {
-                                                "Sync URLs"
-                                            })
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.sync_urls(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("kg-import-file")
-                                            .icon(Icon::new(IconName::FileText).xsmall())
-                                            .ghost()
-                                            .xsmall()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .tooltip("Import File")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.import_file(window, cx);
-                                            })),
-                                    ),
+                                            }))
+                                    })),
+                            )
+                            .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
+                            .child(
+                                Button::new("kg-rebuild-btn")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .label(if self.rebuilding { "Scanning..." } else { "Rebuild" })
+                                    .secondary()
+                                    .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.rebuild_graph(false, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("kg-export-wiki-btn")
+                                    .icon(Icon::new(IconName::FileText).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .tooltip("Export Graph Wiki (.arunika/graph-wiki.md)")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.export_wiki(cx);
+                                    })),
                             ),
-                    )
-                    .child(match self.view_mode {
-                        KnowledgeViewMode::Graph => {
-                            self.render_graph_canvas(&filtered, cx).into_any_element()
-                        }
-                        KnowledgeViewMode::List => div()
-                            .flex_1()
-                            .min_h_0()
-                            .p_5()
-                            .child(self.render_list_view(cx))
-                            .into_any_element(),
-                        KnowledgeViewMode::Memory => {
-                            self.render_memory_view(cx).into_any_element()
-                        }
-                    })
-                    .when_some(self.banner.clone(), |this, (ok, msg)| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .top(px(62.))
-                                .left_4()
-                                .right_4()
-                                .flex()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .px_3()
-                                        .py_1()
-                                        .rounded_full()
-                                        .bg(cx.theme().popover)
-                                        .border_1()
-                                        .border_color(if ok {
-                                            cx.theme().primary
-                                        } else {
-                                            cx.theme().danger
-                                        })
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().foreground)
-                                                .child(msg),
-                                        )
-                                        .child(
-                                            Button::new("kg-banner-close")
-                                                .icon(Icon::new(IconName::Close).xsmall())
-                                                .ghost()
-                                                .xsmall()
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.banner = None;
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                ),
-                        )
-                    }),
+                    ),
             )
-            .when_some(selected_node, |this, node| {
+            .child(match self.view_mode {
+                KnowledgeViewMode::Graph => self.render_graph_view(cx).into_any_element(),
+                KnowledgeViewMode::Report => self.render_report_view(cx).into_any_element(),
+                KnowledgeViewMode::Clusters => self.render_clusters_view(cx).into_any_element(),
+                KnowledgeViewMode::Memory => self.render_memory_view(cx).into_any_element(),
+            })
+            .when_some(self.banner.clone(), |this, (ok, msg)| {
                 this.child(
                     div()
-                        .p_3()
-                        .h_full()
-                        .bg(cx.theme().sidebar)
-                        .border_l_1()
-                        .border_color(cx.theme().sidebar_border)
-                        .child(self.render_inspector(&node, cx)),
+                        .absolute()
+                        .bottom_3()
+                        .left_4()
+                        .right_4()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py_1p5()
+                                .rounded_full()
+                                .border_1()
+                                .border_color(if ok {
+                                    cx.theme().border
+                                } else {
+                                    cx.theme().danger
+                                })
+                                .bg(cx.theme().popover)
+                                .text_xs()
+                                .text_color(if ok {
+                                    cx.theme().foreground
+                                } else {
+                                    cx.theme().danger
+                                })
+                                .child(msg)
+                                .child(
+                                    Button::new("kg-banner-close")
+                                        .icon(IconName::Close)
+                                        .ghost()
+                                        .xsmall()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.banner = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
                 )
             })
     }

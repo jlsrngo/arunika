@@ -1,35 +1,55 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct KnowledgeNode {
-    pub id: String,
-    pub title: String,
-    pub content: String,
-    pub node_type: String,
-    pub active: bool,
-    pub position_x: f32,
-    pub position_y: f32,
-    pub city: String,
-    pub urls: Vec<String>,
-    pub sync_status: String,
-    pub last_synced_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KnowledgeEdge {
-    pub id: String,
-    pub source_id: String,
-    pub target_id: String,
-    pub label: String,
-}
+use std::collections::{BTreeMap, BTreeSet};
+use std::f32::consts::TAU;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KnowledgeViewMode {
     #[default]
     Graph,
-    List,
+    Report,
+    Clusters,
     Memory,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphNodeView {
+    pub id: String,
+    pub label: String,
+    pub kind: String,
+    pub path: String,
+    pub line: usize,
+    pub cluster: usize,
+    pub summary: String,
+    pub degree: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GraphEdgeView {
+    pub source: String,
+    pub target: String,
+    pub kind: String,
+    pub weight: f32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphClusterView {
+    pub id: usize,
+    pub label: String,
+    pub node_count: usize,
+    pub top_nodes: Vec<String>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GraphSnapshot {
+    pub workspace_root: String,
+    pub nodes: Vec<GraphNodeView>,
+    pub edges: Vec<GraphEdgeView>,
+    pub clusters: Vec<GraphClusterView>,
+    pub god_nodes: Vec<String>,
+    pub orphan_nodes: Vec<String>,
+    pub summary_report: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -65,6 +85,173 @@ pub struct MemorySnapshot {
     pub daily_logs: Vec<MemoryDailyLogItem>,
     pub proposals: Vec<MemoryProposalItem>,
     pub candidate_count: usize,
+}
+
+pub fn encode_dir_query(dir: &str) -> String {
+    let mut out = String::with_capacity(dir.len() * 2);
+    for b in dir.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+pub fn parse_graph_snapshot(val: &Value) -> GraphSnapshot {
+    let root = val.get("graph").unwrap_or(val);
+    let nodes = root
+        .get("nodes")
+        .and_then(|v| serde_json::from_value::<Vec<GraphNodeView>>(v.clone()).ok())
+        .unwrap_or_default();
+    let edges = root
+        .get("edges")
+        .and_then(|v| serde_json::from_value::<Vec<GraphEdgeView>>(v.clone()).ok())
+        .unwrap_or_default();
+    let clusters = root
+        .get("clusters")
+        .and_then(|v| serde_json::from_value::<Vec<GraphClusterView>>(v.clone()).ok())
+        .unwrap_or_default();
+    let god_nodes = root
+        .get("god_nodes")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let orphan_nodes = root
+        .get("orphan_nodes")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let summary_report = root
+        .get("summary_report")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let workspace_root = root
+        .get("workspace_root")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    GraphSnapshot {
+        workspace_root,
+        nodes,
+        edges,
+        clusters,
+        god_nodes,
+        orphan_nodes,
+        summary_report,
+    }
+}
+
+pub fn filter_graph_nodes<'a>(
+    nodes: &'a [GraphNodeView],
+    query: &str,
+    kind_filter: &str,
+    cluster_filter: Option<usize>,
+    max_nodes: usize,
+) -> Vec<&'a GraphNodeView> {
+    let q = query.trim().to_lowercase();
+    let mut matched: Vec<&GraphNodeView> = nodes
+        .iter()
+        .filter(|n| {
+            if kind_filter != "all" && n.kind != kind_filter {
+                return false;
+            }
+            if let Some(cid) = cluster_filter {
+                if n.cluster != cid {
+                    return false;
+                }
+            }
+            if !q.is_empty() {
+                let hay = format!("{} {} {}", n.label, n.path, n.summary).to_lowercase();
+                if !hay.contains(&q) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+    matched.sort_by(|a, b| {
+        b.degree
+            .cmp(&a.degree)
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    matched.truncate(max_nodes);
+    matched
+}
+
+pub fn compute_cluster_layout(
+    nodes: &[&GraphNodeView],
+    canvas_w: f32,
+    canvas_h: f32,
+) -> BTreeMap<String, (f32, f32)> {
+    let mut positions = BTreeMap::new();
+    if nodes.is_empty() {
+        return positions;
+    }
+
+    let mut by_cluster: BTreeMap<usize, Vec<&GraphNodeView>> = BTreeMap::new();
+    for &n in nodes {
+        by_cluster.entry(n.cluster).or_default().push(n);
+    }
+
+    let cluster_count = by_cluster.len();
+    let cx = canvas_w * 0.5;
+    let cy = canvas_h * 0.5;
+    let outer_r = (canvas_w.min(canvas_h) * 0.34).max(120.0);
+
+    for (c_idx, (_, mut members)) in by_cluster.into_iter().enumerate() {
+        members.sort_by(|a, b| b.degree.cmp(&a.degree).then_with(|| a.label.cmp(&b.label)));
+        let (center_x, center_y) = if cluster_count == 1 {
+            (cx, cy)
+        } else {
+            let angle = (c_idx as f32 / cluster_count as f32) * TAU - std::f32::consts::FRAC_PI_2;
+            (cx + outer_r * angle.cos(), cy + outer_r * angle.sin())
+        };
+
+        let m_count = members.len();
+        if m_count == 1 {
+            positions.insert(members[0].id.clone(), (center_x, center_y));
+            continue;
+        }
+
+        positions.insert(members[0].id.clone(), (center_x, center_y));
+        let rest = &members[1..];
+        let ring_r = if cluster_count == 1 {
+            (canvas_w.min(canvas_h) * 0.28).max(110.0)
+        } else {
+            (92.0 + (rest.len() as f32 * 8.0)).min(185.0)
+        };
+        for (i, n) in rest.iter().enumerate() {
+            let angle = (i as f32 / rest.len() as f32) * TAU;
+            let ring_scale = if i % 2 == 0 { 1.0 } else { 1.32 };
+            let px = center_x + ring_r * ring_scale * angle.cos();
+            let py = center_y + ring_r * ring_scale * angle.sin();
+            positions.insert(n.id.clone(), (px, py));
+        }
+    }
+
+    positions
+}
+
+pub fn build_path_edge_set(path_nodes: &[String]) -> BTreeSet<(String, String)> {
+    let mut set = BTreeSet::new();
+    for pair in path_nodes.windows(2) {
+        set.insert((pair[0].clone(), pair[1].clone()));
+        set.insert((pair[1].clone(), pair[0].clone()));
+    }
+    set
 }
 
 fn parse_layer(v: Option<&Value>, fallback_target: &str, fallback_max: usize) -> MemoryLayerSnapshot {
@@ -171,218 +358,41 @@ pub fn parse_memory_snapshot(val: &Value) -> MemorySnapshot {
     }
 }
 
-pub fn parse_urls_field(val: Option<&Value>) -> Vec<String> {
-    let Some(v) = val else {
-        return Vec::new();
-    };
-    if let Some(arr) = v.as_array() {
-        return arr
-            .iter()
-            .filter_map(|x| x.as_str())
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-    }
-    if let Some(s) = v.as_str() {
-        if let Ok(parsed) = serde_json::from_str::<Vec<String>>(s) {
-            return parsed
-                .into_iter()
-                .map(|x| x.trim().to_string())
-                .filter(|x| !x.is_empty())
-                .collect();
-        }
-    }
-    Vec::new()
-}
-
-pub fn parse_knowledge_nodes(val: &Value) -> Vec<KnowledgeNode> {
-    let arr = val
-        .get("data")
-        .and_then(|v| v.as_array())
-        .or_else(|| val.as_array())
-        .cloned()
-        .unwrap_or_default();
-    arr.into_iter()
-        .filter_map(|n| {
-            let id = n.get("id").and_then(|v| v.as_str())?.to_string();
-            let title = n
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or("Untitled")
-                .to_string();
-            let content = n
-                .get("content")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let node_type = n
-                .get("type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("note")
-                .to_string();
-            let active = n.get("active").and_then(|v| v.as_bool()).unwrap_or(true);
-            let position_x = n
-                .get("positionX")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(200.0) as f32;
-            let position_y = n
-                .get("positionY")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(200.0) as f32;
-            let city = n
-                .get("city")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let urls = parse_urls_field(n.get("urls"));
-            let sync_status = n
-                .get("syncStatus")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let last_synced_at = n
-                .get("lastSyncedAt")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            Some(KnowledgeNode {
-                id,
-                title,
-                content,
-                node_type,
-                active,
-                position_x,
-                position_y,
-                city,
-                urls,
-                sync_status,
-                last_synced_at,
-            })
-        })
-        .collect()
-}
-
-pub fn parse_knowledge_edges(val: &Value) -> Vec<KnowledgeEdge> {
-    let arr = val
-        .get("data")
-        .and_then(|v| v.as_array())
-        .or_else(|| val.as_array())
-        .cloned()
-        .unwrap_or_default();
-    arr.into_iter()
-        .filter_map(|e| {
-            let id = e.get("id").and_then(|v| v.as_str())?.to_string();
-            let source_id = e
-                .get("sourceId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let target_id = e
-                .get("targetId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            if source_id.is_empty() || target_id.is_empty() {
-                return None;
-            }
-            let label = e
-                .get("label")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            Some(KnowledgeEdge {
-                id,
-                source_id,
-                target_id,
-                label,
-            })
-        })
-        .collect()
-}
-
-pub fn filter_knowledge_nodes<'a>(
-    nodes: &'a [KnowledgeNode],
-    query: &str,
-    active_only: bool,
-) -> Vec<&'a KnowledgeNode> {
-    let q = query.trim().to_lowercase();
-    nodes
-        .iter()
-        .filter(|n| {
-            if active_only && !n.active {
-                return false;
-            }
-            if q.is_empty() {
-                return true;
-            }
-            n.title.to_lowercase().contains(&q)
-                || n.content.to_lowercase().contains(&q)
-                || n.city.to_lowercase().contains(&q)
-                || n.node_type.to_lowercase().contains(&q)
-        })
-        .collect()
-}
-
-pub fn encode_dir_query(dir: &str) -> String {
-    let mut out = String::with_capacity(dir.len() + 16);
-    for b in dir.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            _ => out.push_str(&format!("%{:02X}", b)),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn parse_nodes_edges_and_filters_behave_accurately() {
-        let nodes_val = json!({
-            "data": [
-                {
-                    "id": "main-ai-node",
-                    "title": "Agent Core",
-                    "content": "Central AI agent node",
-                    "type": "agent",
-                    "active": true,
-                    "positionX": 300,
-                    "positionY": 200,
-                    "urls": "[]"
-                },
-                {
-                    "id": "node-1",
-                    "title": "SOP Inventory",
-                    "content": "Monthly stock opname checklist",
-                    "type": "document",
-                    "active": false,
-                    "positionX": 520,
-                    "positionY": 160,
-                    "city": "Jakarta",
-                    "urls": "[\"https://docs.google.com/spreadsheets/d/abc\"]",
-                    "syncStatus": "success"
-                }
-            ]
+    fn parses_graph_and_computes_cluster_layout() {
+        let val = json!({
+            "ok": true,
+            "graph": {
+                "workspace_root": "E:/DEMO",
+                "nodes": [
+                    { "id": "file:a.rs", "label": "a.rs", "kind": "code", "path": "a.rs", "line": 1, "cluster": 0, "summary": "Alpha", "degree": 3 },
+                    { "id": "file:b.rs", "label": "b.rs", "kind": "code", "path": "b.rs", "line": 1, "cluster": 0, "summary": "Beta", "degree": 1 },
+                    { "id": "file:c.md", "label": "c.md", "kind": "doc", "path": "docs/c.md", "line": 1, "cluster": 1, "summary": "Doc", "degree": 1 }
+                ],
+                "edges": [
+                    { "source": "file:a.rs", "target": "file:b.rs", "kind": "imports", "weight": 1.0 }
+                ],
+                "clusters": [
+                    { "id": 0, "label": "src", "node_count": 2, "top_nodes": ["a.rs"], "summary": "Core" }
+                ],
+                "god_nodes": ["a.rs"],
+                "orphan_nodes": [],
+                "summary_report": "# Knowledge Graph Summary"
+            }
         });
-        let edges_val = json!({
-            "data": [
-                { "id": "edge-1", "sourceId": "node-1", "targetId": "main-ai-node" }
-            ]
-        });
-
-        let nodes = parse_knowledge_nodes(&nodes_val);
-        let edges = parse_knowledge_edges(&edges_val);
-        assert_eq!(nodes.len(), 2);
-        assert_eq!(nodes[1].urls, vec!["https://docs.google.com/spreadsheets/d/abc"]);
-        assert_eq!(edges.len(), 1);
-        assert_eq!(filter_knowledge_nodes(&nodes, "opname", false).len(), 1);
-        assert_eq!(filter_knowledge_nodes(&nodes, "opname", true).len(), 0);
-        assert_eq!(encode_dir_query("E:\\ARUNAKI"), "E%3A%5CARUNAKI");
+        let g = parse_graph_snapshot(&val);
+        assert_eq!(g.nodes.len(), 3);
+        let filtered = filter_graph_nodes(&g.nodes, "", "code", None, 20);
+        assert_eq!(filtered.len(), 2);
+        let layout = compute_cluster_layout(&filtered, 1000.0, 700.0);
+        assert_eq!(layout.len(), 2);
+        let set = build_path_edge_set(&vec!["file:a.rs".to_string(), "file:b.rs".to_string()]);
+        assert!(set.contains(&("file:a.rs".to_string(), "file:b.rs".to_string())));
     }
 
     #[test]
