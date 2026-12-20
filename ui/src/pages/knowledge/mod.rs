@@ -1157,10 +1157,11 @@ impl KnowledgePage {
                             )
                             .child(
                                 Button::new("mem-compact-btn")
-                                    .label("Compact Memory")
+                                    .icon(AssetIcon::Minimize2)
                                     .secondary()
-                                    .xsmall()
+                                    .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
+                                    .tooltip("Compact Memory")
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.mutate_memory(
                                             "compact",
@@ -1509,10 +1510,11 @@ impl Render for KnowledgePage {
                             .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
                             .child(
                                 Button::new("kg-rebuild-btn")
-                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                    .label(if self.rebuilding { "Scanning..." } else { "Rebuild" })
+                                    .icon(Icon::new(IconName::RefreshCw).small())
                                     .secondary()
-                                    .xsmall()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .tooltip(if self.rebuilding { "Scanning..." } else { "Rebuild Graph" })
                                     .rounded(ButtonRounded::Size(px(999.)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.rebuild_graph(false, cx);
