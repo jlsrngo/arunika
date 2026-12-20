@@ -1,3 +1,4 @@
+use crate::components::icon_pill_button;
 use crate::theme::tabular_nums;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
@@ -122,11 +123,11 @@ where
                 .h_flex()
                 .justify_center()
                 .child(
-                    Button::new("activity-workspace-settings")
-                        .icon(IconName::Settings)
-                        .small()
-                        .ghost()
-                        .tooltip("Workspace Settings")
+                    icon_pill_button(
+                        "activity-workspace-settings",
+                        IconName::Settings,
+                        "Workspace Settings",
+                    )
                         .on_click(move |_, window, cx| on_open_workspace_settings(window, cx)),
                 ),
         )
