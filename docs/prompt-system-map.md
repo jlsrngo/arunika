@@ -9,6 +9,9 @@ Referensi commit yang diverifikasi:
 
 > Catatan nomor baris: `core/arunika-llm-runtime/src/session/agent_turn/context.rs` baris `1–473` identik dengan `3eca37f4`; hanya ditambahkan satu tes `#[ignore]` audit (`dump_prompt_audit_matrix`) di dalam `#[cfg(test)] mod tests`.
 
+> [!IMPORTANT]
+> **Update setelah audit (penyatuan prompt):** usulan P0/P1 sudah diterapkan. Semua model kini memakai `session/prompt/base.txt` (eks `default.txt`, referensi usang diperbaiki) + overlay pendek opsional di `session/prompt/overlay/{anthropic,gpt,gemini,kimi}.txt` lewat `model_prompt_overlay`/`select_model_prompt` di `session/agent.rs`. Agent `plan` tidak lagi mengganti base prompt. `Current local time` dan reminder plan/build dipindah dari system prompt ke `<system-reminder>` di akhir pesan user giliran ini (`agent_turn/context.rs`). File salinan opencode (`anthropic`, `beast`, `codex`, `copilot-gpt-5`, `gemini`, `gpt`, `kimi`, `meta`, `trinity`, `plan-mode`, `plan-reminder-anthropic`) dihapus. Bagian di bawah menggambarkan kondisi audit pada `3eca37f4`.
+
 ---
 
 ## 1. Alur End-to-End (Pesan Pengguna → Request LLM)

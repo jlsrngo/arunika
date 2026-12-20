@@ -25,7 +25,7 @@ pub(super) fn prepare_turn_context(
 ) -> TurnContext {
     let base_prompt_template = agent
         .prompt
-        .as_deref()
+        .clone()
         .unwrap_or_else(|| crate::session::agent::select_model_prompt(provider_id, model_id));
     let now = chrono::Local::now();
     let today_date_str = now.format("%Y-%m-%d").to_string();
@@ -38,14 +38,12 @@ pub(super) fn prepare_turn_context(
           Working directory: {}\n\
           Platform: {}\n\
           Today's date: {} ({})\n\
-          Current local time: {}\n\
         </env>",
         base_prompt_template.trim(),
         workspace_dir,
         std::env::consts::OS,
         today_date_str,
-        day_of_week,
-        current_time_str
+        day_of_week
     );
 
     if let Some(doc_block) = rt.host().workspace_documents_block(workspace_dir) {
@@ -107,12 +105,11 @@ pub(super) fn prepare_turn_context(
         .iter()
         .rev()
         .find_map(|m| m.get("agent").and_then(|v| v.as_str()));
+    let mut turn_reminders = vec![format!("Current local time: {}", current_time_str)];
     if let Some(reminder) =
         crate::session::agent::plan_reminder_for_turn(&agent.name, prev_agent, provider_id, model_id)
     {
-        sys_prompt.push_str("\n\n<system-reminder>\n");
-        sys_prompt.push_str(reminder.trim());
-        sys_prompt.push_str("\n</system-reminder>");
+        turn_reminders.push(strip_reminder_tags(reminder));
     }
 
     let mut pruned_history = history.to_vec();
@@ -280,11 +277,16 @@ pub(super) fn prepare_turn_context(
         context_additions.extend(mentioned_files_context);
     }
 
-    let enriched_user_text = if !context_additions.is_empty() {
+    let base_user_text = if !context_additions.is_empty() {
         format!("{}\n\n{}", prompt_text, context_additions.join("\n\n"))
     } else {
         prompt_text.to_string()
     };
+    let enriched_user_text = format!(
+        "{}\n\n<system-reminder>\n{}\n</system-reminder>",
+        base_user_text,
+        turn_reminders.join("\n\n")
+    );
 
     let user_turn_msg = if !image_urls.is_empty() {
         let mut user_parts = vec![json!({ "type": "text", "text": enriched_user_text })];
@@ -304,6 +306,14 @@ pub(super) fn prepare_turn_context(
         chat_messages,
         user_turn_msg,
     }
+}
+
+pub(super) fn strip_reminder_tags(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches("<system-reminder>")
+        .trim_end_matches("</system-reminder>")
+        .trim()
+        .to_string()
 }
 
 pub(super) fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value]) -> Vec<Value> {

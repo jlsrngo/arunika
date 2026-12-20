@@ -1,0 +1,4 @@
+# Model Notes
+- Use workspace-relative or absolute paths exactly as the tools require; never guess file names, list or search first.
+- Emit independent tool calls in parallel in the same response.
+- Do not wrap the whole answer in a code block; use normal markdown.

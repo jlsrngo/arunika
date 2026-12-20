@@ -1,0 +1,3 @@
+# Model Notes
+- When several tool calls are independent, issue them together in one response instead of one per turn.
+- Keep internal reasoning out of the final answer; the user only sees the result and a short confirmation.

@@ -287,7 +287,7 @@ pub fn get_agent(name: &str) -> AgentInfo {
             name: "plan",
             description: "Plan mode for analysis and planning without editing workspace files.",
             mode: AgentMode::Primary,
-            prompt: Some(include_str!("prompt/plan.txt")),
+            prompt: None,
             permission_rules: PLAN_RULES,
             steps: 51,
         },
@@ -728,47 +728,48 @@ pub fn list_internal_agents() -> Vec<AgentInfo> {
     ]
 }
 
-pub fn select_model_prompt(provider_id: &str, model_id: &str) -> &'static str {
+pub const BASE_PROMPT: &str = include_str!("prompt/base.txt");
+
+fn is_openai_family(m: &str) -> bool {
+    m.starts_with("gpt")
+        || m.contains("/gpt")
+        || m.contains("codex")
+        || m.starts_with("o1")
+        || m.starts_with("o3")
+        || m.starts_with("o4")
+}
+
+pub fn model_prompt_overlay(provider_id: &str, model_id: &str) -> Option<&'static str> {
     let p = provider_id.to_lowercase();
     let m = model_id.to_lowercase();
-
-    if m.contains("claude") || p.contains("anthropic") {
-        include_str!("prompt/anthropic.txt")
-    } else if m.contains("codex") {
-        include_str!("prompt/codex.txt")
-    } else if m.contains("gpt-5") || (p.contains("copilot") && m.contains("gpt")) {
-        include_str!("prompt/copilot-gpt-5.txt")
-    } else if m.contains("gpt-") || m.contains("o1") || m.contains("o3") || m.contains("o4") {
-        include_str!("prompt/gpt.txt")
+    if m.contains("claude") || p == "anthropic" {
+        Some(include_str!("prompt/overlay/anthropic.txt"))
+    } else if is_openai_family(&m) {
+        Some(include_str!("prompt/overlay/gpt.txt"))
     } else if m.contains("gemini") {
-        include_str!("prompt/gemini.txt")
-    } else if m.contains("kimi") {
-        include_str!("prompt/kimi.txt")
-    } else if m.contains("trinity") {
-        include_str!("prompt/trinity.txt")
-    } else if m.contains("llama") || m.contains("meta") {
-        include_str!("prompt/meta.txt")
-    } else if m.contains("beast") {
-        include_str!("prompt/beast.txt")
+        Some(include_str!("prompt/overlay/gemini.txt"))
+    } else if m.contains("kimi") || p.starts_with("moonshot") {
+        Some(include_str!("prompt/overlay/kimi.txt"))
     } else {
-        include_str!("prompt/default.txt")
+        None
+    }
+}
+
+pub fn select_model_prompt(provider_id: &str, model_id: &str) -> String {
+    match model_prompt_overlay(provider_id, model_id) {
+        Some(overlay) => format!("{}\n\n{}", BASE_PROMPT.trim(), overlay.trim()),
+        None => BASE_PROMPT.trim().to_string(),
     }
 }
 
 pub fn plan_reminder_for_turn(
     agent_name: &str,
     prev_agent: Option<&str>,
-    provider_id: &str,
-    model_id: &str,
+    _provider_id: &str,
+    _model_id: &str,
 ) -> Option<&'static str> {
     if agent_name == "plan" {
-        let p = provider_id.to_lowercase();
-        let m = model_id.to_lowercase();
-        if m.contains("claude") || p.contains("anthropic") {
-            Some(include_str!("prompt/plan-reminder-anthropic.txt"))
-        } else {
-            Some(include_str!("prompt/plan-mode.txt"))
-        }
+        Some(include_str!("prompt/plan.txt"))
     } else if prev_agent == Some("plan") && agent_name == "build" {
         Some(include_str!("prompt/build-switch.txt"))
     } else {
@@ -787,8 +788,25 @@ mod tests {
         assert_eq!(get_agent("plan").mode, AgentMode::Primary);
         assert_eq!(get_agent("general").mode, AgentMode::Subagent);
         assert_eq!(get_agent("explore").mode, AgentMode::Subagent);
-        assert!(!select_model_prompt("anthropic", "claude-sonnet-4").is_empty());
-        assert!(!select_model_prompt("google", "gemini-2.5-pro").is_empty());
+        for (p, m) in [
+            ("anthropic", "claude-sonnet-4"),
+            ("openai", "gpt-5"),
+            ("openai", "gpt-4.1"),
+            ("google", "gemini-2.5-pro"),
+            ("moonshot", "kimi-k2"),
+            ("unknown", "model-asing"),
+            ("openrouter", "metadata-llm"),
+        ] {
+            let prompt = select_model_prompt(p, m);
+            assert!(prompt.starts_with(BASE_PROMPT.trim()));
+            assert!(prompt.contains("open_document_app"));
+            assert!(!prompt.contains("{{"));
+            assert!(!prompt.contains("${"));
+        }
+        assert!(model_prompt_overlay("openai", "gpt-5").is_some());
+        assert!(model_prompt_overlay("moonshot", "k2").is_some());
+        assert!(model_prompt_overlay("openrouter", "metadata-llm").is_none());
+        assert!(get_agent("plan").prompt.is_none());
         assert!(plan_reminder_for_turn("plan", None, "google", "gemini-2.5-pro").is_some());
         assert!(plan_reminder_for_turn("build", Some("plan"), "google", "gemini-2.5-pro").is_some());
         assert!(plan_reminder_for_turn("build", Some("build"), "google", "gemini-2.5-pro").is_none());
