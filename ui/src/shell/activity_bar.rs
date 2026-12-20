@@ -34,8 +34,8 @@ impl SidebarView {
         }
     }
 
-    pub fn all() -> [Self; 4] {
-        [Self::Explorer, Self::SourceControl, Self::Search, Self::Sop]
+    pub fn all() -> [Self; 3] {
+        [Self::Explorer, Self::SourceControl, Self::Search]
     }
 }
 
