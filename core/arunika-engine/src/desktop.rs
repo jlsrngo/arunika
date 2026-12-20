@@ -1265,17 +1265,27 @@ async fn handle_telegram_dispatch(Json(payload): Json<Value>) -> Response {
     Json(res).into_response()
 }
 
-async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse {
+fn extract_notify_fields(payload: &Value) -> (String, String) {
     let title = payload
         .get("title")
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .unwrap_or("Arunika Workstation")
         .to_string();
     let body = payload
         .get("body")
+        .or_else(|| payload.get("message"))
         .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .unwrap_or("Document response completed.")
         .to_string();
+    (title, body)
+}
+
+async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse {
+    let (title, body) = extract_notify_fields(&payload);
 
     let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
         #[cfg(windows)]
@@ -1294,6 +1304,9 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
             }
             let icon_win_path = icon_path.to_string_lossy().to_string();
             let icon_file_uri = format!("file:///{}", icon_win_path.replace('\\', "/"));
+            let exe_path = std::env::current_exe()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
 
             let xml_escape = |s: &str| -> String {
                 s.replace('&', "&amp;")
@@ -1307,6 +1320,7 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
             let b_xml = ps_escape(&xml_escape(&body));
             let icon_win_escaped = ps_escape(&icon_win_path);
             let icon_uri_escaped = ps_escape(&xml_escape(&icon_file_uri));
+            let exe_escaped = ps_escape(&exe_path);
             let tag = format!("arunika-{}", crate::paths::now_ms());
             let script = format!(
                 "$ErrorActionPreference = 'Stop'\n\
@@ -1315,6 +1329,55 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
                     Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Arunika' -Name 'DisplayName' -Value 'Arunika' -Force\n\
                     Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Arunika' -Name 'IconUri' -Value '{}' -Force\n\
                     Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Arunika' -Name 'IconBackgroundColor' -Value '00000000' -Force\n\
+                    $nsKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Arunika'\n\
+                    New-Item -Path $nsKey -Force | Out-Null\n\
+                    Set-ItemProperty -Path $nsKey -Name 'ShowInActionCenter' -Type DWord -Value 1 -Force\n\
+                    Set-ItemProperty -Path $nsKey -Name 'ShowBanner' -Type DWord -Value 1 -Force\n\
+                    $lnkPath = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Arunika.lnk'\n\
+                    $targetExe = '{}'\n\
+                    if ($targetExe -and (-not (Test-Path $lnkPath))) {{\n\
+                        $lnkDir = Split-Path -Parent $lnkPath\n\
+                        if (-not (Test-Path $lnkDir)) {{ New-Item -ItemType Directory -Path $lnkDir -Force | Out-Null }}\n\
+                        $ws = New-Object -ComObject WScript.Shell\n\
+                        $sc = $ws.CreateShortcut($lnkPath)\n\
+                        $sc.TargetPath = $targetExe\n\
+                        $sc.WorkingDirectory = Split-Path -Parent $targetExe\n\
+                        $sc.Description = 'Arunika Workstation'\n\
+                        $sc.IconLocation = $targetExe + ',0'\n\
+                        $sc.Save()\n\
+                        Add-Type -TypeDefinition @\"\n\
+using System;\n\
+using System.Runtime.InteropServices;\n\
+using System.Runtime.InteropServices.ComTypes;\n\
+public static class ArunikaShortcutAumid {{\n\
+    [ComImport, Guid(\"00021401-0000-0000-C000-000000000046\")] class CShellLink {{ }}\n\
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid(\"886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99\")]\n\
+    interface IPropertyStore {{\n\
+        int GetCount(out uint cProps);\n\
+        int GetAt(uint iProp, out PropertyKey pkey);\n\
+        int GetValue(ref PropertyKey key, out PropVariant pv);\n\
+        int SetValue(ref PropertyKey key, ref PropVariant pv);\n\
+        int Commit();\n\
+    }}\n\
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] public struct PropertyKey {{ public Guid fmtid; public uint pid; }}\n\
+    [StructLayout(LayoutKind.Explicit)] public struct PropVariant {{\n\
+        [FieldOffset(0)] public ushort vt;\n\
+        [FieldOffset(8)] public IntPtr p;\n\
+    }}\n\
+    public static void Set(string lnkPath, string aumid) {{\n\
+        var link = new CShellLink();\n\
+        var pf = (IPersistFile)link;\n\
+        pf.Load(lnkPath, 2);\n\
+        var store = (IPropertyStore)link;\n\
+        var key = new PropertyKey {{ fmtid = new Guid(\"9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3\"), pid = 5 }};\n\
+        var pv = new PropVariant {{ vt = 31, p = Marshal.StringToCoTaskMemUni(aumid) }};\n\
+        try {{ store.SetValue(ref key, ref pv); store.Commit(); pf.Save(lnkPath, true); }}\n\
+        finally {{ Marshal.FreeCoTaskMem(pv.p); }}\n\
+    }}\n\
+}}\n\
+\"@\n\
+                        [ArunikaShortcutAumid]::Set($lnkPath, 'Arunika')\n\
+                    }}\n\
                     [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null\n\
                     [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null\n\
                     $notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Arunika')\n\
@@ -1323,7 +1386,7 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
                         exit 0\n\
                     }}\n\
                     $xml = New-Object Windows.Data.Xml.Dom.XmlDocument\n\
-                    $xml.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text><image placement=\"appLogoOverride\" src=\"{}\"/></binding></visual></toast>')\n\
+                    $xml.LoadXml('<toast duration=\"short\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text><image placement=\"appLogoOverride\" src=\"{}\"/></binding></visual><audio src=\"ms-winsoundevent:Notification.Default\"/></toast>')\n\
                     $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)\n\
                     $toast.Tag = '{}'\n\
                     $toast.Group = 'arunika'\n\
@@ -1332,7 +1395,7 @@ async fn handle_desktop_notify(Json(payload): Json<Value>) -> impl IntoResponse 
                 }} catch {{\n\
                     Write-Output ('ERR:' + $_.Exception.Message)\n\
                 }}",
-                icon_win_escaped, t_xml, b_xml, icon_uri_escaped, tag
+                icon_win_escaped, exe_escaped, t_xml, b_xml, icon_uri_escaped, tag
             );
             let out = arunika_docs::run_powershell_script("notify", &script)?;
             if let Some(setting) = out.strip_prefix("SETTING:") {
@@ -1475,5 +1538,24 @@ mod tests {
                 "unexpected status for {method} {path}: {v}"
             );
         }
+    }
+
+    #[test]
+    fn extract_notify_fields_supports_body_message_and_defaults() {
+        assert_eq!(
+            super::extract_notify_fields(&json!({ "title": "Hi", "body": "Body text" })),
+            ("Hi".to_string(), "Body text".to_string())
+        );
+        assert_eq!(
+            super::extract_notify_fields(&json!({ "title": "Alert", "message": "Fallback msg" })),
+            ("Alert".to_string(), "Fallback msg".to_string())
+        );
+        assert_eq!(
+            super::extract_notify_fields(&json!({})),
+            (
+                "Arunika Workstation".to_string(),
+                "Document response completed.".to_string()
+            )
+        );
     }
 }
