@@ -1,5 +1,6 @@
 pub mod model;
 
+use crate::components::icon_pill_button;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -1878,11 +1879,11 @@ impl SettingsPage {
                         .h_flex()
                         .gap_2()
                         .child(
-                            Button::new("settings-refresh-providers")
-                                .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                .ghost()
-                                .small()
-                                .tooltip("Refresh Providers")
+                            icon_pill_button(
+                                "settings-refresh-providers",
+                                IconName::RefreshCw,
+                                "Refresh Providers",
+                            )
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.refresh_all(window, cx);
                                 })),
