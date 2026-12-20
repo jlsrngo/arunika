@@ -1572,7 +1572,7 @@ impl Render for ChatPanel {
                                                             panel.active_session_id.take()
                                                         {
                                                             let eng = panel.engine.clone();
-                                                            let _ = eng.spawn_bg(async move {
+                                                            let _ = panel.engine.spawn_bg(async move {
                                                                 let _ = eng
                                                                     .dispatch_json(
                                                                         "DELETE",
