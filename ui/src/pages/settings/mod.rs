@@ -1,6 +1,6 @@
 pub mod model;
 
-use crate::components::icon_pill_button;
+use crate::components::{icon_pill_button, popup_header};
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -5445,24 +5445,11 @@ impl SettingsPage {
                                             .justify_center()
                                             .child(Icon::new(IconName::BookOpen).size_4()),
                                     )
-                                    .child(
-                                        div()
-                                            .v_flex()
-                                            .gap(px(2.))
-                                            .child(
-                                                div()
-                                                    .text_base()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .child("Telegram Bot Setup Guide"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child("Connect your Telegram bot in 4 simple steps (takes 2-3 minutes)"),
-                                            ),
-                                    ),
+                                    .child(popup_header(
+                                        "Telegram Bot Setup Guide",
+                                        "Connect your Telegram bot in 4 simple steps (takes 2-3 minutes)",
+                                        cx,
+                                    )),
                             )
                             .child(
                                 Button::new("tg-guide-close-x")
