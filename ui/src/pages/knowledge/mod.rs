@@ -1497,18 +1497,20 @@ impl Render for KnowledgePage {
             .min_h_0()
             .v_flex()
             .bg(cx.theme().background)
+            .child(match self.view_mode {
+                KnowledgeViewMode::Graph => self.render_graph_view(cx).into_any_element(),
+                KnowledgeViewMode::Report => self.render_report_view(cx).into_any_element(),
+                KnowledgeViewMode::Clusters => self.render_clusters_view(cx).into_any_element(),
+                KnowledgeViewMode::Memory => self.render_memory_view(cx).into_any_element(),
+            })
             .child(
                 div()
-                    .w_full()
-                    .h_flex()
-                    .items_center()
+                    .absolute()
+                    .top_3()
+                    .left_4()
+                    .right_4()
+                    .flex()
                     .justify_center()
-                    .gap_3()
-                    .px_5()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().background)
                     .child(
                         div()
                             .h_flex()
@@ -1570,12 +1572,6 @@ impl Render for KnowledgePage {
                             ),
                     ),
             )
-            .child(match self.view_mode {
-                KnowledgeViewMode::Graph => self.render_graph_view(cx).into_any_element(),
-                KnowledgeViewMode::Report => self.render_report_view(cx).into_any_element(),
-                KnowledgeViewMode::Clusters => self.render_clusters_view(cx).into_any_element(),
-                KnowledgeViewMode::Memory => self.render_memory_view(cx).into_any_element(),
-            })
             .when_some(self.banner.clone(), |this, (ok, msg)| {
                 this.child(
                     div()
