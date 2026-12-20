@@ -1,5 +1,6 @@
 pub mod model;
 
+use crate::components::icon_pill_button;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -293,13 +294,13 @@ impl Render for HistoryPage {
                                     .items_center()
                                     .gap_2()
                                     .child(
-                                        Button::new("hist-refresh")
-                                            .icon(Icon::new(IconName::RefreshCw).small())
-                                            .secondary()
-                                            .rounded(ButtonRounded::Size(px(999.)))
+                                        icon_pill_button(
+                                            "hist-refresh",
+                                            IconName::RefreshCw,
+                                            "Refresh History",
+                                        )
                                             .w(px(36.))
                                             .h(px(36.))
-                                            .tooltip("Refresh History")
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.refresh(cx);
                                             })),
