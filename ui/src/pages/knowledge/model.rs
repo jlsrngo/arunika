@@ -419,3 +419,50 @@ mod tests {
         assert_eq!(snap.candidate_count, 1);
     }
 }
+
+pub fn build_sample_graph() -> GraphSnapshot {
+    let nodes = vec![
+        GraphNodeView { id: "n1".into(), label: "agent_turn/mod.rs".into(), kind: "code".into(), path: "core/arunika-llm-runtime/src/session/agent_turn/mod.rs".into(), line: 1, cluster: 0, summary: "Main LLM turn loop, retries, compaction, and tool execution.".into(), degree: 4 },
+        GraphNodeView { id: "n2".into(), label: "context.rs".into(), kind: "code".into(), path: "core/arunika-llm-runtime/src/session/agent_turn/context.rs".into(), line: 15, cluster: 0, summary: "Assembles system prompt, env, memory, and instruction deltas.".into(), degree: 3 },
+        GraphNodeView { id: "n3".into(), label: "instruction_delta.rs".into(), kind: "symbol".into(), path: "core/arunika-llm-runtime/src/session/instruction_delta.rs".into(), line: 16, cluster: 0, summary: "SHA-256 delta hashing for dynamic context blocks.".into(), degree: 2 },
+        GraphNodeView { id: "n4".into(), label: "base.txt".into(), kind: "doc".into(), path: "core/arunika-llm-runtime/src/session/prompt/base.txt".into(), line: 1, cluster: 0, summary: "Unified Arunika base system prompt for all models.".into(), degree: 2 },
+        GraphNodeView { id: "n5".into(), label: "open_app.rs".into(), kind: "code".into(), path: "core/arunika-tool-runtime/src/open_app.rs".into(), line: 39, cluster: 1, summary: "Launches GridCraft, WordCraft, PdfCraft, and DeckCraft.".into(), degree: 3 },
+        GraphNodeView { id: "n6".into(), label: "ui_mapper.rs".into(), kind: "code".into(), path: "core/arunika-engine/src/session/ui_mapper.rs".into(), line: 401, cluster: 1, summary: "Maps tool steps with input/output JSON for the chat UI.".into(), degree: 3 },
+        GraphNodeView { id: "n7".into(), label: "chat/mod.rs".into(), kind: "code".into(), path: "ui/src/panels/chat/mod.rs".into(), line: 1, cluster: 1, summary: "GPUI chat panel with collapsible tool steps and scrollbar.".into(), degree: 3 },
+        GraphNodeView { id: "n8".into(), label: "shell/mod.rs".into(), kind: "code".into(), path: "ui/src/shell/mod.rs".into(), line: 684, cluster: 1, summary: "Workstation shell listening for open_document_app events.".into(), degree: 2 },
+        GraphNodeView { id: "n9".into(), label: "daily_report.xlsx".into(), kind: "data".into(), path: "workspace/daily_report.xlsx".into(), line: 1, cluster: 2, summary: "Daily revenue spreadsheet edited via GridCraft / excel_com.".into(), degree: 2 },
+        GraphNodeView { id: "n10".into(), label: "invoices_2026.pdf".into(), kind: "doc".into(), path: "workspace/invoices_2026.pdf".into(), line: 1, cluster: 2, summary: "Monthly vendor invoices analyzed via PdfCraft.".into(), degree: 2 },
+        GraphNodeView { id: "n11".into(), label: "MEMORY.md".into(), kind: "doc".into(), path: ".arunika/MEMORY.md".into(), line: 1, cluster: 2, summary: "Curated workspace memory injected into system prompt.".into(), degree: 2 },
+        GraphNodeView { id: "n12".into(), label: "AGENTS.md".into(), kind: "doc".into(), path: "AGENTS.md".into(), line: 1, cluster: 2, summary: "Repository rules and zero-comment guidelines.".into(), degree: 1 },
+    ];
+    let edges = vec![
+        GraphEdgeView { source: "n1".into(), target: "n2".into(), kind: "calls".into(), weight: 1.0 },
+        GraphEdgeView { source: "n2".into(), target: "n3".into(), kind: "calls".into(), weight: 1.0 },
+        GraphEdgeView { source: "n2".into(), target: "n4".into(), kind: "reads".into(), weight: 0.9 },
+        GraphEdgeView { source: "n1".into(), target: "n5".into(), kind: "invokes".into(), weight: 0.8 },
+        GraphEdgeView { source: "n1".into(), target: "n6".into(), kind: "emits".into(), weight: 0.9 },
+        GraphEdgeView { source: "n6".into(), target: "n7".into(), kind: "renders".into(), weight: 1.0 },
+        GraphEdgeView { source: "n5".into(), target: "n8".into(), kind: "event".into(), weight: 1.0 },
+        GraphEdgeView { source: "n8".into(), target: "n7".into(), kind: "hosts".into(), weight: 0.7 },
+        GraphEdgeView { source: "n5".into(), target: "n9".into(), kind: "opens".into(), weight: 0.8 },
+        GraphEdgeView { source: "n10".into(), target: "n9".into(), kind: "feeds".into(), weight: 0.9 },
+        GraphEdgeView { source: "n11".into(), target: "n2".into(), kind: "injects".into(), weight: 1.0 },
+        GraphEdgeView { source: "n12".into(), target: "n2".into(), kind: "instructs".into(), weight: 0.8 },
+        GraphEdgeView { source: "n4".into(), target: "n11".into(), kind: "references".into(), weight: 0.6 },
+        GraphEdgeView { source: "n10".into(), target: "n6".into(), kind: "logs".into(), weight: 0.5 },
+    ];
+    let clusters = vec![
+        GraphClusterView { id: 0, label: "Prompt & Context".into(), node_count: 4, top_nodes: vec!["agent_turn/mod.rs".into(), "context.rs".into()], summary: "System prompt assembly, SHA-256 deltas, and base rules.".into() },
+        GraphClusterView { id: 1, label: "UI & Document Apps".into(), node_count: 4, top_nodes: vec!["open_app.rs".into(), "ui_mapper.rs".into(), "chat/mod.rs".into()], summary: "Tool step mapping and ArtCraft Center Panel launching.".into() },
+        GraphClusterView { id: 2, label: "Docs & Memory".into(), node_count: 4, top_nodes: vec!["daily_report.xlsx".into(), "MEMORY.md".into()], summary: "Workspace documents, invoices, and curated memory files.".into() },
+    ];
+    GraphSnapshot {
+        workspace_root: "Sample Preview".into(),
+        nodes,
+        edges,
+        clusters,
+        god_nodes: vec!["agent_turn/mod.rs".into(), "context.rs".into(), "ui_mapper.rs".into()],
+        orphan_nodes: Vec::new(),
+        summary_report: "# Sample Knowledge Graph\n\n- **12 nodes**, **14 edges**, **3 clusters**\n- **Hubs:** `agent_turn/mod.rs`, `context.rs`, `ui_mapper.rs`\n- Click **Rebuild Graph** once a workspace folder is open to replace this sample with live data.".into(),
+    }
+}

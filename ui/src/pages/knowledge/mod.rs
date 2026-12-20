@@ -15,8 +15,9 @@ use gpui_kit::{
     relative,
 };
 use model::{
-    GraphSnapshot, KnowledgeViewMode, MemorySnapshot, build_path_edge_set, compute_cluster_layout,
-    encode_dir_query, filter_graph_nodes, parse_graph_snapshot, parse_memory_snapshot,
+    GraphSnapshot, KnowledgeViewMode, MemorySnapshot, build_path_edge_set, build_sample_graph,
+    compute_cluster_layout, encode_dir_query, filter_graph_nodes, parse_graph_snapshot,
+    parse_memory_snapshot,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -588,14 +589,33 @@ impl KnowledgePage {
                                     .child("Open a workspace folder and click Rebuild Graph to map code, symbols, and documents."),
                             )
                             .child(
-                                Button::new("kg-empty-rebuild")
-                                    .label("Rebuild Graph")
-                                    .primary()
-                                    .small()
-                                    .rounded(ButtonRounded::Size(px(999.)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.rebuild_graph(false, cx);
-                                    })),
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("kg-empty-rebuild")
+                                            .label("Rebuild Graph")
+                                            .primary()
+                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.rebuild_graph(false, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-empty-sample")
+                                            .label("Preview Sample")
+                                            .secondary()
+                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.graph = build_sample_graph();
+                                                this.selected_node_id = Some("n1".to_string());
+                                                this.banner = Some((true, "Showing sample preview graph (12 nodes, 3 clusters).".into()));
+                                                cx.notify();
+                                            })),
+                                    ),
                             )
                             .into_any_element()
                     } else {
