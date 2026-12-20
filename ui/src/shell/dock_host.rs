@@ -2,7 +2,6 @@ use crate::panels::center::CenterPanel;
 use crate::panels::chat::ChatPanel;
 use crate::panels::explorer::ExplorerPanel;
 use crate::panels::search::WorkspaceSearchPanel;
-use crate::panels::sop::SopPlaybookPanel;
 use crate::panels::source_control::SourceControlPanel;
 use crate::shell::activity_bar::SidebarView;
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
@@ -17,7 +16,6 @@ pub struct LeftSidebarHost {
     explorer: Entity<ExplorerPanel>,
     search: Entity<WorkspaceSearchPanel>,
     source_control: Entity<SourceControlPanel>,
-    sop: Entity<SopPlaybookPanel>,
     workspace_label: SharedString,
     session_count: usize,
     diff_count: usize,
@@ -28,7 +26,6 @@ impl LeftSidebarHost {
         explorer: Entity<ExplorerPanel>,
         search: Entity<WorkspaceSearchPanel>,
         source_control: Entity<SourceControlPanel>,
-        sop: Entity<SopPlaybookPanel>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -37,7 +34,6 @@ impl LeftSidebarHost {
             explorer,
             search,
             source_control,
-            sop,
             workspace_label: "No Workspace".into(),
             session_count: 0,
             diff_count: 0,
@@ -111,10 +107,6 @@ impl Render for LeftSidebarHost {
                 .size_full()
                 .min_h_0()
                 .child(self.search.clone()),
-            SidebarView::Sop => div()
-                .size_full()
-                .min_h_0()
-                .child(self.sop.clone()),
         }
     }
 }

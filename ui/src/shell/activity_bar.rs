@@ -12,7 +12,6 @@ pub enum SidebarView {
     Explorer,
     SourceControl,
     Search,
-    Sop,
 }
 
 impl SidebarView {
@@ -21,7 +20,6 @@ impl SidebarView {
             Self::Explorer => "Explorer",
             Self::SourceControl => "Document Changes",
             Self::Search => "Workspace Search",
-            Self::Sop => "SOP Playbooks",
         }
     }
 
@@ -30,7 +28,6 @@ impl SidebarView {
             Self::Explorer => IconName::Folder,
             Self::SourceControl => IconName::Network,
             Self::Search => IconName::Search,
-            Self::Sop => IconName::CircleCheck,
         }
     }
 

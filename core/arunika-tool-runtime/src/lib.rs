@@ -27,7 +27,6 @@ pub mod question;
 pub mod read;
 pub mod reconcile;
 pub mod skill;
-pub mod sop;
 pub mod synthesize;
 pub mod task;
 pub mod telegram;
@@ -261,7 +260,6 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     if include_zen {
         defs.extend(zen::zen_tool_definitions());
     }
-    defs.extend(sop::sop_tool_definitions());
     defs.extend(reconcile::reconcile_tool_definitions());
     defs.extend(synthesize::synthesize_tool_definitions());
     defs.extend(governance::governance_tool_definitions());
@@ -635,9 +633,6 @@ async fn execute_tool_call_inner(
         | "send_telegram_report"
         | "send_telegram_alert"
         | "telegram_alert"
-        | "execute_sop_playbook"
-        | "run_sop"
-        | "run_sop_playbook"
         | "manage_document_governance"
         | "document_governance"
         | "stamp_document"
@@ -748,12 +743,6 @@ async fn execute_tool_call_inner(
         }
         "arunikazen_void_sale_order" | "zen_void_order" | "pos_void_order" | "void_sale_order" | "arunikazen_cancel_sale_order" => {
             zen::execute_void_sale_order(arguments).await
-        }
-        "list_sop_playbooks" | "get_sop_playbooks" | "sop_list" => {
-            sop::execute_list_sop_playbooks(arguments)
-        }
-        "execute_sop_playbook" | "run_sop" | "run_sop_playbook" => {
-            sop::execute_sop_playbook(host, session_id, workspace_dir, arguments)
         }
         "audit_reconciliation" | "three_way_match" | "reconcile_audit" => {
             reconcile::execute_audit_reconciliation(host, session_id, workspace_dir, arguments)

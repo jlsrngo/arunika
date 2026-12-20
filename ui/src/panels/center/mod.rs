@@ -3,8 +3,6 @@ pub mod model;
 use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::panels::explorer::model::RecentCanvasItem;
-use crate::panels::sop::SopCenterView;
-use crate::panels::sop::model::{SopCenterMode, SopPlaybookDef};
 use crate::panels::source_control::model::DocumentChangeItem;
 use crate::theme::tabular_nums;
 use crate::viewers::deck::DeckViewer;
@@ -55,7 +53,6 @@ pub struct CenterPanel {
     word_viewers: HashMap<String, Entity<WordViewer>>,
     deck_viewers: HashMap<String, Entity<DeckViewer>>,
     pdf_viewers: HashMap<String, Entity<PdfViewer>>,
-    sop_center: Entity<SopCenterView>,
     word_wrap: bool,
     copied_notice: bool,
     empty_state_hidden: bool,
@@ -69,7 +66,6 @@ impl CenterPanel {
     pub fn new(
         engine: EngineBridge,
         workspace_root: Option<String>,
-        sop_center: Entity<SopCenterView>,
         _cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -83,7 +79,6 @@ impl CenterPanel {
             word_viewers: HashMap::new(),
             deck_viewers: HashMap::new(),
             pdf_viewers: HashMap::new(),
-            sop_center,
             word_wrap: true,
             copied_notice: false,
             empty_state_hidden: false,
@@ -148,8 +143,6 @@ impl CenterPanel {
             original_content: String::new(),
             before_content: String::new(),
             after_content: String::new(),
-            sop_mode: None,
-            sop_playbook: None,
             diff_rows: Vec::new(),
             diff_added: 0,
             diff_deleted: 0,
@@ -260,8 +253,6 @@ impl CenterPanel {
             original_content: String::new(),
             before_content: String::new(),
             after_content: String::new(),
-            sop_mode: None,
-            sop_playbook: None,
             diff_rows: Vec::new(),
             diff_added: 0,
             diff_deleted: 0,
@@ -314,8 +305,6 @@ impl CenterPanel {
             original_content: item.content.clone(),
             before_content: String::new(),
             after_content: String::new(),
-            sop_mode: None,
-            sop_playbook: None,
             diff_rows: Vec::new(),
             diff_added: 0,
             diff_deleted: 0,
@@ -348,60 +337,9 @@ impl CenterPanel {
                 original_content: String::new(),
                 before_content: item.before_content,
                 after_content: item.after_content,
-                sop_mode: None,
-                sop_playbook: None,
                 diff_rows: rows,
                 diff_added: added,
                 diff_deleted: deleted,
-                dirty: false,
-                line_count: 1,
-            });
-        }
-        self.active_tab_id = Some(tab_id);
-        self.emit_active_changed(cx);
-        cx.notify();
-    }
-
-    pub fn open_sop(
-        &mut self,
-        mode: SopCenterMode,
-        playbook: Option<SopPlaybookDef>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let title: SharedString = match mode {
-            SopCenterMode::Playbook => playbook
-                .as_ref()
-                .map(|p| p.title.clone())
-                .unwrap_or_else(|| "Playbook Studio".to_string())
-                .into(),
-            SopCenterMode::NewPlaybook => "New Playbook".into(),
-            SopCenterMode::Reconcile => "3-Way Reconciliation Audit".into(),
-            SopCenterMode::Executive => "Executive Brief Synthesis".into(),
-        };
-        let tab_id = format!("sop:{:?}", mode);
-        self.sop_center.update(cx, |sc, cx| {
-            sc.open(mode, playbook.clone(), window, cx);
-        });
-        if let Some(existing) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
-            existing.title = title;
-            existing.sop_mode = Some(mode);
-            existing.sop_playbook = playbook;
-        } else {
-            self.tabs.push(CenterTabItem {
-                id: tab_id.clone(),
-                kind: TabKind::Sop,
-                title,
-                path: None,
-                content: String::new(),
-                original_content: String::new(),
-                before_content: String::new(),
-                after_content: String::new(),
-                sop_mode: Some(mode),
-                sop_playbook: playbook,
-                diff_rows: Vec::new(),
-                diff_added: 0,
-                diff_deleted: 0,
                 dirty: false,
                 line_count: 1,
             });
@@ -467,18 +405,6 @@ impl CenterPanel {
         }
         self.emit_active_changed(cx);
         cx.notify();
-    }
-
-    pub fn close_sop_tab(&mut self, cx: &mut Context<Self>) {
-        let sop_ids: Vec<String> = self
-            .tabs
-            .iter()
-            .filter(|t| t.kind == TabKind::Sop)
-            .map(|t| t.id.clone())
-            .collect();
-        for id in sop_ids {
-            self.close_tab(&id, cx);
-        }
     }
 
     pub fn save_active_tab(&mut self, cx: &mut Context<Self>) {
@@ -612,7 +538,6 @@ impl CenterPanel {
     fn tab_icon(&self, tab: &CenterTabItem) -> IconName {
         match tab.kind {
             TabKind::Diff => IconName::Network,
-            TabKind::Sop => IconName::CircleCheck,
             TabKind::Canvas => IconName::BookOpen,
             TabKind::Grid => IconName::ChartPie,
             TabKind::Word | TabKind::Pdf => IconName::FileText,
@@ -890,9 +815,6 @@ impl Render for CenterPanel {
                             } else {
                                 this
                             }
-                        }
-                        Some(tab) if tab.kind == TabKind::Sop => {
-                            this.child(self.sop_center.clone())
                         }
                         Some(tab) if tab.kind == TabKind::Grid => {
                             if let Some(gv) = self.grid_viewers.get(&tab.id).cloned() {

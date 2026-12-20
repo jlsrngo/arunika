@@ -1,4 +1,3 @@
-use crate::panels::sop::model::{SopCenterMode, SopPlaybookDef};
 use crate::engine_api::diff::line_diff::{SideBySideDiffRow, compute_line_diff, compute_side_by_side_diff};
 use gpui_kit::SharedString;
 use std::path::Path;
@@ -8,7 +7,6 @@ pub enum TabKind {
     File,
     Canvas,
     Diff,
-    Sop,
     Grid,
     Word,
     Deck,
@@ -22,7 +20,6 @@ impl TabKind {
             Self::Word => Some("WordCraft Viewer"),
             Self::Deck => Some("DeckCraft Viewer"),
             Self::Pdf => Some("PdfCraft Viewer"),
-            Self::Sop => Some("SOP Studio"),
             Self::Diff => Some("Working Tree Diff"),
             Self::Canvas => Some("Canvas"),
             Self::File => None,
@@ -40,8 +37,6 @@ pub struct CenterTabItem {
     pub original_content: String,
     pub before_content: String,
     pub after_content: String,
-    pub sop_mode: Option<SopCenterMode>,
-    pub sop_playbook: Option<SopPlaybookDef>,
     pub diff_rows: Vec<SideBySideDiffRow>,
     pub diff_added: usize,
     pub diff_deleted: usize,

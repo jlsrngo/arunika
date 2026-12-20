@@ -63,9 +63,6 @@ impl AgentInfo {
             | "send_telegram_report"
             | "send_telegram_alert"
             | "telegram_alert"
-            | "execute_sop_playbook"
-            | "run_sop"
-            | "run_sop_playbook"
             | "manage_document_governance"
             | "document_governance"
             | "stamp_document"
@@ -93,10 +90,7 @@ impl AgentInfo {
             | "pos_search_product"
             | "arunikazen_get_shift_summary"
             | "zen_shift_summary"
-            | "pos_shift_summary"
-            | "list_sop_playbooks"
-            | "get_sop_playbooks"
-            | "sop_list" => "read",
+            | "pos_shift_summary" => "read",
             "glob" | "list_files" | "list_directory" => "glob",
             "grep" | "search" | "search_files" => "grep",
             "todowrite" | "todo" => "todowrite",

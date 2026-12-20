@@ -118,11 +118,6 @@ pub fn router() -> Router {
         .route("/api/desktop/engine-info", get(handle_engine_info))
         .route("/api/desktop/pos-config", get(handle_get_pos_config).post(handle_save_pos_config))
         .route("/api/pos/status", get(handle_pos_status))
-        .route("/api/sop/playbooks", get(handle_list_sop_playbooks).post(handle_list_sop_playbooks_post))
-        .route("/api/sop/generate", post(handle_generate_sop_playbooks))
-        .route("/api/sop/save", post(handle_save_sop_playbook))
-        .route("/api/sop/delete", post(handle_delete_sop_playbook))
-        .route("/api/sop/execute", post(handle_execute_sop_playbook))
         .route("/api/reconcile/audit", post(handle_reconcile_audit))
         .route("/api/executive/synthesize", post(handle_executive_synthesize))
         .route("/api/governance/manage", post(handle_governance_manage))
@@ -1074,82 +1069,6 @@ fn resolve_handler_workspace(payload: Option<&Value>) -> Result<String, Response
         })
 }
 
-async fn handle_list_sop_playbooks() -> Response {
-    let workspace = match resolve_handler_workspace(None) {
-        Ok(w) => w,
-        Err(resp) => return resp,
-    };
-    let playbooks = crate::tool::sop::load_workspace_playbooks(&workspace);
-    Json(serde_json::json!({
-        "status": "success",
-        "workspace_dir": workspace,
-        "count": playbooks.len(),
-        "playbooks": playbooks
-    }))
-    .into_response()
-}
-
-async fn handle_list_sop_playbooks_post(Json(payload): Json<Value>) -> Response {
-    let workspace = match resolve_handler_workspace(Some(&payload)) {
-        Ok(w) => w,
-        Err(resp) => return resp,
-    };
-    let playbooks = crate::tool::sop::load_workspace_playbooks(&workspace);
-    Json(serde_json::json!({
-        "status": "success",
-        "workspace_dir": workspace,
-        "count": playbooks.len(),
-        "playbooks": playbooks
-    }))
-    .into_response()
-}
-
-async fn handle_generate_sop_playbooks(Json(payload): Json<Value>) -> Response {
-    let workspace = match resolve_handler_workspace(Some(&payload)) {
-        Ok(w) => w,
-        Err(resp) => return resp,
-    };
-    let res = crate::tool::sop::generate_playbooks_from_folder(&workspace);
-    Json(res).into_response()
-}
-
-async fn handle_save_sop_playbook(Json(payload): Json<Value>) -> Response {
-    let workspace = match resolve_handler_workspace(Some(&payload)) {
-        Ok(w) => w,
-        Err(resp) => return resp,
-    };
-    let res = crate::tool::sop::save_custom_playbook(&workspace, &payload);
-    Json(res).into_response()
-}
-
-async fn handle_delete_sop_playbook(Json(payload): Json<Value>) -> Response {
-    let workspace = match resolve_handler_workspace(Some(&payload)) {
-        Ok(w) => w,
-        Err(resp) => return resp,
-    };
-    let playbook_id = payload.get("playbook_id").and_then(|v| v.as_str()).unwrap_or("");
-    let res = crate::tool::sop::delete_custom_playbook(&workspace, playbook_id);
-    Json(res).into_response()
-}
-
-async fn handle_execute_sop_playbook(Json(payload): Json<Value>) -> Response {
-    let workspace = match resolve_handler_workspace(Some(&payload)) {
-        Ok(w) => w,
-        Err(resp) => return resp,
-    };
-    let session_id = payload
-        .get("session_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("sop_session");
-    let res = crate::tool::sop::execute_sop_playbook(
-        &crate::host::EngineToolHost::default(),
-        session_id,
-        &workspace,
-        &payload,
-    );
-    Json(res).into_response()
-}
-
 async fn handle_reconcile_audit(Json(payload): Json<Value>) -> Response {
     let workspace = match resolve_handler_workspace(Some(&payload)) {
         Ok(w) => w,
@@ -1505,12 +1424,6 @@ mod tests {
         clear_active_workspace_root();
         let rt = crate::EngineRuntime::in_memory();
         let routes = [
-            ("GET", "/api/sop/playbooks"),
-            ("POST", "/api/sop/playbooks"),
-            ("POST", "/api/sop/generate"),
-            ("POST", "/api/sop/save"),
-            ("POST", "/api/sop/delete"),
-            ("POST", "/api/sop/execute"),
             ("POST", "/api/reconcile/audit"),
             ("POST", "/api/desktop/folder-watch"),
             ("POST", "/api/desktop/folder-watch/acknowledge"),
