@@ -11,6 +11,7 @@ use crate::pages::tasks::{TasksBoardPage, TasksPageEvent};
 use crate::panels::center::{CenterPanel, CenterPanelEvent};
 use crate::panels::chat::{ChatPanel, ChatPanelEvent};
 use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
+use crate::panels::onboarding::{MemoryOnboardingEvent, MemoryOnboardingModal, should_show_onboarding};
 use crate::panels::search::{QuickOpenEvent, QuickOpenModal, QuickOpenMode, SearchPanelEvent, WorkspaceSearchPanel};
 use crate::panels::sop::{
     FolderIngestionBanner, FolderIngestionEvent, SopCenterEvent, SopCenterView, SopPanelEvent,
@@ -121,6 +122,7 @@ pub struct WorkstationShell {
     metrics_dirty: bool,
     metrics_last_run: Option<std::time::Instant>,
     about_open: bool,
+    onboarding_modal: Option<Entity<MemoryOnboardingModal>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -503,6 +505,7 @@ impl WorkstationShell {
             metrics_dirty: false,
             metrics_last_run: None,
             about_open: false,
+            onboarding_modal: None,
             _subscriptions: vec![
                 explorer_sub,
                 search_sub,
@@ -518,8 +521,53 @@ impl WorkstationShell {
         shell.sync_hosts(cx);
         shell.refresh_default_model_async(cx);
         shell.refresh_metrics_async("shell.new", cx);
+        shell.check_memory_onboarding(window, cx);
         shell.start_event_listener(cx);
         shell
+    }
+
+    fn check_memory_onboarding(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let res = eng
+                .dispatch_json("GET", "/api/memory", serde_json::Value::Null)
+                .await;
+            let Ok(val) = res else {
+                return;
+            };
+            let (show, soul_filled, user_filled) = should_show_onboarding(&val);
+            if !show {
+                return;
+            }
+            _ = cx.update_window(win_handle, |_, window, cx| {
+                _ = this.update(cx, |shell, cx| {
+                    if let Some(existing) = &shell.onboarding_modal {
+                        existing.update(cx, |m, cx| m.sync_state(soul_filled, user_filled, cx));
+                    } else {
+                        let modal = cx.new(|cx| {
+                            MemoryOnboardingModal::new(
+                                shell.engine.clone(),
+                                soul_filled,
+                                user_filled,
+                                window,
+                                cx,
+                            )
+                        });
+                        let sub = cx.subscribe(&modal, |shell, _, evt, cx| match evt {
+                            MemoryOnboardingEvent::Dismissed | MemoryOnboardingEvent::Completed => {
+                                shell.onboarding_modal = None;
+                                cx.notify();
+                            }
+                        });
+                        shell._subscriptions.push(sub);
+                        shell.onboarding_modal = Some(modal);
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
     }
 
     fn refresh_default_model_async(&self, cx: &mut Context<Self>) {
@@ -1443,5 +1491,6 @@ impl Render for WorkstationShell {
                         ),
                 )
             })
+            .when_some(self.onboarding_modal.clone(), |this, modal| this.child(modal))
     }
 }
