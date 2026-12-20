@@ -514,7 +514,12 @@ mod tests {
         let inside = check_allowed_path(&resolver, Path::new("report.xlsx"));
         assert!(inside.is_ok());
 
-        let outside = check_allowed_path(&resolver, Path::new("C:\\Windows\\System32\\cmd.exe"));
+        let outside_path = if cfg!(windows) {
+            Path::new("C:\\Windows\\System32\\cmd.exe")
+        } else {
+            Path::new("/etc/passwd")
+        };
+        let outside = check_allowed_path(&resolver, outside_path);
         assert!(outside.is_err());
 
         let mut model = arunika_grid::GridModel::new("Sheet1", 2, 2);
