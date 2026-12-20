@@ -1,3 +1,4 @@
+pub mod memory;
 pub mod paths;
 pub mod perf;
 pub mod traits;

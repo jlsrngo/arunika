@@ -16,6 +16,7 @@ pub mod image_ocr;
 pub mod json_repair;
 pub mod lsp;
 pub mod mcp;
+pub mod memory;
 pub mod pdf;
 pub mod zen;
 pub mod open_app;
@@ -265,6 +266,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     defs.extend(governance::governance_tool_definitions());
     defs.extend(telegram::telegram_tool_definitions());
     defs.push(tasks::tasks_tool_definition());
+    defs.push(memory::memory_tool_definition());
     defs.push(grid::grid_ir_tool_definition());
     defs.push(word::word_ir_tool_definition());
     defs.push(deck::deck_ir_tool_definition());
@@ -680,6 +682,7 @@ async fn execute_tool_call_inner(
         "glob" | "list_files" | "list_directory" => glob::execute_glob(host, workspace_dir, arguments),
         "grep" | "search" | "search_files" => grep::execute_grep(host, workspace_dir, arguments),
         "todowrite" | "todo" => todo::execute_todowrite(host, session_id, workspace_dir, arguments),
+        "memory" | "memory_write" => memory::execute_memory(workspace_dir, arguments),
         "websearch" => websearch::execute_websearch(arguments).await,
         "webfetch" => webfetch::execute_webfetch(arguments).await,
         "skill" => skill::execute_skill(host, session_id, workspace_dir, arguments).await,

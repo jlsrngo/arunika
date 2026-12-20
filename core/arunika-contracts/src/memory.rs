@@ -1,0 +1,703 @@
+use crate::paths::{arunika_dot_dir, now_iso};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+pub const MEMORY_MD_NAME: &str = "MEMORY.md";
+pub const LEGACY_ARUNIKA_MD_NAME: &str = "ARUNIKA.md";
+pub const USER_MD_NAME: &str = "USER.md";
+pub const SOUL_MD_NAME: &str = "SOUL.md";
+pub const DAILY_LOGS_DIR_NAME: &str = "memory";
+pub const CANDIDATES_FILE_NAME: &str = "candidates.jsonl";
+pub const AGENTS_PROPOSALS_FILE_NAME: &str = "agents-proposals.jsonl";
+pub const SOUL_CHAR_BUDGET: usize = 800;
+pub const USER_MEMORY_CHAR_BUDGET: usize = 1_200;
+pub const WORKSPACE_MEMORY_CHAR_BUDGET: usize = 2_000;
+pub const KNOWLEDGE_INDEX_CHAR_BUDGET: usize = 1_200;
+pub const MEMORY_ENTRY_MAX_CHARS: usize = 240;
+pub const MEMORY_COMPACT_THRESHOLD_PCT: usize = 85;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryTarget {
+    Workspace,
+    User,
+    Soul,
+}
+
+impl MemoryTarget {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "workspace" | "memory" | "project" | "memory.md" => Some(Self::Workspace),
+            "user" | "profile" | "user.md" => Some(Self::User),
+            "soul" | "persona" | "soul.md" => Some(Self::Soul),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Workspace => "workspace",
+            Self::User => "user",
+            Self::Soul => "soul",
+        }
+    }
+
+    pub fn budget(&self) -> usize {
+        match self {
+            Self::Workspace => WORKSPACE_MEMORY_CHAR_BUDGET,
+            Self::User => USER_MEMORY_CHAR_BUDGET,
+            Self::Soul => SOUL_CHAR_BUDGET,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryMutationResult {
+    pub ok: bool,
+    pub action: String,
+    pub target: String,
+    pub path: String,
+    pub used_chars: usize,
+    pub max_chars: usize,
+    pub usage_pct: usize,
+    pub message: String,
+}
+
+pub fn global_memories_dir() -> PathBuf {
+    arunika_dot_dir().join("memories")
+}
+
+pub fn today_ymd() -> String {
+    let iso = now_iso();
+    iso.get(..10).unwrap_or("1970-01-01").to_string()
+}
+
+pub fn current_hm() -> String {
+    let iso = now_iso();
+    iso.get(11..16).unwrap_or("00:00").to_string()
+}
+
+pub fn workspace_arunika_dir(workspace_dir: &str) -> PathBuf {
+    Path::new(workspace_dir).join(".arunika")
+}
+
+pub fn daily_logs_dir(workspace_dir: &str) -> PathBuf {
+    workspace_arunika_dir(workspace_dir).join(DAILY_LOGS_DIR_NAME)
+}
+
+pub fn daily_log_path(workspace_dir: &str, date_ymd: &str) -> PathBuf {
+    let safe = date_ymd
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '-')
+        .collect::<String>();
+    let name = if safe.is_empty() {
+        today_ymd()
+    } else {
+        safe
+    };
+    daily_logs_dir(workspace_dir).join(format!("{}.md", name))
+}
+
+pub fn memory_file_path(workspace_dir: &str, target: MemoryTarget) -> Result<PathBuf, String> {
+    match target {
+        MemoryTarget::User => Ok(global_memories_dir().join(USER_MD_NAME)),
+        MemoryTarget::Soul => Ok(global_memories_dir().join(SOUL_MD_NAME)),
+        MemoryTarget::Workspace => {
+            if workspace_dir.trim().is_empty() {
+                return Err("workspace_not_set".to_string());
+            }
+            Ok(workspace_arunika_dir(workspace_dir).join(MEMORY_MD_NAME))
+        }
+    }
+}
+
+pub fn clip_with_budget(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let clipped: String = trimmed.chars().take(max_chars).collect();
+    format!("{}\n[...truncated to fit context budget]", clipped.trim_end())
+}
+
+pub fn read_bounded_memory_file(path: &Path, max_chars: usize) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(clip_with_budget(trimmed, max_chars))
+}
+
+pub fn normalize_entry_text(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let stripped = collapsed
+        .trim_start_matches("- ")
+        .trim_start_matches("* ")
+        .trim_start_matches("• ")
+        .trim();
+    stripped.to_string()
+}
+
+pub fn dedup_key(raw: &str) -> String {
+    let normalized = normalize_entry_text(raw).to_lowercase();
+    let tokens: Vec<String> = normalized
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    tokens.join(" ")
+}
+
+pub fn load_agents_md_corpus(workspace_dir: &str) -> String {
+    let mut parts = Vec::new();
+    if !workspace_dir.trim().is_empty() {
+        let p = Path::new(workspace_dir).join("AGENTS.md");
+        if let Ok(raw) = std::fs::read_to_string(p) {
+            parts.push(raw);
+        }
+    }
+    for cand in [
+        arunika_dot_dir().join("AGENTS.md"),
+        crate::paths::arunika_config_dir().join("AGENTS.md"),
+    ] {
+        if let Ok(raw) = std::fs::read_to_string(cand) {
+            parts.push(raw);
+        }
+    }
+    parts.join("\n")
+}
+
+pub fn agents_corpus_contains_entry(agents_text: &str, entry: &str) -> bool {
+    let key = dedup_key(entry);
+    if key.len() < 12 {
+        return false;
+    }
+    let corpus_key = dedup_key(agents_text);
+    corpus_key.contains(&key)
+}
+
+pub fn extract_note_lines(doc: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in doc.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("- ")
+            && !trimmed.contains("No learned preferences yet")
+            && !trimmed.contains("No learned workspace notes yet")
+        {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+pub fn extract_learned_section_lines(doc: &str) -> Vec<String> {
+    if doc.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut in_section = false;
+    for line in doc.lines() {
+        if line.starts_with("## User Preferences") || line.starts_with("## Learned Notes") {
+            in_section = true;
+            continue;
+        }
+        if in_section {
+            if line.starts_with("## ") || line.starts_with("---") {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.starts_with("- ")
+                && !trimmed.contains("No learned preferences yet")
+                && !trimmed.contains("No learned workspace notes yet")
+            {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    out
+}
+
+pub fn replace_learned_section(doc: &str, items: &[String]) -> String {
+    let mut out = Vec::new();
+    let mut in_learned = false;
+    let mut replaced = false;
+    for line in doc.lines() {
+        if line.starts_with("## Learned Notes") || line.starts_with("## User Preferences") {
+            in_learned = true;
+            replaced = true;
+            out.push("## Learned Notes".to_string());
+            if items.is_empty() {
+                out.push("- No learned workspace notes yet.".to_string());
+            } else {
+                for it in items {
+                    out.push(it.clone());
+                }
+            }
+            continue;
+        }
+        if in_learned {
+            if line.starts_with("## ") || line.starts_with("---") {
+                in_learned = false;
+                out.push(line.to_string());
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if !replaced {
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.push("## Learned Notes".to_string());
+        if items.is_empty() {
+            out.push("- No learned workspace notes yet.".to_string());
+        } else {
+            for it in items {
+                out.push(it.clone());
+            }
+        }
+    }
+    format!("{}\n", out.join("\n").trim_end())
+}
+
+fn usage_pct(used: usize, max: usize) -> usize {
+    if max == 0 {
+        return 100;
+    }
+    ((used * 100) / max).min(100)
+}
+
+fn write_text_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, content).map_err(|e| e.to_string())
+}
+
+pub fn apply_memory_mutation(
+    path: &Path,
+    target: MemoryTarget,
+    agents_text: &str,
+    action: &str,
+    content: Option<&str>,
+    old_text: Option<&str>,
+) -> Result<MemoryMutationResult, String> {
+    let max_chars = target.budget();
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let has_learned_header = existing.contains("## Learned Notes") || existing.contains("## User Preferences");
+    let mut entries = if has_learned_header {
+        extract_learned_section_lines(&existing)
+    } else {
+        existing
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                if l.starts_with("- ") {
+                    l.to_string()
+                } else {
+                    format!("- {}", normalize_entry_text(l))
+                }
+            })
+            .collect()
+    };
+
+    let render_doc = |items: &[String]| -> String {
+        if has_learned_header {
+            replace_learned_section(&existing, items)
+        } else if items.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", items.join("\n"))
+        }
+    };
+
+    match action.trim().to_ascii_lowercase().as_str() {
+        "add" => {
+            let cleaned = normalize_entry_text(content.unwrap_or(""));
+            if cleaned.is_empty() {
+                return Err("Memory entry content is required for add.".to_string());
+            }
+            if cleaned.chars().count() > MEMORY_ENTRY_MAX_CHARS {
+                return Err(format!(
+                    "Memory entry too long ({}/{} chars). Condense to one concise imperative line.",
+                    cleaned.chars().count(),
+                    MEMORY_ENTRY_MAX_CHARS
+                ));
+            }
+            if agents_corpus_contains_entry(agents_text, &cleaned) {
+                return Err("Duplicate skipped: this rule is already covered in AGENTS.md.".to_string());
+            }
+            let new_key = dedup_key(&cleaned);
+            if entries.iter().any(|e| dedup_key(e) == new_key) {
+                let used = existing.trim().chars().count();
+                return Ok(MemoryMutationResult {
+                    ok: true,
+                    action: "add".to_string(),
+                    target: target.as_str().to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    used_chars: used,
+                    max_chars,
+                    usage_pct: usage_pct(used, max_chars),
+                    message: "Entry already exists in memory.".to_string(),
+                });
+            }
+            entries.push(format!("- {}", cleaned));
+            let next_doc = render_doc(&entries);
+            let next_len = next_doc.trim().chars().count();
+            if next_len > max_chars {
+                return Err(format!(
+                    "Memory capacity exceeded ({}/{} chars). Use replace or remove to consolidate before adding.",
+                    next_len, max_chars
+                ));
+            }
+            write_text_atomic(path, &next_doc)?;
+            Ok(MemoryMutationResult {
+                ok: true,
+                action: "add".to_string(),
+                target: target.as_str().to_string(),
+                path: path.to_string_lossy().to_string(),
+                used_chars: next_len,
+                max_chars,
+                usage_pct: usage_pct(next_len, max_chars),
+                message: format!("Added entry to {} ({}/{} chars).", target.as_str(), next_len, max_chars),
+            })
+        }
+        "replace" => {
+            let needle = normalize_entry_text(old_text.unwrap_or(""));
+            let replacement = normalize_entry_text(content.unwrap_or(""));
+            if needle.is_empty() || replacement.is_empty() {
+                return Err("Both old_text and content are required for replace.".to_string());
+            }
+            if replacement.chars().count() > MEMORY_ENTRY_MAX_CHARS {
+                return Err(format!(
+                    "Memory entry too long ({}/{} chars). Condense to one concise imperative line.",
+                    replacement.chars().count(),
+                    MEMORY_ENTRY_MAX_CHARS
+                ));
+            }
+            let needle_lower = needle.to_lowercase();
+            let Some(pos) = entries
+                .iter()
+                .position(|e| e.to_lowercase().contains(&needle_lower))
+            else {
+                return Err(format!("No matching memory entry found for '{}'.", needle));
+            };
+            entries[pos] = format!("- {}", replacement);
+            let next_doc = render_doc(&entries);
+            let next_len = next_doc.trim().chars().count();
+            if next_len > max_chars {
+                return Err(format!(
+                    "Memory capacity exceeded ({}/{} chars). Shorten the replacement or remove another entry.",
+                    next_len, max_chars
+                ));
+            }
+            write_text_atomic(path, &next_doc)?;
+            Ok(MemoryMutationResult {
+                ok: true,
+                action: "replace".to_string(),
+                target: target.as_str().to_string(),
+                path: path.to_string_lossy().to_string(),
+                used_chars: next_len,
+                max_chars,
+                usage_pct: usage_pct(next_len, max_chars),
+                message: format!("Replaced entry in {} ({}/{} chars).", target.as_str(), next_len, max_chars),
+            })
+        }
+        "remove" => {
+            let needle = normalize_entry_text(old_text.or(content).unwrap_or(""));
+            if needle.is_empty() {
+                return Err("old_text is required for remove.".to_string());
+            }
+            let needle_lower = needle.to_lowercase();
+            let before = entries.len();
+            entries.retain(|e| !e.to_lowercase().contains(&needle_lower));
+            if entries.len() == before {
+                return Err(format!("No matching memory entry found for '{}'.", needle));
+            }
+            let next_doc = render_doc(&entries);
+            let next_len = next_doc.trim().chars().count();
+            write_text_atomic(path, &next_doc)?;
+            Ok(MemoryMutationResult {
+                ok: true,
+                action: "remove".to_string(),
+                target: target.as_str().to_string(),
+                path: path.to_string_lossy().to_string(),
+                used_chars: next_len,
+                max_chars,
+                usage_pct: usage_pct(next_len, max_chars),
+                message: format!(
+                    "Removed {} entry(s) from {} ({}/{} chars).",
+                    before - entries.len(),
+                    target.as_str(),
+                    next_len,
+                    max_chars
+                ),
+            })
+        }
+        other => Err(format!("Unsupported memory action '{}'. Use add, replace, remove, log, or read.", other)),
+    }
+}
+
+pub fn append_daily_log(workspace_dir: &str, text: &str) -> Result<PathBuf, String> {
+    if workspace_dir.trim().is_empty() {
+        return Err("workspace_not_set".to_string());
+    }
+    let cleaned = normalize_entry_text(text);
+    if cleaned.is_empty() {
+        return Err("Log entry text cannot be empty.".to_string());
+    }
+    let ymd = today_ymd();
+    let hm = current_hm();
+    let path = daily_log_path(workspace_dir, &ymd);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut existing = std::fs::read_to_string(&path).unwrap_or_default();
+    if existing.trim().is_empty() {
+        existing = format!("# Daily Memory Log ({})\n\n", ymd);
+    } else if !existing.ends_with('\n') {
+        existing.push('\n');
+    }
+    existing.push_str(&format!("- [{}] {}\n", hm, cleaned));
+    std::fs::write(&path, existing).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+pub fn list_daily_logs(workspace_dir: &str) -> Vec<(String, PathBuf)> {
+    if workspace_dir.trim().is_empty() {
+        return Vec::new();
+    }
+    let dir = daily_logs_dir(workspace_dir);
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            let name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            if !name.is_empty() {
+                out.push((name, path));
+            }
+        }
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out
+}
+
+pub fn compact_memory_file(path: &Path, max_chars: usize) -> Result<(usize, usize, String), String> {
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let before = existing.trim().chars().count();
+    if before == 0 {
+        return Ok((0, 0, "Memory file is empty.".to_string()));
+    }
+    let has_learned_header = existing.contains("## Learned Notes") || existing.contains("## User Preferences");
+    let raw_entries = if has_learned_header {
+        extract_learned_section_lines(&existing)
+    } else {
+        existing
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                if l.starts_with("- ") {
+                    l.to_string()
+                } else {
+                    format!("- {}", normalize_entry_text(l))
+                }
+            })
+            .collect()
+    };
+
+    let mut seen = HashSet::new();
+    let mut deduped = Vec::new();
+    for item in raw_entries.into_iter().rev() {
+        let key = dedup_key(&item);
+        if key.is_empty() || !seen.insert(key) {
+            continue;
+        }
+        deduped.push(format!("- {}", normalize_entry_text(&item)));
+    }
+    deduped.reverse();
+
+    let render = |items: &[String]| -> String {
+        if has_learned_header {
+            replace_learned_section(&existing, items)
+        } else if items.is_empty() {
+            String::new()
+        } else {
+            format!("{}\n", items.join("\n"))
+        }
+    };
+
+    let mut doc = render(&deduped);
+    while doc.trim().chars().count() > max_chars && deduped.len() > 1 {
+        deduped.remove(0);
+        doc = render(&deduped);
+    }
+    if doc.trim().chars().count() > max_chars {
+        doc = clip_with_budget(&doc, max_chars);
+    }
+    write_text_atomic(path, &doc)?;
+    let after = doc.trim().chars().count();
+    Ok((
+        before,
+        after,
+        format!("Compacted memory from {} to {} chars.", before, after),
+    ))
+}
+
+pub fn memory_status_json(workspace_dir: &str, target: MemoryTarget) -> Value {
+    let path_res = memory_file_path(workspace_dir, target);
+    let max_chars = target.budget();
+    match path_res {
+        Ok(path) => {
+            let content = std::fs::read_to_string(&path).unwrap_or_default();
+            let used = content.trim().chars().count();
+            json!({
+                "target": target.as_str(),
+                "path": path.to_string_lossy().to_string(),
+                "exists": path.is_file(),
+                "usedChars": used,
+                "maxChars": max_chars,
+                "usagePct": usage_pct(used, max_chars),
+                "content": content
+            })
+        }
+        Err(e) => json!({
+            "target": target.as_str(),
+            "exists": false,
+            "usedChars": 0,
+            "maxChars": max_chars,
+            "usagePct": 0,
+            "error": e,
+            "content": ""
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("arunika-contracts-mem-{}-{}", tag, crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn memory_mutation_enforces_hard_cap_dedup_and_replace_remove() {
+        let dir = temp_path("mutate");
+        let path = dir.join(MEMORY_MD_NAME);
+        let agents = "Always keep code comment-free and run changed-only tests.";
+
+        let r1 = apply_memory_mutation(
+            &path,
+            MemoryTarget::Workspace,
+            agents,
+            "add",
+            Some("Format currency values in IDR."),
+            None,
+        )
+        .unwrap();
+        assert!(r1.ok);
+
+        let dup_agents = apply_memory_mutation(
+            &path,
+            MemoryTarget::Workspace,
+            agents,
+            "add",
+            Some("Always keep code comment-free"),
+            None,
+        );
+        assert!(dup_agents.is_err());
+
+        let r_rep = apply_memory_mutation(
+            &path,
+            MemoryTarget::Workspace,
+            agents,
+            "replace",
+            Some("Format currency values as Rp with dot separators."),
+            Some("IDR"),
+        )
+        .unwrap();
+        assert!(r_rep.ok);
+        let txt = std::fs::read_to_string(&path).unwrap();
+        assert!(txt.contains("Rp with dot separators"));
+
+        for i in 0..20 {
+            let line = format!("Workspace rule number {} keeping reports aligned cleanly {}.", i, "x".repeat(90));
+            let res = apply_memory_mutation(&path, MemoryTarget::Workspace, "", "add", Some(&line), None);
+            if res.is_err() {
+                break;
+            }
+        }
+        let over = apply_memory_mutation(
+            &path,
+            MemoryTarget::Workspace,
+            "",
+            "add",
+            Some(&format!("Overflow line {}", "z".repeat(200))),
+            None,
+        );
+        assert!(over.is_err());
+        assert!(over.unwrap_err().contains("capacity exceeded"));
+
+        let r_rm = apply_memory_mutation(
+            &path,
+            MemoryTarget::Workspace,
+            "",
+            "remove",
+            None,
+            Some("Rp with dot separators"),
+        )
+        .unwrap();
+        assert!(r_rm.ok);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("Rp with dot separators"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compact_memory_file_deduplicates_and_shrinks() {
+        let dir = temp_path("compact");
+        let path = dir.join(USER_MD_NAME);
+        let mut lines = Vec::new();
+        for _ in 0..5 {
+            lines.push("- Respond concisely in Indonesian.".to_string());
+        }
+        for i in 0..12 {
+            lines.push(format!("- Preference {} with extra detail {}", i, "d".repeat(90)));
+        }
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let (before, after, _) = compact_memory_file(&path, USER_MEMORY_CHAR_BUDGET).unwrap();
+        assert!(before > USER_MEMORY_CHAR_BUDGET);
+        assert!(after <= USER_MEMORY_CHAR_BUDGET);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn daily_log_appends_and_lists() {
+        let dir = temp_path("daily");
+        let ws = dir.to_string_lossy().to_string();
+        append_daily_log(&ws, "Decided to keep memory concise.").unwrap();
+        let logs = list_daily_logs(&ws);
+        assert_eq!(logs.len(), 1);
+        let content = std::fs::read_to_string(&logs[0].1).unwrap();
+        assert!(content.contains("Decided to keep memory concise."));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

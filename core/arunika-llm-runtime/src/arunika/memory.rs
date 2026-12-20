@@ -3,44 +3,18 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use arunika_contracts::paths::{arunika_dot_dir, now_iso};
+use arunika_contracts::memory::{
+    extract_learned_section_lines, replace_learned_section,
+};
+pub use arunika_contracts::memory::{
+    clip_with_budget, global_memories_dir, read_bounded_memory_file, KNOWLEDGE_INDEX_CHAR_BUDGET,
+    LEGACY_ARUNIKA_MD_NAME, MEMORY_MD_NAME, SOUL_CHAR_BUDGET, SOUL_MD_NAME,
+    USER_MEMORY_CHAR_BUDGET, USER_MD_NAME, WORKSPACE_MEMORY_CHAR_BUDGET,
+};
 use arunika_contracts::WorkspaceContextAccess;
 use serde_json::Value;
 
-pub const MEMORY_MD_NAME: &str = "MEMORY.md";
-pub const LEGACY_ARUNIKA_MD_NAME: &str = "ARUNIKA.md";
-pub const USER_MD_NAME: &str = "USER.md";
-pub const SOUL_MD_NAME: &str = "SOUL.md";
 pub const CORRECTIONS_FILE_NAME: &str = "user-corrections.jsonl";
-pub const SOUL_CHAR_BUDGET: usize = 800;
-pub const USER_MEMORY_CHAR_BUDGET: usize = 1_200;
-pub const WORKSPACE_MEMORY_CHAR_BUDGET: usize = 2_000;
-pub const KNOWLEDGE_INDEX_CHAR_BUDGET: usize = 1_200;
-
-pub fn global_memories_dir() -> PathBuf {
-    arunika_dot_dir().join("memories")
-}
-
-pub fn clip_with_budget(raw: &str, max_chars: usize) -> String {
-    let trimmed = raw.trim();
-    if trimmed.chars().count() <= max_chars {
-        return trimmed.to_string();
-    }
-    let clipped: String = trimmed.chars().take(max_chars).collect();
-    format!("{}\n[...truncated to fit context budget]", clipped.trim_end())
-}
-
-pub fn read_bounded_memory_file(path: &Path, max_chars: usize) -> Option<String> {
-    if !path.is_file() {
-        return None;
-    }
-    let raw = std::fs::read_to_string(path).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(clip_with_budget(trimmed, max_chars))
-}
 
 pub fn get_soul_prompt_from(memories_dir: &Path) -> Option<String> {
     read_bounded_memory_file(&memories_dir.join(SOUL_MD_NAME), SOUL_CHAR_BUDGET)
@@ -151,10 +125,10 @@ pub fn get_living_memory_for_workspace_with<W: WorkspaceContextAccess + ?Sized>(
     }
 
     if let Ok(legacy_raw) = std::fs::read_to_string(&legacy_arunika_md) {
-        let learned = extract_existing_corrections(&legacy_raw);
+        let learned = extract_learned_section_lines(&legacy_raw);
         let migrated = if !learned.is_empty() {
             let mut doc = synthesize_living_memory_with(host, workspace_dir);
-            let mut merged = extract_existing_corrections(&doc);
+            let mut merged = extract_learned_section_lines(&doc);
             for line in learned {
                 if !merged.iter().any(|m| m.eq_ignore_ascii_case(&line)) {
                     merged.push(line);
@@ -269,7 +243,7 @@ pub fn synthesize_living_memory_with<W: WorkspaceContextAccess + ?Sized>(
     let memory_md = arunika_dir.join(MEMORY_MD_NAME);
 
     let existing_doc = std::fs::read_to_string(&memory_md).unwrap_or_default();
-    let existing_corrections = extract_existing_corrections(&existing_doc);
+    let existing_corrections = extract_learned_section_lines(&existing_doc);
     let learned_section = if existing_corrections.is_empty() {
         "- No learned workspace notes yet.".to_string()
     } else {
@@ -291,67 +265,6 @@ pub fn synthesize_living_memory_with<W: WorkspaceContextAccess + ?Sized>(
 
     let _ = std::fs::write(&memory_md, &doc);
     doc
-}
-
-fn replace_learned_section(doc: &str, items: &[String]) -> String {
-    let mut out = Vec::new();
-    let mut in_learned = false;
-    let mut replaced = false;
-    for line in doc.lines() {
-        if line.starts_with("## Learned Notes") || line.starts_with("## User Preferences") {
-            in_learned = true;
-            replaced = true;
-            out.push("## Learned Notes".to_string());
-            for it in items {
-                out.push(it.clone());
-            }
-            continue;
-        }
-        if in_learned {
-            if line.starts_with("## ") || line.starts_with("---") {
-                in_learned = false;
-                out.push(line.to_string());
-            }
-            continue;
-        }
-        out.push(line.to_string());
-    }
-    if !replaced {
-        out.push(String::new());
-        out.push("## Learned Notes".to_string());
-        for it in items {
-            out.push(it.clone());
-        }
-    }
-    format!("{}\n", out.join("\n").trim_end())
-}
-
-fn extract_existing_corrections(doc: &str) -> Vec<String> {
-    if doc.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut in_section = false;
-
-    for line in doc.lines() {
-        if line.starts_with("## User Preferences") || line.starts_with("## Learned Notes") {
-            in_section = true;
-            continue;
-        }
-        if in_section {
-            if line.starts_with("## ") || line.starts_with("---") {
-                break;
-            }
-            let trimmed = line.trim();
-            if trimmed.starts_with("- ")
-                && !trimmed.contains("No learned preferences yet")
-                && !trimmed.contains("No learned workspace notes yet")
-            {
-                out.push(trimmed.to_string());
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
