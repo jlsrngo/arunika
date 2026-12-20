@@ -15,6 +15,7 @@ pub mod desktop;
 pub mod diff;
 pub mod files;
 pub mod format;
+pub mod graph_api;
 pub mod host;
 pub mod ide;
 pub mod installation;
@@ -261,6 +262,7 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(desktop::router())
         .merge(diff::router())
         .merge(knowledge::router())
+        .merge(graph_api::router())
         .merge(memory_api::router())
         .merge(files::router())
         .merge(provider::router())
