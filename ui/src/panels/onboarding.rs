@@ -116,26 +116,26 @@ Jawaban user:\n{}",
 
 fn initial_greeting(soul_filled: bool, user_filled: bool) -> &'static str {
     if !soul_filled && !user_filled {
-        "Halo! Sebelum mulai, aku mau kenalan singkat supaya bisa menyesuaikan gaya kerja. **Gaya bicara & kepribadian Arunika seperti apa yang kamu mau?** (Contoh: ringkas & tegas, ramah & edukatif, atau teknis & teliti.)"
+        "Hi! Before we start, I'd like to get to know you briefly so I can match your style. **What tone and personality would you like Arunika to have?** (e.g. concise & direct, warm & educational, or technical & thorough.)"
     } else if !soul_filled {
-        "Halo! `USER.md` sudah terisi, tinggal `SOUL.md`. **Gaya bicara & kepribadian Arunika seperti apa yang kamu mau?**"
+        "Hi! `USER.md` is already set — only `SOUL.md` is left. **What tone and personality would you like Arunika to have?**"
     } else {
-        "Halo! `SOUL.md` sudah terisi, tinggal `USER.md`. **Ceritain singkat tentang dirimu & kebiasaan kerjamu** supaya bantuanku lebih pas!"
+        "Hi! `SOUL.md` is already set — only `USER.md` is left. **Tell me a little about yourself and how you work** so I can help you better!"
     }
 }
 
 fn quick_replies(soul_filled: bool, user_filled: bool) -> &'static [&'static str] {
     if !soul_filled {
         &[
-            "Ringkas, tegas, langsung ke inti dalam bahasa Indonesia.",
-            "Ramah, sabar, jelaskan langkah demi langkah.",
-            "Teknis, teliti, selalu sertakan bukti verifikasi.",
+            "Concise, direct, and straight to the point.",
+            "Warm, patient, and explain step by step.",
+            "Technical, thorough, always include verification.",
         ]
     } else if !user_filled {
         &[
-            "Bahasa Indonesia, format angka Rupiah (Rp).",
-            "Suka ringkasan bullet point dan tabel perbandingan.",
-            "Developer & pekerja dokumen di Windows.",
+            "Prefer bullet summaries and comparison tables.",
+            "Document & spreadsheet work on Windows.",
+            "Developer & technical researcher.",
         ]
     } else {
         &[]
@@ -164,7 +164,7 @@ impl MemoryOnboardingModal {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Jawab singkat di sini atau klik pilihan di atas...")
+            InputState::new(window, cx).placeholder("Reply here or click a quick choice above...")
         });
         let sub = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -293,7 +293,7 @@ impl MemoryOnboardingModal {
                         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                     }
                     if assistant_text.is_empty() {
-                        return Err("LLM belum merespons. Pastikan provider aktif atau klik Nanti saja.".to_string());
+                        return Err("LLM did not respond. Make sure a provider is active or click Later.".to_string());
                     }
                     Ok((sid, assistant_text))
                 })
@@ -440,9 +440,9 @@ impl Render for MemoryOnboardingModal {
                 div()
                     .id("memory-onboarding-card")
                     .v_flex()
-                    .w(px(560.))
-                    .max_w_full()
-                    .max_h(px(620.))
+                    .w(px(640.))
+                    .max_w(gpui_kit::relative(0.92))
+                    .max_h(px(720.))
                     .p_5()
                     .gap_3p5()
                     .rounded_2xl()
@@ -485,13 +485,13 @@ impl Render for MemoryOnboardingModal {
                                                     .text_sm()
                                                     .font_semibold()
                                                     .text_color(cx.theme().foreground)
-                                                    .child("Kenalan Arunika (SOUL & USER)"),
+                                                    .child("Meet Arunika (SOUL & USER)"),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(11.))
                                                     .text_color(cx.theme().muted_foreground)
-                                                    .child("Tanya jawab singkat sekali saja — tertutup otomatis setelah terisi"),
+                                                    .child("Quick one-time intro — closes automatically once saved"),
                                             ),
                                     ),
                             )
@@ -502,7 +502,7 @@ impl Render for MemoryOnboardingModal {
                                     .w(px(28.))
                                     .h(px(28.))
                                     .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip("Nanti saja")
+                                    .tooltip("Later")
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(MemoryOnboardingEvent::Dismissed);
                                     })),
@@ -521,7 +521,7 @@ impl Render for MemoryOnboardingModal {
                             .id("onb-chat-scroll")
                             .v_flex()
                             .w_full()
-                            .max_h(px(280.))
+                            .h(px(320.))
                             .overflow_y_scroll()
                             .gap_2()
                             .p_3()
@@ -567,7 +567,7 @@ impl Render for MemoryOnboardingModal {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Arunika sedang mengetik..."),
+                                        .child("Arunika is typing..."),
                                 )
                             }),
                     )
@@ -600,15 +600,25 @@ impl Render for MemoryOnboardingModal {
                     .child(
                         div()
                             .h_flex()
+                            .w_full()
                             .items_center()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.input).small()))
+                            .px_3()
+                            .py_2()
+                            .rounded(px(14.))
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .child(div().flex_1().min_w_0().child(Input::new(&self.input).appearance(false)))
                             .child(
                                 Button::new("onb-send-btn")
-                                    .label(if self.busy { "Mengirim..." } else { "Kirim" })
+                                    .icon(IconName::ArrowUp)
                                     .primary()
                                     .small()
+                                    .w(px(32.))
+                                    .h(px(32.))
                                     .rounded(ButtonRounded::Size(px(999.)))
+                                    .tooltip("Send")
                                     .disabled(self.busy)
                                     .on_click(cx.listener(|modal, _, window, cx| {
                                         modal.send_reply(window, cx);
@@ -621,7 +631,7 @@ impl Render for MemoryOnboardingModal {
                             .justify_end()
                             .child(
                                 Button::new("onb-skip-btn")
-                                    .label("Nanti saja (muncul lagi saat dibuka)")
+                                    .label("Later (shows again next launch)")
                                     .ghost()
                                     .xsmall()
                                     .rounded(ButtonRounded::Size(px(999.)))
