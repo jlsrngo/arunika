@@ -52,7 +52,9 @@ gpui_kit::assets::icon_assets!(
         User,
         Globe,
         Copy,
-        ExternalLink
+        ExternalLink,
+        Brain,
+        Flame
     ]
 );
 

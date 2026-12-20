@@ -10,7 +10,6 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::plot::shape::{Arc as RingArc, ArcData};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable, Sizable as _, StyledExt as _,
@@ -18,10 +17,10 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, App, AppContext as _, Bounds, ClipboardEntry,
     ClipboardItem, Context, ElementId, Entity, EventEmitter, Focusable as _, Hsla, ImageFormat,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
-    Pixels, Render, RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, Subscription, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px,
-    size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
+    PathPromptOptions, Pixels, Render, RenderOnce, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, canvas,
+    div, fill, point, prelude::FluentBuilder as _, px, size,
 };
 use std::f32::consts::TAU;
 use model::{
@@ -490,6 +489,8 @@ pub struct ChatPanel {
     composer: Entity<TextareaState>,
     mention_query: Option<String>,
     slash_query: Option<String>,
+    popup_selected_index: usize,
+    popup_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -511,8 +512,14 @@ impl ChatPanel {
         let sub = cx.subscribe_in(&composer, window, |this, state, event, window, cx| match event {
             InputEvent::Change => {
                 let txt = state.read(cx).value().to_string();
-                this.mention_query = detect_at_mention_query(&txt);
-                this.slash_query = detect_slash_query(&txt);
+                let next_mention = detect_at_mention_query(&txt);
+                let next_slash = detect_slash_query(&txt);
+                if next_mention != this.mention_query || next_slash != this.slash_query {
+                    this.popup_selected_index = 0;
+                    this.popup_scroll.scroll_to_item(0);
+                }
+                this.mention_query = next_mention;
+                this.slash_query = next_slash;
                 cx.notify();
             }
             InputEvent::PressEnter { shift: false, .. } => {
@@ -553,6 +560,8 @@ impl ChatPanel {
             composer,
             mention_query: None,
             slash_query: None,
+            popup_selected_index: 0,
+            popup_scroll: ScrollHandle::new(),
             _subscriptions: vec![sub],
         };
         panel.refresh_models(cx);
@@ -1104,6 +1113,88 @@ impl ChatPanel {
         .detach();
     }
 
+    fn current_mention_matches(&self) -> Vec<String> {
+        match self.mention_query.as_deref() {
+            Some(q) => self
+                .workspace_files
+                .iter()
+                .filter(|f| q.is_empty() || f.to_lowercase().contains(q))
+                .take(20)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    fn current_slash_matches(&self) -> Vec<SlashSuggestion> {
+        match self.slash_query.as_deref() {
+            Some(q) => self
+                .slash_commands
+                .iter()
+                .filter(|c| q.is_empty() || c.name.to_lowercase().contains(q))
+                .take(20)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    fn handle_popup_key_down(
+        &mut self,
+        evt: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mention_matches = self.current_mention_matches();
+        let slash_matches = self.current_slash_matches();
+        let total = mention_matches.len() + slash_matches.len();
+        if total == 0 {
+            return false;
+        }
+        match evt.keystroke.key.as_str() {
+            "down" => {
+                let next = popup_next_index(self.popup_selected_index, total, 1);
+                self.popup_selected_index = next;
+                self.popup_scroll.scroll_to_item(next);
+                cx.notify();
+                true
+            }
+            "up" => {
+                let next = popup_next_index(self.popup_selected_index, total, -1);
+                self.popup_selected_index = next;
+                self.popup_scroll.scroll_to_item(next);
+                cx.notify();
+                true
+            }
+            "escape" => {
+                self.mention_query = None;
+                self.slash_query = None;
+                self.popup_selected_index = 0;
+                cx.notify();
+                true
+            }
+            "tab" | "enter" if !evt.keystroke.modifiers.shift => {
+                let idx = self.popup_selected_index.min(total - 1);
+                self.popup_selected_index = 0;
+                if idx < mention_matches.len() {
+                    let path = &mention_matches[idx];
+                    let file_name = std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(path);
+                    self.insert_suggestion(&format!("@{}", file_name), window, cx);
+                } else {
+                    let cmd = &slash_matches[idx - mention_matches.len()];
+                    if !self.execute_slash_command(&cmd.name, window, cx) {
+                        self.insert_suggestion(&format!("/{}", cmd.name), window, cx);
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn insert_suggestion(&mut self, replacement: &str, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.composer.read(cx).value().to_string();
         let next = if let Some((prefix, _)) = current.rsplit_once(char::is_whitespace) {
@@ -1115,6 +1206,7 @@ impl ChatPanel {
             .update(cx, |c, cx| c.set_value(next, window, cx));
         self.mention_query = None;
         self.slash_query = None;
+        self.popup_selected_index = 0;
         cx.notify();
     }
 
@@ -1299,26 +1391,8 @@ impl Render for ChatPanel {
         let show_thinking = self.show_thinking;
         let composer_focused = self.composer.read(cx).focus_handle(cx).is_focused(window);
 
-        let mention_matches: Vec<String> = match self.mention_query.as_deref() {
-            Some(q) => self
-                .workspace_files
-                .iter()
-                .filter(|f| q.is_empty() || f.to_lowercase().contains(q))
-                .take(20)
-                .cloned()
-                .collect(),
-            None => Vec::new(),
-        };
-        let slash_matches: Vec<SlashSuggestion> = match self.slash_query.as_deref() {
-            Some(q) => self
-                .slash_commands
-                .iter()
-                .filter(|c| q.is_empty() || c.name.to_lowercase().contains(q))
-                .take(20)
-                .cloned()
-                .collect(),
-            None => Vec::new(),
-        };
+        let mention_matches = self.current_mention_matches();
+        let slash_matches = self.current_slash_matches();
 
         div()
             .id("right-chat-panel")
@@ -1497,13 +1571,6 @@ impl Render for ChatPanel {
                         } else {
                             None
                         };
-                        let header_label = duration_label.as_ref().map(|dur| {
-                            if !msg.steps.is_empty() {
-                                format!("Worked for {}", dur)
-                            } else {
-                                format!("Thought for {}", dur)
-                            }
-                        });
                         let show_footer =
                             msg.time_label.is_some() || duration_label.is_some() || !copy_text.is_empty();
                         div()
@@ -1516,23 +1583,6 @@ impl Render for ChatPanel {
                             .border_color(cx.theme().border)
                             .when(is_user, |d| d.items_end())
                             .when(!is_user, |d| d.items_start())
-                            .when_some(header_label, |d, lbl| {
-                                d.child(
-                                    div()
-                                        .h_flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .text_size(px(11.))
-                                        .font_features(tabular_nums())
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(
-                                            arunika_logo(px(12.))
-                                                .flex_shrink_0()
-                                                .text_color(cx.theme().muted_foreground),
-                                        )
-                                        .child(lbl),
-                                )
-                            })
                             .when(show_thinking, |d| {
                                 d.when_some(msg.reasoning.clone(), |d2, r| {
                                     d2.child(
@@ -1802,10 +1852,17 @@ impl Render for ChatPanel {
                 )
             })
             .when(!mention_matches.is_empty() || !slash_matches.is_empty(), |this| {
+                let total_items = mention_matches.len() + slash_matches.len();
+                let selected_idx = self.popup_selected_index.min(total_items.saturating_sub(1));
+                let show_slash_header = !slash_matches.is_empty() && mention_matches.is_empty();
                 let mut list = div()
+                    .id("chat-popup-list")
                     .v_flex()
                     .w_full()
                     .min_w_0()
+                    .max_h(px(190.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.popup_scroll)
                     .p_1()
                     .gap_0p5();
                 for (ix, path) in mention_matches.iter().enumerate() {
@@ -1821,6 +1878,7 @@ impl Render for ChatPanel {
                         .unwrap_or("")
                         .replace('\\', "/");
                     let token = format!("@{}", file_name);
+                    let is_active = ix == selected_idx;
                     list = list.child(
                         div()
                             .id(("chat-mention", ix))
@@ -1833,16 +1891,17 @@ impl Render for ChatPanel {
                             .py_1p5()
                             .rounded_lg()
                             .cursor_pointer()
-                            .when(ix == 0, |d| d.bg(cx.theme().list_active))
+                            .when(is_active, |d| d.bg(cx.theme().list_active))
                             .hover(|s| s.bg(cx.theme().list_hover))
                             .on_click(cx.listener(move |p, _, window, cx| {
+                                p.popup_selected_index = 0;
                                 p.insert_suggestion(&token, window, cx);
                             }))
                             .child(
                                 Icon::new(IconName::File)
                                     .size_3p5()
                                     .flex_shrink_0()
-                                    .text_color(if ix == 0 {
+                                    .text_color(if is_active {
                                         cx.theme().foreground
                                     } else {
                                         cx.theme().muted_foreground
@@ -1869,25 +1928,11 @@ impl Render for ChatPanel {
                             }),
                     );
                 }
-                if !slash_matches.is_empty() && mention_matches.is_empty() {
-                    list = list.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .text_size(px(11.))
-                            .font_semibold()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("Slash Commands"),
-                    );
-                }
                 for (ix, cmd) in slash_matches.iter().enumerate() {
                     let cmd_name = cmd.name.clone();
                     let token = format!("/{}", cmd.name);
                     let display_cmd = token.clone();
-                    let is_active = mention_matches.is_empty() && ix == 0;
-                    let is_thinking_cmd = cmd.name.eq_ignore_ascii_case("thinking");
+                    let is_active = mention_matches.len() + ix == selected_idx;
                     let cmd_icon = slash_command_icon(&cmd.name);
                     list = list.child(
                         div()
@@ -1904,20 +1949,12 @@ impl Render for ChatPanel {
                             .when(is_active, |d| d.bg(cx.theme().list_active))
                             .hover(|s| s.bg(cx.theme().list_hover))
                             .on_click(cx.listener(move |p, _, window, cx| {
+                                p.popup_selected_index = 0;
                                 if !p.execute_slash_command(&cmd_name, window, cx) {
                                     p.insert_suggestion(&token, window, cx);
                                 }
                             }))
-                            .child(if is_thinking_cmd {
-                                arunika_logo(px(14.))
-                                    .flex_shrink_0()
-                                    .text_color(if is_active {
-                                        cx.theme().foreground
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .into_any_element()
-                            } else {
+                            .child(
                                 Icon::new(cmd_icon)
                                     .size_3p5()
                                     .flex_shrink_0()
@@ -1925,9 +1962,8 @@ impl Render for ChatPanel {
                                         cx.theme().foreground
                                     } else {
                                         cx.theme().muted_foreground
-                                    })
-                                    .into_any_element()
-                            })
+                                    }),
+                            )
                             .child(
                                 div()
                                     .text_xs()
@@ -1952,15 +1988,29 @@ impl Render for ChatPanel {
                 this.child(
                     div().px_3().pb_1().bg(cx.theme().sidebar).child(
                         div()
+                            .v_flex()
                             .w_full()
                             .min_w_0()
-                            .max_h(px(220.))
+                            .max_h(px(224.))
                             .rounded_xl()
                             .border_1()
                             .border_color(cx.theme().border)
                             .bg(cx.theme().popover)
                             .overflow_hidden()
-                            .child(list.overflow_y_scrollbar()),
+                            .when(show_slash_header, |d| {
+                                d.child(
+                                    div()
+                                        .px_3()
+                                        .py_1p5()
+                                        .border_b_1()
+                                        .border_color(cx.theme().border)
+                                        .text_size(px(11.))
+                                        .font_semibold()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Slash Commands"),
+                                )
+                            })
+                            .child(list),
                     ),
                 )
             })
@@ -1983,6 +2033,12 @@ impl Render for ChatPanel {
                             } else {
                                 cx.theme().input
                             })
+                            .capture_key_down(cx.listener(|panel, evt: &KeyDownEvent, window, cx| {
+                                if panel.handle_popup_key_down(evt, window, cx) {
+                                    cx.stop_propagation();
+                                    window.prevent_default();
+                                }
+                            }))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|panel, _, window, cx| {
@@ -2609,11 +2665,19 @@ fn group_models_by_provider(
     map.into_iter().collect()
 }
 
+fn popup_next_index(current: usize, total: usize, delta: isize) -> usize {
+    if total == 0 {
+        return 0;
+    }
+    let cur = current.min(total - 1) as isize;
+    (cur + delta).rem_euclid(total as isize) as usize
+}
+
 fn slash_command_icon(name: &str) -> AssetIcon {
     match name.to_ascii_lowercase().as_str() {
-        "thinking" => AssetIcon::Sparkles,
+        "thinking" => AssetIcon::Brain,
         "compact" => AssetIcon::Minimize2,
-        "grill-me" => AssetIcon::Sparkles,
+        "grill-me" => AssetIcon::Flame,
         "new" => AssetIcon::MessageSquarePlus,
         "search-section" => AssetIcon::FileSearch,
         "clear" => AssetIcon::Trash,
@@ -2950,5 +3014,15 @@ mod tests {
         let (hit_end, _, dy_end, _) = s_end.hit_corner.expect("last corner hit");
         assert_eq!(hit_end, 0);
         assert!(dy_end < 0.0);
+    }
+
+    #[test]
+    fn popup_next_index_wraps_both_directions() {
+        assert_eq!(super::popup_next_index(0, 0, 1), 0);
+        assert_eq!(super::popup_next_index(0, 6, 1), 1);
+        assert_eq!(super::popup_next_index(5, 6, 1), 0);
+        assert_eq!(super::popup_next_index(0, 6, -1), 5);
+        assert_eq!(super::popup_next_index(9, 6, 1), 0);
+        assert_eq!(super::popup_next_index(3, 6, -1), 2);
     }
 }
