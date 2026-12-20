@@ -1,7 +1,7 @@
 mod compact_runner;
 mod context;
 mod finalize;
-mod recovery;
+pub(crate) mod recovery;
 mod stream;
 mod subagent;
 mod telemetry;

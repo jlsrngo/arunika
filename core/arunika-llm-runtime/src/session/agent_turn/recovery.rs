@@ -4,6 +4,69 @@ use arunika_contracts::paths::{gen_id, now_ms};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+pub fn resolve_busy_turn_policy(workspace_dir: &str, body_override: Option<&str>) -> String {
+    if let Some(raw) = body_override {
+        let norm = raw.trim().to_ascii_lowercase();
+        if matches!(norm.as_str(), "interrupt" | "steer" | "queue") {
+            return norm;
+        }
+    }
+    let cfg = crate::provider::config::read_project_config(workspace_dir);
+    let configured = cfg
+        .get("busyTurnMode")
+        .or_else(|| cfg.pointer("/chat/busyTurnMode"))
+        .or_else(|| cfg.get("promptDelivery"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase());
+    match configured.as_deref() {
+        Some("interrupt") | Some("auto_interrupt") | Some("auto-interrupt") => "interrupt".to_string(),
+        Some("steer") => "steer".to_string(),
+        Some("queue") => "queue".to_string(),
+        _ => "queue".to_string(),
+    }
+}
+
+pub fn enqueue_inbox_item(
+    rt: &LlmRuntime,
+    session_id: &str,
+    delivery: &str,
+    text: &str,
+    files: Option<&Value>,
+) -> String {
+    let item_id = gen_id("inb");
+    let ts = now_ms();
+    rt.with_store(|store| {
+        if let Some(sess) = store.sessions.get_mut(session_id) {
+            if let Some(obj) = sess.as_object_mut() {
+                let seq = obj
+                    .get("nextInboxSeq")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1);
+                obj.insert("nextInboxSeq".to_string(), json!(seq + 1));
+                let arr = obj
+                    .entry("inbox".to_string())
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut();
+                if let Some(items) = arr {
+                    let mut entry = json!({
+                        "id": item_id,
+                        "delivery": delivery,
+                        "text": text,
+                        "enqueuedSeq": seq,
+                        "time": { "created": ts }
+                    });
+                    if let Some(f) = files {
+                        entry["files"] = f.clone();
+                    }
+                    items.push(entry);
+                }
+                rt.save_store(store);
+            }
+        }
+    });
+    item_id
+}
+
 pub(super) fn pop_inbox_items(
     rt: &LlmRuntime,
     session_id: &str,
@@ -253,4 +316,25 @@ pub async fn execute_inflight_recoveries(rt: Arc<LlmRuntime>, to_recover: Vec<Pe
 pub async fn recover_inflight_sessions(rt: Arc<LlmRuntime>) {
     let to_recover = snapshot_inflight_recoveries(&rt);
     execute_inflight_recoveries(rt, to_recover).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_busy_turn_policy_reads_override_and_workspace_config() {
+        assert_eq!(resolve_busy_turn_policy("", Some("interrupt")), "interrupt");
+        assert_eq!(resolve_busy_turn_policy("", Some("steer")), "steer");
+        assert_eq!(resolve_busy_turn_policy("", Some("queue")), "queue");
+        assert_eq!(resolve_busy_turn_policy("", Some("unknown")), "queue");
+
+        let dir = std::env::temp_dir().join(format!("arunika_busy_policy_{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("arunika.json"), r#"{"busyTurnMode":"interrupt"}"#).unwrap();
+        let ws = dir.to_string_lossy().to_string();
+        assert_eq!(resolve_busy_turn_policy(&ws, None), "interrupt");
+        assert_eq!(resolve_busy_turn_policy(&ws, Some("queue")), "queue");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

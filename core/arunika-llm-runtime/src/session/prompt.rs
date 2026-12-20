@@ -62,6 +62,11 @@ pub async fn handle_prompt(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let delivery_override = body
+        .get("delivery")
+        .or_else(|| body.pointer("/prompt/delivery"))
+        .and_then(|v| v.as_str());
+
     let session_val = rt.with_store(|store| store.sessions.get(&session_id).cloned());
     let Some(session) = session_val else {
         return (
@@ -284,6 +289,52 @@ pub async fn handle_prompt(
 
     let files_c = files_val.clone();
     let agent_c = agent_name.clone();
+    if rt.is_active_run(&sid_c) {
+        let policy = crate::session::agent_turn::recovery::resolve_busy_turn_policy(
+            &ws_c,
+            delivery_override,
+        );
+        if policy == "interrupt" {
+            rt.abort_session(&sid_c);
+            rt.emit_event(
+                &ws_c,
+                "session.execution.interrupted",
+                json!({
+                    "sessionID": sid_c,
+                    "reason": "auto_interrupt"
+                }),
+            );
+        } else {
+            let item_id = crate::session::agent_turn::recovery::enqueue_inbox_item(
+                rt,
+                &sid_c,
+                &policy,
+                &ptxt_c,
+                files_c.as_ref(),
+            );
+            rt.emit_event(
+                &ws_c,
+                "session.inbox.enqueued",
+                json!({
+                    "sessionID": sid_c,
+                    "id": item_id,
+                    "delivery": policy,
+                    "text": ptxt_c
+                }),
+            );
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "queued": true,
+                    "delivery": policy,
+                    "id": item_id,
+                    "messageID": user_msg_id
+                })),
+            )
+                .into_response();
+        }
+    }
     rt.set_active_run(&sid_c, true);
     let rt_spawn = rt.clone();
     tokio::spawn(async move {
