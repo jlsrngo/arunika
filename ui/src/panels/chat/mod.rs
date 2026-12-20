@@ -16,18 +16,19 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable, Sizable as _, StyledExt as _,
 };
 use gpui_kit::{
-    Anchor, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, Context, ElementId,
-    Entity, EventEmitter, Focusable as _, ImageFormat, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, PathPromptOptions, Pixels, Render, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, canvas,
-    div, prelude::FluentBuilder as _, px,
+    Anchor, Animation, AnimationExt as _, App, AppContext as _, Bounds, ClipboardEntry,
+    ClipboardItem, Context, ElementId, Entity, EventEmitter, Focusable as _, Hsla, ImageFormat,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, PathPromptOptions,
+    Pixels, Render, RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled as _, Subscription, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px,
+    size,
 };
 use std::f32::consts::TAU;
 use model::{
     ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem, PendingQuestionItem,
-    SlashSuggestion, detect_at_mention_query, detect_slash_query,
-    load_model_choices_from_settings, parse_pending_permissions, parse_pending_questions,
-    parse_ui_messages,
+    SlashSuggestion, builtin_slash_commands, detect_at_mention_query, detect_slash_query,
+    format_duration_label, load_model_choices_from_settings, parse_pending_permissions,
+    parse_pending_questions, parse_ui_messages, merge_slash_commands,
 };
 use serde_json::json;
 
@@ -252,6 +253,211 @@ impl RenderOnce for ContextRingTrigger {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct SquareCollisionState {
+    seg: usize,
+    traveller: Option<(f32, f32)>,
+    edge_progress: f32,
+    hit_corner: Option<(usize, f32, f32, f32)>,
+}
+
+fn square_collision_state(delta: f32) -> SquareCollisionState {
+    let corners: [(f32, f32); 4] = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.0, 1.0),
+    ];
+    let dirs: [(f32, f32); 4] = [
+        (1.0, 0.0),
+        (0.0, 1.0),
+        (-1.0, 0.0),
+        (0.0, -1.0),
+    ];
+    let wrapped = delta.clamp(0.0, 1.0) * 4.0;
+    let seg = (wrapped.floor() as usize).min(3);
+    let p = (wrapped - seg as f32).clamp(0.0, 1.0);
+    let from = corners[seg];
+    let to_idx = (seg + 1) % 4;
+    let to = corners[to_idx];
+    let travel_end = 0.72f32;
+    if p < travel_end {
+        let u = (p / travel_end).clamp(0.0, 1.0);
+        let e = u * u * (3.0 - 2.0 * u);
+        let tx = from.0 + (to.0 - from.0) * e;
+        let ty = from.1 + (to.1 - from.1) * e;
+        SquareCollisionState {
+            seg,
+            traveller: Some((tx, ty)),
+            edge_progress: e,
+            hit_corner: None,
+        }
+    } else {
+        let k = ((p - travel_end) / (1.0 - travel_end)).clamp(0.0, 1.0);
+        let recoil = (k * std::f32::consts::PI).sin();
+        let d = dirs[seg];
+        SquareCollisionState {
+            seg,
+            traveller: None,
+            edge_progress: 1.0,
+            hit_corner: Some((to_idx, d.0 * recoil, d.1 * recoil, recoil)),
+        }
+    }
+}
+
+fn paint_square_edge(
+    bounds: &Bounds<Pixels>,
+    a: (f32, f32),
+    b: (f32, f32),
+    thickness: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let x0 = bounds.origin.x.as_f32() + a.0;
+    let y0 = bounds.origin.y.as_f32() + a.1;
+    let x1 = bounds.origin.x.as_f32() + b.0;
+    let y1 = bounds.origin.y.as_f32() + b.1;
+    let left = x0.min(x1) - thickness * 0.5;
+    let top = y0.min(y1) - thickness * 0.5;
+    let width = (x1 - x0).abs() + thickness;
+    let height = (y1 - y0).abs() + thickness;
+    window.paint_quad(fill(
+        Bounds::new(point(px(left), px(top)), size(px(width), px(height))),
+        color,
+    ));
+}
+
+fn paint_square_node(
+    bounds: &Bounds<Pixels>,
+    center: (f32, f32),
+    node_size: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let half = node_size * 0.5;
+    let x = bounds.origin.x.as_f32() + center.0 - half;
+    let y = bounds.origin.y.as_f32() + center.1 - half;
+    window.paint_quad(fill(
+        Bounds::new(point(px(x), px(y)), size(px(node_size), px(node_size))),
+        color,
+    ));
+}
+
+#[derive(IntoElement)]
+struct SquareCollisionLoader {
+    id: ElementId,
+    color: Hsla,
+    box_size: f32,
+}
+
+impl SquareCollisionLoader {
+    fn new(id: impl Into<ElementId>, color: Hsla, box_size: f32) -> Self {
+        Self {
+            id: id.into(),
+            color,
+            box_size,
+        }
+    }
+}
+
+impl RenderOnce for SquareCollisionLoader {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let color = self.color;
+        let box_size = self.box_size;
+        div()
+            .w(px(box_size))
+            .h(px(box_size))
+            .flex_shrink_0()
+            .with_animation(
+                self.id,
+                Animation::new(std::time::Duration::from_millis(2200)).repeat(),
+                move |this, delta| {
+                    let st = square_collision_state(delta);
+                    this.child(
+                        canvas(
+                            move |bounds: Bounds<Pixels>, _, _| bounds,
+                            move |_, bounds, window, _| {
+                                let w = bounds.size.width.as_f32();
+                                let h = bounds.size.height.as_f32();
+                                let pad = 2.6f32;
+                                let span_x = (w - pad * 2.0).max(1.0);
+                                let span_y = (h - pad * 2.0).max(1.0);
+                                let pts: [(f32, f32); 4] = [
+                                    (pad, pad),
+                                    (pad + span_x, pad),
+                                    (pad + span_x, pad + span_y),
+                                    (pad, pad + span_y),
+                                ];
+                                for i in 0..4 {
+                                    let j = (i + 1) % 4;
+                                    let alpha = if i < st.seg {
+                                        0.52
+                                    } else {
+                                        0.18
+                                    };
+                                    paint_square_edge(
+                                        &bounds,
+                                        pts[i],
+                                        pts[j],
+                                        1.0,
+                                        color.opacity(alpha),
+                                        window,
+                                    );
+                                }
+                                let active_from = pts[st.seg];
+                                let active_to = pts[(st.seg + 1) % 4];
+                                let active_end = (
+                                    active_from.0 + (active_to.0 - active_from.0) * st.edge_progress,
+                                    active_from.1 + (active_to.1 - active_from.1) * st.edge_progress,
+                                );
+                                paint_square_edge(
+                                    &bounds,
+                                    active_from,
+                                    active_end,
+                                    1.2,
+                                    color.opacity(0.92),
+                                    window,
+                                );
+                                for i in 0..4 {
+                                    if let Some((hit_idx, dx, dy, recoil)) = st.hit_corner {
+                                        if i == hit_idx {
+                                            let bumped = (
+                                                pts[i].0 + dx * 1.15,
+                                                pts[i].1 + dy * 1.15,
+                                            );
+                                            paint_square_node(
+                                                &bounds,
+                                                bumped,
+                                                2.8 + recoil * 0.9,
+                                                color,
+                                                window,
+                                            );
+                                            continue;
+                                        }
+                                    }
+                                    let node_alpha = if i <= st.seg { 0.82 } else { 0.44 };
+                                    paint_square_node(
+                                        &bounds,
+                                        pts[i],
+                                        2.5,
+                                        color.opacity(node_alpha),
+                                        window,
+                                    );
+                                }
+                                if let Some((tx, ty)) = st.traveller {
+                                    let pos = (pad + tx * span_x, pad + ty * span_y);
+                                    paint_square_node(&bounds, pos, 3.0, color, window);
+                                }
+                            },
+                        )
+                        .w(px(box_size))
+                        .h(px(box_size)),
+                    )
+                },
+            )
+    }
+}
+
 pub struct ChatPanel {
     engine: EngineBridge,
     workspace_root: Option<String>,
@@ -268,6 +474,10 @@ pub struct ChatPanel {
     effort_index: usize,
     show_thinking: bool,
     is_streaming: bool,
+    stream_started_at: Option<std::time::Instant>,
+    stream_elapsed_secs: u64,
+    stream_status_label: SharedString,
+    stream_ticker_gen: u64,
     is_compacting: bool,
     context_tokens: u64,
     context_instructions_tokens: u64,
@@ -327,6 +537,10 @@ impl ChatPanel {
             effort_index: 1,
             show_thinking: true,
             is_streaming: false,
+            stream_started_at: None,
+            stream_elapsed_secs: 0,
+            stream_status_label: "Thinking...".into(),
+            stream_ticker_gen: 0,
             is_compacting: false,
             context_tokens: 0,
             context_instructions_tokens: 0,
@@ -334,7 +548,7 @@ impl ChatPanel {
             context_menu_open: false,
             todo_summary: None,
             workspace_files: Vec::new(),
-            slash_commands: Vec::new(),
+            slash_commands: builtin_slash_commands(true),
             attached_files: Vec::new(),
             composer,
             mention_query: None,
@@ -502,6 +716,125 @@ impl ChatPanel {
         .detach();
     }
 
+    fn start_stream_timer(&mut self, label: &'static str, cx: &mut Context<Self>) {
+        self.stream_status_label = label.into();
+        if self.stream_started_at.is_some() {
+            return;
+        }
+        let started = std::time::Instant::now();
+        self.stream_started_at = Some(started);
+        self.stream_elapsed_secs = 0;
+        self.stream_ticker_gen = self.stream_ticker_gen.wrapping_add(1);
+        let gen = self.stream_ticker_gen;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let keep_going = this
+                    .update(cx, |panel, cx| {
+                        if !panel.is_streaming || panel.stream_ticker_gen != gen {
+                            return false;
+                        }
+                        panel.stream_elapsed_secs = started.elapsed().as_secs();
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn stop_stream_timer(&mut self) {
+        self.stream_ticker_gen = self.stream_ticker_gen.wrapping_add(1);
+        self.stream_started_at = None;
+        self.stream_elapsed_secs = 0;
+    }
+
+    fn sync_thinking_slash_label(&mut self) {
+        let desc: SharedString = if self.show_thinking {
+            "Collapse thinking".into()
+        } else {
+            "Expand thinking".into()
+        };
+        if let Some(cmd) = self
+            .slash_commands
+            .iter_mut()
+            .find(|c| c.name.eq_ignore_ascii_case("thinking"))
+        {
+            cmd.description = desc;
+        }
+    }
+
+    fn execute_slash_command(
+        &mut self,
+        raw_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let name = raw_name.trim().trim_start_matches('/').to_ascii_lowercase();
+        match name.as_str() {
+            "thinking" => {
+                self.show_thinking = !self.show_thinking;
+                self.sync_thinking_slash_label();
+                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.mention_query = None;
+                self.slash_query = None;
+                cx.notify();
+                true
+            }
+            "compact" => {
+                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.mention_query = None;
+                self.slash_query = None;
+                self.compact_session(cx);
+                true
+            }
+            "grill-me" => {
+                self.composer.update(cx, |c, cx| {
+                    c.set_value(
+                        "Interview me deeply about requirements before executing: ",
+                        window,
+                        cx,
+                    );
+                    c.focus(window, cx);
+                });
+                self.mention_query = None;
+                self.slash_query = None;
+                cx.notify();
+                true
+            }
+            "new" => {
+                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.mention_query = None;
+                self.slash_query = None;
+                self.create_new_chat(cx);
+                true
+            }
+            "search-section" => {
+                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.mention_query = None;
+                self.slash_query = None;
+                cx.emit(ChatPanelEvent::OpenSearchSessions);
+                cx.notify();
+                true
+            }
+            "clear" => {
+                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.mention_query = None;
+                self.slash_query = None;
+                self.messages.clear();
+                self.create_new_chat(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn handle_engine_event(&mut self, evt_type: &str, cx: &mut Context<Self>) {
         self.handle_engine_event_payload(evt_type, &serde_json::Value::Null, cx);
     }
@@ -526,6 +859,7 @@ impl ChatPanel {
                 if let Some(delta) = props.get("delta").and_then(|v| v.as_str()) {
                     if !delta.is_empty() {
                         self.is_streaming = true;
+                        self.start_stream_timer("Thinking...", cx);
                         apply_streaming_delta(&mut self.messages, delta, false);
                         cx.notify();
                     }
@@ -535,18 +869,21 @@ impl ChatPanel {
                 if let Some(delta) = props.get("delta").and_then(|v| v.as_str()) {
                     if !delta.is_empty() {
                         self.is_streaming = true;
+                        self.start_stream_timer("Thinking...", cx);
                         apply_streaming_delta(&mut self.messages, delta, true);
                         cx.notify();
                     }
                 }
             }
-            "session.next.step.started"
-            | "session.next.text.started"
-            | "session.next.reasoning.started" => {
-                if !self.is_streaming {
-                    self.is_streaming = true;
-                    cx.notify();
-                }
+            "session.next.step.started" => {
+                self.is_streaming = true;
+                self.start_stream_timer("Working...", cx);
+                cx.notify();
+            }
+            "session.next.text.started" | "session.next.reasoning.started" => {
+                self.is_streaming = true;
+                self.start_stream_timer("Thinking...", cx);
+                cx.notify();
             }
             "session.next.text.ended"
             | "session.next.reasoning.ended"
@@ -588,7 +925,7 @@ impl ChatPanel {
             if let Ok((sessions, files, cmds)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
                     panel.workspace_files = files;
-                    panel.slash_commands = cmds;
+                    panel.slash_commands = merge_slash_commands(panel.show_thinking, cmds);
                     if panel.active_session_id.is_none() {
                         if let Some(first) = sessions.first() {
                             panel.active_session_id =
@@ -608,6 +945,7 @@ impl ChatPanel {
     pub fn refresh_session_view(&mut self, cx: &mut Context<Self>) {
         let Some(sid) = self.active_session_id.clone() else {
             self.is_streaming = false;
+            self.stop_stream_timer();
             self.context_tokens = 0;
             self.context_instructions_tokens = 0;
             self.context_conversation_tokens = 0;
@@ -685,6 +1023,11 @@ impl ChatPanel {
                     }
                     panel.messages = msgs;
                     panel.is_streaming = streaming;
+                    if streaming {
+                        panel.start_stream_timer("Thinking...", cx);
+                    } else {
+                        panel.stop_stream_timer();
+                    }
                     panel.context_tokens = tokens;
                     panel.context_instructions_tokens = inst_tokens;
                     panel.context_conversation_tokens = conv_tokens;
@@ -784,6 +1127,17 @@ impl ChatPanel {
         self.mention_query = None;
         self.slash_query = None;
 
+        if self.attached_files.is_empty() {
+            if let Some(cmd) = text.strip_prefix('/') {
+                if !cmd.is_empty()
+                    && !cmd.contains(char::is_whitespace)
+                    && self.execute_slash_command(cmd, window, cx)
+                {
+                    return;
+                }
+            }
+        }
+
         if self.is_streaming {
             if let Some(sid) = self.active_session_id.clone() {
                 let eng = self.engine.clone();
@@ -813,6 +1167,7 @@ impl ChatPanel {
         };
 
         self.is_streaming = true;
+        self.start_stream_timer("Thinking...", cx);
         self.messages.push(ChatMessageView {
             id: "optimistic-user".to_string(),
             role: ChatRole::User,
@@ -820,6 +1175,8 @@ impl ChatPanel {
             reasoning: None,
             steps: Vec::new(),
             files: Vec::new(),
+            time_label: None,
+            duration_ms: None,
         });
         cx.notify();
 
@@ -865,6 +1222,7 @@ impl ChatPanel {
                         }
                         Err(err) => {
                             panel.is_streaming = false;
+                            panel.stop_stream_timer();
                             let err_text = if err.trim().starts_with("Error from AI provider:") {
                                 err.trim().to_string()
                             } else {
@@ -877,6 +1235,8 @@ impl ChatPanel {
                                 reasoning: None,
                                 steps: Vec::new(),
                                 files: Vec::new(),
+                                time_label: None,
+                                duration_ms: None,
                             });
                             cx.notify();
                         }
@@ -893,6 +1253,7 @@ impl ChatPanel {
         };
         self.engine.engine().abort_session(&sid);
         self.is_streaming = false;
+        self.stop_stream_timer();
         cx.notify();
     }
 
@@ -1021,6 +1382,7 @@ impl Render for ChatPanel {
                                     .tooltip("Toggle Thinking")
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.show_thinking = !panel.show_thinking;
+                                        panel.sync_thinking_slash_label();
                                         cx.notify();
                                     })),
                             )
@@ -1129,6 +1491,21 @@ impl Render for ChatPanel {
                         } else {
                             msg.content.clone()
                         };
+                        let copy_text = display_text.clone();
+                        let duration_label = if !is_user && !is_error {
+                            msg.duration_ms.map(format_duration_label)
+                        } else {
+                            None
+                        };
+                        let header_label = duration_label.as_ref().map(|dur| {
+                            if !msg.steps.is_empty() {
+                                format!("Worked for {}", dur)
+                            } else {
+                                format!("Thought for {}", dur)
+                            }
+                        });
+                        let show_footer =
+                            msg.time_label.is_some() || duration_label.is_some() || !copy_text.is_empty();
                         div()
                             .id(("chat-msg", ix))
                             .v_flex()
@@ -1139,17 +1516,23 @@ impl Render for ChatPanel {
                             .border_color(cx.theme().border)
                             .when(is_user, |d| d.items_end())
                             .when(!is_user, |d| d.items_start())
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_semibold()
-                                    .text_color(if is_error {
-                                        cx.theme().danger
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .child(if is_user { "You" } else { "Arunika" }),
-                            )
+                            .when_some(header_label, |d, lbl| {
+                                d.child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .text_size(px(11.))
+                                        .font_features(tabular_nums())
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(
+                                            arunika_logo(px(12.))
+                                                .flex_shrink_0()
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                        .child(lbl),
+                                )
+                            })
                             .when(show_thinking, |d| {
                                 d.when_some(msg.reasoning.clone(), |d2, r| {
                                     d2.child(
@@ -1192,7 +1575,92 @@ impl Render for ChatPanel {
                                         .child(display_text),
                                 )
                             })
+                            .when(show_footer, |d| {
+                                d.child(
+                                    div()
+                                        .h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .gap_2()
+                                        .pt_0p5()
+                                        .when(is_user, |f| f.justify_end())
+                                        .when(!is_user, |f| f.justify_start())
+                                        .when_some(msg.time_label.clone(), |f, ts| {
+                                            f.child(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .font_features(tabular_nums())
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(ts),
+                                            )
+                                        })
+                                        .when_some(duration_label, |f, dur| {
+                                            f.child(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .font_features(tabular_nums())
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(dur),
+                                            )
+                                        })
+                                        .when(!copy_text.is_empty(), |f| {
+                                            f.child(
+                                                Button::new(("chat-copy-msg", ix))
+                                                    .icon(IconName::Copy)
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .tooltip("Copy")
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.write_to_clipboard(
+                                                            ClipboardItem::new_string(
+                                                                copy_text.to_string(),
+                                                            ),
+                                                        );
+                                                    }),
+                                            )
+                                        }),
+                                )
+                            })
                     }))
+                    .when(self.is_streaming, |this| {
+                        let elapsed = self.stream_elapsed_secs;
+                        let elapsed_text = if elapsed == 0 {
+                            None
+                        } else if elapsed < 60 {
+                            Some(format!("({}s)", elapsed))
+                        } else {
+                            Some(format!("({}m {}s)", elapsed / 60, elapsed % 60))
+                        };
+                        this.child(
+                            div()
+                                .id("chat-streaming-indicator")
+                                .h_flex()
+                                .w_full()
+                                .items_center()
+                                .gap_1p5()
+                                .py_1p5()
+                                .text_size(px(12.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(SquareCollisionLoader::new(
+                                    "chat-square-loader",
+                                    cx.theme().foreground,
+                                    14.,
+                                ))
+                                .child(
+                                    div()
+                                        .text_color(cx.theme().foreground)
+                                        .child(self.stream_status_label.clone()),
+                                )
+                                .when_some(elapsed_text, |d, t| {
+                                    d.child(
+                                        div()
+                                            .font_features(tabular_nums())
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(t),
+                                    )
+                                }),
+                        )
+                    })
                     .children(self.questions.iter().enumerate().map(|(ix, q)| {
                         let q_id = q.id.clone();
                         let q_id_rej = q.id.clone();
@@ -1401,9 +1869,25 @@ impl Render for ChatPanel {
                             }),
                     );
                 }
+                if !slash_matches.is_empty() && mention_matches.is_empty() {
+                    list = list.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .text_size(px(11.))
+                            .font_semibold()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Slash Commands"),
+                    );
+                }
                 for (ix, cmd) in slash_matches.iter().enumerate() {
+                    let cmd_name = cmd.name.clone();
                     let token = format!("/{}", cmd.name);
+                    let display_cmd = token.clone();
                     let is_active = mention_matches.is_empty() && ix == 0;
+                    let is_thinking_cmd = cmd.name.eq_ignore_ascii_case("thinking");
                     let cmd_icon = slash_command_icon(&cmd.name);
                     list = list.child(
                         div()
@@ -1420,9 +1904,20 @@ impl Render for ChatPanel {
                             .when(is_active, |d| d.bg(cx.theme().list_active))
                             .hover(|s| s.bg(cx.theme().list_hover))
                             .on_click(cx.listener(move |p, _, window, cx| {
-                                p.insert_suggestion(&token, window, cx);
+                                if !p.execute_slash_command(&cmd_name, window, cx) {
+                                    p.insert_suggestion(&token, window, cx);
+                                }
                             }))
-                            .child(
+                            .child(if is_thinking_cmd {
+                                arunika_logo(px(14.))
+                                    .flex_shrink_0()
+                                    .text_color(if is_active {
+                                        cx.theme().foreground
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .into_any_element()
+                            } else {
                                 Icon::new(cmd_icon)
                                     .size_3p5()
                                     .flex_shrink_0()
@@ -1430,15 +1925,16 @@ impl Render for ChatPanel {
                                         cx.theme().foreground
                                     } else {
                                         cx.theme().muted_foreground
-                                    }),
-                            )
+                                    })
+                                    .into_any_element()
+                            })
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_medium()
+                                    .font_semibold()
                                     .flex_shrink_0()
                                     .text_color(cx.theme().foreground)
-                                    .child(cmd.name.clone()),
+                                    .child(display_cmd),
                             )
                             .when(!cmd.description.is_empty(), |d| {
                                 d.child(
@@ -2092,6 +2588,8 @@ fn apply_streaming_delta(messages: &mut Vec<ChatMessageView>, delta: &str, is_re
         },
         steps: Vec::new(),
         files: Vec::new(),
+        time_label: None,
+        duration_ms: None,
     });
 }
 
@@ -2113,6 +2611,12 @@ fn group_models_by_provider(
 
 fn slash_command_icon(name: &str) -> AssetIcon {
     match name.to_ascii_lowercase().as_str() {
+        "thinking" => AssetIcon::Sparkles,
+        "compact" => AssetIcon::Minimize2,
+        "grill-me" => AssetIcon::Sparkles,
+        "new" => AssetIcon::MessageSquarePlus,
+        "search-section" => AssetIcon::FileSearch,
+        "clear" => AssetIcon::Trash,
         "init" => AssetIcon::Sparkles,
         "review" => AssetIcon::GitPullRequest,
         _ => AssetIcon::Terminal,
@@ -2419,5 +2923,32 @@ mod tests {
         assert_eq!(msgs[0].id, "streaming-assistant");
         assert_eq!(msgs[0].reasoning.as_deref(), Some("Thinking... done."));
         assert_eq!(msgs[0].content.as_ref(), "Halo dunia!");
+    }
+
+    #[test]
+    fn square_collision_state_travels_and_recoils_around_all_four_corners() {
+        let s0 = super::square_collision_state(0.0);
+        assert_eq!(s0.seg, 0);
+        assert_eq!(s0.traveller, Some((0.0, 0.0)));
+        assert!(s0.hit_corner.is_none());
+
+        let s_hit = super::square_collision_state(0.215);
+        assert_eq!(s_hit.seg, 0);
+        assert!(s_hit.traveller.is_none());
+        let (hit_idx, dx, dy, recoil) = s_hit.hit_corner.expect("collision recoil");
+        assert_eq!(hit_idx, 1);
+        assert!(dx > 0.0);
+        assert_eq!(dy, 0.0);
+        assert!(recoil > 0.0 && recoil <= 1.0);
+
+        let s2 = super::square_collision_state(0.5);
+        assert_eq!(s2.seg, 2);
+        assert_eq!(s2.traveller, Some((1.0, 1.0)));
+
+        let s_end = super::square_collision_state(0.99);
+        assert_eq!(s_end.seg, 3);
+        let (hit_end, _, dy_end, _) = s_end.hit_corner.expect("last corner hit");
+        assert_eq!(hit_end, 0);
+        assert!(dy_end < 0.0);
     }
 }

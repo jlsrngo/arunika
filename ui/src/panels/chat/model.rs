@@ -22,6 +22,74 @@ pub struct ChatMessageView {
     pub reasoning: Option<SharedString>,
     pub steps: Vec<ExecutionStep>,
     pub files: Vec<SharedString>,
+    pub time_label: Option<SharedString>,
+    pub duration_ms: Option<u64>,
+}
+
+pub fn format_duration_label(ms: u64) -> String {
+    if ms < 1000 {
+        return format!("{:.1}s", (ms as f64 / 1000.0).max(0.1));
+    }
+    let total_secs = ms / 1000;
+    if total_secs < 60 {
+        let tenths = (ms % 1000) / 100;
+        if tenths == 0 {
+            format!("{}s", total_secs)
+        } else {
+            format!("{}.{}s", total_secs, tenths)
+        }
+    } else {
+        format!("{}m {}s", total_secs / 60, total_secs % 60)
+    }
+}
+
+pub fn builtin_slash_commands(show_thinking: bool) -> Vec<SlashSuggestion> {
+    vec![
+        SlashSuggestion {
+            name: "thinking".to_string(),
+            description: if show_thinking {
+                "Collapse thinking".into()
+            } else {
+                "Expand thinking".into()
+            },
+        },
+        SlashSuggestion {
+            name: "compact".to_string(),
+            description: "Smart compaction: summarize history & free context".into(),
+        },
+        SlashSuggestion {
+            name: "grill-me".to_string(),
+            description: "Interview requirements deeply before executing".into(),
+        },
+        SlashSuggestion {
+            name: "new".to_string(),
+            description: "Start a new conversation session".into(),
+        },
+        SlashSuggestion {
+            name: "search-section".to_string(),
+            description: "Search topics across sessions".into(),
+        },
+        SlashSuggestion {
+            name: "clear".to_string(),
+            description: "Clear current conversation".into(),
+        },
+    ]
+}
+
+pub fn merge_slash_commands(
+    show_thinking: bool,
+    engine_cmds: Vec<SlashSuggestion>,
+) -> Vec<SlashSuggestion> {
+    let mut out = builtin_slash_commands(show_thinking);
+    for cmd in engine_cmds {
+        if !out
+            .iter()
+            .any(|existing| existing.name.eq_ignore_ascii_case(&cmd.name))
+        {
+            out.push(cmd);
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +252,30 @@ pub fn parse_ui_messages(raw: &[Value]) -> Vec<ChatMessageView> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let time_label = m
+                .get("timeLabel")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(SharedString::from);
+            let duration_ms = m
+                .get("thoughtMs")
+                .and_then(|v| v.as_u64())
+                .or_else(|| m.get("thoughtSec").and_then(|v| v.as_u64()).map(|s| s * 1000))
+                .or_else(|| {
+                    let start = m
+                        .pointer("/time/created")
+                        .or_else(|| m.get("createdAt"))
+                        .and_then(|v| v.as_u64());
+                    let end = m
+                        .pointer("/time/completed")
+                        .or_else(|| m.pointer("/time/end"))
+                        .and_then(|v| v.as_u64());
+                    match (start, end) {
+                        (Some(s), Some(e)) if e > s => Some(e - s),
+                        _ => None,
+                    }
+                });
             ChatMessageView {
                 id,
                 role,
@@ -191,6 +283,8 @@ pub fn parse_ui_messages(raw: &[Value]) -> Vec<ChatMessageView> {
                 reasoning,
                 steps,
                 files,
+                time_label,
+                duration_ms,
             }
         })
         .collect()
@@ -580,5 +674,33 @@ mod tests {
             out,
             "Codex error (400 Bad Request): The 'gpt-5.2-codex' model is not supported."
         );
+    }
+
+    #[test]
+    fn format_duration_and_merge_builtin_slash_commands() {
+        assert_eq!(format_duration_label(450), "0.5s");
+        assert_eq!(format_duration_label(3000), "3s");
+        assert_eq!(format_duration_label(2865), "2.8s");
+        assert_eq!(format_duration_label(65000), "1m 5s");
+
+        let merged = merge_slash_commands(
+            true,
+            vec![
+                SlashSuggestion {
+                    name: "compact".to_string(),
+                    description: "dup".into(),
+                },
+                SlashSuggestion {
+                    name: "review".to_string(),
+                    description: "Review changes".into(),
+                },
+            ],
+        );
+        let names: Vec<&str> = merged.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["thinking", "compact", "grill-me", "new", "search-section", "clear", "review"]
+        );
+        assert_eq!(merged[0].description.as_ref(), "Collapse thinking");
     }
 }

@@ -422,7 +422,8 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                 .or_else(|| msg.get("time_created"))
                 .or_else(|| msg.pointer("/time/start"))
                 .and_then(|v| v.as_u64());
-            let end = msg.pointer("/time/updated")
+            let end = msg.pointer("/time/completed")
+                .or_else(|| msg.pointer("/time/updated"))
                 .or_else(|| msg.get("time_updated"))
                 .or_else(|| msg.pointer("/time/end"))
                 .and_then(|v| v.as_u64());
@@ -510,6 +511,18 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                     .collect::<Vec<Value>>()
             });
 
+        let created_at = msg
+            .get("createdAt")
+            .or_else(|| msg.pointer("/time/created"))
+            .and_then(|v| v.as_u64());
+        let time_label = created_at.and_then(|ms| {
+            use chrono::TimeZone as _;
+            chrono::Local
+                .timestamp_millis_opt(ms as i64)
+                .single()
+                .map(|dt| dt.format("%H.%M").to_string())
+        });
+
         individual_messages.push(json!({
             "id": mid,
             "role": role,
@@ -520,7 +533,8 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
             "thoughtMs": thought_ms,
             "parts": if parts.is_empty() { Value::Null } else { json!(parts) },
             "files": match files_val { Some(f) => json!(f), None => Value::Null },
-            "createdAt": msg.get("createdAt").or_else(|| msg.pointer("/time/created")),
+            "createdAt": created_at,
+            "timeLabel": time_label,
             "summary": false,
             "isRustMapped": true,
         }));
@@ -675,6 +689,22 @@ mod tests {
             mapped[0].get("content").and_then(|v| v.as_str()),
             Some("Error from AI provider: Codex CLI credentials not found.")
         );
+    }
+
+    #[test]
+    fn computes_duration_from_completed_and_formats_time_label() {
+        let raw = vec![json!({
+            "id": "msg_done",
+            "role": "assistant",
+            "content": [{ "type": "text", "text": "Selesai" }],
+            "time": { "created": 1_797_708_325_876u64, "completed": 1_797_708_328_741u64 }
+        })];
+        let mapped = map_messages_for_ui(&raw);
+        assert_eq!(mapped[0].get("thoughtMs").and_then(|v| v.as_u64()), Some(2865));
+        assert_eq!(mapped[0].get("thoughtSec").and_then(|v| v.as_u64()), Some(2));
+        let lbl = mapped[0].get("timeLabel").and_then(|v| v.as_str()).unwrap_or("");
+        assert_eq!(lbl.len(), 5);
+        assert_eq!(lbl.as_bytes()[2], b'.');
     }
 }
 
