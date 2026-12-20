@@ -240,6 +240,9 @@ pub async fn handle_summarize(
         }
     };
 
+    let flushed_notes = crate::arunika::memory::flush_summary_to_daily_log(&directory, &sid, &summary_text);
+    let _ = crate::arunika::memory::maybe_auto_compact_workspace_memory(&directory);
+
     let summary_msg_id = gen_id("msg");
     let now = now_ms();
     let summary_msg = json!({
@@ -302,6 +305,7 @@ pub async fn handle_summarize(
         "ok": true,
         "summary": summary_text,
         "compacted": true,
+        "flushedNotes": flushed_notes,
         "remainingMessages": compacted_count,
         "model": { "providerID": provider_id, "id": model_id }
     }))

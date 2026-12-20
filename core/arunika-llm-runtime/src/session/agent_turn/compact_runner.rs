@@ -169,6 +169,9 @@ pub(super) async fn run_compaction_llm_call(
 
         if summary.trim().is_empty() {
             summary = "Session history compacted.".to_string();
+        } else {
+            let _ = crate::arunika::memory::flush_summary_to_daily_log(workspace_dir, session_id, &summary);
+            let _ = crate::arunika::memory::maybe_auto_compact_workspace_memory(workspace_dir);
         }
 
         if emit_events {

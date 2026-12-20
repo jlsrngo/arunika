@@ -267,6 +267,51 @@ pub fn synthesize_living_memory_with<W: WorkspaceContextAccess + ?Sized>(
     doc
 }
 
+pub fn flush_summary_to_daily_log(workspace_dir: &str, session_id: &str, summary: &str) -> usize {
+    if workspace_dir.trim().is_empty() {
+        return 0;
+    }
+    let trimmed = summary.trim();
+    if trimmed.is_empty() || trimmed == "Session history compacted." {
+        return 0;
+    }
+    let mut flushed = 0usize;
+    for line in trimmed.lines() {
+        let candidate = arunika_contracts::memory::normalize_entry_text(line);
+        if candidate.chars().count() < 12 || candidate.starts_with('#') {
+            continue;
+        }
+        let entry = format!("[compacted:{}] {}", session_id, candidate);
+        if arunika_contracts::memory::append_daily_log(workspace_dir, &entry).is_ok() {
+            flushed += 1;
+        }
+        if flushed >= 6 {
+            break;
+        }
+    }
+    flushed
+}
+
+pub fn maybe_auto_compact_workspace_memory(workspace_dir: &str) -> Option<(usize, usize)> {
+    if workspace_dir.trim().is_empty() {
+        return None;
+    }
+    let path = arunika_contracts::memory::memory_file_path(
+        workspace_dir,
+        arunika_contracts::memory::MemoryTarget::Workspace,
+    )
+    .ok()?;
+    let raw = std::fs::read_to_string(&path).ok()?;
+    let used = raw.trim().chars().count();
+    let max = WORKSPACE_MEMORY_CHAR_BUDGET;
+    let threshold = (max * arunika_contracts::memory::MEMORY_COMPACT_THRESHOLD_PCT) / 100;
+    if used < threshold {
+        return None;
+    }
+    let (before, after, _) = arunika_contracts::memory::compact_memory_file(&path, max).ok()?;
+    Some((before, after))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +418,35 @@ mod tests {
         assert!(idx.contains("- Tarif PPN 2026"));
         assert!(!idx.contains("xxxxx"));
         assert!(idx.chars().count() <= KNOWLEDGE_INDEX_CHAR_BUDGET);
+    }
+
+    #[test]
+    fn flush_summary_to_daily_log_and_auto_compact_threshold() {
+        let ws = temp_dir("flush");
+        let ws_str = ws.to_string_lossy().to_string();
+        let summary = "- Decided to use IDR formatting.\n- Deadline shifted to Jan 30, 2027.\n";
+        let flushed = flush_summary_to_daily_log(&ws_str, "ses_1", summary);
+        assert_eq!(flushed, 2);
+        let logs = arunika_contracts::memory::list_daily_logs(&ws_str);
+        assert_eq!(logs.len(), 1);
+        let log_txt = std::fs::read_to_string(&logs[0].1).unwrap();
+        assert!(log_txt.contains("IDR formatting"));
+        assert!(log_txt.contains("ses_1"));
+
+        let mem_path = ws.join(".arunika").join(MEMORY_MD_NAME);
+        std::fs::create_dir_all(mem_path.parent().unwrap()).unwrap();
+        let mut big = Vec::new();
+        for _ in 0..4 {
+            big.push("- Duplicate note keeping things tight.".to_string());
+        }
+        for i in 0..18 {
+            big.push(format!("- Workspace memory line {} {}", i, "m".repeat(95)));
+        }
+        std::fs::write(&mem_path, big.join("\n")).unwrap();
+        let compacted = maybe_auto_compact_workspace_memory(&ws_str);
+        assert!(compacted.is_some());
+        let (before, after) = compacted.unwrap();
+        assert!(after < before && after <= WORKSPACE_MEMORY_CHAR_BUDGET);
+        let _ = std::fs::remove_dir_all(&ws);
     }
 }
