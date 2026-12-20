@@ -1801,22 +1801,7 @@ impl SettingsPage {
     }
 
     fn render_input_box(state: &Entity<InputState>, cx: &App) -> impl IntoElement {
-        div()
-            .h(px(38.))
-            .w_full()
-            .h_flex()
-            .items_center()
-            .px_2p5()
-            .rounded_lg()
-            .bg(cx.theme().background)
-            .border_1()
-            .border_color(cx.theme().input)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(state).appearance(false).bordered(false)),
-            )
+        crate::components::rounded_input_box(state, cx).h(px(38.))
     }
 
     fn render_secret_input_box(state: &Entity<InputState>, cx: &App) -> impl IntoElement {
