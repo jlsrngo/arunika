@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod components;
 #[cfg(all(feature = "engine", not(feature = "no-engine")))]
 pub use arunika_engine as engine_api;
 #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
