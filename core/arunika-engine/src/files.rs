@@ -1080,9 +1080,12 @@ fn run_command_with_timeout(
     use std::process::Stdio;
     let started = std::time::Instant::now();
     let mut cmd = std::process::Command::new(program);
-    cmd.arg("-C")
-        .arg(base_dir)
-        .args(args)
+    if program == "git" {
+        cmd.arg("-C").arg(base_dir);
+    } else {
+        cmd.current_dir(base_dir);
+    }
+    cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]
