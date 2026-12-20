@@ -1133,9 +1133,9 @@ impl KnowledgePage {
                                 let is_sel = active_target == id;
                                 Button::new(("mem-tab", ix))
                                     .label(format!("{} ({}/{})", label, used, max))
-                                    .xsmall()
+                                    .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
-                                    .when(is_sel, |b| b.primary())
+                                    .when(is_sel, |b| b.secondary())
                                     .when(!is_sel, |b| b.ghost())
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.memory_target = id;
