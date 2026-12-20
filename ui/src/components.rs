@@ -103,3 +103,39 @@ pub fn modal_backdrop() -> Div {
         .justify_center()
         .bg(gpui_kit::hsla(0., 0., 0., 0.55))
 }
+
+pub fn popup_card(width_px: f32, cx: &App) -> Div {
+    div()
+        .v_flex()
+        .w(px(width_px))
+        .max_w_full()
+        .gap_4()
+        .p_5()
+        .rounded(px(14.))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+}
+
+pub fn popup_header(
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    cx: &App,
+) -> Div {
+    div()
+        .v_flex()
+        .gap_0p5()
+        .child(
+            div()
+                .text_sm()
+                .font_semibold()
+                .text_color(cx.theme().foreground)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(subtitle.into()),
+        )
+}
