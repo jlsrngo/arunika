@@ -29,6 +29,146 @@ pub enum KnowledgeViewMode {
     #[default]
     Graph,
     List,
+    Memory,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryLayerSnapshot {
+    pub target: String,
+    pub path: String,
+    pub used_chars: usize,
+    pub max_chars: usize,
+    pub usage_pct: usize,
+    pub entries: Vec<String>,
+    pub raw_content: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryDailyLogItem {
+    pub date: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryProposalItem {
+    pub id: String,
+    pub text: String,
+    pub source_target: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemorySnapshot {
+    pub workspace: MemoryLayerSnapshot,
+    pub user: MemoryLayerSnapshot,
+    pub soul: MemoryLayerSnapshot,
+    pub daily_logs: Vec<MemoryDailyLogItem>,
+    pub proposals: Vec<MemoryProposalItem>,
+    pub candidate_count: usize,
+}
+
+fn parse_layer(v: Option<&Value>, fallback_target: &str, fallback_max: usize) -> MemoryLayerSnapshot {
+    let Some(obj) = v else {
+        return MemoryLayerSnapshot {
+            target: fallback_target.to_string(),
+            max_chars: fallback_max,
+            ..Default::default()
+        };
+    };
+    let raw_content = obj
+        .get("content")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let entries: Vec<String> = raw_content
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            l.starts_with("- ")
+                && !l.contains("No learned workspace notes yet")
+                && !l.contains("No learned preferences yet")
+        })
+        .map(|l| l.trim_start_matches("- ").trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    MemoryLayerSnapshot {
+        target: obj
+            .get("target")
+            .and_then(|x| x.as_str())
+            .unwrap_or(fallback_target)
+            .to_string(),
+        path: obj
+            .get("path")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        used_chars: obj.get("usedChars").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+        max_chars: obj
+            .get("maxChars")
+            .and_then(|x| x.as_u64())
+            .unwrap_or(fallback_max as u64) as usize,
+        usage_pct: obj.get("usagePct").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+        entries,
+        raw_content,
+    }
+}
+
+pub fn parse_memory_snapshot(val: &Value) -> MemorySnapshot {
+    let daily_logs = val
+        .get("dailyLogs")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|it| {
+                    let date = it.get("date").and_then(|x| x.as_str())?.to_string();
+                    let bytes = it.get("bytes").and_then(|x| x.as_u64()).unwrap_or(0);
+                    Some(MemoryDailyLogItem { date, bytes })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let proposals = val
+        .get("proposals")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|it| {
+                    let id = it.get("id").and_then(|x| x.as_str())?.to_string();
+                    let text = it.get("text").and_then(|x| x.as_str())?.to_string();
+                    let status = it
+                        .get("status")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("pending")
+                        .to_string();
+                    let source_target = it
+                        .get("source_target")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("workspace")
+                        .to_string();
+                    Some(MemoryProposalItem {
+                        id,
+                        text,
+                        source_target,
+                        status,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let candidate_count = val
+        .get("candidates")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+
+    MemorySnapshot {
+        workspace: parse_layer(val.get("workspace"), "workspace", 2000),
+        user: parse_layer(val.get("user"), "user", 1200),
+        soul: parse_layer(val.get("soul"), "soul", 800),
+        daily_logs,
+        proposals,
+        candidate_count,
+    }
 }
 
 pub fn parse_urls_field(val: Option<&Value>) -> Vec<String> {
@@ -243,5 +383,29 @@ mod tests {
         assert_eq!(filter_knowledge_nodes(&nodes, "opname", false).len(), 1);
         assert_eq!(filter_knowledge_nodes(&nodes, "opname", true).len(), 0);
         assert_eq!(encode_dir_query("E:\\ARUNAKI"), "E%3A%5CARUNAKI");
+    }
+
+    #[test]
+    fn parses_memory_snapshot_layers_logs_and_proposals() {
+        let val = json!({
+            "workspace": {
+                "target": "workspace",
+                "usedChars": 120,
+                "maxChars": 2000,
+                "usagePct": 6,
+                "content": "# Workspace Memory\n\n## Learned Notes\n- Use Rupiah format.\n- No learned workspace notes yet.\n"
+            },
+            "user": { "target": "user", "usedChars": 40, "maxChars": 1200, "usagePct": 3, "content": "- Reply concisely.\n" },
+            "soul": { "target": "soul", "usedChars": 0, "maxChars": 800, "usagePct": 0, "content": "" },
+            "dailyLogs": [{ "date": "2026-12-20", "bytes": 320 }],
+            "proposals": [{ "id": "prop_1", "text": "Keep totals checked.", "source_target": "workspace", "status": "pending" }],
+            "candidates": [{ "key": "k1" }]
+        });
+        let snap = parse_memory_snapshot(&val);
+        assert_eq!(snap.workspace.entries, vec!["Use Rupiah format."]);
+        assert_eq!(snap.user.entries, vec!["Reply concisely."]);
+        assert_eq!(snap.daily_logs.len(), 1);
+        assert_eq!(snap.proposals.len(), 1);
+        assert_eq!(snap.candidate_count, 1);
     }
 }

@@ -3,6 +3,7 @@ pub mod model;
 use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -13,8 +14,8 @@ use gpui_kit::{
     Subscription, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use model::{
-    KnowledgeEdge, KnowledgeNode, KnowledgeViewMode, encode_dir_query, filter_knowledge_nodes,
-    parse_knowledge_edges, parse_knowledge_nodes,
+    KnowledgeEdge, KnowledgeNode, KnowledgeViewMode, MemorySnapshot, encode_dir_query,
+    filter_knowledge_nodes, parse_knowledge_edges, parse_knowledge_nodes, parse_memory_snapshot,
 };
 use serde_json::{Value, json};
 use std::ops::Range;
@@ -46,6 +47,9 @@ pub struct KnowledgePage {
 
     syncing: bool,
     banner: Option<(bool, SharedString)>,
+    memory_snapshot: MemorySnapshot,
+    memory_target: &'static str,
+    memory_entry_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -76,6 +80,8 @@ impl KnowledgePage {
             st.set_auto_grow(2, 6, cx);
             st
         });
+        let memory_entry_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Add concise imperative memory note..."));
 
         let page = Self {
             engine,
@@ -95,6 +101,9 @@ impl KnowledgePage {
             urls_input,
             syncing: false,
             banner: None,
+            memory_snapshot: MemorySnapshot::default(),
+            memory_target: "workspace",
+            memory_entry_input,
             _subscriptions: vec![search_sub],
         };
         page
@@ -120,6 +129,487 @@ impl KnowledgePage {
         } else {
             format!("?directory={}", encode_dir_query(&ws))
         }
+    }
+
+    fn refresh_memory(&mut self, cx: &mut Context<Self>) {
+        let ws = self.workspace_path.to_string();
+        let path = if ws.trim().is_empty() {
+            "/api/memory".to_string()
+        } else {
+            format!("/api/memory?workspace={}", encode_dir_query(&ws))
+        };
+        let eng = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("GET", &path, Value::Null).await;
+            _ = this.update(cx, |page, cx| {
+                if let Ok(val) = res {
+                    page.memory_snapshot = parse_memory_snapshot(&val);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn mutate_memory(
+        &mut self,
+        action: &'static str,
+        target: &'static str,
+        content: Option<String>,
+        old_text: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.workspace_path.to_string();
+        let body = json!({
+            "workspace": ws,
+            "action": action,
+            "target": target,
+            "content": content,
+            "old_text": old_text
+        });
+        let eng = self.engine.clone();
+        let clear_input = action == "add";
+        if clear_input {
+            self.memory_entry_input
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("POST", "/api/memory", body).await;
+            _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(val) if val.get("ok").and_then(|v| v.as_bool()) != Some(false) => {
+                        let msg = val
+                            .get("message")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Memory updated.")
+                            .to_string();
+                        page.banner = Some((true, msg.into()));
+                    }
+                    Ok(val) => {
+                        let err = val
+                            .get("error")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Memory operation failed.")
+                            .to_string();
+                        page.banner = Some((false, err.into()));
+                    }
+                    Err(e) => {
+                        page.banner = Some((false, e.into()));
+                    }
+                }
+                page.refresh_memory(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn resolve_proposal(&mut self, id: String, approve: bool, cx: &mut Context<Self>) {
+        let ws = self.workspace_path.to_string();
+        let body = json!({ "workspace": ws, "approve": approve });
+        let route = format!("/api/memory/proposals/{}/resolve", id);
+        let eng = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("POST", &route, body).await;
+            _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(val) if val.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
+                        let msg = val
+                            .get("message")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Proposal updated.")
+                            .to_string();
+                        page.banner = Some((true, msg.into()));
+                    }
+                    Ok(val) => {
+                        let err = val
+                            .get("error")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Failed to update proposal.")
+                            .to_string();
+                        page.banner = Some((false, err.into()));
+                    }
+                    Err(e) => page.banner = Some((false, e.into())),
+                }
+                page.refresh_memory(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_memory_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_target = self.memory_target;
+        let layer = match active_target {
+            "user" => self.memory_snapshot.user.clone(),
+            "soul" => self.memory_snapshot.soul.clone(),
+            _ => self.memory_snapshot.workspace.clone(),
+        };
+        let bar_color = if layer.usage_pct >= 90 {
+            cx.theme().danger
+        } else {
+            cx.theme().primary
+        };
+        let pending_proposals: Vec<_> = self
+            .memory_snapshot
+            .proposals
+            .iter()
+            .filter(|p| p.status == "pending")
+            .cloned()
+            .collect();
+        let logs = self.memory_snapshot.daily_logs.clone();
+        let candidate_count = self.memory_snapshot.candidate_count;
+        let tabs: [(&'static str, &'static str, usize, usize); 3] = [
+            (
+                "workspace",
+                "MEMORY.md",
+                self.memory_snapshot.workspace.used_chars,
+                self.memory_snapshot.workspace.max_chars,
+            ),
+            (
+                "user",
+                "USER.md",
+                self.memory_snapshot.user.used_chars,
+                self.memory_snapshot.user.max_chars,
+            ),
+            (
+                "soul",
+                "SOUL.md",
+                self.memory_snapshot.soul.used_chars,
+                self.memory_snapshot.soul.max_chars,
+            ),
+        ];
+
+        div()
+            .id("kg-memory-view")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .p_6()
+            .pt_16()
+            .v_flex()
+            .gap_4()
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .rounded_full()
+                            .bg(cx.theme().tab_bar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .children(tabs.into_iter().enumerate().map(|(ix, (id, label, used, max))| {
+                                let is_sel = active_target == id;
+                                Button::new(("mem-tab", ix))
+                                    .label(format!("{} ({}/{})", label, used, max))
+                                    .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .when(is_sel, |b| b.primary())
+                                    .when(!is_sel, |b| b.ghost())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.memory_target = id;
+                                        cx.notify();
+                                    }))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_features(tabular_nums())
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("Candidates: {}", candidate_count)),
+                            )
+                            .child(
+                                Button::new("mem-compact-btn")
+                                    .label("Compact Memory")
+                                    .secondary()
+                                    .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.mutate_memory(
+                                            "compact",
+                                            active_target,
+                                            None,
+                                            None,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("mem-refresh-btn")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_memory(cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .p_4()
+                    .gap_3()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(format!("{} Capacity", active_target.to_uppercase())),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_features(tabular_nums())
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{} / {} chars ({}%)",
+                                        layer.used_chars, layer.max_chars, layer.usage_pct
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(6.))
+                            .rounded_full()
+                            .bg(cx.theme().secondary)
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(bar_color)
+                                    .w(gpui_kit::relative(
+                                        (layer.usage_pct.min(100) as f32) / 100.0,
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.memory_entry_input)
+                                        .small(),
+                                ),
+                            )
+                            .child(
+                                Button::new("mem-add-btn")
+                                    .label("Add Note")
+                                    .primary()
+                                    .small()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let txt = this
+                                            .memory_entry_input
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_string();
+                                        if !txt.is_empty() {
+                                            this.mutate_memory(
+                                                "add",
+                                                active_target,
+                                                Some(txt),
+                                                None,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1p5()
+                            .when(layer.entries.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("No curated entries stored in this layer yet."),
+                                )
+                            })
+                            .children(layer.entries.iter().enumerate().map(|(ix, entry)| {
+                                let needle = entry.clone();
+                                div()
+                                    .id(("mem-entry", ix))
+                                    .h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(cx.theme().background)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .text_color(cx.theme().foreground)
+                                            .child(entry.clone()),
+                                    )
+                                    .child(
+                                        Button::new(("mem-rm", ix))
+                                            .icon(AssetIcon::Trash)
+                                            .ghost()
+                                            .xsmall()
+                                            .tooltip("Remove entry")
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.mutate_memory(
+                                                    "remove",
+                                                    active_target,
+                                                    None,
+                                                    Some(needle.clone()),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                            })),
+                    ),
+            )
+            .when(!pending_proposals.is_empty(), |this| {
+                this.child(
+                    div()
+                        .v_flex()
+                        .p_4()
+                        .gap_2()
+                        .rounded_xl()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(format!(
+                                    "Pending AGENTS.md Proposals ({})",
+                                    pending_proposals.len()
+                                )),
+                        )
+                        .children(pending_proposals.into_iter().enumerate().map(|(ix, p)| {
+                            let pid_app = p.id.clone();
+                            let pid_dis = p.id.clone();
+                            div()
+                                .id(("mem-prop", ix))
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().background)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .child(p.text),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            Button::new(("mem-prop-approve", ix))
+                                                .label("Approve -> AGENTS.md")
+                                                .primary()
+                                                .xsmall()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.resolve_proposal(pid_app.clone(), true, cx);
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new(("mem-prop-dismiss", ix))
+                                                .label("Dismiss")
+                                                .ghost()
+                                                .xsmall()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.resolve_proposal(pid_dis.clone(), false, cx);
+                                                })),
+                                        ),
+                                )
+                        })),
+                )
+            })
+            .child(
+                div()
+                    .v_flex()
+                    .p_4()
+                    .gap_2()
+                    .rounded_xl()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().popover)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child("Daily Logs (.arunika/memory/)"),
+                    )
+                    .when(logs.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("No daily logs recorded yet."),
+                        )
+                    })
+                    .children(logs.into_iter().map(|log| {
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .text_xs()
+                            .font_features(tabular_nums())
+                            .text_color(cx.theme().secondary_foreground)
+                            .child(format!("{}.md", log.date))
+                            .child(format!("{} B", log.bytes))
+                    })),
+            )
     }
 
     pub fn refresh(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1219,7 +1709,22 @@ impl Render for KnowledgePage {
                                                 this.view_mode = match this.view_mode {
                                                     KnowledgeViewMode::Graph => KnowledgeViewMode::List,
                                                     KnowledgeViewMode::List => KnowledgeViewMode::Graph,
+                                                    KnowledgeViewMode::Memory => KnowledgeViewMode::Graph,
                                                 };
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-memory-tab")
+                                            .icon(AssetIcon::Brain)
+                                            .label("Memory")
+                                            .xsmall()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .when(self.view_mode == KnowledgeViewMode::Memory, |b| b.primary())
+                                            .when(self.view_mode != KnowledgeViewMode::Memory, |b| b.ghost())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.view_mode = KnowledgeViewMode::Memory;
+                                                this.refresh_memory(cx);
                                                 cx.notify();
                                             })),
                                     )
@@ -1261,6 +1766,9 @@ impl Render for KnowledgePage {
                             .p_5()
                             .child(self.render_list_view(cx))
                             .into_any_element(),
+                        KnowledgeViewMode::Memory => {
+                            self.render_memory_view(cx).into_any_element()
+                        }
                     })
                     .when_some(self.banner.clone(), |this, (ok, msg)| {
                         this.child(
