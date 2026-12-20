@@ -20,6 +20,7 @@ pub mod ide;
 pub mod installation;
 pub mod knowledge;
 pub mod mdns;
+pub mod memory_api;
 pub mod messaging;
 pub mod network;
 pub mod openapi;
@@ -260,6 +261,7 @@ pub fn build_router_with_runtime(rt: Arc<EngineRuntime>) -> Router {
         .merge(desktop::router())
         .merge(diff::router())
         .merge(knowledge::router())
+        .merge(memory_api::router())
         .merge(files::router())
         .merge(provider::router())
         .merge(messaging::router())

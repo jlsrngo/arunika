@@ -587,6 +587,133 @@ pub fn memory_status_json(workspace_dir: &str, target: MemoryTarget) -> Value {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemorySearchHit {
+    pub source: String,
+    pub path: String,
+    pub line: usize,
+    pub score: f64,
+    pub text: String,
+}
+
+fn tokenize_search(raw: &str) -> Vec<String> {
+    raw.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| s.len() >= 2)
+        .map(|s| s.to_string())
+        .collect()
+}
+
+pub fn search_memory_bm25(workspace_dir: &str, query: &str, max_results: usize) -> Vec<MemorySearchHit> {
+    let q_terms = tokenize_search(query);
+    if q_terms.is_empty() || max_results == 0 {
+        return Vec::new();
+    }
+    let query_lower = query.trim().to_lowercase();
+
+    let mut sources: Vec<(String, PathBuf)> = Vec::new();
+    sources.push(("soul".to_string(), global_memories_dir().join(SOUL_MD_NAME)));
+    sources.push(("user".to_string(), global_memories_dir().join(USER_MD_NAME)));
+    if !workspace_dir.trim().is_empty() {
+        sources.push((
+            "workspace".to_string(),
+            workspace_arunika_dir(workspace_dir).join(MEMORY_MD_NAME),
+        ));
+        for (date, path) in list_daily_logs(workspace_dir).into_iter().take(60) {
+            sources.push((format!("daily:{}", date), path));
+        }
+    }
+
+    struct DocEntry {
+        source: String,
+        path: String,
+        line: usize,
+        text: String,
+        terms: Vec<String>,
+    }
+
+    let mut docs = Vec::new();
+    for (source, path) in sources {
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let path_str = path.to_string_lossy().to_string();
+        for (idx, line) in raw.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let terms = tokenize_search(trimmed);
+            if terms.is_empty() {
+                continue;
+            }
+            docs.push(DocEntry {
+                source: source.clone(),
+                path: path_str.clone(),
+                line: idx + 1,
+                text: trimmed.to_string(),
+                terms,
+            });
+        }
+    }
+
+    if docs.is_empty() {
+        return Vec::new();
+    }
+
+    let n = docs.len() as f64;
+    let avg_dl = docs.iter().map(|d| d.terms.len() as f64).sum::<f64>() / n;
+    let mut df_map = std::collections::HashMap::<String, usize>::new();
+    for t in &q_terms {
+        let count = docs
+            .iter()
+            .filter(|d| d.terms.iter().any(|dt| dt == t))
+            .count();
+        df_map.insert(t.clone(), count);
+    }
+
+    let k1 = 1.2f64;
+    let b = 0.75f64;
+    let mut hits = Vec::new();
+
+    for d in docs {
+        let dl = d.terms.len() as f64;
+        let mut score = 0.0f64;
+        for t in &q_terms {
+            let tf = d.terms.iter().filter(|dt| *dt == t).count() as f64;
+            if tf <= 0.0 {
+                continue;
+            }
+            let df = *df_map.get(t).unwrap_or(&0) as f64;
+            let idf = ((n - df + 0.5) / (df + 0.5) + 1.0).ln();
+            let num = tf * (k1 + 1.0);
+            let den = tf + k1 * (1.0 - b + b * (dl / avg_dl.max(1.0)));
+            score += idf * (num / den);
+        }
+        if score <= 0.0 {
+            continue;
+        }
+        if query_lower.len() >= 3 && d.text.to_lowercase().contains(&query_lower) {
+            score += 1.5;
+        }
+        hits.push(MemorySearchHit {
+            source: d.source,
+            path: d.path,
+            line: d.line,
+            score,
+            text: d.text,
+        });
+    }
+
+    hits.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    hits.truncate(max_results);
+    hits
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -698,6 +825,27 @@ mod tests {
         assert_eq!(logs.len(), 1);
         let content = std::fs::read_to_string(&logs[0].1).unwrap();
         assert!(content.contains("Decided to keep memory concise."));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_memory_bm25_ranks_exact_matches_across_memory_and_daily_logs() {
+        let dir = temp_path("bm25");
+        let ws = dir.to_string_lossy().to_string();
+        let mem_path = dir.join(".arunika").join(MEMORY_MD_NAME);
+        std::fs::create_dir_all(mem_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &mem_path,
+            "# Workspace Memory\n\n## Learned Notes\n- Use Rupiah format for invoice totals.\n- Prefer concise summaries.\n",
+        )
+        .unwrap();
+        append_daily_log(&ws, "Fixed formula error REF in Sheet2 invoice.").unwrap();
+
+        let hits = search_memory_bm25(&ws, "invoice", 5);
+        assert!(hits.len() >= 2);
+        assert!(hits.iter().any(|h| h.source == "workspace"));
+        assert!(hits.iter().any(|h| h.source.starts_with("daily:")));
+        assert!(hits[0].score >= hits[1].score);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

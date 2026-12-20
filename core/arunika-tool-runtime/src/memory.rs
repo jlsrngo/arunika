@@ -1,8 +1,56 @@
 use arunika_contracts::memory::{
     append_daily_log, apply_memory_mutation, compact_memory_file, load_agents_md_corpus,
-    memory_file_path, memory_status_json, MemoryTarget,
+    memory_file_path, memory_status_json, search_memory_bm25, MemoryTarget,
 };
 use serde_json::{json, Value};
+
+pub fn memory_search_tool_definition() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "memory_search",
+            "description": "Search curated memory (SOUL.md, USER.md, MEMORY.md) and daily logs (memory/YYYY-MM-DD.md) using local BM25 keyword ranking.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Keywords or exact error/file/topic phrase to search."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of ranked hits to return (default 8)."
+                    }
+                },
+                "required": ["query"]
+            }
+        }
+    })
+}
+
+pub fn execute_memory_search(workspace_dir: &str, arguments: &Value) -> Value {
+    let query = arguments
+        .get("query")
+        .or_else(|| arguments.get("q"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if query.is_empty() {
+        return json!({ "ok": false, "error": "Search query is required." });
+    }
+    let limit = arguments
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(8)
+        .clamp(1, 30) as usize;
+    let hits = search_memory_bm25(workspace_dir, query, limit);
+    json!({
+        "ok": true,
+        "query": query,
+        "count": hits.len(),
+        "results": hits
+    })
+}
 
 pub fn memory_tool_definition() -> Value {
     json!({

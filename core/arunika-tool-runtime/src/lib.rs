@@ -267,6 +267,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
     defs.extend(telegram::telegram_tool_definitions());
     defs.push(tasks::tasks_tool_definition());
     defs.push(memory::memory_tool_definition());
+    defs.push(memory::memory_search_tool_definition());
     defs.push(grid::grid_ir_tool_definition());
     defs.push(word::word_ir_tool_definition());
     defs.push(deck::deck_ir_tool_definition());
@@ -683,6 +684,7 @@ async fn execute_tool_call_inner(
         "grep" | "search" | "search_files" => grep::execute_grep(host, workspace_dir, arguments),
         "todowrite" | "todo" => todo::execute_todowrite(host, session_id, workspace_dir, arguments),
         "memory" | "memory_write" => memory::execute_memory(workspace_dir, arguments),
+        "memory_search" => memory::execute_memory_search(workspace_dir, arguments),
         "websearch" => websearch::execute_websearch(arguments).await,
         "webfetch" => webfetch::execute_webfetch(arguments).await,
         "skill" => skill::execute_skill(host, session_id, workspace_dir, arguments).await,
