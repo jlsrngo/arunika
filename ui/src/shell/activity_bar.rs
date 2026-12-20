@@ -39,15 +39,17 @@ impl SidebarView {
     }
 }
 
-pub fn render_activity_bar<F>(
+pub fn render_activity_bar<F, G>(
     active_view: SidebarView,
     left_open: bool,
     changes_count: usize,
     on_select: F,
+    on_open_workspace_settings: G,
     cx: &App,
 ) -> impl IntoElement
 where
     F: Fn(SidebarView, &mut Window, &mut App) + Clone + 'static,
+    G: Fn(&mut Window, &mut App) + 'static,
 {
     let badge_text: SharedString = if changes_count > 99 {
         "99+".into()
@@ -115,5 +117,20 @@ where
                             )
                         })
                 })),
+        )
+        .child(div().flex_1())
+        .child(
+            div()
+                .w_full()
+                .h_flex()
+                .justify_center()
+                .child(
+                    Button::new("activity-workspace-settings")
+                        .icon(IconName::Settings)
+                        .small()
+                        .ghost()
+                        .tooltip("Workspace Settings")
+                        .on_click(move |_, window, cx| on_open_workspace_settings(window, cx)),
+                ),
         )
 }

@@ -18,6 +18,7 @@ use crate::panels::sop::{
     SopPlaybookPanel,
 };
 use crate::panels::source_control::{SourceControlEvent, SourceControlPanel};
+use crate::panels::workspace_settings::{WorkspaceSettingsEvent, WorkspaceSettingsModal};
 use crate::theme::{set_theme_mode, toggle_theme_mode};
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
@@ -123,6 +124,7 @@ pub struct WorkstationShell {
     metrics_last_run: Option<std::time::Instant>,
     about_open: bool,
     onboarding_modal: Option<Entity<MemoryOnboardingModal>>,
+    workspace_settings_modal: Option<Entity<WorkspaceSettingsModal>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -506,6 +508,7 @@ impl WorkstationShell {
             metrics_last_run: None,
             about_open: false,
             onboarding_modal: None,
+            workspace_settings_modal: None,
             _subscriptions: vec![
                 explorer_sub,
                 search_sub,
@@ -529,11 +532,13 @@ impl WorkstationShell {
     fn check_memory_onboarding(&self, window: &mut Window, cx: &mut Context<Self>) {
         let eng = self.engine.clone();
         let win_handle = window.window_handle();
+        let rx = self.engine.spawn_bg(async move {
+            eng.dispatch_json("GET", "/api/memory", serde_json::Value::Null)
+                .await
+                .ok()
+        });
         cx.spawn(async move |this, cx| {
-            let res = eng
-                .dispatch_json("GET", "/api/memory", serde_json::Value::Null)
-                .await;
-            let Ok(val) = res else {
+            let Ok(Some(val)) = rx.await else {
                 return;
             };
             let (show, soul_filled, user_filled) = should_show_onboarding(&val);
@@ -1306,11 +1311,33 @@ impl Render for WorkstationShell {
                     .min_w_0()
                     .overflow_hidden()
                     .when(self.active_route == AppRoute::Workstation, |this| {
+                        let on_open_ws_settings = {
+                            let shell = cx.entity().clone();
+                            move |_: &mut Window, cx: &mut gpui_kit::App| {
+                                shell.update(cx, |shell, cx| {
+                                    let ws = shell.workspace_path.to_string();
+                                    let modal = cx.new(|cx| WorkspaceSettingsModal::new(ws, cx));
+                                    let sub = cx.subscribe(
+                                        &modal,
+                                        |shell, _, ev: &WorkspaceSettingsEvent, cx| match ev {
+                                            WorkspaceSettingsEvent::CloseRequested => {
+                                                shell.workspace_settings_modal = None;
+                                                cx.notify();
+                                            }
+                                        },
+                                    );
+                                    shell._subscriptions.push(sub);
+                                    shell.workspace_settings_modal = Some(modal);
+                                    cx.notify();
+                                });
+                            }
+                        };
                         this.child(render_activity_bar(
                             self.active_sidebar,
                             left_open,
                             self.status.diff_count,
                             on_select_sidebar,
+                            on_open_ws_settings,
                             cx,
                         ))
                         .child(
@@ -1492,5 +1519,6 @@ impl Render for WorkstationShell {
                 )
             })
             .when_some(self.onboarding_modal.clone(), |this, modal| this.child(modal))
+            .when_some(self.workspace_settings_modal.clone(), |this, modal| this.child(modal))
     }
 }
