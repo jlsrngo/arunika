@@ -56,3 +56,50 @@ pub fn rounded_input_box(state: &Entity<InputState>, cx: &App) -> Div {
                 .child(Input::new(state).appearance(false).bordered(false).small()),
         )
 }
+
+pub fn dropdown_pill_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Button {
+    Button::new(id)
+        .label(label)
+        .icon(Icon::new(IconName::ChevronDown).xsmall())
+        .secondary()
+        .small()
+        .rounded(ButtonRounded::Size(px(999.)))
+}
+
+pub fn card_box(cx: &App) -> Div {
+    div()
+        .v_flex()
+        .gap_3()
+        .p_4()
+        .rounded(px(12.))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+}
+
+pub fn status_badge(label: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .px_2p5()
+        .py_0p5()
+        .rounded_full()
+        .bg(cx.theme().secondary)
+        .border_1()
+        .border_color(cx.theme().border)
+        .text_xs()
+        .font_medium()
+        .text_color(cx.theme().muted_foreground)
+        .child(label.into())
+}
+
+pub fn modal_backdrop() -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui_kit::hsla(0., 0., 0., 0.55))
+}
