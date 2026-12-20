@@ -1,5 +1,6 @@
 pub mod model;
 
+use crate::components::icon_pill_button;
 use crate::engine_bridge::EngineBridge;
 use crate::pages::knowledge::model::encode_dir_query;
 use crate::theme::tabular_nums;
@@ -669,13 +670,13 @@ impl Render for TasksBoardPage {
                                     })),
                             )
                             .child(
-                                Button::new("tasks-refresh")
-                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                    .secondary()
+                                icon_pill_button(
+                                    "tasks-refresh",
+                                    IconName::RefreshCw,
+                                    "Refresh Tasks",
+                                )
                                     .w(px(36.))
                                     .h(px(36.))
-                                    .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip("Refresh Tasks")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh(cx);
                                     })),
