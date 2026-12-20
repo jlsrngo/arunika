@@ -449,7 +449,6 @@ name = "arunika-grid"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
  "zip 0.6.6",
 ]
 
@@ -505,7 +504,6 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -551,7 +549,6 @@ name = "arunika-word"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
  "zip 0.6.6",
 ]
 
