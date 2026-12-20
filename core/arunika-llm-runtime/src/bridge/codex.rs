@@ -13,6 +13,25 @@ fn normalize_codex_model(model: &str) -> &str {
     model.strip_prefix("codex/").unwrap_or(model)
 }
 
+fn build_codex_reasoning_config(body: &Value) -> Value {
+    let raw = body
+        .get("reasoning_effort")
+        .or_else(|| body.pointer("/reasoning/effort"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase());
+    let effort = match raw.as_deref() {
+        Some("low") => "low",
+        Some("medium") => "medium",
+        Some("high") | Some("tiered") => "high",
+        Some("xhigh") => "xhigh",
+        _ => "medium",
+    };
+    json!({
+        "effort": effort,
+        "summary": "auto"
+    })
+}
+
 pub(crate) async fn handle_codex_request(body: Value, model: &str, is_stream: bool) -> Response {
     let mut cred = match ensure_fresh_credential("codex").await {
         Some(c) => c,
@@ -139,6 +158,7 @@ pub(crate) async fn handle_codex_request(body: Value, model: &str, is_stream: bo
         "model": normalize_codex_model(model),
         "instructions": if sys_parts.is_empty() { "You are a helpful assistant.".to_string() } else { sys_parts.join("\n\n") },
         "input": input,
+        "reasoning": build_codex_reasoning_config(&body),
         "stream": true,
         "store": false
     });
@@ -279,6 +299,32 @@ pub(crate) async fn handle_codex_request(body: Value, model: &str, is_stream: bo
         super::make_sse_response_with_reasoning(model, full_text, thought_text, tool_calls)
     } else {
         super::make_completion_response_with_reasoning(model, full_text, thought_text, tool_calls)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_codex_reasoning_config;
+    use serde_json::json;
+
+    #[test]
+    fn builds_codex_reasoning_config_with_summary_auto() {
+        assert_eq!(
+            build_codex_reasoning_config(&json!({})),
+            json!({ "effort": "medium", "summary": "auto" })
+        );
+        assert_eq!(
+            build_codex_reasoning_config(&json!({ "reasoning_effort": "low" })),
+            json!({ "effort": "low", "summary": "auto" })
+        );
+        assert_eq!(
+            build_codex_reasoning_config(&json!({ "reasoning_effort": "tiered" })),
+            json!({ "effort": "high", "summary": "auto" })
+        );
+        assert_eq!(
+            build_codex_reasoning_config(&json!({ "reasoning": { "effort": "high" } })),
+            json!({ "effort": "high", "summary": "auto" })
+        );
     }
 }
 

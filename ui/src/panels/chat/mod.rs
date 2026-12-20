@@ -10,6 +10,7 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::plot::shape::{Arc as RingArc, ArcData};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Selectable, Sizable as _, StyledExt as _,
@@ -1081,6 +1082,13 @@ impl ChatPanel {
     fn select_effort(&mut self, idx: usize, cx: &mut Context<Self>) {
         if idx < REASONING_EFFORTS.len() {
             self.effort_index = idx;
+            if let Some(sid) = self.active_session_id.clone() {
+                let eng = self.engine.clone();
+                let model_val = self.selected_model_json();
+                let _ = self.engine.spawn_blocking(move || {
+                    let _ = eng.engine().switch_session_model(&sid, model_val);
+                });
+            }
             cx.notify();
         }
     }
@@ -1587,13 +1595,36 @@ impl Render for ChatPanel {
                                 d.when_some(msg.reasoning.clone(), |d2, r| {
                                     d2.child(
                                         div()
+                                            .v_flex()
                                             .w_full()
                                             .p_2()
-                                            .rounded_sm()
+                                            .gap_1()
+                                            .rounded_lg()
+                                            .border_1()
+                                            .border_color(cx.theme().border)
                                             .bg(cx.theme().tab_bar)
-                                            .text_size(px(11.))
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(r),
+                                            .child(
+                                                div()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .text_size(px(11.))
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(
+                                                        Icon::new(AssetIcon::Brain)
+                                                            .size_3()
+                                                            .flex_shrink_0()
+                                                            .text_color(cx.theme().muted_foreground),
+                                                    )
+                                                    .child("Thinking"),
+                                            )
+                                            .child(
+                                                TextView::markdown(("chat-rsn", ix), r)
+                                                    .selectable(true)
+                                                    .text_size(px(11.))
+                                                    .text_color(cx.theme().muted_foreground),
+                                            ),
                                     )
                                 })
                             })
@@ -1612,18 +1643,32 @@ impl Render for ChatPanel {
                                 )))
                             })
                             .when(!display_text.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .w_full()
-                                        .when(is_user, |t| t.text_right())
-                                        .text_size(if is_error { px(11.) } else { px(13.) })
-                                        .text_color(if is_error {
-                                            cx.theme().danger
-                                        } else {
-                                            cx.theme().foreground
-                                        })
-                                        .child(display_text),
-                                )
+                                if !is_user && !is_error {
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .text_size(px(13.))
+                                            .text_color(cx.theme().foreground)
+                                            .child(
+                                                TextView::markdown(("chat-md", ix), display_text)
+                                                    .selectable(true),
+                                            ),
+                                    )
+                                } else {
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .when(is_user, |t| t.text_right())
+                                            .text_size(if is_error { px(11.) } else { px(13.) })
+                                            .text_color(if is_error {
+                                                cx.theme().danger
+                                            } else {
+                                                cx.theme().foreground
+                                            })
+                                            .child(display_text),
+                                    )
+                                }
                             })
                             .when(show_footer, |d| {
                                 d.child(

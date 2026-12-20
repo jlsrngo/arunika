@@ -450,6 +450,26 @@ fn run_agent_turn_inner(
             "messages": step_messages,
             "stream": true
         });
+        let session_variant = rt.with_store(|store| {
+            store
+                .sessions
+                .get(session_id)
+                .and_then(|s| s.pointer("/model/variant"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+        });
+        if let Some(variant) = session_variant.as_deref() {
+            let effort = match variant {
+                "low" => Some("low"),
+                "medium" => Some("medium"),
+                "high" | "tiered" => Some("high"),
+                "xhigh" => Some("xhigh"),
+                _ => None,
+            };
+            if let Some(e) = effort {
+                req_body["reasoning_effort"] = json!(e);
+            }
+        }
         if is_last_step {
             req_body["tool_choice"] = json!("none");
         } else if !tools_def.is_empty() {
