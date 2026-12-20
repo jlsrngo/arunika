@@ -496,7 +496,7 @@ impl KnowledgePage {
                                             .label(label)
                                             .small()
                                             .rounded(ButtonRounded::Size(px(999.)))
-                                            .when(active, |b| b.primary())
+                                            .when(active, |b| b.secondary())
                                             .when(!active, |b| b.ghost())
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.kind_filter = k;
@@ -1487,13 +1487,15 @@ impl Render for KnowledgePage {
                                     .p_1()
                                     .rounded_full()
                                     .bg(cx.theme().tab_bar)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
                                     .children(nav_tabs.into_iter().enumerate().map(|(ix, (m, label))| {
                                         let active = mode == m;
                                         Button::new(("kg-mode-tab", ix))
                                             .label(label)
                                             .small()
                                             .rounded(ButtonRounded::Size(px(999.)))
-                                            .when(active, |b| b.primary())
+                                            .when(active, |b| b.secondary())
                                             .when(!active, |b| b.ghost())
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.view_mode = m;
