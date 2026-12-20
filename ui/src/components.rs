@@ -25,6 +25,24 @@ pub fn pill_button(id: impl Into<ElementId>, label: impl Into<SharedString>, act
     if active { btn.secondary() } else { btn.ghost() }
 }
 
+pub fn primary_pill_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .label(label)
+        .primary()
+        .h(px(36.))
+        .px_4()
+        .rounded(ButtonRounded::Size(px(999.)))
+}
+
+pub fn secondary_pill_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    Button::new(id)
+        .label(label)
+        .secondary()
+        .h(px(36.))
+        .px_4()
+        .rounded(ButtonRounded::Size(px(999.)))
+}
+
 pub fn icon_pill_button(
     id: impl Into<ElementId>,
     icon: IconName,
