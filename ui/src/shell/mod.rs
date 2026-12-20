@@ -681,7 +681,34 @@ impl WorkstationShell {
                                     if evt_owned == "file.edited" {
                                         shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
                                         shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
-                                                            }
+                                    }
+                                    if evt_owned == "open_document_app" {
+                                        let app = evt_props
+                                            .get("app")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("")
+                                            .to_lowercase();
+                                        let kind = match app.as_str() {
+                                            "gridcraft" | "grid" | "excel" => {
+                                                Some(crate::panels::center::model::TabKind::Grid)
+                                            }
+                                            "wordcraft" | "word" | "docx" => {
+                                                Some(crate::panels::center::model::TabKind::Word)
+                                            }
+                                            "pdfcraft" | "pdf" => {
+                                                Some(crate::panels::center::model::TabKind::Pdf)
+                                            }
+                                            "deckcraft" | "deck" | "pptx" => {
+                                                Some(crate::panels::center::model::TabKind::Deck)
+                                            }
+                                            _ => None,
+                                        };
+                                        if let Some(k) = kind {
+                                            shell.center_panel.update(cx, |cp, cx| {
+                                                cp.open_app_workspace(k, cx);
+                                            });
+                                        }
+                                    }
                                 })
                                 .is_ok();
                             if !ok {
