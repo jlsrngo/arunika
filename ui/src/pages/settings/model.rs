@@ -8,6 +8,7 @@ pub enum SettingsTab {
     Cli,
     Apps,
     Mcp,
+    Pairing,
     Automation,
     Messaging,
     Account,
@@ -20,6 +21,7 @@ impl SettingsTab {
             SettingsTab::Cli,
             SettingsTab::Apps,
             SettingsTab::Mcp,
+            SettingsTab::Pairing,
             SettingsTab::Automation,
             SettingsTab::Messaging,
             SettingsTab::Account,
@@ -32,6 +34,7 @@ impl SettingsTab {
             SettingsTab::Cli => "cli",
             SettingsTab::Apps => "apps",
             SettingsTab::Mcp => "mcp",
+            SettingsTab::Pairing => "pairing",
             SettingsTab::Automation => "automation",
             SettingsTab::Messaging => "messaging",
             SettingsTab::Account => "account",
@@ -44,6 +47,7 @@ impl SettingsTab {
             SettingsTab::Cli => "Connection CLI",
             SettingsTab::Apps => "Connection Apps",
             SettingsTab::Mcp => "MCP Servers",
+            SettingsTab::Pairing => "Pairing & Remote",
             SettingsTab::Automation => "Office Automation",
             SettingsTab::Messaging => "Messaging Apps",
             SettingsTab::Account => "Account & License",
@@ -1254,6 +1258,360 @@ pub fn format_resource_preview(val: &Value) -> String {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PairingChallengeItem {
+    pub id: String,
+    pub code: String,
+    pub label: String,
+    pub scopes: Vec<String>,
+    pub created_ms: u64,
+    pub expires_ms: u64,
+    pub attempts: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PairedDeviceItem {
+    pub id: String,
+    pub name: String,
+    pub token_prefix: String,
+    pub scopes: Vec<String>,
+    pub created_ms: u64,
+    pub last_used_ms: Option<u64>,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PairingSummary {
+    pub challenges: Vec<PairingChallengeItem>,
+    pub devices: Vec<PairedDeviceItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RemoteAccessStatusItem {
+    pub enabled: bool,
+    pub bind_hostname: String,
+    pub listen_url: Option<String>,
+    pub public_url: Option<String>,
+    pub allowed_origins: Vec<String>,
+    pub require_pairing: bool,
+    pub auth_configured: bool,
+    pub paired_devices_count: usize,
+    pub pending_challenges_count: usize,
+    pub updated_ms: u64,
+}
+
+pub const MIN_PAIRING_TTL_SECS: u64 = 30;
+pub const MAX_PAIRING_TTL_SECS: u64 = 3600;
+pub const DEFAULT_PAIRING_TTL_SECS: u64 = 300;
+pub const MAX_PAIRING_ATTEMPTS: u32 = 5;
+
+pub fn pairing_ttl_presets() -> &'static [(&'static str, u64)] {
+    &[("1m", 60), ("5m", 300), ("15m", 900), ("1h", 3600)]
+}
+
+pub fn pairing_scope_catalog() -> &'static [(&'static str, &'static str, &'static str)] {
+    &[
+        ("read", "Read", "Read workspace files and sessions"),
+        ("write", "Write", "Modify files and run tasks"),
+        ("pty", "PTY", "Access terminal sessions"),
+        ("automation", "Automation", "Manage scheduled automations"),
+        ("admin", "Admin", "Full administrative control"),
+    ]
+}
+
+pub fn default_pairing_scopes() -> Vec<String> {
+    vec!["read".to_string(), "write".to_string()]
+}
+
+pub fn scope_label(scope: &str) -> &'static str {
+    match scope {
+        "read" => "Read",
+        "write" => "Write",
+        "pty" => "PTY",
+        "automation" => "Automation",
+        "admin" => "Admin",
+        _ => "Other",
+    }
+}
+
+pub fn validate_pairing_ttl(ttl_secs: u64) -> Result<u64, String> {
+    if !(MIN_PAIRING_TTL_SECS..=MAX_PAIRING_TTL_SECS).contains(&ttl_secs) {
+        return Err(format!(
+            "Pairing TTL must be between {} and {} seconds.",
+            MIN_PAIRING_TTL_SECS, MAX_PAIRING_TTL_SECS
+        ));
+    }
+    Ok(ttl_secs)
+}
+
+pub fn sanitize_pairing_scopes(selected: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (scope, _, _) in pairing_scope_catalog() {
+        if selected
+            .iter()
+            .any(|s| s.trim().eq_ignore_ascii_case(scope))
+        {
+            out.push((*scope).to_string());
+        }
+    }
+    if out.is_empty() {
+        default_pairing_scopes()
+    } else {
+        out
+    }
+}
+
+pub fn pairing_create_payload(
+    label: &str,
+    scopes: &[String],
+    ttl_secs: u64,
+) -> Result<Value, String> {
+    let ttl = validate_pairing_ttl(ttl_secs)?;
+    let clean_label = label.trim();
+    let final_label = if clean_label.is_empty() {
+        "Remote Client".to_string()
+    } else {
+        clean_label.chars().take(80).collect()
+    };
+    Ok(json!({
+        "label": final_label,
+        "scopes": sanitize_pairing_scopes(scopes),
+        "ttl_secs": ttl,
+    }))
+}
+
+fn parse_scopes_value(val: Option<&Value>) -> Vec<String> {
+    val.and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_pairing_challenge_item(val: &Value) -> Option<PairingChallengeItem> {
+    let id = val
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let label = val
+        .get("label")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Remote Client".to_string());
+    let code = val
+        .get("code")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let created_ms = val
+        .get("createdMs")
+        .or_else(|| val.get("created_ms"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let expires_ms = val
+        .get("expiresMs")
+        .or_else(|| val.get("expires_ms"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let attempts = val
+        .get("attempts")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        .min(u32::MAX as u64) as u32;
+    Some(PairingChallengeItem {
+        id,
+        code,
+        label,
+        scopes: parse_scopes_value(val.get("scopes")),
+        created_ms,
+        expires_ms,
+        attempts,
+    })
+}
+
+fn parse_paired_device_item(val: &Value) -> Option<PairedDeviceItem> {
+    let id = val
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let name = val
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Unknown device".to_string());
+    let token_prefix = val
+        .get("tokenPrefix")
+        .or_else(|| val.get("token_prefix"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let created_ms = val
+        .get("createdMs")
+        .or_else(|| val.get("created_ms"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let last_used_ms = val
+        .get("lastUsedMs")
+        .or_else(|| val.get("last_used_ms"))
+        .and_then(|v| v.as_u64());
+    let revoked = val
+        .get("revoked")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    Some(PairedDeviceItem {
+        id,
+        name,
+        token_prefix,
+        scopes: parse_scopes_value(val.get("scopes")),
+        created_ms,
+        last_used_ms,
+        revoked,
+    })
+}
+
+pub fn parse_pairing_challenge(val: &Value) -> Option<PairingChallengeItem> {
+    parse_pairing_challenge_item(val)
+}
+
+pub fn parse_pairing_summary(val: &Value) -> PairingSummary {
+    let challenges = val
+        .get("challenges")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(parse_pairing_challenge_item)
+                .collect()
+        })
+        .unwrap_or_default();
+    let devices = val
+        .get("devices")
+        .and_then(|v| v.as_array())
+        .map(|arr| arr.iter().filter_map(parse_paired_device_item).collect())
+        .unwrap_or_default();
+    PairingSummary {
+        challenges,
+        devices,
+    }
+}
+
+pub fn parse_remote_access_status(val: &Value) -> RemoteAccessStatusItem {
+    let bind_hostname = val
+        .get("bindHostname")
+        .or_else(|| val.get("bind_hostname"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("127.0.0.1")
+        .to_string();
+    let listen_url = val
+        .get("listenUrl")
+        .or_else(|| val.get("listen_url"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let public_url = val
+        .get("publicUrl")
+        .or_else(|| val.get("public_url"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let allowed_origins = val
+        .get("allowedOrigins")
+        .or_else(|| val.get("allowed_origins"))
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s.as_str().map(|x| x.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    RemoteAccessStatusItem {
+        enabled: val
+            .get("enabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        bind_hostname,
+        listen_url,
+        public_url,
+        allowed_origins,
+        require_pairing: val
+            .get("requirePairing")
+            .or_else(|| val.get("require_pairing"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        auth_configured: val
+            .get("authConfigured")
+            .or_else(|| val.get("auth_configured"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        paired_devices_count: val
+            .get("pairedDevicesCount")
+            .or_else(|| val.get("paired_devices_count"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize,
+        pending_challenges_count: val
+            .get("pendingChallengesCount")
+            .or_else(|| val.get("pending_challenges_count"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize,
+        updated_ms: val
+            .get("updatedMs")
+            .or_else(|| val.get("updated_ms"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+    }
+}
+
+pub fn is_challenge_id(id: &str) -> bool {
+    id.starts_with("pair_")
+}
+
+pub fn pairing_revoke_path(id: &str) -> String {
+    format!("/api/pairing/{}", encode_mcp_path_segment(id))
+}
+
+pub fn pairing_attempts_label(attempts: u32) -> String {
+    format!("{}/{}", attempts.min(MAX_PAIRING_ATTEMPTS), MAX_PAIRING_ATTEMPTS)
+}
+
+pub fn format_pairing_countdown(expires_ms: u64, now_ms: u64) -> String {
+    if expires_ms <= now_ms {
+        return "Expired".to_string();
+    }
+    let secs = (expires_ms - now_ms + 999) / 1000;
+    if secs >= 3600 {
+        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
+pub fn format_pairing_timestamp(ms: u64) -> String {
+    crate::pages::tasks::model::format_automation_timestamp(ms)
+}
+
+pub fn remote_access_state_label(enabled: bool) -> &'static str {
+    if enabled {
+        "Enabled"
+    } else {
+        "Disabled"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1635,6 +1993,166 @@ mod tests {
             ]
         );
         assert_eq!(format_key_value_lines(&pairs), "A=1\nB=two=three");
+    }
+
+    #[test]
+    fn pairing_ttl_scopes_and_payload_validation() {
+        assert_eq!(pairing_ttl_presets(), &[("1m", 60), ("5m", 300), ("15m", 900), ("1h", 3600)]);
+        assert_eq!(validate_pairing_ttl(30).unwrap(), 30);
+        assert_eq!(validate_pairing_ttl(3600).unwrap(), 3600);
+        assert!(validate_pairing_ttl(29).is_err());
+        assert!(validate_pairing_ttl(3601).is_err());
+
+        assert_eq!(default_pairing_scopes(), vec!["read".to_string(), "write".to_string()]);
+        assert_eq!(
+            sanitize_pairing_scopes(&["WRITE".to_string(), "bogus".to_string(), "read".to_string(), "admin".to_string()]),
+            vec!["read".to_string(), "write".to_string(), "admin".to_string()]
+        );
+        assert_eq!(sanitize_pairing_scopes(&[]), default_pairing_scopes());
+
+        let default_payload = pairing_create_payload("   ", &[], 300).unwrap();
+        assert_eq!(default_payload["label"], "Remote Client");
+        assert_eq!(default_payload["scopes"], json!(["read", "write"]));
+        assert_eq!(default_payload["ttl_secs"], 300);
+
+        let custom = pairing_create_payload(
+            "  My Phone  ",
+            &["write".to_string(), "automation".to_string()],
+            60,
+        )
+        .unwrap();
+        assert_eq!(custom["label"], "My Phone");
+        assert_eq!(custom["scopes"], json!(["write", "automation"]));
+        assert_eq!(custom["ttl_secs"], 60);
+        assert!(pairing_create_payload("Phone", &[], 10).is_err());
+        assert!(pairing_create_payload("Phone", &[], 4000).is_err());
+        assert_eq!(scope_label("pty"), "PTY");
+        assert_eq!(scope_label("nope"), "Other");
+        assert_eq!(pairing_scope_catalog().len(), 5);
+    }
+
+    #[test]
+    fn parse_pairing_summary_challenge_and_devices() {
+        let summary = json!({
+            "challenges": [
+                {
+                    "id": "pair_1",
+                    "label": "Laptop",
+                    "scopes": ["read", "write"],
+                    "createdMs": 1000,
+                    "expiresMs": 301000,
+                    "attempts": 2
+                },
+                { "label": "Missing id" }
+            ],
+            "devices": [
+                {
+                    "id": "dev_1",
+                    "name": "Pixel 9",
+                    "tokenPrefix": "arnk_ab12",
+                    "scopes": ["read"],
+                    "createdMs": 500,
+                    "lastUsedMs": 900,
+                    "revoked": false
+                },
+                {
+                    "id": "dev_2",
+                    "name": "Old Tablet",
+                    "token_prefix": "arnk_old",
+                    "scopes": ["write", "admin"],
+                    "created_ms": 400,
+                    "last_used_ms": null,
+                    "revoked": true
+                },
+                { "name": "No id" }
+            ]
+        });
+        let parsed = parse_pairing_summary(&summary);
+        assert_eq!(parsed.challenges.len(), 1);
+        assert_eq!(parsed.challenges[0].id, "pair_1");
+        assert_eq!(parsed.challenges[0].label, "Laptop");
+        assert_eq!(parsed.challenges[0].scopes, vec!["read", "write"]);
+        assert_eq!(parsed.challenges[0].attempts, 2);
+        assert!(parsed.challenges[0].code.is_empty());
+        assert_eq!(parsed.devices.len(), 2);
+        assert_eq!(parsed.devices[0].name, "Pixel 9");
+        assert_eq!(parsed.devices[0].token_prefix, "arnk_ab12");
+        assert_eq!(parsed.devices[0].last_used_ms, Some(900));
+        assert!(!parsed.devices[0].revoked);
+        assert_eq!(parsed.devices[1].token_prefix, "arnk_old");
+        assert_eq!(parsed.devices[1].created_ms, 400);
+        assert_eq!(parsed.devices[1].last_used_ms, None);
+        assert!(parsed.devices[1].revoked);
+        assert!(parse_pairing_summary(&json!({})).challenges.is_empty());
+        assert!(parse_pairing_summary(&json!({})).devices.is_empty());
+
+        let created = parse_pairing_challenge(&json!({
+            "id": "pair_9",
+            "code": "ABCD-EFGH",
+            "label": "Phone",
+            "scopes": ["read"],
+            "createdMs": 1000,
+            "expiresMs": 301000,
+            "attempts": 0
+        }))
+        .unwrap();
+        assert_eq!(created.code, "ABCD-EFGH");
+        assert_eq!(created.expires_ms, 301000);
+        assert!(parse_pairing_challenge(&json!({ "code": "NOPE" })).is_none());
+    }
+
+    #[test]
+    fn parse_remote_access_status_and_pairing_formatting() {
+        let status = parse_remote_access_status(&json!({
+            "enabled": true,
+            "bindHostname": "0.0.0.0",
+            "listenUrl": "http://0.0.0.0:8787",
+            "publicUrl": "https://arunika.example.com",
+            "allowedOrigins": ["https://app.example.com"],
+            "requirePairing": true,
+            "authConfigured": true,
+            "pairedDevicesCount": 2,
+            "pendingChallengesCount": 1,
+            "updatedMs": 12345
+        }));
+        assert!(status.enabled);
+        assert_eq!(status.bind_hostname, "0.0.0.0");
+        assert_eq!(status.listen_url.as_deref(), Some("http://0.0.0.0:8787"));
+        assert_eq!(status.public_url.as_deref(), Some("https://arunika.example.com"));
+        assert_eq!(status.allowed_origins, vec!["https://app.example.com"]);
+        assert!(status.require_pairing);
+        assert!(status.auth_configured);
+        assert_eq!(status.paired_devices_count, 2);
+        assert_eq!(status.pending_challenges_count, 1);
+        assert_eq!(status.updated_ms, 12345);
+
+        let fallback = parse_remote_access_status(&json!({}));
+        assert!(!fallback.enabled);
+        assert_eq!(fallback.bind_hostname, "127.0.0.1");
+        assert!(fallback.listen_url.is_none());
+        assert!(fallback.require_pairing);
+        assert!(!fallback.auth_configured);
+
+        assert!(is_challenge_id("pair_abc"));
+        assert!(!is_challenge_id("dev_abc"));
+        assert_eq!(pairing_revoke_path("pair_abc"), "/api/pairing/pair_abc");
+        assert_eq!(pairing_revoke_path("dev/1"), "/api/pairing/dev%2F1");
+        assert_eq!(pairing_attempts_label(2), "2/5");
+        assert_eq!(pairing_attempts_label(9), "5/5");
+        assert_eq!(remote_access_state_label(true), "Enabled");
+        assert_eq!(remote_access_state_label(false), "Disabled");
+
+        let now = 1_700_000_000_000u64;
+        assert_eq!(format_pairing_countdown(now, now), "Expired");
+        assert_eq!(format_pairing_countdown(now - 1, now), "Expired");
+        assert_eq!(format_pairing_countdown(now + 65_000, now), "1:05");
+        assert_eq!(format_pairing_countdown(now + 3_600_000, now), "1h 00m");
+        assert_eq!(format_pairing_countdown(now + 3_661_000, now), "1h 01m");
+        assert_eq!(format_pairing_timestamp(0), "1970-01-01 00:00 UTC");
+        assert_eq!(
+            format_pairing_timestamp(1_700_000_000_000),
+            "2023-11-14 22:13 UTC"
+        );
     }
 
     #[cfg(all(feature = "engine", not(feature = "no-engine")))]
