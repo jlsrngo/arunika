@@ -3639,16 +3639,8 @@ impl SettingsPage {
                                     ),
                             )
                             .child(
-                                Button::new("pos-auto-detect")
+                                secondary_pill_button("pos-auto-detect", "Auto-Detect Port")
                                     .icon(Icon::new(IconName::RefreshCw).size_3p5())
-                                    .label("Auto-Detect Port")
-                                    .secondary()
-                                    .h(px(34.))
-                                    .px_4()
-                                    .rounded_full()
-                                    .bg(cx.theme().background)
-                                    .border_1()
-                                    .border_color(cx.theme().input)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run_pos_action("/api/desktop/pos-detect", window, cx);
                                     })),
