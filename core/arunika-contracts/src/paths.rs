@@ -96,12 +96,25 @@ pub fn arunika_data_dir() -> PathBuf {
 }
 
 pub fn normalize_workspace_path(raw: &str) -> String {
-    let trimmed = raw.trim().replace('/', "\\");
-    let clean = trimmed.trim_end_matches('\\');
-    if clean.len() == 2 && clean.ends_with(':') {
-        format!("{}\\", clean)
-    } else {
-        clean.to_string()
+    #[cfg(windows)]
+    {
+        let trimmed = raw.trim().replace('/', "\\");
+        let clean = trimmed.trim_end_matches('\\');
+        if clean.len() == 2 && clean.ends_with(':') {
+            format!("{}\\", clean)
+        } else {
+            clean.to_string()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let trimmed = raw.trim().replace('\\', "/");
+        let clean = trimmed.trim_end_matches('/');
+        if clean.is_empty() && trimmed.starts_with('/') {
+            "/".to_string()
+        } else {
+            clean.to_string()
+        }
     }
 }
 
