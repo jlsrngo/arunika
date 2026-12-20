@@ -2372,6 +2372,7 @@ mod tests {
             Some("max_files_and_file_size_exceeded")
         );
 
+        crate::desktop::set_active_workspace_root(&temp_dir.to_string_lossy());
         let rt = crate::EngineRuntime::in_memory();
         let dir_q = temp_dir.to_string_lossy().replace('\\', "/");
         let (st, _, body) = rt
