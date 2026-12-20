@@ -473,6 +473,8 @@ pub struct ChatPanel {
     model_menu_open: bool,
     effort_index: usize,
     show_thinking: bool,
+    expanded_work_groups: std::collections::HashSet<String>,
+    expanded_steps: std::collections::HashSet<String>,
     is_streaming: bool,
     stream_started_at: Option<std::time::Instant>,
     stream_elapsed_secs: u64,
@@ -544,6 +546,8 @@ impl ChatPanel {
             model_menu_open: false,
             effort_index: 1,
             show_thinking: true,
+            expanded_work_groups: std::collections::HashSet::new(),
+            expanded_steps: std::collections::HashSet::new(),
             is_streaming: false,
             stream_started_at: None,
             stream_elapsed_secs: 0,
@@ -1662,18 +1666,139 @@ impl Render for ChatPanel {
                                 })
                             })
                             .when(!msg.steps.is_empty(), |d| {
-                                d.child(div().v_flex().w_full().gap_1().children(msg.steps.iter().map(
-                                    |st| {
-                                        div()
-                                            .h_flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .text_size(px(11.))
-                                            .text_color(cx.theme().secondary_foreground)
-                                            .child(st.label.clone())
-                                            .child(st.status.clone())
-                                    },
-                                )))
+                                let msg_id = msg.id.clone();
+                                let group_open = self.expanded_work_groups.contains(&msg_id);
+                                let header_label: SharedString = match msg.duration_ms {
+                                    Some(ms) => format!("Worked for {}", format_duration_label(ms)).into(),
+                                    None if msg.steps.len() == 1 => "Worked (1 step)".into(),
+                                    None => format!("Worked ({} steps)", msg.steps.len()).into(),
+                                };
+                                let chevron = if group_open {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                };
+                                let entity_group = cx.entity().clone();
+                                let toggle_id = msg_id.clone();
+                                let steps_snapshot = msg.steps.clone();
+                                let expanded_steps_snapshot = self.expanded_steps.clone();
+                                let entity_steps = cx.entity().clone();
+
+                                d.child(
+                                    div()
+                                        .v_flex()
+                                        .w_full()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!("work-group-{}", ix)))
+                                                .h_flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .cursor_pointer()
+                                                .text_size(px(12.))
+                                                .text_color(cx.theme().muted_foreground)
+                                                .on_click(move |_, _, cx| {
+                                                    entity_group.update(cx, |panel, cx| {
+                                                        if !panel.expanded_work_groups.remove(&toggle_id) {
+                                                            panel.expanded_work_groups.insert(toggle_id.clone());
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                })
+                                                .child(header_label)
+                                                .child(
+                                                    Icon::new(chevron)
+                                                        .size(px(12.))
+                                                        .text_color(cx.theme().muted_foreground),
+                                                ),
+                                        )
+                                        .when(group_open, |g| {
+                                            g.child(
+                                                div()
+                                                    .v_flex()
+                                                    .w_full()
+                                                    .pl_3()
+                                                    .gap_1()
+                                                    .children(steps_snapshot.into_iter().enumerate().map(|(si, st)| {
+                                                        let step_key = format!("{}:{}", msg_id, si);
+                                                        let has_detail = st.detail.is_some();
+                                                        let step_open = has_detail && expanded_steps_snapshot.contains(&step_key);
+                                                        let entity_st = entity_steps.clone();
+                                                        let step_chev = if step_open {
+                                                            IconName::ChevronDown
+                                                        } else {
+                                                            IconName::ChevronRight
+                                                        };
+                                                        let row_id = SharedString::from(format!("work-step-{}-{}", ix, si));
+                                                        div()
+                                                            .v_flex()
+                                                            .w_full()
+                                                            .gap_1()
+                                                            .child(
+                                                                div()
+                                                                    .id(row_id)
+                                                                    .h_flex()
+                                                                    .w_full()
+                                                                    .items_center()
+                                                                    .justify_between()
+                                                                    .gap_2()
+                                                                    .when(has_detail, |r| {
+                                                                        r.cursor_pointer().on_click(move |_, _, cx| {
+                                                                            entity_st.update(cx, |panel, cx| {
+                                                                                if !panel.expanded_steps.remove(&step_key) {
+                                                                                    panel.expanded_steps.insert(step_key.clone());
+                                                                                }
+                                                                                cx.notify();
+                                                                            });
+                                                                        })
+                                                                    })
+                                                                    .child(
+                                                                        div()
+                                                                            .h_flex()
+                                                                            .items_center()
+                                                                            .gap_1()
+                                                                            .min_w_0()
+                                                                            .text_size(px(11.5))
+                                                                            .text_color(cx.theme().secondary_foreground)
+                                                                            .child(st.label.clone())
+                                                                            .when(has_detail, |r| {
+                                                                                r.child(
+                                                                                    Icon::new(step_chev)
+                                                                                        .size(px(11.))
+                                                                                        .text_color(cx.theme().muted_foreground),
+                                                                                )
+                                                                            }),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .text_size(px(11.))
+                                                                            .text_color(cx.theme().muted_foreground)
+                                                                            .child(st.status.clone()),
+                                                                    ),
+                                                            )
+                                                            .when(step_open, |sd| {
+                                                                if let Some(detail) = st.detail.clone() {
+                                                                    sd.child(
+                                                                        div()
+                                                                            .w_full()
+                                                                            .p_2()
+                                                                            .rounded(px(6.))
+                                                                            .bg(cx.theme().secondary)
+                                                                            .border_1()
+                                                                            .border_color(cx.theme().border)
+                                                                            .text_size(px(11.))
+                                                                            .text_color(cx.theme().foreground)
+                                                                            .child(detail),
+                                                                    )
+                                                                } else {
+                                                                    sd
+                                                                }
+                                                            })
+                                                    })),
+                                            )
+                                        }),
+                                )
                             })
                             .when(!display_text.is_empty(), |d| {
                                 if !is_user && !is_error {

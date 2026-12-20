@@ -12,6 +12,7 @@ pub enum ChatRole {
 pub struct ExecutionStep {
     pub label: SharedString,
     pub status: SharedString,
+    pub detail: Option<SharedString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,40 @@ pub struct ChatMessageView {
     pub files: Vec<SharedString>,
     pub time_label: Option<SharedString>,
     pub duration_ms: Option<u64>,
+}
+
+fn format_step_value(val: &Value) -> Option<String> {
+    if val.is_null() {
+        return None;
+    }
+    if let Some(s) = val.as_str() {
+        let t = s.trim();
+        if t.is_empty() {
+            return None;
+        }
+        return Some(t.chars().take(1200).collect());
+    }
+    serde_json::to_string_pretty(val)
+        .ok()
+        .map(|s| s.chars().take(1200).collect())
+}
+
+fn extract_step_detail(s: &Value) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(d) = s.get("detail").or_else(|| s.get("summary")).and_then(format_step_value) {
+        parts.push(d);
+    }
+    if let Some(inp) = s.get("input").or_else(|| s.get("args")).and_then(format_step_value) {
+        parts.push(format!("Input:\n{}", inp));
+    }
+    if let Some(out) = s.get("output").or_else(|| s.get("result")).and_then(format_step_value) {
+        parts.push(format!("Output:\n{}", out));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n\n"))
+    }
 }
 
 pub fn format_duration_label(ms: u64) -> String {
@@ -230,9 +265,11 @@ pub fn parse_ui_messages(raw: &[Value]) -> Vec<ChatMessageView> {
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("done")
                                 .to_string();
+                            let detail = extract_step_detail(s);
                             Some(ExecutionStep {
                                 label: label.into(),
                                 status: status.into(),
+                                detail: detail.map(Into::into),
                             })
                         })
                         .collect()
