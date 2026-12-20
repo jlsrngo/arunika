@@ -567,13 +567,13 @@ impl KnowledgePage {
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Workspace Knowledge Graph Belum Dibangun"),
+                                    .child("Workspace Knowledge Graph Not Built Yet"),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Buka folder workspace lalu klik Rebuild untuk memetakan node kode & dokumen."),
+                                    .child("Open a workspace folder and click Rebuild Graph to map code, symbols, and documents."),
                             )
                             .child(
                                 Button::new("kg-empty-rebuild")
@@ -1436,18 +1436,22 @@ impl Render for KnowledgePage {
             .bg(cx.theme().background)
             .child(
                 div()
-                    .absolute()
-                    .top_3()
-                    .left_4()
-                    .right_4()
-                    .flex()
-                    .justify_center()
+                    .w_full()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_5()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().background)
                     .child(
                         div()
                             .h_flex()
                             .items_center()
-                            .gap_2()
-                            .px_2p5()
+                            .gap_3()
+                            .px_3()
                             .py_1()
                             .rounded_full()
                             .bg(cx.theme().popover)
@@ -1455,7 +1459,7 @@ impl Render for KnowledgePage {
                             .border_color(cx.theme().border)
                             .child(
                                 div()
-                                    .w(px(190.))
+                                    .w(px(220.))
                                     .child(
                                         Input::new(&self.search_input)
                                             .appearance(false)
@@ -1468,15 +1472,15 @@ impl Render for KnowledgePage {
                                 div()
                                     .h_flex()
                                     .items_center()
-                                    .gap_0p5()
-                                    .p_0p5()
+                                    .gap_1p5()
+                                    .p_1()
                                     .rounded_full()
                                     .bg(cx.theme().tab_bar)
                                     .children(nav_tabs.into_iter().enumerate().map(|(ix, (m, label))| {
                                         let active = mode == m;
                                         Button::new(("kg-mode-tab", ix))
                                             .label(label)
-                                            .xsmall()
+                                            .small()
                                             .rounded(ButtonRounded::Size(px(999.)))
                                             .when(active, |b| b.primary())
                                             .when(!active, |b| b.ghost())
