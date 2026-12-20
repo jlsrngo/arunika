@@ -1366,15 +1366,48 @@ impl ChatPanel {
         }
         self.is_compacting = true;
         cx.notify();
+        let model = self.selected_model_json();
+        let body = json!({
+            "providerID": model.get("providerID").cloned().unwrap_or(serde_json::Value::Null),
+            "modelID": model.get("id").cloned().unwrap_or(serde_json::Value::Null),
+            "model": model
+        });
         let eng = self.engine.clone();
         let rx = self
             .engine
-            .spawn_bg(async move { eng.engine().summarize_session(&sid, json!({})).await });
+            .spawn_bg(async move { eng.engine().summarize_session(&sid, body).await });
         cx.spawn(async move |this, cx| {
-            let _ = rx.await;
+            let res = rx.await;
             _ = this.update(cx, |panel, cx| {
                 panel.is_compacting = false;
-                panel.refresh_session_view(cx);
+                let err_opt = match res {
+                    Ok(Ok(val)) => {
+                        if val.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                            val.get("error")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                        } else {
+                            None
+                        }
+                    }
+                    Ok(Err(e)) => Some(e),
+                    Err(e) => Some(e.to_string()),
+                };
+                if let Some(err) = err_opt {
+                    panel.messages.push(ChatMessageView {
+                        id: "compact-error".to_string(),
+                        role: ChatRole::Assistant,
+                        content: format!("Error from AI provider: {}", err).into(),
+                        reasoning: None,
+                        steps: Vec::new(),
+                        files: Vec::new(),
+                        time_label: None,
+                        duration_ms: None,
+                    });
+                    cx.notify();
+                } else {
+                    panel.refresh_session_view(cx);
+                }
             });
         })
         .detach();
@@ -1717,14 +1750,19 @@ impl Render for ChatPanel {
                                 )
                             })
                     }))
-                    .when(self.is_streaming, |this| {
+                    .when(self.is_streaming || self.is_compacting, |this| {
                         let elapsed = self.stream_elapsed_secs;
-                        let elapsed_text = if elapsed == 0 {
+                        let elapsed_text = if self.is_compacting || elapsed == 0 {
                             None
                         } else if elapsed < 60 {
                             Some(format!("({}s)", elapsed))
                         } else {
                             Some(format!("({}m {}s)", elapsed / 60, elapsed % 60))
+                        };
+                        let status_label: SharedString = if self.is_compacting {
+                            "Compacting...".into()
+                        } else {
+                            self.stream_status_label.clone()
                         };
                         this.child(
                             div()
@@ -1744,7 +1782,7 @@ impl Render for ChatPanel {
                                 .child(
                                     div()
                                         .text_color(cx.theme().foreground)
-                                        .child(self.stream_status_label.clone()),
+                                        .child(status_label),
                                 )
                                 .when_some(elapsed_text, |d, t| {
                                     d.child(
