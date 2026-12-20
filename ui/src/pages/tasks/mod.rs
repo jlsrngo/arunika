@@ -8,13 +8,23 @@ use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
+};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use model::{TaskItem, TaskSubtask, active_columns, filter_tasks, parse_tasks_response};
+use model::{
+    AutomationItem, DEFAULT_AUTOMATION_INTERVAL_SECS, TaskItem, TaskSubtask, active_columns,
+    automation_create_payload, automation_interval_presets, automation_status_failed,
+    automation_status_label, automation_status_ok, encode_automation_path_segment, filter_tasks,
+    format_interval_label, format_last_output_snippet, format_last_run_label,
+    format_next_run_label, parse_automation_item, parse_automations,
+    parse_custom_interval_secs, parse_tasks_response, validate_automation_form,
+};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone)]
@@ -24,6 +34,13 @@ pub enum TasksPageEvent {
 }
 
 impl gpui_kit::EventEmitter<TasksPageEvent> for TasksBoardPage {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum TasksTab {
+    #[default]
+    Agenda,
+    Schedules,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum AgendaFilter {
@@ -36,6 +53,7 @@ enum AgendaFilter {
 pub struct TasksBoardPage {
     engine: EngineBridge,
     workspace_path: SharedString,
+    active_tab: TasksTab,
     tasks: Vec<TaskItem>,
     show_history: bool,
     agenda_filter: AgendaFilter,
@@ -50,6 +68,22 @@ pub struct TasksBoardPage {
     form_date: Entity<InputState>,
     form_time: Entity<InputState>,
     form_file: Entity<InputState>,
+
+    automations: Vec<AutomationItem>,
+    automations_loaded: bool,
+    automations_loading: bool,
+    automation_running_id: Option<String>,
+    automation_busy_id: Option<String>,
+    automation_delete_confirm: Option<String>,
+    automation_saving: bool,
+    show_automation_form: bool,
+    automation_form_name: Entity<InputState>,
+    automation_form_prompt: Entity<TextareaState>,
+    automation_form_directory: Entity<InputState>,
+    automation_form_interval: u64,
+    automation_form_custom: bool,
+    automation_form_custom_secs: Entity<InputState>,
+    automation_form_enabled: bool,
 
     banner: Option<(bool, SharedString)>,
     _subscriptions: Vec<Subscription>,
@@ -82,10 +116,23 @@ impl TasksBoardPage {
         let form_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:MM (optional)"));
         let form_file =
             cx.new(|cx| InputState::new(window, cx).placeholder("Attached file path (optional)"));
+        let automation_form_name = cx
+            .new(|cx| InputState::new(window, cx).placeholder("e.g. Daily report summary"));
+        let automation_form_prompt = cx.new(|cx| {
+            let mut st = TextareaState::new(window, cx)
+                .placeholder("Prompt to run automatically on schedule...");
+            st.set_auto_grow(2, 6, cx);
+            st
+        });
+        let automation_form_directory =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Workspace folder path"));
+        let automation_form_custom_secs =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Seconds (min 60)"));
 
         let page = Self {
             engine,
             workspace_path,
+            active_tab: TasksTab::Agenda,
             tasks: Vec::new(),
             show_history: false,
             agenda_filter: AgendaFilter::All,
@@ -99,6 +146,21 @@ impl TasksBoardPage {
             form_date,
             form_time,
             form_file,
+            automations: Vec::new(),
+            automations_loaded: false,
+            automations_loading: false,
+            automation_running_id: None,
+            automation_busy_id: None,
+            automation_delete_confirm: None,
+            automation_saving: false,
+            show_automation_form: false,
+            automation_form_name,
+            automation_form_prompt,
+            automation_form_directory,
+            automation_form_interval: DEFAULT_AUTOMATION_INTERVAL_SECS,
+            automation_form_custom: false,
+            automation_form_custom_secs,
+            automation_form_enabled: true,
             banner: None,
             _subscriptions: vec![search_sub],
         };
@@ -280,6 +342,819 @@ impl TasksBoardPage {
             });
         }
         self.persist_tasks(next, cx);
+    }
+
+    fn load_automations(&mut self, cx: &mut Context<Self>) {
+        if self.automations_loading {
+            return;
+        }
+        self.automations_loading = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("GET", "/api/automation", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.automations_loading = false;
+                page.automations_loaded = true;
+                match res {
+                    Ok(v) => {
+                        page.automations = parse_automations(&v);
+                    }
+                    Err(e) => {
+                        page.banner = Some((
+                            false,
+                            format!("Failed to load automations: {}", e).into(),
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_automation_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_automation_form = true;
+        self.automation_delete_confirm = None;
+        self.automation_form_interval = DEFAULT_AUTOMATION_INTERVAL_SECS;
+        self.automation_form_custom = false;
+        self.automation_form_enabled = true;
+        let ws = self.workspace_path.to_string();
+        self.automation_form_name
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        self.automation_form_prompt
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        self.automation_form_directory
+            .update(cx, |st, cx| st.set_value(ws, window, cx));
+        self.automation_form_custom_secs
+            .update(cx, |st, cx| st.set_value(String::new(), window, cx));
+        cx.notify();
+    }
+
+    fn upsert_automation(&mut self, item: AutomationItem) {
+        if let Some(existing) = self.automations.iter_mut().find(|a| a.id == item.id) {
+            *existing = item;
+        } else {
+            self.automations.push(item);
+        }
+    }
+
+    fn save_automation_form(&mut self, cx: &mut Context<Self>) {
+        if self.automation_saving {
+            return;
+        }
+        let name = self.automation_form_name.read(cx).value().to_string();
+        let prompt = self.automation_form_prompt.read(cx).value().to_string();
+        let directory = self.automation_form_directory.read(cx).value().to_string();
+        let interval = if self.automation_form_custom {
+            match parse_custom_interval_secs(&self.automation_form_custom_secs.read(cx).value()) {
+                Ok(secs) => secs,
+                Err(e) => {
+                    self.banner = Some((false, e.into()));
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            self.automation_form_interval
+        };
+        let data = match validate_automation_form(&name, &prompt, &directory, interval) {
+            Ok(data) => data,
+            Err(e) => {
+                self.banner = Some((false, e.into()));
+                cx.notify();
+                return;
+            }
+        };
+        let payload = automation_create_payload(&data, self.automation_form_enabled);
+        let created_name = data.name.clone();
+        self.automation_saving = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/automation", payload)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.automation_saving = false;
+                match res {
+                    Ok(v) => {
+                        if let Some(item) = parse_automation_item(&v) {
+                            page.upsert_automation(item);
+                        } else {
+                            page.load_automations(cx);
+                        }
+                        page.show_automation_form = false;
+                        page.banner = Some((
+                            true,
+                            format!("Created automation '{}'.", created_name).into(),
+                        ));
+                    }
+                    Err(e) => {
+                        page.banner = Some((false, format!("Create failed: {}", e).into()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_automation(&mut self, id: String, enabled: bool, cx: &mut Context<Self>) {
+        if self.automation_busy_id.is_some() {
+            return;
+        }
+        let name = self
+            .automations
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| id.clone());
+        self.automation_busy_id = Some(id.clone());
+        cx.notify();
+        let engine = self.engine.clone();
+        let seg = encode_automation_path_segment(&id);
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json(
+                    "POST",
+                    &format!("/api/automation/{}/toggle", seg),
+                    json!({ "enabled": enabled }),
+                )
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.automation_busy_id = None;
+                match res {
+                    Ok(v) => {
+                        if let Some(item) = parse_automation_item(&v) {
+                            page.upsert_automation(item);
+                        } else {
+                            page.load_automations(cx);
+                        }
+                        page.banner = Some((
+                            true,
+                            format!(
+                                "{} automation '{}'.",
+                                if enabled { "Enabled" } else { "Paused" },
+                                name
+                            )
+                            .into(),
+                        ));
+                    }
+                    Err(e) => {
+                        page.banner = Some((false, format!("Toggle failed: {}", e).into()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn run_automation_now(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.automation_running_id.is_some() {
+            return;
+        }
+        let name = self
+            .automations
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| id.clone());
+        self.automation_running_id = Some(id.clone());
+        self.automation_delete_confirm = None;
+        cx.notify();
+        let engine = self.engine.clone();
+        let seg = encode_automation_path_segment(&id);
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", &format!("/api/automation/{}/run", seg), json!({}))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.automation_running_id = None;
+                match res {
+                    Ok(v) => {
+                        if let Some(item) = parse_automation_item(&v) {
+                            let status = automation_status_label(item.last_status.as_deref());
+                            page.upsert_automation(item);
+                            page.banner = Some((
+                                true,
+                                format!("Automation '{}' finished ({}).", name, status).into(),
+                            ));
+                        } else {
+                            page.banner = Some((
+                                true,
+                                format!("Automation '{}' finished.", name).into(),
+                            ));
+                            page.load_automations(cx);
+                        }
+                    }
+                    Err(e) => {
+                        page.banner = Some((false, format!("Run failed: {}", e).into()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn delete_automation(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.automation_busy_id.is_some() {
+            return;
+        }
+        let name = self
+            .automations
+            .iter()
+            .find(|a| a.id == id)
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| id.clone());
+        self.automation_delete_confirm = None;
+        self.automation_busy_id = Some(id.clone());
+        cx.notify();
+        let engine = self.engine.clone();
+        let seg = encode_automation_path_segment(&id);
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("DELETE", &format!("/api/automation/{}", seg), Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.automation_busy_id = None;
+                match res {
+                    Ok(_) => {
+                        page.automations.retain(|a| a.id != id);
+                        page.banner = Some((
+                            true,
+                            format!("Deleted automation '{}'.", name).into(),
+                        ));
+                    }
+                    Err(e) => {
+                        page.banner = Some((false, format!("Delete failed: {}", e).into()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_automation_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut interval_pills = div().h_flex().items_center().gap_1().flex_wrap();
+        for (label, secs) in automation_interval_presets() {
+            let active = !self.automation_form_custom && self.automation_form_interval == *secs;
+            let secs = *secs;
+            interval_pills = interval_pills.child(
+                Button::new(SharedString::from(format!("auto-int-{}", label)))
+                    .label(*label)
+                    .with_variant(if active {
+                        gpui_kit::component::button::ButtonVariant::Secondary
+                    } else {
+                        gpui_kit::component::button::ButtonVariant::Ghost
+                    })
+                    .small()
+                    .rounded(ButtonRounded::Size(px(999.)))
+                    .px_3()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.automation_form_interval = secs;
+                        this.automation_form_custom = false;
+                        cx.notify();
+                    })),
+            );
+        }
+        let custom_active = self.automation_form_custom;
+        interval_pills = interval_pills.child(
+            Button::new("auto-int-custom")
+                .label("Custom")
+                .with_variant(if custom_active {
+                    gpui_kit::component::button::ButtonVariant::Secondary
+                } else {
+                    gpui_kit::component::button::ButtonVariant::Ghost
+                })
+                .small()
+                .rounded(ButtonRounded::Size(px(999.)))
+                .px_3()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.automation_form_custom = true;
+                    cx.notify();
+                })),
+        );
+        div()
+            .v_flex()
+            .flex_shrink_0()
+            .gap_3()
+            .p_4()
+            .rounded_lg()
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(cx.theme().foreground)
+                    .child("New Automation"),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Name"),
+                    )
+                    .child(Input::new(&self.automation_form_name).small()),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Prompt"),
+                    )
+                    .child(Textarea::new(&self.automation_form_prompt).small()),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Workspace Folder"),
+                    )
+                    .child(Input::new(&self.automation_form_directory).small()),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Interval (minimum 60 seconds)"),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(interval_pills)
+                            .when(self.automation_form_custom, |d| {
+                                d.child(
+                                    div()
+                                        .w(px(150.))
+                                        .child(Input::new(&self.automation_form_custom_secs).small()),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Switch::new("automation-form-enabled")
+                            .checked(self.automation_form_enabled)
+                            .on_change(cx.listener(|this, checked, _, cx| {
+                                this.automation_form_enabled = *checked;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Enable schedule immediately"),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("automation-form-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .px_4()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_automation_form = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("automation-form-save")
+                            .icon(Icon::new(IconName::Check).xsmall())
+                            .label(if self.automation_saving {
+                                "Creating..."
+                            } else {
+                                "Create Automation"
+                            })
+                            .primary()
+                            .small()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .px_4()
+                            .disabled(self.automation_saving)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_automation_form(cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn render_automation_card(
+        &self,
+        item: &AutomationItem,
+        idx: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let now_ms = crate::engine_api::paths::now_ms();
+        let id_toggle = item.id.clone();
+        let id_run = item.id.clone();
+        let id_del = item.id.clone();
+        let id_confirm_delete = item.id.clone();
+        let enabled = item.enabled;
+        let running = self.automation_running_id.as_deref() == Some(item.id.as_str());
+        let busy = self.automation_busy_id.as_deref() == Some(item.id.as_str());
+        let confirming = self.automation_delete_confirm.as_deref() == Some(item.id.as_str());
+        let status = item.last_status.as_deref();
+        let status_label = automation_status_label(status);
+        let status_color = if automation_status_ok(status) {
+            cx.theme().success
+        } else if automation_status_failed(status) {
+            cx.theme().danger
+        } else {
+            cx.theme().muted_foreground
+        };
+        let status_text_color = if automation_status_failed(status) {
+            cx.theme().danger_foreground
+        } else {
+            cx.theme().secondary_foreground
+        };
+        let last_label = format_last_run_label(item.last_run_ms, now_ms);
+        let next_label = format_next_run_label(item.next_run_ms, item.enabled, now_ms);
+        let prompt_snippet = format_last_output_snippet(Some(&item.prompt), 180);
+        let output_snippet = format_last_output_snippet(item.last_output.as_deref(), 260);
+        let dir_display = if item.directory.trim().is_empty() {
+            "Active workspace".to_string()
+        } else {
+            item.directory.clone()
+        };
+        let mut card = div()
+            .v_flex()
+            .w_full()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(item.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(1.))
+                                    .rounded_full()
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!(
+                                        "Every {}",
+                                        format_interval_label(item.interval_secs)
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .w(px(7.))
+                                            .h(px(7.))
+                                            .rounded_full()
+                                            .bg(status_color),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .font_medium()
+                                            .text_color(status_text_color)
+                                            .child(status_label),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                Switch::new(SharedString::from(format!(
+                                    "automation-toggle-{}",
+                                    idx
+                                )))
+                                .checked(enabled)
+                                .on_change(cx.listener(move |this, checked, _, cx| {
+                                    this.toggle_automation(id_toggle.clone(), *checked, cx);
+                                })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "automation-run-{}",
+                                    idx
+                                )))
+                                .icon(Icon::new(IconName::Play).xsmall())
+                                .label(if running { "Running..." } else { "Run Now" })
+                                .secondary()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .disabled(running || busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.run_automation_now(id_run.clone(), cx);
+                                })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "automation-delete-{}",
+                                    idx
+                                )))
+                                .icon(Icon::new(IconName::Delete).xsmall())
+                                .label("Delete")
+                                .secondary()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .text_color(cx.theme().danger_foreground)
+                                .disabled(running || busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.automation_delete_confirm = Some(id_del.clone());
+                                    cx.notify();
+                                })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().secondary_foreground)
+                    .child(prompt_snippet),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_color(cx.theme().muted_foreground)
+                    .truncate()
+                    .child(format!("Folder: {}", dir_display)),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_3()
+                    .flex_wrap()
+                    .text_size(px(11.))
+                    .text_color(cx.theme().muted_foreground)
+                    .font_features(tabular_nums())
+                    .child(format!("Last run: {}", last_label))
+                    .child(format!("Next run: {}", next_label)),
+            );
+        if !output_snippet.is_empty() {
+            card = card.child(
+                div()
+                    .p_2()
+                    .rounded_md()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_size(px(11.))
+                    .text_color(cx.theme().secondary_foreground)
+                    .child(output_snippet),
+            );
+        }
+        if confirming {
+            card = card.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().danger)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(format!("Delete automation '{}'?", item.name)),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "automation-delete-cancel-{}",
+                                    idx
+                                )))
+                                .label("Cancel")
+                                .ghost()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.automation_delete_confirm = None;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "automation-delete-confirm-{}",
+                                    idx
+                                )))
+                                .label("Confirm Delete")
+                                .danger()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.delete_automation(id_confirm_delete.clone(), cx);
+                                })),
+                            ),
+                    ),
+            );
+        }
+        card
+    }
+
+    fn render_schedules_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let enabled_count = self.automations.iter().filter(|a| a.enabled).count();
+        let total_count = self.automations.len();
+        let mut container = div()
+            .v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .gap_4()
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .flex_1()
+                            .min_w(px(240.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child("Scheduled Automations"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child("Run prompts automatically on a recurring interval. Minimum interval is 60 seconds."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(1.))
+                            .rounded_full()
+                            .bg(cx.theme().secondary)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_size(px(11.))
+                            .font_medium()
+                            .text_color(cx.theme().secondary_foreground)
+                            .font_features(tabular_nums())
+                            .child(format!("{} Active / {} Total", enabled_count, total_count)),
+                    ),
+            );
+        if self.show_automation_form {
+            container = container.child(self.render_automation_form(cx));
+        }
+        let mut card = div()
+            .v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .gap_3()
+            .p_4()
+            .rounded_lg()
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child("Automation Queue"),
+                    )
+                    .when(self.automations_loading, |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Loading schedules..."),
+                        )
+                    }),
+            );
+        if self.automations.is_empty() {
+            card = card.child(
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .p_6()
+                    .rounded_md()
+                    .bg(cx.theme().background)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .text_center()
+                            .child(if self.automations_loading {
+                                "Loading scheduled automations..."
+                            } else {
+                                "No automations scheduled yet. Use New Automation to schedule a recurring prompt."
+                            }),
+                    ),
+            );
+        } else {
+            let mut list = div().v_flex().w_full().gap_2();
+            for (idx, item) in self.automations.iter().enumerate() {
+                list = list.child(self.render_automation_card(item, idx, cx));
+            }
+            card = card.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .overflow_y_scrollbar(),
+            );
+        }
+        container = container.child(card);
+        container
     }
 
     fn render_task_card(&self, task: &TaskItem, cx: &mut Context<Self>) -> impl IntoElement {
@@ -486,6 +1361,7 @@ impl TasksBoardPage {
 
 impl Render for TasksBoardPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_schedules = self.active_tab == TasksTab::Schedules;
         let showing_completed = self.show_history || self.agenda_filter == AgendaFilter::Completed;
         let filtered = if self.agenda_filter == AgendaFilter::All && !self.show_history {
             let mut items = filter_tasks(&self.tasks, &self.search_query, false);
@@ -536,7 +1412,11 @@ impl Render for TasksBoardPage {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(AssetIcon::Kanban).size_4()),
+                                    .child(Icon::new(if is_schedules {
+                                        AssetIcon::Clock
+                                    } else {
+                                        AssetIcon::Kanban
+                                    }).size_4()),
                             )
                             .child(
                                 div()
@@ -553,7 +1433,9 @@ impl Render for TasksBoardPage {
                                                     .text_base()
                                                     .font_semibold()
                                                     .text_color(cx.theme().foreground)
-                                                    .child(if showing_completed {
+                                                    .child(if is_schedules {
+                                                        "Automation Schedules"
+                                                    } else if showing_completed {
                                                         "Agenda History"
                                                     } else {
                                                         "Operational Agenda"
@@ -569,7 +1451,11 @@ impl Render for TasksBoardPage {
                                                     .font_medium()
                                                     .text_color(cx.theme().secondary_foreground)
                                                     .font_features(tabular_nums())
-                                                    .child(format!("{} Tasks", total_count)),
+                                                    .child(if is_schedules {
+                                                        format!("{} Schedules", self.automations.len())
+                                                    } else {
+                                                        format!("{} Tasks", total_count)
+                                                    }),
                                             ),
                                     )
                                     .child(
@@ -582,6 +1468,64 @@ impl Render for TasksBoardPage {
                             ),
                     )
                     .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .rounded_full()
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex_shrink_0()
+                            .children([
+                                ("tasks-tab-agenda", "Agenda", TasksTab::Agenda),
+                                ("tasks-tab-schedules", "Schedules", TasksTab::Schedules),
+                            ].into_iter().map(|(id, label, target)| {
+                                let active = self.active_tab == target;
+                                div()
+                                    .id(id)
+                                    .h(px(28.))
+                                    .px_3p5()
+                                    .h_flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(if active {
+                                        cx.theme().input
+                                    } else {
+                                        cx.theme().transparent
+                                    })
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .when(active, |d| {
+                                        d.bg(cx.theme().secondary)
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                    })
+                                    .when(!active, |d| {
+                                        d.text_color(cx.theme().secondary_foreground)
+                                            .hover(|s| {
+                                                s.bg(cx.theme().list_hover)
+                                                    .text_color(cx.theme().foreground)
+                                            })
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.active_tab = target;
+                                        this.banner = None;
+                                        if target == TasksTab::Schedules
+                                            && !this.automations_loaded
+                                        {
+                                            this.load_automations(cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(label)
+                            })),
+                    )
+                    .when(!is_schedules, |d| {
+                        d.child(
                         div()
                             .h_flex()
                             .items_center()
@@ -716,7 +1660,54 @@ impl Render for TasksBoardPage {
                                         this.open_new_form("today", window, cx);
                                     })),
                             ),
-                    ),
+                        )
+                    })
+                    .when(is_schedules, |d| {
+                        d.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(
+                                    Button::new("automation-refresh")
+                                        .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                        .secondary()
+                                        .w(px(36.))
+                                        .h(px(36.))
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .tooltip("Refresh Schedules")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.load_automations(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("automation-new")
+                                        .icon(Icon::new(IconName::Plus).xsmall())
+                                        .label(if self.show_automation_form {
+                                            "Close Form"
+                                        } else {
+                                            "New Automation"
+                                        })
+                                        .with_variant(if self.show_automation_form {
+                                            gpui_kit::component::button::ButtonVariant::Secondary
+                                        } else {
+                                            gpui_kit::component::button::ButtonVariant::Primary
+                                        })
+                                        .h(px(36.))
+                                        .px_4()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            if this.show_automation_form {
+                                                this.show_automation_form = false;
+                                                cx.notify();
+                                            } else {
+                                                this.open_automation_form(window, cx);
+                                            }
+                                        })),
+                                ),
+                        )
+                    }),
             )
             .when_some(self.banner.clone(), |this, (ok, msg)| {
                 this.child(
@@ -747,7 +1738,7 @@ impl Render for TasksBoardPage {
                         ),
                 )
             })
-            .when(self.show_form, |this| {
+            .when(self.active_tab == TasksTab::Agenda && self.show_form, |this| {
                 let mut col_pills = div().h_flex().gap_1();
                 for (cid, label) in active_columns() {
                     let active = self.form_column == *cid;
@@ -839,7 +1830,7 @@ impl Render for TasksBoardPage {
                         ),
                 )
             })
-            .when(showing_completed, |this| {
+            .when(self.active_tab == TasksTab::Agenda && showing_completed, |this| {
                 let mut list = div().v_flex().gap_2();
                 for t in &filtered {
                     list = list.child(self.render_task_card(t, cx));
@@ -858,7 +1849,7 @@ impl Render for TasksBoardPage {
                         .overflow_y_scrollbar(),
                 )
             })
-            .when(!showing_completed, |this| {
+            .when(self.active_tab == TasksTab::Agenda && !showing_completed, |this| {
                 let mut board = div().h_flex().flex_1().min_w_0().min_h_0().gap_3().overflow_x_scrollbar();
                 for (cid, title) in active_columns() {
                     let display_title = if *cid == "upcoming" { "Incoming" } else { *title };
@@ -981,6 +1972,9 @@ impl Render for TasksBoardPage {
                     );
                 }
                 this.child(board)
+            })
+            .when(self.active_tab == TasksTab::Schedules, |this| {
+                this.child(self.render_schedules_tab(cx))
             })
     }
 }
