@@ -471,4 +471,217 @@ mod tests {
         assert!(clipped.starts_with(&"a".repeat(50)));
         assert!(clipped.contains("truncated to fit context budget"));
     }
+
+    #[test]
+    #[ignore]
+    fn dump_prompt_audit_matrix() {
+        use arunika_contracts::{
+            BoxFuture, EventSink, LlmHostContext, NoopEventSink, SessionStoreData,
+            ToolExecutionContext, ToolExecutor,
+        };
+        use std::path::PathBuf;
+        use std::sync::{Arc, Mutex};
+
+        struct AuditHost {
+            sink: NoopEventSink,
+            store: Mutex<SessionStoreData>,
+        }
+
+        impl LlmHostContext for AuditHost {
+            fn event_sink(&self) -> &dyn EventSink {
+                &self.sink
+            }
+            fn with_session_store(&self, f: &mut dyn FnMut(&mut SessionStoreData)) {
+                let mut g = self.store.lock().unwrap();
+                f(&mut g);
+            }
+            fn set_active_run(&self, _session_id: &str, _running: bool) {}
+            fn is_active_run(&self, _session_id: &str) -> bool {
+                false
+            }
+        }
+
+        struct AuditTools {
+            skills_block: Option<String>,
+        }
+
+        impl ToolExecutor for AuditTools {
+            fn tool_definitions(&self) -> Vec<Value> {
+                Vec::new()
+            }
+            fn repair_tool_args(&self, raw: &str) -> Result<Value, String> {
+                serde_json::from_str(raw).map_err(|e| e.to_string())
+            }
+            fn bound_output(&self, _tool_name: &str, output: &str) -> (String, bool) {
+                (output.to_string(), false)
+            }
+            fn available_skills_block(&self, _workspace_dir: &str) -> Option<String> {
+                self.skills_block.clone()
+            }
+            fn execute<'a>(
+                &'a self,
+                _ctx: ToolExecutionContext,
+                _name: &'a str,
+                _args: &'a Value,
+            ) -> BoxFuture<'a, Value> {
+                Box::pin(async { json!({}) })
+            }
+        }
+
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let ws_dir = repo_root.join("scratch").join("prompt-dump-ws");
+        let dump_dir = repo_root.join("scratch").join("prompt-dump");
+        let skill_dir = ws_dir.join(".arunika").join("skills").join("invoice-check");
+        let _ = std::fs::remove_dir_all(&ws_dir);
+        let _ = std::fs::create_dir_all(&skill_dir);
+        let _ = std::fs::create_dir_all(&dump_dir);
+        std::fs::write(
+            ws_dir.join("AGENTS.md"),
+            "Always preserve spreadsheet formulas and reply in Indonesian.",
+        )
+        .unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: invoice-check\ndescription: Verify invoice totals and tax.\n---\nCheck subtotal, tax, and grand total.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            ws_dir.join(".arunika").join("MEMORY.md"),
+            "- Default currency format: IDR without decimals.",
+        )
+        .unwrap();
+
+        let skills_block = Some(
+            "<available_skills>\n  <skill><name>invoice-check</name><description>Verify invoice totals and tax.</description></skill>\n</available_skills>"
+                .to_string(),
+        );
+        let rt = LlmRuntime::new(
+            Arc::new(AuditHost {
+                sink: NoopEventSink,
+                store: Mutex::new(SessionStoreData::default()),
+            }),
+            Arc::new(AuditTools { skills_block }),
+        );
+        let ws_str = ws_dir.to_string_lossy().to_string();
+
+        let pairs = [
+            ("anthropic", "claude-sonnet"),
+            ("openai", "gpt-5"),
+            ("openai", "gpt-4.1"),
+            ("google", "gemini-2.5-pro"),
+            ("moonshot", "kimi-k2"),
+            ("unknown", "model-asing"),
+        ];
+        let agents = ["build", "plan"];
+        let keywords = [
+            "open_document_app",
+            "excel_com",
+            "word_com",
+            "ppt_com",
+            "Level 1",
+            "ArtCraft",
+            "[CANVAS]",
+            "<think>",
+            "foundation models",
+            "Current local time",
+            "<system-reminder>",
+        ];
+
+        println!(
+            "SOUL_PRESENT={} USER_MEMORY_PRESENT={}",
+            rt.get_soul_prompt().is_some(),
+            rt.get_user_memory().is_some()
+        );
+        for (provider, model) in pairs {
+            for agent_name in agents {
+                let agent = crate::session::agent::resolve_agent(&ws_str, agent_name);
+                let ctx = prepare_turn_context(
+                    &rt,
+                    "ses_audit",
+                    &ws_str,
+                    provider,
+                    model,
+                    &agent,
+                    &[],
+                    "Summarize invoice.xlsx",
+                    None,
+                );
+                let out_path =
+                    dump_dir.join(format!("{}__{}__{}.txt", provider, model, agent_name));
+                std::fs::write(&out_path, &ctx.sys_prompt).unwrap();
+                let chars = ctx.sys_prompt.chars().count();
+                let tokens = crate::session::compaction::estimate_tokens(&ctx.sys_prompt);
+                let flags: Vec<&str> = keywords
+                    .iter()
+                    .map(|kw| if ctx.sys_prompt.contains(kw) { "Y" } else { "N" })
+                    .collect();
+                println!(
+                    "{}__{}__{} | chars={} | est_tokens={} | {}",
+                    provider,
+                    model,
+                    agent_name,
+                    chars,
+                    tokens,
+                    flags.join(" | ")
+                );
+            }
+        }
+
+        let agent = crate::session::agent::resolve_agent(&ws_str, "build");
+        let t0_clock = chrono::Local::now().format("%H:%M:%S").to_string();
+        let ctx0 = prepare_turn_context(
+            &rt,
+            "ses_clock",
+            &ws_str,
+            "unknown",
+            "model-asing",
+            &agent,
+            &[],
+            "Check time diff",
+            None,
+        );
+        std::fs::write(dump_dir.join("clock_diff_t0.txt"), &ctx0.sys_prompt).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(61));
+        let t1_clock = chrono::Local::now().format("%H:%M:%S").to_string();
+        let ctx1 = prepare_turn_context(
+            &rt,
+            "ses_clock",
+            &ws_str,
+            "unknown",
+            "model-asing",
+            &agent,
+            &[],
+            "Check time diff",
+            None,
+        );
+        std::fs::write(dump_dir.join("clock_diff_t1.txt"), &ctx1.sys_prompt).unwrap();
+        let first_diff_byte = ctx0
+            .sys_prompt
+            .bytes()
+            .zip(ctx1.sys_prompt.bytes())
+            .position(|(a, b)| a != b);
+        println!(
+            "CLOCK_DIFF t0={} t1={} same={} first_diff_byte={:?} total_bytes={}",
+            t0_clock,
+            t1_clock,
+            ctx0.sys_prompt == ctx1.sys_prompt,
+            first_diff_byte,
+            ctx0.sys_prompt.len()
+        );
+        for (idx, (l0, l1)) in ctx0
+            .sys_prompt
+            .lines()
+            .zip(ctx1.sys_prompt.lines())
+            .enumerate()
+        {
+            if l0 != l1 {
+                println!("DIFF_LINE {}:\n- {}\n+ {}", idx + 1, l0, l1);
+            }
+        }
+    }
 }
