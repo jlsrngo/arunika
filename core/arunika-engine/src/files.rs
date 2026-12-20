@@ -1175,10 +1175,12 @@ fn collect_baseline_files_recursive(
     if out.len() >= max_files {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = read_dir.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
         if out.len() >= max_files {
             break;
         }
@@ -1871,10 +1873,12 @@ fn collect_files_recursive_counted(
     if out.len() >= max_files && *skipped_over_cap >= MAX_OVERFLOW_COUNT_CAP {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = read_dir.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
         if out.len() >= max_files && *skipped_over_cap >= MAX_OVERFLOW_COUNT_CAP {
             break;
         }
@@ -1912,10 +1916,12 @@ fn collect_files_recursive_with_ignore(
     if out.len() >= max_files {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = read_dir.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
         if out.len() >= max_files {
             break;
         }
