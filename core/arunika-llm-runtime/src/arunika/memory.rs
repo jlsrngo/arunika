@@ -1,13 +1,95 @@
 #![allow(dead_code, unused_imports)]
 
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use arunika_contracts::paths::{arunika_dot_dir, now_iso};
 use arunika_contracts::WorkspaceContextAccess;
+use serde_json::Value;
 
-pub const ARUNIKA_MD_NAME: &str = "ARUNIKA.md";
+pub const MEMORY_MD_NAME: &str = "MEMORY.md";
+pub const LEGACY_ARUNIKA_MD_NAME: &str = "ARUNIKA.md";
+pub const USER_MD_NAME: &str = "USER.md";
+pub const SOUL_MD_NAME: &str = "SOUL.md";
 pub const CORRECTIONS_FILE_NAME: &str = "user-corrections.jsonl";
+pub const SOUL_CHAR_BUDGET: usize = 800;
+pub const USER_MEMORY_CHAR_BUDGET: usize = 1_200;
+pub const WORKSPACE_MEMORY_CHAR_BUDGET: usize = 2_000;
+pub const KNOWLEDGE_INDEX_CHAR_BUDGET: usize = 1_200;
+
+pub fn global_memories_dir() -> PathBuf {
+    arunika_dot_dir().join("memories")
+}
+
+pub fn clip_with_budget(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let clipped: String = trimmed.chars().take(max_chars).collect();
+    format!("{}\n[...truncated to fit context budget]", clipped.trim_end())
+}
+
+pub fn read_bounded_memory_file(path: &Path, max_chars: usize) -> Option<String> {
+    if !path.is_file() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(clip_with_budget(trimmed, max_chars))
+}
+
+pub fn get_soul_prompt_from(memories_dir: &Path) -> Option<String> {
+    read_bounded_memory_file(&memories_dir.join(SOUL_MD_NAME), SOUL_CHAR_BUDGET)
+}
+
+pub fn get_soul_prompt() -> Option<String> {
+    get_soul_prompt_from(&global_memories_dir())
+}
+
+pub fn get_user_memory_from(memories_dir: &Path) -> Option<String> {
+    read_bounded_memory_file(&memories_dir.join(USER_MD_NAME), USER_MEMORY_CHAR_BUDGET)
+}
+
+pub fn get_user_memory() -> Option<String> {
+    get_user_memory_from(&global_memories_dir())
+}
+
+pub fn format_knowledge_index(active_kn: &[Value], max_chars: usize) -> Option<String> {
+    if active_kn.is_empty() || max_chars == 0 {
+        return None;
+    }
+    let mut lines = Vec::new();
+    let mut used = 0usize;
+    let total = active_kn.len();
+    for (idx, n) in active_kn.iter().take(24).enumerate() {
+        let title = n
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Note");
+        let line = format!("- {}", title);
+        let cost = line.chars().count() + 1;
+        if used + cost > max_chars {
+            let remaining = total.saturating_sub(idx);
+            if remaining > 0 {
+                lines.push(format!("- (+{} more notes)", remaining));
+            }
+            break;
+        }
+        used += cost;
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
 
 pub fn infer_domain(extensions: &[&str]) -> String {
     let mut types = Vec::new();
@@ -38,16 +120,15 @@ pub fn derive_syntax_invariants(extensions: &[&str]) -> Vec<String> {
     let has_doc = extensions.iter().any(|&e| e == ".docx" || e == ".doc" || e == ".pdf" || e == ".txt");
 
     if has_sheet {
-        inv.push("- Tabular & Spreadsheet Files: Preserve existing sheet structures, column headers, and calculation formulas (SUM, TOTAL, math formulas) without altering unedited cells or formatting.".to_string());
-        inv.push("- Workbook Integrity: When editing spreadsheets, save valid structures and verify all calculated values.".to_string());
+        inv.push("- Preserve existing sheet structures, headers, and formulas when editing spreadsheets.".to_string());
     }
     if has_doc {
-        inv.push("- Document Files: Maintain the existing heading hierarchy, layout structure, and tone established in existing notes and reports.".to_string());
+        inv.push("- Preserve heading hierarchy and tone of existing documents.".to_string());
     }
     if has_sheet && has_doc {
-        inv.push("- Cross-Document Consistency: Ensure referenced data, dates, and metrics match across spreadsheets and summary reports.".to_string());
+        inv.push("- Keep metrics and dates consistent across spreadsheets and reports.".to_string());
     }
-    inv.push("- Active Folder Isolation: Only inspect and operate on files within the currently opened active folder.".to_string());
+    inv.push("- Stay strictly inside the active project folder.".to_string());
 
     inv
 }
@@ -60,41 +141,57 @@ pub fn get_living_memory_for_workspace_with<W: WorkspaceContextAccess + ?Sized>(
         return String::new();
     }
     let ws_path = Path::new(workspace_dir);
-    let arunika_md = ws_path.join(".arunika").join(ARUNIKA_MD_NAME);
+    let arunika_dir = ws_path.join(".arunika");
+    let memory_md = arunika_dir.join(MEMORY_MD_NAME);
+    let legacy_arunika_md = arunika_dir.join(LEGACY_ARUNIKA_MD_NAME);
     let living_txt = ws_path.join("LIVING-MEMORY.txt");
 
-    let mut base_mem = String::new();
-    if arunika_md.exists() {
-        if let Ok(content) = std::fs::read_to_string(&arunika_md) {
-            if !content.trim().is_empty() {
-                base_mem = content;
-            }
-        }
+    if let Some(existing) = read_bounded_memory_file(&memory_md, WORKSPACE_MEMORY_CHAR_BUDGET) {
+        return existing;
     }
 
-    if base_mem.trim().is_empty() {
-        if living_txt.exists() {
-            if let Ok(txt) = std::fs::read_to_string(&living_txt) {
-                if !txt.trim().is_empty() {
-                    let arunika_dir = ws_path.join(".arunika");
-                    let _ = std::fs::create_dir_all(&arunika_dir);
-                    let _ = std::fs::write(&arunika_md, &txt);
-                    return txt;
+    if let Ok(legacy_raw) = std::fs::read_to_string(&legacy_arunika_md) {
+        let learned = extract_existing_corrections(&legacy_raw);
+        let migrated = if !learned.is_empty() {
+            let mut doc = synthesize_living_memory_with(host, workspace_dir);
+            let mut merged = extract_existing_corrections(&doc);
+            for line in learned {
+                if !merged.iter().any(|m| m.eq_ignore_ascii_case(&line)) {
+                    merged.push(line);
                 }
             }
-        }
-        base_mem = synthesize_living_memory_with(host, workspace_dir);
-    } else if living_txt.exists() {
-        if let Ok(txt) = std::fs::read_to_string(&living_txt) {
-            let trimmed_txt = txt.trim();
-            if !trimmed_txt.is_empty() && trimmed_txt != base_mem.trim() {
-                base_mem.push_str("\n\n--- LIVING-MEMORY.txt ---\n");
-                base_mem.push_str(trimmed_txt);
+            if !merged.is_empty() {
+                doc = replace_learned_section(&doc, &merged);
+                let _ = std::fs::create_dir_all(&arunika_dir);
+                let _ = std::fs::write(&memory_md, &doc);
             }
+            doc
+        } else if !legacy_raw.trim().is_empty() {
+            let compact = clip_with_budget(&legacy_raw, WORKSPACE_MEMORY_CHAR_BUDGET);
+            let _ = std::fs::create_dir_all(&arunika_dir);
+            let _ = std::fs::write(&memory_md, &compact);
+            compact
+        } else {
+            String::new()
+        };
+        if !migrated.trim().is_empty() {
+            return clip_with_budget(&migrated, WORKSPACE_MEMORY_CHAR_BUDGET);
         }
     }
 
-    base_mem
+    if let Ok(txt) = std::fs::read_to_string(&living_txt) {
+        if !txt.trim().is_empty() {
+            let compact = clip_with_budget(&txt, WORKSPACE_MEMORY_CHAR_BUDGET);
+            let _ = std::fs::create_dir_all(&arunika_dir);
+            let _ = std::fs::write(&memory_md, &compact);
+            return compact;
+        }
+    }
+
+    clip_with_budget(
+        &synthesize_living_memory_with(host, workspace_dir),
+        WORKSPACE_MEMORY_CHAR_BUDGET,
+    )
 }
 
 pub fn synthesize_living_memory_with<W: WorkspaceContextAccess + ?Sized>(
@@ -112,59 +209,121 @@ pub fn synthesize_living_memory_with<W: WorkspaceContextAccess + ?Sized>(
 
     let all_files = host.collect_files_recursive(ws_path, ws_path, 200);
 
-    let mut extensions = HashSet::new();
-    let mut clean_files = Vec::new();
+    let mut ext_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut top_dirs: HashSet<String> = HashSet::new();
+    let mut file_total = 0usize;
 
     for f in &all_files {
-        let p_str = f.to_string_lossy().to_string();
-        if p_str.starts_with(".arunika") || p_str.starts_with(".git") || p_str.starts_with("node_modules") {
+        let p_str = f.to_string_lossy().replace('\\', "/");
+        if p_str.starts_with(".arunika")
+            || p_str.starts_with(".git")
+            || p_str.starts_with("node_modules")
+            || p_str.starts_with("target")
+        {
             continue;
         }
-        if let Some(ext) = f.extension().and_then(|s| s.to_str()) {
-            extensions.insert(format!(".{}", ext.to_lowercase()));
+        file_total += 1;
+        if let Some((dir, _)) = p_str.split_once('/') {
+            if !dir.is_empty() {
+                top_dirs.insert(dir.to_string());
+            }
         }
-        clean_files.push(p_str);
+        if let Some(ext) = f.extension().and_then(|s| s.to_str()) {
+            *ext_counts
+                .entry(format!(".{}", ext.to_lowercase()))
+                .or_insert(0) += 1;
+        }
     }
 
-    let ext_slices: Vec<&str> = extensions.iter().map(|s| s.as_str()).collect();
+    let ext_slices: Vec<&str> = ext_counts.keys().map(|s| s.as_str()).collect();
     let domain = infer_domain(&ext_slices);
     let invariants = derive_syntax_invariants(&ext_slices);
 
-    let file_catalog = if clean_files.is_empty() {
-        "_No document files detected in the active folder yet._".to_string()
+    let mut dir_list: Vec<String> = top_dirs.into_iter().collect();
+    dir_list.sort();
+    let summary_line = if file_total == 0 {
+        "No workspace files indexed yet.".to_string()
     } else {
-        clean_files
-            .iter()
-            .take(40)
-            .map(|f| format!("- {}", f))
+        let mut ext_summary: Vec<(&String, &usize)> = ext_counts.iter().collect();
+        ext_summary.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let ext_str = ext_summary
+            .into_iter()
+            .take(6)
+            .map(|(k, v)| format!("{} ({})", k, v))
             .collect::<Vec<_>>()
-            .join("\n")
+            .join(", ");
+        let dirs_str = if dir_list.is_empty() {
+            "root".to_string()
+        } else {
+            dir_list.into_iter().take(6).collect::<Vec<_>>().join(", ")
+        };
+        if ext_str.is_empty() {
+            format!("Files: {} | Areas: {}", file_total, dirs_str)
+        } else {
+            format!("Files: {} | Types: {} | Areas: {}", file_total, ext_str, dirs_str)
+        }
     };
 
     let arunika_dir = ws_path.join(".arunika");
     let _ = std::fs::create_dir_all(&arunika_dir);
-    let arunika_md = arunika_dir.join(ARUNIKA_MD_NAME);
+    let memory_md = arunika_dir.join(MEMORY_MD_NAME);
 
-    let existing_doc = std::fs::read_to_string(&arunika_md).unwrap_or_default();
+    let existing_doc = std::fs::read_to_string(&memory_md).unwrap_or_default();
     let existing_corrections = extract_existing_corrections(&existing_doc);
     let learned_section = if existing_corrections.is_empty() {
-        "_No learned preferences yet._".to_string()
+        "- No learned workspace notes yet.".to_string()
     } else {
         existing_corrections.join("\n")
     };
 
-    let doc = format!(
-        "# LOCAL WORKSPACE OPERATING RULES ({})\n\n\
-        <!-- AUTO-GENERATED BY ARUNIKA CARTOGRAPHER. DO NOT DELETE. -->\n\n\
-        ## Domain Profile\n{}\n\n\
-        ## Workspace Catalog\n{}\n\n\
-        ## Operating Invariants\n{}\n\n\
-        ## User Preferences & Learned Corrections\n### Learned by the Sentinel\n{}\n",
-        folder_name, domain, file_catalog, invariants.join("\n"), learned_section
+    let raw_doc = format!(
+        "# Workspace Memory ({})\n\n\
+        ## Overview\n{}\n{}\n\n\
+        ## Invariants\n{}\n\n\
+        ## Learned Notes\n{}\n",
+        folder_name,
+        domain,
+        summary_line,
+        invariants.join("\n"),
+        learned_section
     );
+    let doc = clip_with_budget(&raw_doc, WORKSPACE_MEMORY_CHAR_BUDGET);
 
-    let _ = std::fs::write(&arunika_md, &doc);
+    let _ = std::fs::write(&memory_md, &doc);
     doc
+}
+
+fn replace_learned_section(doc: &str, items: &[String]) -> String {
+    let mut out = Vec::new();
+    let mut in_learned = false;
+    let mut replaced = false;
+    for line in doc.lines() {
+        if line.starts_with("## Learned Notes") || line.starts_with("## User Preferences") {
+            in_learned = true;
+            replaced = true;
+            out.push("## Learned Notes".to_string());
+            for it in items {
+                out.push(it.clone());
+            }
+            continue;
+        }
+        if in_learned {
+            if line.starts_with("## ") || line.starts_with("---") {
+                in_learned = false;
+                out.push(line.to_string());
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if !replaced {
+        out.push(String::new());
+        out.push("## Learned Notes".to_string());
+        for it in items {
+            out.push(it.clone());
+        }
+    }
+    format!("{}\n", out.join("\n").trim_end())
 }
 
 fn extract_existing_corrections(doc: &str) -> Vec<String> {
@@ -175,7 +334,7 @@ fn extract_existing_corrections(doc: &str) -> Vec<String> {
     let mut in_section = false;
 
     for line in doc.lines() {
-        if line.starts_with("## User Preferences") {
+        if line.starts_with("## User Preferences") || line.starts_with("## Learned Notes") {
             in_section = true;
             continue;
         }
@@ -184,10 +343,122 @@ fn extract_existing_corrections(doc: &str) -> Vec<String> {
                 break;
             }
             let trimmed = line.trim();
-            if trimmed.starts_with("- ") && !trimmed.contains("No learned preferences yet") {
+            if trimmed.starts_with("- ")
+                && !trimmed.contains("No learned preferences yet")
+                && !trimmed.contains("No learned workspace notes yet")
+            {
                 out.push(trimmed.to_string());
             }
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    struct DummyHost(Vec<PathBuf>);
+
+    impl WorkspaceContextAccess for DummyHost {
+        fn active_workspace_root(&self) -> Option<String> {
+            None
+        }
+
+        fn collect_files_recursive(
+            &self,
+            _base: &Path,
+            _dir: &Path,
+            _max_files: usize,
+        ) -> Vec<PathBuf> {
+            self.0.clone()
+        }
+
+        fn workspace_documents_block(&self, _workspace_dir: &str) -> Option<String> {
+            None
+        }
+
+        fn active_knowledge(&self, _workspace_dir: &str) -> Vec<Value> {
+            Vec::new()
+        }
+
+        fn open_loopback_ports<'a>(
+            &'a self,
+            _ports: &'a [u16],
+            _timeout: std::time::Duration,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Vec<u16>> + Send + 'a>> {
+            Box::pin(async { Vec::new() })
+        }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "arunika-mem-test-{}-{}",
+            tag,
+            arunika_contracts::paths::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn soul_and_user_memory_respect_budgets_and_missing_files() {
+        let dir = temp_dir("global");
+        assert!(get_soul_prompt_from(&dir).is_none());
+        assert!(get_user_memory_from(&dir).is_none());
+
+        let long_soul = "a".repeat(SOUL_CHAR_BUDGET + 200);
+        std::fs::write(dir.join(SOUL_MD_NAME), &long_soul).unwrap();
+        let soul = get_soul_prompt_from(&dir).expect("soul loaded");
+        assert!(soul.chars().count() <= SOUL_CHAR_BUDGET + 45);
+        assert!(soul.contains("truncated to fit context budget"));
+
+        std::fs::write(dir.join(USER_MD_NAME), "- Answer concisely in Indonesian.\n").unwrap();
+        assert_eq!(
+            get_user_memory_from(&dir).as_deref(),
+            Some("- Answer concisely in Indonesian.")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrates_legacy_arunika_md_learned_notes_into_compact_memory_md() {
+        let ws = temp_dir("migrate");
+        let arunika_dir = ws.join(".arunika");
+        std::fs::create_dir_all(&arunika_dir).unwrap();
+        std::fs::write(
+            arunika_dir.join(LEGACY_ARUNIKA_MD_NAME),
+            "# Old Rules\n\n## User Preferences & Learned Corrections\n### Learned by the Sentinel\n- Use Rupiah formatting.\n",
+        )
+        .unwrap();
+
+        let files: Vec<PathBuf> = (0..50)
+            .map(|i| PathBuf::from(format!("reports/file_{}.xlsx", i)))
+            .collect();
+        let host = DummyHost(files);
+        let mem = get_living_memory_for_workspace_with(&host, &ws.to_string_lossy());
+        assert!(mem.contains("- Use Rupiah formatting."));
+        assert!(mem.contains(".xlsx (50)"));
+        assert!(!mem.contains("file_49.xlsx"));
+        assert!(arunika_dir.join(MEMORY_MD_NAME).is_file());
+        assert!(mem.chars().count() <= WORKSPACE_MEMORY_CHAR_BUDGET + 45);
+
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn format_knowledge_index_lists_titles_compactly() {
+        let notes = vec![
+            json!({ "title": "SOP Keuangan", "content": "x".repeat(5000) }),
+            json!({ "title": "Tarif PPN 2026", "content": "y".repeat(5000) }),
+        ];
+        let idx = format_knowledge_index(&notes, KNOWLEDGE_INDEX_CHAR_BUDGET).expect("index");
+        assert!(idx.contains("- SOP Keuangan"));
+        assert!(idx.contains("- Tarif PPN 2026"));
+        assert!(!idx.contains("xxxxx"));
+        assert!(idx.chars().count() <= KNOWLEDGE_INDEX_CHAR_BUDGET);
+    }
 }

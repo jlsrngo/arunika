@@ -297,12 +297,15 @@ pub fn resolve_isolated_path(workspace_dir: &str, raw_file: &str) -> Result<Path
     }
     let base = Path::new(workspace_dir);
     let normalized_raw = match raw_file.trim().replace('\\', "/").to_lowercase().as_str() {
-        "arunika.md"
+        "memory.md"
+        | ".memory.md"
+        | ".arunika/memory.md"
+        | "arunika.md"
         | ".arunika.md"
         | ".arunika/.arunika.md"
         | ".arunika/arunika.md"
         | "arunki.md"
-        | ".arunika/arunki.md" => ".arunika/ARUNIKA.md",
+        | ".arunika/arunki.md" => ".arunika/MEMORY.md",
         _ => raw_file.trim(),
     };
     let candidate = Path::new(normalized_raw);

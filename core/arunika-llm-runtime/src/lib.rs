@@ -131,6 +131,14 @@ impl LlmRuntime {
         arunika::memory::get_living_memory_for_workspace_with(self.host.as_ref(), workspace_dir)
     }
 
+    pub fn get_soul_prompt(&self) -> Option<String> {
+        arunika::memory::get_soul_prompt()
+    }
+
+    pub fn get_user_memory(&self) -> Option<String> {
+        arunika::memory::get_user_memory()
+    }
+
     pub fn synthesize_living_memory(&self, workspace_dir: &str) -> String {
         arunika::memory::synthesize_living_memory_with(self.host.as_ref(), workspace_dir)
     }

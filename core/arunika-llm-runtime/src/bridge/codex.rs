@@ -1,9 +1,13 @@
 use axum::{
-    http::StatusCode,
+    body::Body,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
+use bytes::Bytes;
+use futures_util::{stream, StreamExt};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 
 use super::extract_content_text;
 use super::schema::normalize_openai_schema;
@@ -30,6 +34,230 @@ fn build_codex_reasoning_config(body: &Value) -> Value {
         "effort": effort,
         "summary": "auto"
     })
+}
+
+enum CodexSseEvent {
+    TextDelta(String),
+    ReasoningDelta(String),
+    ToolCall(Value),
+}
+
+fn parse_codex_sse_line(line: &str) -> Option<CodexSseEvent> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with("data:") {
+        return None;
+    }
+    let data_str = trimmed.trim_start_matches("data:").trim();
+    if data_str.is_empty() || data_str == "[DONE]" {
+        return None;
+    }
+    let evt = serde_json::from_str::<Value>(data_str).ok()?;
+    let etype = evt.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if etype == "response.output_text.delta" {
+        let d = evt.get("delta").and_then(|v| v.as_str())?;
+        if !d.is_empty() {
+            return Some(CodexSseEvent::TextDelta(d.to_string()));
+        }
+    } else if etype == "response.reasoning_summary_text.delta"
+        || etype == "response.reasoning_text.delta"
+    {
+        let d = evt.get("delta").and_then(|v| v.as_str())?;
+        if !d.is_empty() {
+            return Some(CodexSseEvent::ReasoningDelta(d.to_string()));
+        }
+    } else if etype == "response.output_item.done" {
+        if let Some(item) = evt.get("item") {
+            if item.get("type").and_then(|v| v.as_str()) == Some("function_call") {
+                let call_id = item
+                    .get("call_id")
+                    .or_else(|| item.get("id"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("call_0");
+                let name = item
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("tool");
+                let args = item
+                    .get("arguments")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("{}");
+                return Some(CodexSseEvent::ToolCall(json!({
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": args
+                    }
+                })));
+            }
+        }
+    }
+    None
+}
+
+fn format_openai_sse_chunk(chat_id: &str, created: u64, model: &str, delta: Value, finish: Value) -> Bytes {
+    Bytes::from(format!(
+        "data: {}\n\n",
+        json!({
+            "id": chat_id,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{
+                "index": 0,
+                "delta": delta,
+                "finish_reason": finish
+            }]
+        })
+    ))
+}
+
+fn stream_codex_response(model: String, resp: reqwest::Response) -> Response {
+    struct StreamState<S> {
+        upstream: S,
+        buf: String,
+        pending: VecDeque<Bytes>,
+        model: String,
+        chat_id: String,
+        created: u64,
+        tool_idx: usize,
+        saw_tool: bool,
+        finished: bool,
+    }
+
+    let state = StreamState {
+        upstream: resp.bytes_stream(),
+        buf: String::new(),
+        pending: VecDeque::new(),
+        model,
+        chat_id: arunika_contracts::paths::gen_id("chatcmpl"),
+        created: arunika_contracts::paths::now_ms() / 1000,
+        tool_idx: 0,
+        saw_tool: false,
+        finished: false,
+    };
+
+    let body_stream = stream::unfold(state, |mut st| async move {
+        loop {
+            if let Some(chunk) = st.pending.pop_front() {
+                return Some((Ok::<Bytes, std::io::Error>(chunk), st));
+            }
+            if st.finished {
+                return None;
+            }
+            match st.upstream.next().await {
+                Some(Ok(bytes)) => {
+                    st.buf.push_str(&String::from_utf8_lossy(&bytes));
+                    while let Some(nl) = st.buf.find('\n') {
+                        let line = st.buf[..nl].to_string();
+                        st.buf.drain(..=nl);
+                        if let Some(ev) = parse_codex_sse_line(&line) {
+                            match ev {
+                                CodexSseEvent::TextDelta(d) => {
+                                    st.pending.push_back(format_openai_sse_chunk(
+                                        &st.chat_id,
+                                        st.created,
+                                        &st.model,
+                                        json!({ "role": "assistant", "content": d }),
+                                        Value::Null,
+                                    ));
+                                }
+                                CodexSseEvent::ReasoningDelta(d) => {
+                                    st.pending.push_back(format_openai_sse_chunk(
+                                        &st.chat_id,
+                                        st.created,
+                                        &st.model,
+                                        json!({ "role": "assistant", "reasoning_content": d }),
+                                        Value::Null,
+                                    ));
+                                }
+                                CodexSseEvent::ToolCall(tc) => {
+                                    let idx = st.tool_idx;
+                                    st.tool_idx += 1;
+                                    st.saw_tool = true;
+                                    st.pending.push_back(format_openai_sse_chunk(
+                                        &st.chat_id,
+                                        st.created,
+                                        &st.model,
+                                        json!({
+                                            "tool_calls": [{
+                                                "index": idx,
+                                                "id": tc.get("id").cloned().unwrap_or_else(|| json!("call_0")),
+                                                "type": "function",
+                                                "function": tc.get("function").cloned().unwrap_or_else(|| json!({}))
+                                            }]
+                                        }),
+                                        Value::Null,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(Err(_)) | None => {
+                    let tail = std::mem::take(&mut st.buf);
+                    if let Some(ev) = parse_codex_sse_line(&tail) {
+                        match ev {
+                            CodexSseEvent::TextDelta(d) => {
+                                st.pending.push_back(format_openai_sse_chunk(
+                                    &st.chat_id,
+                                    st.created,
+                                    &st.model,
+                                    json!({ "role": "assistant", "content": d }),
+                                    Value::Null,
+                                ));
+                            }
+                            CodexSseEvent::ReasoningDelta(d) => {
+                                st.pending.push_back(format_openai_sse_chunk(
+                                    &st.chat_id,
+                                    st.created,
+                                    &st.model,
+                                    json!({ "role": "assistant", "reasoning_content": d }),
+                                    Value::Null,
+                                ));
+                            }
+                            CodexSseEvent::ToolCall(tc) => {
+                                let idx = st.tool_idx;
+                                st.tool_idx += 1;
+                                st.saw_tool = true;
+                                st.pending.push_back(format_openai_sse_chunk(
+                                    &st.chat_id,
+                                    st.created,
+                                    &st.model,
+                                    json!({
+                                        "tool_calls": [{
+                                            "index": idx,
+                                            "id": tc.get("id").cloned().unwrap_or_else(|| json!("call_0")),
+                                            "type": "function",
+                                            "function": tc.get("function").cloned().unwrap_or_else(|| json!({}))
+                                        }]
+                                    }),
+                                    Value::Null,
+                                ));
+                            }
+                        }
+                    }
+                    let finish = if st.saw_tool { "tool_calls" } else { "stop" };
+                    st.pending.push_back(format_openai_sse_chunk(
+                        &st.chat_id,
+                        st.created,
+                        &st.model,
+                        json!({}),
+                        json!(finish),
+                    ));
+                    st.pending.push_back(Bytes::from_static(b"data: [DONE]\n\n"));
+                    st.finished = true;
+                }
+            }
+        }
+    });
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(body_stream))
+        .unwrap()
 }
 
 pub(crate) async fn handle_codex_request(body: Value, model: &str, is_stream: bool) -> Response {
@@ -239,67 +467,26 @@ pub(crate) async fn handle_codex_request(body: Value, model: &str, is_stream: bo
             .into_response();
     }
 
+    if is_stream {
+        return stream_codex_response(model.to_string(), resp);
+    }
+
     let sse_text = resp.text().await.unwrap_or_default();
     let mut full_text = String::new();
     let mut thought_text = String::new();
     let mut tool_calls = Vec::new();
 
     for line in sse_text.lines() {
-        let trimmed = line.trim();
-        if !trimmed.starts_with("data:") {
-            continue;
-        }
-        let data_str = trimmed.trim_start_matches("data:").trim();
-        if data_str.is_empty() || data_str == "[DONE]" {
-            continue;
-        }
-        if let Ok(evt) = serde_json::from_str::<Value>(data_str) {
-            let etype = evt.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            if etype == "response.output_text.delta" {
-                if let Some(d) = evt.get("delta").and_then(|v| v.as_str()) {
-                    full_text.push_str(d);
-                }
-            } else if etype == "response.reasoning_summary_text.delta"
-                || etype == "response.reasoning_text.delta"
-            {
-                if let Some(d) = evt.get("delta").and_then(|v| v.as_str()) {
-                    thought_text.push_str(d);
-                }
-            } else if etype == "response.output_item.done" {
-                if let Some(item) = evt.get("item") {
-                    if item.get("type").and_then(|v| v.as_str()) == Some("function_call") {
-                        let call_id = item
-                            .get("call_id")
-                            .or_else(|| item.get("id"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("call_0");
-                        let name = item
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("tool");
-                        let args = item
-                            .get("arguments")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("{}");
-                        tool_calls.push(json!({
-                            "id": call_id,
-                            "type": "function",
-                            "function": {
-                                "name": name,
-                                "arguments": args
-                            }
-                        }));
-                    }
-                }
+        if let Some(ev) = parse_codex_sse_line(line) {
+            match ev {
+                CodexSseEvent::TextDelta(d) => full_text.push_str(&d),
+                CodexSseEvent::ReasoningDelta(d) => thought_text.push_str(&d),
+                CodexSseEvent::ToolCall(tc) => tool_calls.push(tc),
             }
         }
     }
 
-    if is_stream {
-        super::make_sse_response_with_reasoning(model, full_text, thought_text, tool_calls)
-    } else {
-        super::make_completion_response_with_reasoning(model, full_text, thought_text, tool_calls)
-    }
+    super::make_completion_response_with_reasoning(model, full_text, thought_text, tool_calls)
 }
 
 #[cfg(test)]
