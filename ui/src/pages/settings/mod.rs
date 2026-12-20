@@ -1,6 +1,6 @@
 pub mod model;
 
-use crate::components::{icon_pill_button, popup_header};
+use crate::components::{icon_pill_button, popup_header, primary_pill_button, secondary_pill_button};
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -1875,13 +1875,8 @@ impl SettingsPage {
                         )
                         .when(!self.show_provider_form, |this| {
                             this.child(
-                                Button::new("settings-add-provider")
+                                primary_pill_button("settings-add-provider", "Add Provider")
                                     .icon(Icon::new(IconName::Plus).xsmall())
-                                    .label("Add Provider")
-                                    .primary()
-                                    .h(px(34.))
-                                    .px_4()
-                                    .rounded_full()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_provider_form(window, cx);
                                     })),
@@ -2304,11 +2299,8 @@ impl SettingsPage {
                                     .child(Self::render_input_box(&self.prov_model_search_input, cx)),
                             )
                             .child(
-                                Button::new("prov-fetch-models")
+                                secondary_pill_button("prov-fetch-models", "Sync from API")
                                     .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                    .label("Sync from API")
-                                    .secondary()
-                                    .small()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.fetch_models_for_form(cx);
                                     })),
