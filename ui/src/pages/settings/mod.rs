@@ -3974,16 +3974,8 @@ impl SettingsPage {
                                         })),
                                 )
                                 .child(
-                                    Button::new("auto-check-updates")
+                                    secondary_pill_button("auto-check-updates", "Check Updates")
                                         .icon(Icon::new(IconName::RefreshCw).size_3p5())
-                                        .label("Check Updates")
-                                        .secondary()
-                                        .h(px(34.))
-                                        .px_4()
-                                        .rounded_full()
-                                        .bg(cx.theme().background)
-                                        .border_1()
-                                        .border_color(cx.theme().input)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.check_for_updates(cx);
                                         })),
