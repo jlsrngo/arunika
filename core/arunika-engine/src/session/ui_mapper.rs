@@ -397,6 +397,13 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                     } else {
                         "completed"
                     };
+                    let output = p
+                        .pointer("/state/output")
+                        .or_else(|| p.pointer("/state/content/0/text"))
+                        .or_else(|| p.pointer("/state/structured"))
+                        .or_else(|| p.get("output"))
+                        .or_else(|| p.get("result"))
+                        .unwrap_or(&Value::Null);
                     let label = format_tool_step_label(tool_name, input, status == "completed");
                     execution_steps.push(json!({
                         "id": format!("tool-{}-{}", idx, execution_steps.len()),
@@ -404,6 +411,8 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                         "status": status,
                         "iconType": "tool",
                         "toolName": tool_name,
+                        "input": input,
+                        "output": output,
                     }));
                 }
             }
