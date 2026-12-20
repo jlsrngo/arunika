@@ -1,3 +1,4 @@
+use crate::components::{modal_backdrop, popup_card, popup_header};
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
@@ -123,28 +124,14 @@ impl Render for WorkspaceSettingsModal {
             ),
         ];
 
-        div()
+        modal_backdrop()
             .id("workspace-settings-backdrop")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(gpui_kit::hsla(0., 0., 0., 0.55))
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.emit(WorkspaceSettingsEvent::CloseRequested);
             }))
             .child(
-                div()
+                popup_card(460., cx)
                     .id("workspace-settings-card")
-                    .v_flex()
-                    .w(px(460.))
-                    .gap_4()
-                    .p_5()
-                    .rounded(px(12.))
-                    .bg(cx.theme().popover)
-                    .border_1()
-                    .border_color(cx.theme().border)
                     .on_click(|_, _, cx| {
                         cx.stop_propagation();
                     })
@@ -154,24 +141,7 @@ impl Render for WorkspaceSettingsModal {
                             .w_full()
                             .items_center()
                             .justify_between()
-                            .child(
-                                div()
-                                    .v_flex()
-                                    .gap_0p5()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_semibold()
-                                            .text_color(cx.theme().foreground)
-                                            .child("Workspace Settings"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(ws_label),
-                                    ),
-                            )
+                            .child(popup_header("Workspace Settings", ws_label, cx))
                             .child(
                                 Button::new("workspace-settings-close")
                                     .icon(IconName::Close)
