@@ -418,8 +418,8 @@ impl KnowledgePage {
             72,
         );
         let visible_ids: BTreeSet<String> = filtered.iter().map(|n| n.id.clone()).collect();
-        let canvas_w = 1280.0 * self.zoom_scale;
-        let canvas_h = 840.0 * self.zoom_scale;
+        let canvas_w = 1600.0 * self.zoom_scale;
+        let canvas_h = 1050.0 * self.zoom_scale;
         let layout = compute_cluster_layout(&filtered, canvas_w, canvas_h);
         let path_edges = build_path_edge_set(&self.highlighted_path);
         let path_nodes: BTreeSet<String> = self.highlighted_path.iter().cloned().collect();
@@ -619,7 +619,15 @@ impl KnowledgePage {
                             .id("kg-graph-scroll")
                             .flex_1()
                             .min_h_0()
-                            .overflow_scroll()
+                            .overflow_scrollbar()
+                            .on_scroll_wheel(cx.listener(|this, ev: &gpui_kit::ScrollWheelEvent, _, cx| {
+                                if ev.modifiers.control {
+                                    let dy = ev.delta.pixel_delta(px(16.)).y.as_f32();
+                                    let step = if dy > 0.0 { 0.1 } else { -0.1 };
+                                    this.zoom_scale = (this.zoom_scale + step).clamp(0.45, 2.2);
+                                    cx.notify();
+                                }
+                            }))
                             .p_4()
                             .child(
                                 div()
