@@ -107,8 +107,9 @@ pub fn modal_backdrop() -> Div {
 pub fn popup_card(width_px: f32, cx: &App) -> Div {
     div()
         .v_flex()
-        .w(px(width_px))
-        .max_w_full()
+        .w(gpui_kit::relative(0.75))
+        .max_w(px(width_px.max(960.)))
+        .max_h(gpui_kit::relative(0.75))
         .gap_4()
         .p_5()
         .rounded(px(14.))
