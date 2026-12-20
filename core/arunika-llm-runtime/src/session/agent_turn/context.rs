@@ -46,9 +46,16 @@ pub(super) fn prepare_turn_context(
         day_of_week
     );
 
+    let mut instruction_sources = std::collections::BTreeMap::new();
+    instruction_sources.insert(
+        "core/date".to_string(),
+        format!("{} ({})", today_date_str, day_of_week),
+    );
+
     if let Some(doc_block) = rt.host().workspace_documents_block(workspace_dir) {
         sys_prompt.push_str("\n\n");
         sys_prompt.push_str(&doc_block);
+        instruction_sources.insert("core/workspace_documents".to_string(), doc_block);
     }
 
     if let Some(skills_block) = rt
@@ -58,16 +65,19 @@ pub(super) fn prepare_turn_context(
     {
         sys_prompt.push_str("\n\n");
         sys_prompt.push_str(&skills_block);
+        instruction_sources.insert("core/skills".to_string(), skills_block);
     }
 
     if let Some(instr_block) = crate::session::instructions::render_instructions_block(workspace_dir) {
         sys_prompt.push_str("\n\n");
         sys_prompt.push_str(&instr_block);
+        instruction_sources.insert("core/instructions".to_string(), instr_block);
     }
 
     if let Some(mcp_block) = rt.tools().mcp_instructions_block(workspace_dir) {
         sys_prompt.push_str("\n\n");
         sys_prompt.push_str(&mcp_block);
+        instruction_sources.insert("core/mcp".to_string(), mcp_block);
     }
 
     if let Some(soul) = rt.get_soul_prompt() {
@@ -75,6 +85,7 @@ pub(super) fn prepare_turn_context(
             "\n\n<soul source=\"~/.arunika/memories/SOUL.md\">\n{}\n</soul>",
             soul
         ));
+        instruction_sources.insert("core/soul".to_string(), soul);
     }
 
     if let Some(user_mem) = rt.get_user_memory() {
@@ -82,6 +93,7 @@ pub(super) fn prepare_turn_context(
             "\n\n<user_memory source=\"~/.arunika/memories/USER.md\">\n{}\n</user_memory>",
             user_mem
         ));
+        instruction_sources.insert("core/user_memory".to_string(), user_mem);
     }
 
     let living_mem = rt.get_living_memory_for_workspace(workspace_dir);
@@ -91,6 +103,7 @@ pub(super) fn prepare_turn_context(
             "\n\n<living_memory source=\".arunika/MEMORY.md\" workspace=\"{}\">\n{}\n</living_memory>",
             workspace_dir, bounded_mem
         ));
+        instruction_sources.insert("core/living_memory".to_string(), bounded_mem);
     }
 
     let active_kn = rt.host().active_knowledge(workspace_dir);
@@ -99,13 +112,49 @@ pub(super) fn prepare_turn_context(
             "\n\n<knowledge_index>\n{}\nUse search/read tools only when full note contents are needed.\n</knowledge_index>",
             index_text
         ));
+        instruction_sources.insert("core/knowledge_index".to_string(), index_text);
     }
+
+    let prev_hashes: std::collections::BTreeMap<String, String> = rt.with_store(|store| {
+        store
+            .sessions
+            .get(session_id)
+            .and_then(|s| s.get("instructionHashes"))
+            .and_then(|v| v.as_object())
+            .map(|obj| {
+                obj.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    let had_prev_hashes = !prev_hashes.is_empty();
+    let delta = crate::session::instruction_delta::compute_instruction_delta(
+        &instruction_sources,
+        &prev_hashes,
+    );
+    rt.with_store(|store| {
+        if let Some(s) = store.sessions.get_mut(session_id) {
+            s["instructionHashes"] = json!(delta.hashes);
+            rt.save_store(store);
+        }
+    });
 
     let prev_agent = history
         .iter()
         .rev()
         .find_map(|m| m.get("agent").and_then(|v| v.as_str()));
     let mut turn_reminders = vec![format!("Current local time: {}", current_time_str)];
+    if had_prev_hashes {
+        if let Some(delta_text) = crate::session::instruction_delta::format_instruction_delta(&delta) {
+            turn_reminders.push(delta_text);
+        }
+    }
+    if let Some(transition) =
+        crate::session::instruction_delta::agent_transition_text(&agent.name, prev_agent)
+    {
+        turn_reminders.push(transition);
+    }
     if let Some(reminder) =
         crate::session::agent::plan_reminder_for_turn(&agent.name, prev_agent, provider_id, model_id)
     {

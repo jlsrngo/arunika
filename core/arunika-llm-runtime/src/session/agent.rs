@@ -755,11 +755,35 @@ pub fn model_prompt_overlay(provider_id: &str, model_id: &str) -> Option<&'stati
     }
 }
 
+pub fn render_tool_guidance(prompt: &str, tools: &[String]) -> String {
+    let mut lines: Vec<&'static str> = Vec::new();
+    let has = |name: &str| tools.iter().any(|t| t == name);
+    if has("bash") || has("shell") {
+        lines.push("- Prefer dedicated native tools over shell commands; fall back to bash/shell only when native tools cannot complete the task.");
+        lines.push("- Do not chain shell commands with noisy separators like `echo \"====\";` or `printf '---'`.");
+    }
+    if has("write") {
+        lines.push("- Use `write` to create new files or completely replace existing file content.");
+    }
+    if has("edit") {
+        lines.push("- Use `edit` for targeted changes to existing text files instead of rewriting the whole file.");
+    }
+    if has("apply_patch") {
+        lines.push("- Use `apply_patch` for targeted changes to text files when `edit`/`write` are unavailable.");
+    }
+    if lines.is_empty() {
+        prompt.replace("\n${ARUNIKA_TOOL_GUIDANCE}", "").replace("${ARUNIKA_TOOL_GUIDANCE}", "")
+    } else {
+        prompt.replace("${ARUNIKA_TOOL_GUIDANCE}", &lines.join("\n"))
+    }
+}
+
 pub fn select_model_prompt(provider_id: &str, model_id: &str) -> String {
-    match model_prompt_overlay(provider_id, model_id) {
+    let base = match model_prompt_overlay(provider_id, model_id) {
         Some(overlay) => format!("{}\n\n{}", BASE_PROMPT.trim(), overlay.trim()),
         None => BASE_PROMPT.trim().to_string(),
-    }
+    };
+    render_tool_guidance(&base, &[])
 }
 
 pub fn plan_reminder_for_turn(
@@ -798,11 +822,18 @@ mod tests {
             ("openrouter", "metadata-llm"),
         ] {
             let prompt = select_model_prompt(p, m);
-            assert!(prompt.starts_with(BASE_PROMPT.trim()));
+            assert!(prompt.starts_with(&render_tool_guidance(BASE_PROMPT.trim(), &[])));
             assert!(prompt.contains("open_document_app"));
             assert!(!prompt.contains("{{"));
             assert!(!prompt.contains("${"));
         }
+        let with_tools = render_tool_guidance(
+            BASE_PROMPT.trim(),
+            &["bash".to_string(), "edit".to_string()],
+        );
+        assert!(with_tools.contains("Prefer dedicated native tools over shell commands"));
+        assert!(with_tools.contains("Use `edit` for targeted changes"));
+        assert!(!with_tools.contains("${ARUNIKA_TOOL_GUIDANCE}"));
         assert!(model_prompt_overlay("openai", "gpt-5").is_some());
         assert!(model_prompt_overlay("moonshot", "k2").is_some());
         assert!(model_prompt_overlay("openrouter", "metadata-llm").is_none());

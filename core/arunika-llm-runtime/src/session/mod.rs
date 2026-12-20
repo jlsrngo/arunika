@@ -3,6 +3,7 @@ pub mod agent_turn;
 pub mod command;
 pub mod compaction;
 pub mod doom_loop;
+pub mod instruction_delta;
 pub mod instructions;
 pub mod memory;
 pub mod model;
