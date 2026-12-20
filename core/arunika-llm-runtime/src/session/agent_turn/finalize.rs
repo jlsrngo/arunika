@@ -293,6 +293,22 @@ pub(super) async fn finalize_agent_turn(params: FinalizeTurnParams<'_>) -> Strin
         }
     }
 
+    if !aborted && !terminal_error {
+        if let Some(last_user) = chat_messages.iter().rev().find_map(|m| {
+            if m.get("role").and_then(|v| v.as_str()) == Some("user") {
+                m.get("content").and_then(|v| v.as_str())
+            } else {
+                None
+            }
+        }) {
+            let _ = crate::arunika::candidates::observe_user_turn_for_memory(
+                workspace_dir,
+                session_id,
+                last_user,
+            );
+        }
+    }
+
     rt.emit_event(
         workspace_dir,
         "session.next.step.ended",
