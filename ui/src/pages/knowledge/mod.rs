@@ -482,9 +482,10 @@ impl KnowledgePage {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .px_4()
-                            .pt_16()
-                            .pb_2()
+                            .px_5()
+                            .py_2p5()
+                            .border_b_1()
+                            .border_color(cx.theme().border)
                             .child(
                                 div()
                                     .h_flex()
@@ -912,8 +913,7 @@ impl KnowledgePage {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .p_6()
-            .pt_16()
+            .p_4()
             .v_flex()
             .gap_4()
             .child(
@@ -1000,8 +1000,7 @@ impl KnowledgePage {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .p_6()
-            .pt_16()
+            .p_4()
             .v_flex()
             .gap_2()
             .children(filtered.into_iter().enumerate().map(|(ix, n)| {
@@ -1108,8 +1107,7 @@ impl KnowledgePage {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .p_6()
-            .pt_16()
+            .p_4()
             .v_flex()
             .gap_4()
             .child(
@@ -1235,15 +1233,35 @@ impl KnowledgePage {
                     .child(
                         div()
                             .h_flex()
+                            .w_full()
                             .items_center()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.memory_entry_input).small()))
+                            .px_3()
+                            .py_1p5()
+                            .rounded_full()
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        Input::new(&self.memory_entry_input)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .small(),
+                                    ),
+                            )
                             .child(
                                 Button::new("mem-add-btn")
-                                    .label("Add Note")
+                                    .icon(Icon::new(IconName::Plus).small())
                                     .primary()
                                     .small()
+                                    .w(px(28.))
+                                    .h(px(28.))
                                     .rounded(ButtonRounded::Size(px(999.)))
+                                    .tooltip("Add Note")
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         let txt = this
                                             .memory_entry_input
@@ -1451,7 +1469,7 @@ impl Render for KnowledgePage {
                     .w_full()
                     .h_flex()
                     .items_center()
-                    .justify_between()
+                    .justify_center()
                     .gap_3()
                     .px_5()
                     .py_3()

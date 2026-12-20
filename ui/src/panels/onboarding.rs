@@ -211,7 +211,7 @@ impl MemoryOnboardingModal {
         }
         let reply = self.input.read(cx).value().trim().to_string();
         if reply.is_empty() {
-            self.error_text = Some("Tulis jawaban singkat dulu atau pilih preset di atas.".into());
+            self.error_text = Some("Type a short reply or click a quick choice above.".into());
             cx.notify();
             return;
         }
@@ -246,8 +246,15 @@ impl MemoryOnboardingModal {
                         }
                     };
                     if sid.is_empty() {
-                        return Err("Gagal membuat sesi onboarding.".to_string());
+                        return Err("Failed to create onboarding session.".to_string());
                     }
+                    let prev_assistant_count = eng_bg
+                        .engine()
+                        .list_session_messages(&sid, true, false, 0, 50)
+                        .data
+                        .iter()
+                        .filter(|m| m.get("role").and_then(|v| v.as_str()) == Some("assistant"))
+                        .count();
                     let send_res = eng_bg
                         .engine()
                         .send_prompt(SendPromptOptions {
@@ -264,12 +271,13 @@ impl MemoryOnboardingModal {
                     let mut assistant_text = String::new();
                     for _ in 0..90 {
                         let page = eng_bg.engine().list_session_messages(&sid, true, false, 0, 50);
-                        if let Some(last) = page
+                        let assistants: Vec<&Value> = page
                             .data
                             .iter()
-                            .rev()
-                            .find(|m| m.get("role").and_then(|v| v.as_str()) == Some("assistant"))
-                        {
+                            .filter(|m| m.get("role").and_then(|v| v.as_str()) == Some("assistant"))
+                            .collect();
+                        if assistants.len() > prev_assistant_count {
+                            if let Some(last) = assistants.last() {
                             let txt = last
                                 .get("content")
                                 .and_then(|v| v.as_str())
@@ -288,6 +296,7 @@ impl MemoryOnboardingModal {
                             }
                             if !err.is_empty() {
                                 return Err(err);
+                            }
                             }
                         }
                         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
