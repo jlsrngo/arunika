@@ -1,5 +1,6 @@
 pub mod model;
 
+use crate::components::{icon_pill_button, pill_button, pill_group};
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
@@ -494,12 +495,7 @@ impl KnowledgePage {
                                     .gap_1()
                                     .children(kind_pills.into_iter().enumerate().map(|(ix, (k, label))| {
                                         let active = self.kind_filter == k;
-                                        Button::new(("kg-kind", ix))
-                                            .label(label)
-                                            .small()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .when(active, |b| b.secondary())
-                                            .when(!active, |b| b.ghost())
+                                        pill_button(("kg-kind", ix), label, active)
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.kind_filter = k;
                                                 cx.notify();
@@ -1163,12 +1159,7 @@ impl KnowledgePage {
                             .border_color(cx.theme().border)
                             .children(tabs.into_iter().enumerate().map(|(ix, (id, label, used, max))| {
                                 let is_sel = active_target == id;
-                                Button::new(("mem-tab", ix))
-                                    .label(format!("{} ({}/{})", label, used, max))
-                                    .small()
-                                    .rounded(ButtonRounded::Size(px(999.)))
-                                    .when(is_sel, |b| b.secondary())
-                                    .when(!is_sel, |b| b.ghost())
+                                    pill_button(("mem-tab", ix), format!("{} ({}/{})", label, used, max), is_sel)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.memory_target = id;
                                         cx.notify();
@@ -1533,23 +1524,10 @@ impl Render for KnowledgePage {
                             )
                             .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
                             .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .p_1()
-                                    .rounded_full()
-                                    .bg(cx.theme().tab_bar)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
+                                pill_group(cx)
                                     .children(nav_tabs.into_iter().enumerate().map(|(ix, (m, label))| {
                                         let active = mode == m;
-                                        Button::new(("kg-mode-tab", ix))
-                                            .label(label)
-                                            .small()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .when(active, |b| b.secondary())
-                                            .when(!active, |b| b.ghost())
+                                        pill_button(("kg-mode-tab", ix), label, active)
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.view_mode = m;
                                                 if m == KnowledgeViewMode::Memory {
@@ -1561,12 +1539,11 @@ impl Render for KnowledgePage {
                             )
                             .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
                             .child(
-                                Button::new("kg-rebuild-btn")
-                                    .icon(Icon::new(IconName::RefreshCw).small())
-                                    .secondary()
-                                    .small()
-                                    .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip(if self.rebuilding { "Scanning..." } else { "Rebuild Graph" })
+                                icon_pill_button(
+                                    "kg-rebuild-btn",
+                                    IconName::RefreshCw,
+                                    if self.rebuilding { "Scanning..." } else { "Rebuild Graph" },
+                                )
                                     .rounded(ButtonRounded::Size(px(999.)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.rebuild_graph(false, cx);
