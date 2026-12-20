@@ -870,6 +870,15 @@ impl ChatPanel {
             }
         }
         match evt_type {
+            "session.updated" => {
+                if let Some(title) = props.get("title").and_then(|v| v.as_str()) {
+                    let trimmed = title.trim();
+                    if !trimmed.is_empty() {
+                        self.active_title = trimmed.to_string().into();
+                        cx.notify();
+                    }
+                }
+            }
             "session.next.text.delta" => {
                 if let Some(delta) = props.get("delta").and_then(|v| v.as_str()) {
                     if !delta.is_empty() {
@@ -1535,7 +1544,53 @@ impl Render for ChatPanel {
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.create_new_chat(cx);
                                     })),
-                            ),
+                            )
+                            .child({
+                                let entity = cx.entity().clone();
+                                Button::new("chat-session-menu")
+                                    .icon(IconName::Ellipsis)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Session Options")
+                                    .dropdown_menu(move |menu, _, _| {
+                                        let e_del = entity.clone();
+                                        let e_hist = entity.clone();
+                                        menu.item(
+                                            PopupMenuItem::new("Rename Session").on_click(
+                                                move |_, _, cx| {
+                                                    e_hist.update(cx, |_, cx| {
+                                                        cx.emit(ChatPanelEvent::OpenSearchSessions);
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new("Delete Session").on_click(
+                                                move |_, _, cx| {
+                                                    e_del.update(cx, |panel, cx| {
+                                                        if let Some(sid) =
+                                                            panel.active_session_id.take()
+                                                        {
+                                                            let eng = panel.engine.clone();
+                                                            let _ = eng.spawn_bg(async move {
+                                                                let _ = eng
+                                                                    .dispatch_json(
+                                                                        "DELETE",
+                                                                        &format!("/session/{}", sid),
+                                                                        serde_json::Value::Null,
+                                                                    )
+                                                                    .await;
+                                                            });
+                                                        }
+                                                        panel.messages.clear();
+                                                        panel.active_title = "New Session".into();
+                                                        cx.notify();
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                    })
+                            }),
                     ),
             )
             .when_some(self.todo_summary.clone(), |this, summary| {
