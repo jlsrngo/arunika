@@ -199,6 +199,14 @@ fn classify_plugin(path: &Path) -> Option<PluginKind> {
     if name.starts_with('.') {
         return None;
     }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        if matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "js" | "mjs" | "cjs" | "ts" | "mts"
+        ) {
+            return Some(PluginKind::NodeJs);
+        }
+    }
     let mode = path.metadata().ok()?.permissions().mode();
     if mode & 0o111 != 0 {
         Some(PluginKind::Direct)
