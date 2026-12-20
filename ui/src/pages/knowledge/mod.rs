@@ -820,21 +820,13 @@ impl KnowledgePage {
                                 .flex_wrap()
                                 .gap_1p5()
                                 .child(
-                                    Button::new("kg-btn-affected")
-                                        .label("Affected")
-                                        .secondary()
-                                        .xsmall()
-                                        .rounded(ButtonRounded::Size(px(999.)))
+                                    pill_button("kg-btn-affected", "Affected", false)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.load_affected(nid_aff.clone(), cx);
                                         })),
                                 )
                                 .child(
-                                    Button::new("kg-btn-path-start")
-                                        .label("Path Start")
-                                        .secondary()
-                                        .xsmall()
-                                        .rounded(ButtonRounded::Size(px(999.)))
+                                    pill_button("kg-btn-path-start", "Path Start", false)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.path_start_id = Some(nid_start.clone());
                                             this.banner = Some((true, "Start node set. Select another node and click Path End.".into()));
@@ -843,11 +835,7 @@ impl KnowledgePage {
                                 )
                                 .when_some(has_start, |d, start_id| {
                                     d.child(
-                                        Button::new("kg-btn-path-end")
-                                            .label("Path End")
-                                            .primary()
-                                            .xsmall()
-                                            .rounded(ButtonRounded::Size(px(999.)))
+                                        pill_button("kg-btn-path-end", "Path End", true)
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.load_shortest_path(start_id.clone(), nid_end.clone(), cx);
                                             })),
