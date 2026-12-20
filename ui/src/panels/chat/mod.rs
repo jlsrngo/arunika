@@ -1613,7 +1613,9 @@ impl Render for ChatPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .p_3()
+                    .pl_3()
+                    .pr_6()
+                    .py_3()
                     .v_flex()
                     .gap_2()
                     .when(self.messages.is_empty(), |this| {
