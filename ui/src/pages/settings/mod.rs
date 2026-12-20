@@ -2826,16 +2826,11 @@ impl SettingsPage {
                                 })),
                         )
                         .child(
-                            Button::new("cli-harvest-all")
+                            secondary_pill_button(
+                                "cli-harvest-all",
+                                if self.cli_busy { "Scanning..." } else { "Scan All Agents" },
+                            )
                                 .icon(Icon::new(IconName::RefreshCw).size_3p5())
-                                .label(if self.cli_busy {
-                                    "Scanning..."
-                                } else {
-                                    "Scan All Agents"
-                                })
-                                .secondary()
-                                .h(px(34.))
-                                .px_4()
                                 .rounded_full()
                                 .bg(cx.theme().background)
                                 .border_1()
@@ -3466,16 +3461,11 @@ impl SettingsPage {
                         .border_t_1()
                         .border_color(cx.theme().border)
                         .child(
-                            Button::new(SharedString::from(format!("cli-rtok-{}", cli.id)))
+                            secondary_pill_button(
+                                SharedString::from(format!("cli-rtok-{}", cli.id)),
+                                "Refresh token",
+                            )
                                 .icon(Icon::new(IconName::RefreshCw).size_3p5())
-                                .label("Refresh token")
-                                .secondary()
-                                .h(px(34.))
-                                .px_4()
-                                .rounded_full()
-                                .bg(cx.theme().background)
-                                .border_1()
-                                .border_color(cx.theme().input)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.refresh_cli_action(
                                         "/api/providers/local-cli/refresh",
