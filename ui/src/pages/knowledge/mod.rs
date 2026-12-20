@@ -494,7 +494,7 @@ impl KnowledgePage {
                                         let active = self.kind_filter == k;
                                         Button::new(("kg-kind", ix))
                                             .label(label)
-                                            .xsmall()
+                                            .small()
                                             .rounded(ButtonRounded::Size(px(999.)))
                                             .when(active, |b| b.primary())
                                             .when(!active, |b| b.ghost())
@@ -508,7 +508,7 @@ impl KnowledgePage {
                                             Button::new("kg-clear-cluster")
                                                 .label(format!("Cluster {} x", cid + 1))
                                                 .secondary()
-                                                .xsmall()
+                                                .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.cluster_filter = None;
@@ -521,21 +521,31 @@ impl KnowledgePage {
                                 div()
                                     .h_flex()
                                     .items_center()
-                                    .gap_1()
-                                    .text_xs()
-                                    .font_features(tabular_nums())
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{} nodes · {} edges · {} clusters",
-                                        self.graph.nodes.len(),
-                                        self.graph.edges.len(),
-                                        self.graph.clusters.len()
-                                    ))
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_full()
+                                            .bg(cx.theme().secondary)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .text_xs()
+                                            .font_features(tabular_nums())
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "{} nodes · {} edges · {} clusters",
+                                                self.graph.nodes.len(),
+                                                self.graph.edges.len(),
+                                                self.graph.clusters.len()
+                                            )),
+                                    )
                                     .child(
                                         Button::new("kg-zoom-out")
                                             .label("-")
-                                            .ghost()
-                                            .xsmall()
+                                            .secondary()
+                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.zoom_scale = (this.zoom_scale - 0.15).max(0.6);
                                                 cx.notify();
@@ -544,8 +554,9 @@ impl KnowledgePage {
                                     .child(
                                         Button::new("kg-zoom-in")
                                             .label("+")
-                                            .ghost()
-                                            .xsmall()
+                                            .secondary()
+                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.zoom_scale = (this.zoom_scale + 0.15).min(1.8);
                                                 cx.notify();
