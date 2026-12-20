@@ -302,7 +302,8 @@ pub fn build_pdf_map_from_bytes(file_path: &str, data: &[u8], max_pages: Option<
     }
 
     if page_texts.is_empty() {
-        let fallback = extract_pdf_text_from_stream(&raw_latin1);
+        let raw_fallback = String::from_utf8_lossy(data);
+        let fallback = extract_pdf_text_from_stream(&raw_fallback);
         if !fallback.is_empty() {
             page_texts.push(fallback);
         }
