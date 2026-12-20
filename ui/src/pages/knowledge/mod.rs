@@ -878,6 +878,13 @@ impl KnowledgePage {
                                 )
                                 .children(incoming.into_iter().enumerate().map(|(ix, e)| {
                                     let jump = e.source.clone();
+                                    let label = self
+                                        .graph
+                                        .nodes
+                                        .iter()
+                                        .find(|n| n.id == e.source)
+                                        .map(|n| n.label.as_str())
+                                        .unwrap_or(&e.source);
                                     div()
                                         .id(("kg-in", ix))
                                         .text_size(px(11.))
@@ -888,7 +895,7 @@ impl KnowledgePage {
                                             this.selected_node_id = Some(jump.clone());
                                             cx.notify();
                                         }))
-                                        .child(format!("<- {} ({})", e.source, e.kind))
+                                        .child(format!("<- {} ({})", label, e.kind))
                                 })),
                         )
                         .child(
@@ -904,6 +911,13 @@ impl KnowledgePage {
                                 )
                                 .children(outgoing.into_iter().enumerate().map(|(ix, e)| {
                                     let jump = e.target.clone();
+                                    let label = self
+                                        .graph
+                                        .nodes
+                                        .iter()
+                                        .find(|n| n.id == e.target)
+                                        .map(|n| n.label.as_str())
+                                        .unwrap_or(&e.target);
                                     div()
                                         .id(("kg-out", ix))
                                         .text_size(px(11.))
@@ -914,7 +928,7 @@ impl KnowledgePage {
                                             this.selected_node_id = Some(jump.clone());
                                             cx.notify();
                                         }))
-                                        .child(format!("-> {} ({})", e.target, e.kind))
+                                        .child(format!("-> {} ({})", label, e.kind))
                                 })),
                         ),
                 )
