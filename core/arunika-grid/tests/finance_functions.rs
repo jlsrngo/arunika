@@ -390,31 +390,131 @@ fn optional_libreoffice_soffice_oracle() {
         return;
     };
 
-    let mut eng = GridEngine::new("Oracle", 10, 5);
+    let mut eng = GridEngine::new("Oracle", 12, 5);
     eng.set_cell(CellRef::new(0, 0), GridValue::Number(100.0));
     eng.set_cell(CellRef::new(1, 0), GridValue::Number(200.0));
+    eng.set_cell(CellRef::new(0, 1), GridValue::from_input("Sales"));
+    eng.set_cell(CellRef::new(1, 1), GridValue::from_input("Ops"));
     eng.set_cell(CellRef::new(2, 0), GridValue::from_input("=SUM(A1:A2)"));
     eng.set_cell(CellRef::new(3, 0), GridValue::from_input("=100*10%"));
     eng.set_cell(CellRef::new(4, 0), GridValue::from_input("=ROUNDUP(3.211,2)"));
-    let expected = [
-        eng.get_cell(CellRef::new(2, 0)),
-        eng.get_cell(CellRef::new(3, 0)),
-        eng.get_cell(CellRef::new(4, 0)),
-    ];
+    eng.set_cell(CellRef::new(5, 0), GridValue::from_input("=ROUNDDOWN(3.299,2)"));
+    eng.set_cell(CellRef::new(6, 0), GridValue::from_input("=SUMIFS(A1:A2, B1:B2, \"Sales\")"));
+    eng.set_cell(CellRef::new(7, 0), GridValue::from_input("=DATE(2024, 1, 15)"));
+    eng.set_cell(CellRef::new(8, 0), GridValue::from_input("=EOMONTH(DATE(2024, 1, 15), 1)"));
+    eng.set_cell(CellRef::new(9, 0), GridValue::from_input("=ROUND(PMT(0.08/12, 10, 10000), 2)"));
+
+    let rows = [2u32, 3, 4, 5, 6, 7, 8, 9];
+    let expected: Vec<f64> = rows
+        .iter()
+        .map(|&r| match eng.get_cell(CellRef::new(r, 0)) {
+            GridValue::Number(n) => n,
+            other => panic!("expected number at row {}, got {other:?}", r + 1),
+        })
+        .collect();
 
     let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
     let dir = std::env::temp_dir().join(format!("arunika_soffice_oracle_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let out_dir = dir.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
     let in_path = dir.join("in.xlsx");
     std::fs::write(&in_path, bytes).unwrap();
-    let status = Command::new(bin)
+    let status = Command::new(&bin)
         .args(["--headless", "--convert-to", "xlsx", "--outdir"])
-        .arg(&dir)
+        .arg(&out_dir)
         .arg(&in_path)
         .status()
         .unwrap();
-    assert!(status.success());
+    assert!(status.success(), "soffice conversion failed");
+
+    let lo_bytes = std::fs::read(out_dir.join("in.xlsx")).unwrap();
+    let lo_eng = import_xlsx_bytes(&lo_bytes).unwrap();
+    for (i, &r) in rows.iter().enumerate() {
+        let lo_val = match lo_eng.get_cell(CellRef::new(r, 0)) {
+            GridValue::Number(n) => n,
+            other => panic!("LibreOffice returned non-number at row {}: {other:?}", r + 1),
+        };
+        assert!(
+            (expected[i] - lo_val).abs() < 1e-9,
+            "mismatch at row {}: arunika={} libreoffice={}",
+            r + 1,
+            expected[i],
+            lo_val
+        );
+    }
+
+    if let Ok(pdf_dir) = std::env::var("ARUNIKA_PDF_CHECK_DIR") {
+        let mut rep = GridEngine::new("Laporan", 12, 4);
+        rep.set_cell(CellRef::new(0, 0), GridValue::from_input("Komponen Laporan"));
+        rep.set_cell(CellRef::new(0, 1), GridValue::from_input("Nilai (Rp)"));
+        rep.set_cell(CellRef::new(0, 2), GridValue::from_input("Tanggal / Keterangan"));
+        rep.set_cell(CellRef::new(1, 0), GridValue::from_input("Penjualan Domestik"));
+        rep.set_cell(CellRef::new(1, 1), GridValue::Number(125000000.50));
+        rep.set_cell(CellRef::new(1, 2), GridValue::from_input("=DATE(2024,1,15)"));
+        rep.set_cell(CellRef::new(2, 0), GridValue::from_input("Penjualan Ekspor"));
+        rep.set_cell(CellRef::new(2, 1), GridValue::Number(87500000.25));
+        rep.set_cell(CellRef::new(2, 2), GridValue::from_input("=EOMONTH(C2,1)"));
+        rep.set_cell(CellRef::new(3, 0), GridValue::from_input("Diskon 10%"));
+        rep.set_cell(CellRef::new(3, 1), GridValue::from_input("=ROUND(-B2*10%,2)"));
+        rep.set_cell(CellRef::new(3, 2), GridValue::from_input("Potongan promo"));
+        rep.set_cell(CellRef::new(4, 0), GridValue::from_input("Total Pendapatan Bersih"));
+        rep.set_cell(CellRef::new(4, 1), GridValue::from_input("=SUM(B2:B4)"));
+        rep.set_cell(CellRef::new(4, 2), GridValue::from_input("Final"));
+        rep.resize_column(0, 210.0);
+        rep.resize_column(1, 160.0);
+        rep.resize_column(2, 150.0);
+        let hdr = arunika_grid::CellStyle {
+            bold: true,
+            fill_hex: Some("1F4E79".to_string()),
+            font_color_hex: Some("FFFFFF".to_string()),
+            font_family: Some("Calibri".to_string()),
+            font_size: Some(11),
+            align: Some(arunika_grid::TextAlign::Center),
+            border: Some(arunika_grid::BorderStyle::Thin),
+            border_color_hex: Some("1F4E79".to_string()),
+            ..Default::default()
+        };
+        let num = arunika_grid::CellStyle {
+            num_fmt: Some("#,##0.00_);(#,##0.00)".to_string()),
+            align: Some(arunika_grid::TextAlign::Right),
+            border: Some(arunika_grid::BorderStyle::Thin),
+            border_color_hex: Some("D0D7DE".to_string()),
+            ..Default::default()
+        };
+        let dt = arunika_grid::CellStyle {
+            num_fmt: Some("yyyy-mm-dd".to_string()),
+            align: Some(arunika_grid::TextAlign::Center),
+            border: Some(arunika_grid::BorderStyle::Thin),
+            border_color_hex: Some("D0D7DE".to_string()),
+            ..Default::default()
+        };
+        let tot = arunika_grid::CellStyle {
+            bold: true,
+            num_fmt: Some("#,##0.00_);(#,##0.00)".to_string()),
+            fill_hex: Some("F2F5F9".to_string()),
+            align: Some(arunika_grid::TextAlign::Right),
+            border: Some(arunika_grid::BorderStyle::Double),
+            border_color_hex: Some("1F4E79".to_string()),
+            ..Default::default()
+        };
+        rep.model.set_style(arunika_grid::RangeRef::parse("A1:C1").unwrap(), hdr);
+        rep.model.set_style(arunika_grid::RangeRef::parse("B2:B4").unwrap(), num);
+        rep.model.set_style(arunika_grid::RangeRef::parse("C2:C3").unwrap(), dt);
+        rep.model.set_style(arunika_grid::RangeRef::parse("A5:C5").unwrap(), tot);
+        let rep_bytes = export_workbook_xlsx_bytes(&rep.all_sheets()).unwrap();
+        let pdf_out = std::path::PathBuf::from(&pdf_dir);
+        std::fs::create_dir_all(&pdf_out).unwrap();
+        let xlsx_p = pdf_out.join("financial_check.xlsx");
+        std::fs::write(&xlsx_p, rep_bytes).unwrap();
+        let ps = Command::new(&bin)
+            .args(["--headless", "--convert-to", "pdf", "--outdir"])
+            .arg(&pdf_out)
+            .arg(&xlsx_p)
+            .status()
+            .unwrap();
+        assert!(ps.success(), "soffice pdf conversion failed");
+    }
+
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(expected[0], GridValue::Number(300.0));
 }

@@ -57,4 +57,6 @@ Rumus lama `px / 7.5` mempersempit kolom sebesar `1.8%` sampai `5.1%` (`2.14` ka
 
 ## Verifikasi Visual PDF (`soffice`)
 
-- **Belum dijalankan**: LibreOffice (`soffice`) tidak terpasang pada mesin pengujian Windows ini.
+- **Lulus (LibreOffice `26.8.3.1`):**
+  - `optional_libreoffice_soffice_oracle` (`core/arunika-grid/tests/finance_functions.rs`) diperbaiki agar mengonversi ke `out_dir` terpisah (menghindari file-lock Windows saat menimpa input) dan membandingkan langsung 8 rumus hasil hitung ulang LibreOffice Calc (`SUM`, `100*10%`, `ROUNDUP`, `ROUNDDOWN`, `SUMIFS`, `DATE`, `EOMONTH`, `ROUND(PMT(...), 2)`) terhadap Arunika dengan toleransi `< 1e-9` — **semua lulus**.
+  - Ekspor laporan keuangan sintetis (`#,##0.00_);(#,##0.00)`, `yyyy-mm-dd`, header `#1F4E79`, baris total `BorderStyle::Double`, lebar kolom `210`/`160`/`150 px`) dikonversi lewat `soffice --headless --convert-to pdf` dan diperiksa secara visual: **0 `####`, 0 angka terpotong, border ganda dan format kurung negatif tampil tepat** (`2024-02-29` kabisat dan total `200,000,000.70` cocok).
