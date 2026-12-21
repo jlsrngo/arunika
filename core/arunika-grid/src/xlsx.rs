@@ -2740,6 +2740,124 @@ fn populate_sheet_from_xml(
             }
         }
     }
+    evaluate_data_tables(model);
+}
+
+fn eval_formula_cell_with_substitutions(
+    base: &GridModel,
+    formula_cell: CellRef,
+    subs: &[(CellRef, GridValue)],
+) -> Option<GridValue> {
+    if !base.formulas.contains_key(&formula_cell) {
+        return None;
+    }
+    let mut tmp = base.clone();
+    tmp.data_table_formulas.clear();
+    for (addr, val) in subs {
+        tmp.formulas.remove(addr);
+        tmp.cells.set(*addr, val.clone());
+    }
+    let keys: Vec<CellRef> = tmp.formulas.keys().copied().collect();
+    for _ in 0..4 {
+        let mut changed = false;
+        for addr in &keys {
+            if let Some(expr) = tmp.formulas.get(addr).cloned() {
+                let next = crate::calc::eval_formula(&tmp, &expr);
+                if tmp.get_cell(*addr) != next {
+                    tmp.cells.set(*addr, next);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    Some(tmp.get_cell(formula_cell))
+}
+
+pub fn evaluate_data_tables(model: &mut GridModel) {
+    if model.data_table_formulas.is_empty() {
+        return;
+    }
+    let snapshot = model.clone();
+    let entries: Vec<(CellRef, String)> = model
+        .data_table_formulas
+        .iter()
+        .map(|(k, v)| (*k, v.clone()))
+        .collect();
+    for (_anchor, dt_tag) in entries {
+        let Some(dt_ref) = extract_attr(&dt_tag, "ref").and_then(RangeRef::parse) else {
+            continue;
+        };
+        let is_2d = matches!(extract_attr(&dt_tag, "dt2D"), Some("1") | Some("true"));
+        let is_row = matches!(extract_attr(&dt_tag, "dtr"), Some("1") | Some("true"));
+        let r1 = extract_attr(&dt_tag, "r1")
+            .map(|s| s.replace('$', ""))
+            .and_then(|s| CellRef::parse(&s));
+        let r2 = extract_attr(&dt_tag, "r2")
+            .map(|s| s.replace('$', ""))
+            .and_then(|s| CellRef::parse(&s));
+
+        if is_2d {
+            let (Some(r1_cell), Some(r2_cell)) = (r1, r2) else {
+                continue;
+            };
+            if dt_ref.start.row == 0 || dt_ref.start.col == 0 {
+                continue;
+            }
+            let formula_cell = CellRef::new(dt_ref.start.row - 1, dt_ref.start.col - 1);
+            for r in dt_ref.start.row..=dt_ref.end.row {
+                let col_in = snapshot.get_cell(CellRef::new(r, dt_ref.start.col - 1));
+                for c in dt_ref.start.col..=dt_ref.end.col {
+                    let row_in = snapshot.get_cell(CellRef::new(dt_ref.start.row - 1, c));
+                    if let Some(val) = eval_formula_cell_with_substitutions(
+                        &snapshot,
+                        formula_cell,
+                        &[(r1_cell, row_in), (r2_cell, col_in.clone())],
+                    ) {
+                        model.cells.set(CellRef::new(r, c), val);
+                    }
+                }
+            }
+        } else if is_row {
+            let Some(r1_cell) = r1 else {
+                continue;
+            };
+            if dt_ref.start.row == 0 || dt_ref.start.col == 0 {
+                continue;
+            }
+            let formula_cell = CellRef::new(dt_ref.start.row, dt_ref.start.col - 1);
+            for c in dt_ref.start.col..=dt_ref.end.col {
+                let row_in = snapshot.get_cell(CellRef::new(dt_ref.start.row - 1, c));
+                if let Some(val) = eval_formula_cell_with_substitutions(
+                    &snapshot,
+                    formula_cell,
+                    &[(r1_cell, row_in)],
+                ) {
+                    model.cells.set(CellRef::new(dt_ref.start.row, c), val);
+                }
+            }
+        } else {
+            let Some(r1_cell) = r1 else {
+                continue;
+            };
+            if dt_ref.start.row == 0 || dt_ref.start.col == 0 {
+                continue;
+            }
+            let formula_cell = CellRef::new(dt_ref.start.row - 1, dt_ref.start.col);
+            for r in dt_ref.start.row..=dt_ref.end.row {
+                let col_in = snapshot.get_cell(CellRef::new(r, dt_ref.start.col - 1));
+                if let Some(val) = eval_formula_cell_with_substitutions(
+                    &snapshot,
+                    formula_cell,
+                    &[(r1_cell, col_in)],
+                ) {
+                    model.cells.set(CellRef::new(r, dt_ref.start.col), val);
+                }
+            }
+        }
+    }
 }
 
 fn detect_xlsx_loss_warnings(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<String> {

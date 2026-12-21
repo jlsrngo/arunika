@@ -518,3 +518,105 @@ fn optional_libreoffice_soffice_oracle() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn datatable_eval_1d_col_1d_row_and_2d_matches_libreoffice() {
+    use std::io::Write;
+    let build_zip = |sheet_xml: &[u8]| -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::FileOptions::default();
+            z.start_file("[Content_Types].xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+            )
+            .unwrap();
+            z.start_file("_rels/.rels", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            z.start_file("xl/workbook.xml", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="DT" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            )
+            .unwrap();
+            z.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            z.write_all(
+                br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            )
+            .unwrap();
+            z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            z.write_all(sheet_xml).unwrap();
+            z.finish().unwrap();
+        }
+        buf.into_inner()
+    };
+
+    let sheet_xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+<row r="1"><c r="A1"><v>10</v></c><c r="B1"><v>2</v></c><c r="C1"><f>A1*B1</f><v>20</v></c></row>
+<row r="3"><c r="C3"><f>A1*B1</f><v>20</v></c></row>
+<row r="4"><c r="B4"><v>5</v></c><c r="C4"><f t="dataTable" ref="C4:C6" r1="A1"/><v></v></c></row>
+<row r="5"><c r="B5"><v>7</v></c></row>
+<row r="6"><c r="B6"><v>9</v></c></row>
+<row r="8"><c r="F8"><v>3</v></c><c r="G8"><v>4</v></c><c r="H8"><v>5</v></c></row>
+<row r="9"><c r="E9"><f>A1*B1</f><v>20</v></c><c r="F9"><f t="dataTable" ref="F9:H9" r1="B1" dtr="1"/><v></v></c></row>
+<row r="11"><c r="B11"><f>A1*B1</f><v>20</v></c><c r="C11"><v>100</v></c><c r="D11"><v>200</v></c></row>
+<row r="12"><c r="B12"><v>3</v></c><c r="C12"><f t="dataTable" ref="C12:D13" dt2D="1" r1="A1" r2="B1"/><v></v></c></row>
+<row r="13"><c r="B13"><v>4</v></c></row>
+</sheetData></worksheet>"#;
+
+    let bytes = build_zip(sheet_xml);
+    let eng = import_xlsx_bytes(&bytes).unwrap();
+    let checks = [
+        (CellRef::new(3, 2), 10.0),
+        (CellRef::new(4, 2), 14.0),
+        (CellRef::new(5, 2), 18.0),
+        (CellRef::new(8, 5), 30.0),
+        (CellRef::new(8, 6), 40.0),
+        (CellRef::new(8, 7), 50.0),
+        (CellRef::new(11, 2), 300.0),
+        (CellRef::new(11, 3), 600.0),
+        (CellRef::new(12, 2), 400.0),
+        (CellRef::new(12, 3), 800.0),
+    ];
+    for (addr, want) in checks {
+        assert_eq!(eng.get_cell(addr), GridValue::Number(want), "at {}", addr.a1());
+    }
+
+    let soffice = if Command::new("soffice").arg("--version").output().is_ok() {
+        Some("soffice".to_string())
+    } else if std::path::Path::new(r"C:\Program Files\LibreOffice\program\soffice.exe").exists() {
+        Some(r"C:\Program Files\LibreOffice\program\soffice.exe".to_string())
+    } else {
+        None
+    };
+    if let Some(bin) = soffice {
+        let dir = std::env::temp_dir().join(format!("arunika_dt_lo_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let in_path = dir.join("dt.xlsx");
+        std::fs::write(&in_path, &bytes).unwrap();
+        let st = Command::new(bin)
+            .args(["--headless", "--convert-to", "xlsx", "--outdir"])
+            .arg(&out_dir)
+            .arg(&in_path)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let lo_bytes = std::fs::read(out_dir.join("dt.xlsx")).unwrap();
+        let lo_eng = import_xlsx_bytes(&lo_bytes).unwrap();
+        for (addr, want) in checks {
+            assert_eq!(
+                lo_eng.get_cell(addr),
+                GridValue::Number(want),
+                "LibreOffice mismatch at {}",
+                addr.a1()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
