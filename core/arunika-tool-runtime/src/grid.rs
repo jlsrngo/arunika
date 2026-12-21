@@ -1,16 +1,38 @@
 use super::resolve_isolated_path;
 use arunika_grid::{
-    apply_ir, export_workbook_xlsx_bytes, import_xlsx_bytes, CellRef, GridEngine, GridIrAction,
-    RangeRef,
+    apply_ir, export_workbook_xlsx_bytes, import_xlsx_bytes_with_warnings, CellRef, GridEngine,
+    GridIrAction, RangeRef,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 static TOOL_GRIDS: OnceLock<Mutex<HashMap<String, GridEngine>>> = OnceLock::new();
+static TOOL_GRID_WARNINGS: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
 
 fn store() -> &'static Mutex<HashMap<String, GridEngine>> {
     TOOL_GRIDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn warnings_store() -> &'static Mutex<HashMap<String, Vec<String>>> {
+    TOOL_GRID_WARNINGS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn safe_copy_xlsx_path(target: &Path) -> PathBuf {
+    let stem = target
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("workbook");
+    let new_name = if stem.ends_with(".arunika") {
+        format!("{stem}.xlsx")
+    } else {
+        format!("{stem}.arunika.xlsx")
+    };
+    match target.parent() {
+        Some(parent) => parent.join(new_name),
+        None => PathBuf::from(new_name),
+    }
 }
 
 pub fn grid_ir_tool_definition() -> Value {
@@ -124,7 +146,8 @@ pub fn grid_ir_tool_definition() -> Value {
                     },
                     "input_path": { "type": "string", "description": "Optional workspace-relative .xlsx or .csv file path to load before applying actions" },
                     "read_range": { "type": "string", "description": "Optional A1 range to read back after applying IR" },
-                    "output_path": { "type": "string", "description": "Optional workspace-relative .xlsx or .csv file path to write directly from the Rust grid engine" }
+                    "output_path": { "type": "string", "description": "Optional workspace-relative .xlsx or .csv file path to write directly from the Rust grid engine" },
+                    "overwrite": { "type": "boolean", "description": "Set true only to explicitly overwrite an existing .xlsx file; defaults to false (saves a <name>.arunika.xlsx copy instead)" }
                 },
                 "required": ["id"]
             }
@@ -147,6 +170,7 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
     };
 
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    let mut warn_guard = warnings_store().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(in_rel) = arguments
         .get("input_path")
         .and_then(|v| v.as_str())
@@ -157,7 +181,7 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
             .map_err(|e| format!("[CHECK] invalid `input_path` `{in_rel}`: {e}"))?;
         let bytes = std::fs::read(&target)
             .map_err(|e| format!("[CHECK] failed reading `{in_rel}`: {e}"))?;
-        let loaded = if in_rel.to_ascii_lowercase().ends_with(".csv") {
+        let (loaded, import_warnings) = if in_rel.to_ascii_lowercase().ends_with(".csv") {
             let text = String::from_utf8_lossy(&bytes);
             let mut e = GridEngine::new(
                 arguments
@@ -168,12 +192,14 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
                 8,
             );
             e.model.from_csv(&text);
-            e
+            (e, Vec::new())
         } else {
-            import_xlsx_bytes(&bytes)?
+            import_xlsx_bytes_with_warnings(&bytes)?
         };
         guard.insert(id.to_string(), loaded);
+        warn_guard.insert(id.to_string(), import_warnings);
     }
+    let active_warnings = warn_guard.get(id).cloned().unwrap_or_default();
 
     let eng = guard.entry(id.to_string()).or_insert_with(|| {
         let name = arguments
@@ -208,13 +234,20 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         None
     };
 
+    let overwrite = arguments
+        .get("overwrite")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let mut saved_as_copy = false;
+    let mut requested_output_path: Option<String> = None;
+
     let written_path = if let Some(out_rel) = arguments
         .get("output_path")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let target = resolve_isolated_path(workspace_dir, out_rel)
+        let mut target = resolve_isolated_path(workspace_dir, out_rel)
             .map_err(|e| format!("[CHECK] invalid `output_path` `{out_rel}`: {e}"))?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -223,6 +256,11 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
             let csv_str = eng.model.to_csv();
             std::fs::write(&target, csv_str.as_bytes()).map_err(|e| e.to_string())?;
         } else {
+            if !overwrite && target.exists() {
+                requested_output_path = Some(target.to_string_lossy().to_string());
+                target = safe_copy_xlsx_path(&target);
+                saved_as_copy = true;
+            }
             let sheets = eng.all_sheets();
             let bytes = export_workbook_xlsx_bytes(&sheets)?;
             std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
@@ -238,6 +276,9 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         "summary": summary,
         "read_range": read_back,
         "output_path": written_path,
+        "requested_output_path": requested_output_path,
+        "saved_as_copy": saved_as_copy,
+        "warnings": active_warnings,
     }))
 }
 
@@ -360,6 +401,64 @@ mod tests {
             .windows(b"xl/drawings/drawing1.xml".len())
             .any(|w| w == b"xl/drawings/drawing1.xml"));
         println!("XLSX_SIZE_BYTES={}", chart_bytes.len());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn grid_ir_blocks_silent_overwrite_and_surfaces_import_warnings() {
+        let tmp = std::env::temp_dir().join(format!(
+            "arunika_grid_safety_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let ws = tmp.to_string_lossy().to_string();
+
+        let create_res = execute_grid_ir(
+            &ws,
+            &json!({
+                "id": "safety-src",
+                "name": "Report",
+                "actions": [
+                    { "op": "set_range", "start": "A1", "values": [["Label", "Val"], ["Rev", "100"]] },
+                    { "op": "add_chart", "title": "Rev", "chart_type": "column", "categories_range": "A2:A2", "values_range": "B2:B2", "anchor_cell": "D1" }
+                ],
+                "output_path": "original.xlsx"
+            }),
+        );
+        assert_eq!(create_res["ok"], true);
+        let orig_bytes = std::fs::read(tmp.join("original.xlsx")).unwrap();
+
+        let safe_save = execute_grid_ir(
+            &ws,
+            &json!({
+                "id": "safety-edit",
+                "input_path": "original.xlsx",
+                "actions": [{ "op": "set_cell", "cell": "B2", "value": "999" }],
+                "output_path": "original.xlsx"
+            }),
+        );
+        assert_eq!(safe_save["ok"], true);
+        assert_eq!(safe_save["saved_as_copy"], true);
+        assert!(!safe_save["warnings"].as_array().unwrap().is_empty());
+        assert!(tmp.join("original.arunika.xlsx").exists());
+        assert_eq!(std::fs::read(tmp.join("original.xlsx")).unwrap(), orig_bytes);
+
+        let overwrite_save = execute_grid_ir(
+            &ws,
+            &json!({
+                "id": "safety-edit",
+                "output_path": "original.xlsx",
+                "overwrite": true
+            }),
+        );
+        assert_eq!(overwrite_save["ok"], true);
+        assert_eq!(overwrite_save["saved_as_copy"], false);
+        assert!(!overwrite_save["warnings"].as_array().unwrap().is_empty());
+        assert_ne!(std::fs::read(tmp.join("original.xlsx")).unwrap(), orig_bytes);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
