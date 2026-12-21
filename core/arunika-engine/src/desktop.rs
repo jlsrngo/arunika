@@ -93,6 +93,7 @@ pub fn set_active_workspace_root(dir: &str) {
     let _ = std::thread::Builder::new()
         .name("arunika-ws-seed".to_string())
         .spawn(move || {
+            let _ = arunika_contracts::memory::ensure_workspace_memory_scaffold(&bg_norm);
             crate::session::watcher::seed_baseline_snapshot(&bg_norm);
         });
     crate::files::schedule_workspace_baseline_bg(PathBuf::from(norm));

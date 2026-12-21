@@ -250,10 +250,11 @@ pub fn compute_cluster_layout(
 
         positions.insert(members[0].id.clone(), (center_x, center_y));
         let rest = &members[1..];
+        let min_circ_r = ((rest.len() as f32) * 192.0) / TAU;
         let ring_r = if cluster_count == 1 {
-            (canvas_w.min(canvas_h) * 0.28).max(140.0)
+            min_circ_r.max((canvas_w.min(canvas_h) * 0.28).max(160.0))
         } else {
-            (118.0 + (rest.len() as f32 * 14.0)).min(210.0)
+            min_circ_r.max(128.0 + (rest.len() as f32 * 14.0))
         };
         for (i, n) in rest.iter().enumerate() {
             let angle = (i as f32 / rest.len() as f32) * TAU - std::f32::consts::FRAC_PI_6;
@@ -267,7 +268,7 @@ pub fn compute_cluster_layout(
     let min_dy = 72.0_f32;
     let keys: Vec<String> = positions.keys().cloned().collect();
     let mut coords: Vec<(f32, f32)> = keys.iter().map(|k| positions[k]).collect();
-    for _ in 0..80 {
+    for _ in 0..200 {
         let mut moved = false;
         for i in 0..coords.len() {
             for j in (i + 1)..coords.len() {
@@ -298,8 +299,6 @@ pub fn compute_cluster_layout(
         }
     }
 
-    let pad_x = 96.0_f32;
-    let pad_y = 48.0_f32;
     let min_x = coords.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
     let max_x = coords.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
     let min_y = coords.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
@@ -308,16 +307,10 @@ pub fn compute_cluster_layout(
     let span_cy = (min_y + max_y) * 0.5;
     let target_cx = canvas_w * 0.5;
     let target_cy = canvas_h * 0.5;
+    let shift_x = target_cx - span_cx;
+    let shift_y = target_cy - span_cy;
     for (k, c) in keys.into_iter().zip(coords.into_iter()) {
-        let mut x = c.0 + (target_cx - span_cx);
-        let mut y = c.1 + (target_cy - span_cy);
-        if canvas_w > pad_x * 2.0 {
-            x = x.clamp(pad_x, canvas_w - pad_x);
-        }
-        if canvas_h > pad_y * 2.0 {
-            y = y.clamp(pad_y, canvas_h - pad_y);
-        }
-        positions.insert(k, (x, y));
+        positions.insert(k, (c.0 + shift_x, c.1 + shift_y));
     }
 
     positions
@@ -517,6 +510,36 @@ mod tests {
         assert_eq!(relation_label("calls"), "Calls");
         assert_eq!(relation_label("emits"), "Sends event to");
         assert_eq!(relation_label("unknown_edge"), "Related to");
+    }
+
+    #[test]
+    fn dense_single_cluster_layout_has_no_overlapping_nodes() {
+        let nodes: Vec<GraphNodeView> = (0..28)
+            .map(|i| GraphNodeView {
+                id: format!("n{i}"),
+                label: format!("file_{i}.txt"),
+                kind: "doc".into(),
+                path: format!("file_{i}.txt"),
+                line: 1,
+                cluster: 0,
+                summary: String::new(),
+                degree: if i == 0 { 12 } else { 1 },
+            })
+            .collect();
+        let refs: Vec<&GraphNodeView> = nodes.iter().collect();
+        let layout = compute_cluster_layout(&refs, 1400.0, 920.0);
+        let coords: Vec<(f32, f32)> = layout.values().copied().collect();
+        assert_eq!(coords.len(), 28);
+        for i in 0..coords.len() {
+            for j in (i + 1)..coords.len() {
+                let dx = (coords[j].0 - coords[i].0).abs();
+                let dy = (coords[j].1 - coords[i].1).abs();
+                assert!(
+                    dx >= 156.0 || dy >= 48.0,
+                    "dense nodes {i} and {j} overlap: dx={dx:.1}, dy={dy:.1}"
+                );
+            }
+        }
     }
 }
 

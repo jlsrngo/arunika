@@ -100,6 +100,43 @@ pub fn daily_log_path(workspace_dir: &str, date_ymd: &str) -> PathBuf {
     daily_logs_dir(workspace_dir).join(format!("{}.md", name))
 }
 
+pub fn ensure_workspace_memory_scaffold(workspace_dir: &str) -> Result<PathBuf, String> {
+    if workspace_dir.trim().is_empty() {
+        return Err("workspace_not_set".to_string());
+    }
+    let ws = Path::new(workspace_dir);
+    if !ws.is_dir() {
+        return Err(format!("workspace_not_found: {}", workspace_dir));
+    }
+    let arunika_dir = workspace_arunika_dir(workspace_dir);
+    let daily_dir = daily_logs_dir(workspace_dir);
+    std::fs::create_dir_all(&daily_dir).map_err(|e| e.to_string())?;
+    let memory_md = arunika_dir.join(MEMORY_MD_NAME);
+    if memory_md.exists() {
+        return Ok(memory_md);
+    }
+
+    let legacy_arunika = arunika_dir.join(LEGACY_ARUNIKA_MD_NAME);
+    let living_txt = ws.join("LIVING-MEMORY.txt");
+    let seed = if let Some(legacy) = read_bounded_memory_file(&legacy_arunika, WORKSPACE_MEMORY_CHAR_BUDGET) {
+        format!("{}\n", legacy)
+    } else if let Some(living) = read_bounded_memory_file(&living_txt, WORKSPACE_MEMORY_CHAR_BUDGET) {
+        format!("{}\n", living)
+    } else {
+        let folder_name = ws
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Active Folder");
+        format!(
+            "# Workspace Memory ({})\n\n## Overview\nWorkspace notes and domain context.\n\n## Learned Notes\n- No learned workspace notes yet.\n",
+            folder_name
+        )
+    };
+    write_text_atomic(&memory_md, &seed)?;
+    Ok(memory_md)
+}
+
 pub fn memory_file_path(workspace_dir: &str, target: MemoryTarget) -> Result<PathBuf, String> {
     match target {
         MemoryTarget::User => Ok(global_memories_dir().join(USER_MD_NAME)),
@@ -846,6 +883,41 @@ mod tests {
         assert!(hits.iter().any(|h| h.source == "workspace"));
         assert!(hits.iter().any(|h| h.source.starts_with("daily:")));
         assert!(hits[0].score >= hits[1].score);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_workspace_memory_scaffold_creates_once_and_preserves_existing() {
+        let dir = temp_path("scaffold");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ws = dir.to_string_lossy().to_string();
+
+        let mem_path = ensure_workspace_memory_scaffold(&ws).unwrap();
+        assert!(mem_path.is_file());
+        assert!(daily_logs_dir(&ws).is_dir());
+        let initial = std::fs::read_to_string(&mem_path).unwrap();
+        assert!(initial.contains("## Learned Notes"));
+
+        std::fs::write(&mem_path, "# Custom Memory\n- Keep old note.\n").unwrap();
+        let mem_path_again = ensure_workspace_memory_scaffold(&ws).unwrap();
+        assert_eq!(mem_path_again, mem_path);
+        assert_eq!(
+            std::fs::read_to_string(&mem_path).unwrap(),
+            "# Custom Memory\n- Keep old note.\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_workspace_memory_scaffold_seeds_from_living_memory_txt() {
+        let dir = temp_path("scaffold_living");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("LIVING-MEMORY.txt"), "Old business memory entry.").unwrap();
+        let ws = dir.to_string_lossy().to_string();
+
+        let mem_path = ensure_workspace_memory_scaffold(&ws).unwrap();
+        let content = std::fs::read_to_string(&mem_path).unwrap();
+        assert!(content.contains("Old business memory entry."));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
