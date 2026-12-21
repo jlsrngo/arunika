@@ -1,5 +1,7 @@
 # Plan: Automation, MCP, and Pairing UI Integration
 
+**Status: Complete** (merged to `main` via PR #2 at `d3effeac`, verified on local + GitHub Actions CI, and rebuilt `target\debug\arunika-ui.exe` on `2026-12-21`).
+
 This plan covers connecting the remaining backend modules in `core/arunika-engine` and `core/arunika-tool-runtime` to the native GPUI UI (`ui/`), following the Strict Flat rules in `docs/DESIGN.md` and `docs/gpui-kit-ui-guidelines.md`.
 
 ## Answer on MCP Connectivity
@@ -95,15 +97,14 @@ This plan covers connecting the remaining backend modules in `core/arunika-engin
 
 ## Batch 4 — Final Verification & Rebuild
 
-1. Run `cargo test -p arunika-ui --lib --no-default-features --features no-engine` after each batch.
-2. Run `cargo check -p arunika-ui` (with default `engine` feature) after Batch 3.
-3. Run `cargo test -p arunika-tool-runtime` and `cargo test -p arunika-engine --test runtime_integration` only if any backend route is added or changed.
-4. Rebuild `target\debug\arunika-ui.exe` once all approved batches are complete and verified.
+1. [x] Run `cargo test -p arunika-ui --lib --no-default-features --features no-engine` (`52 passed; 0 failed`).
+2. [x] Run `cargo test -p arunika-ui --lib` with default `engine` feature (local `57 passed; 0 failed`; PR #2 CI run `50728229284` `57 passed; 0 failed`).
+3. [x] Backend routes unchanged — no backend route edits required.
+4. [x] Rebuild `target\debug\arunika-ui.exe` (`cargo build -p arunika-ui --bin arunika-ui` succeeded in `6m 20s`, `86139904` bytes, `2026-12-21 11:43:39`).
 
 ---
 
-## Open Decisions Before Implementation
+## Final Implementation Decisions
 
-1. **Tab placement:** Put `MCP`, `Automation`, and `Pairing` as tabs inside `Settings`, or put `Automation` under `Tasks`?
-2. **MCP config write target:** Save newly added MCP servers into global `~/.config/arunika/arunika.json` (recommended default) or active workspace `arunika.json`?
-3. **Priority order:** Start with `MCP` first, then `Automation`, then `Pairing`?
+1. **Tab placement:** `MCP Servers` moved into the *Workspace Settings* modal (`ui/src/panels/workspace_settings/mod.rs`, `mcp_model.rs`); `Automation` placed as a sub-tab in `Tasks` (`ui/src/pages/tasks/mod.rs`, `model.rs`); `Pairing & Remote Access` placed as a tab in `Settings` (`ui/src/pages/settings/mod.rs`, `model.rs`).
+2. **PR merge:** All batches merged cleanly to `main` via PR #2 (`d3effeac`) with branch `feat/automation-mcp-pairing-ui` deleted.
