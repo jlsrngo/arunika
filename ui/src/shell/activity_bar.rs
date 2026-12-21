@@ -17,11 +17,19 @@ pub enum SidebarView {
 }
 
 impl SidebarView {
-    pub fn label(&self) -> &'static str {
+    pub fn id_key(&self) -> &'static str {
         match self {
             Self::Explorer => "Explorer",
             Self::SourceControl => "Document Changes",
             Self::Search => "Workspace Search",
+        }
+    }
+
+    pub fn label(&self) -> SharedString {
+        match self {
+            Self::Explorer => rust_i18n::t!("shell.sidebar.explorer").to_string().into(),
+            Self::SourceControl => rust_i18n::t!("shell.sidebar.source_control").to_string().into(),
+            Self::Search => rust_i18n::t!("shell.sidebar.search").to_string().into(),
         }
     }
 
@@ -74,7 +82,7 @@ where
                 .children(SidebarView::all().into_iter().map(|view| {
                     let is_active = left_open && active_view == view;
                     let on_select = on_select.clone();
-                    let id_str: SharedString = format!("activity-{}", view.label()).into();
+                    let id_str: SharedString = format!("activity-{}", view.id_key()).into();
                     let btn = Button::new(id_str)
                         .icon(view.icon())
                         .small()
@@ -127,7 +135,7 @@ where
                     icon_pill_button(
                         "activity-workspace-settings",
                         IconName::Settings,
-                        "Workspace Settings",
+                        rust_i18n::t!("shell.sidebar.workspace_settings").to_string(),
                     )
                         .on_click(move |_, window, cx| on_open_workspace_settings(window, cx)),
                 ),

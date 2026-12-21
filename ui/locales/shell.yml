@@ -1,0 +1,243 @@
+_version: 2
+shell:
+  route:
+    workstation:
+      en: Workstation
+      id: Ruang Kerja
+    tasks:
+      en: Tasks
+      id: Tugas
+    knowledge:
+      en: Knowledge
+      id: Pengetahuan
+    history:
+      en: History
+      id: Riwayat
+    settings:
+      en: Settings
+      id: Pengaturan
+  sidebar:
+    explorer:
+      en: Explorer
+      id: Penjelajah
+    source_control:
+      en: Document Changes
+      id: Perubahan Dokumen
+    search:
+      en: Workspace Search
+      id: Pencarian Ruang Kerja
+    workspace_settings:
+      en: Workspace Settings
+      id: Pengaturan Ruang Kerja
+  dock:
+    workspace:
+      en: Workspace
+      id: Ruang Kerja
+    chat:
+      en: Chat
+      id: Obrolan
+  status:
+    no_folder:
+      en: No Folder
+      id: Tanpa Folder
+    working:
+      en: Working...
+      id: Bekerja...
+    online:
+      en: Online
+      id: Daring
+    plain_text:
+      en: Plain Text
+      id: Teks Biasa
+    spreadsheet:
+      en: Spreadsheet
+      id: Lembar Kerja
+    word:
+      en: Word
+      id: Word
+    document:
+      en: Document
+      id: Dokumen
+    deck:
+      en: Deck
+      id: Presentasi
+    presentation:
+      en: Presentation
+      id: Presentasi
+    pdf:
+      en: PDF
+      id: PDF
+    diff_prefix:
+      en: "Diff: %{name}"
+      id: "Perbedaan: %{name}"
+  menu:
+    file:
+      en: File
+      id: Berkas
+    edit:
+      en: Edit
+      id: Edit
+    view:
+      en: View
+      id: Tampilan
+    apps:
+      en: Apps
+      id: Aplikasi
+    help:
+      en: Help
+      id: Bantuan
+  file:
+    new_session:
+      en: New Session
+      id: Sesi Baru
+    open_folder:
+      en: Open Folder...
+      id: Buka Folder...
+    quick_open:
+      en: Quick Open File...
+      id: Buka Cepat Berkas...
+    save_document:
+      en: Save Document
+      id: Simpan Dokumen
+    close_folder:
+      en: Close Folder
+      id: Tutup Folder
+    preferences:
+      en: Preferences / Settings
+      id: Preferensi / Pengaturan
+    exit_window:
+      en: Exit Window
+      id: Tutup Jendela
+  edit:
+    undo:
+      en: Undo
+      id: Urungkan
+    redo:
+      en: Redo
+      id: Ulangi
+    cut:
+      en: Cut
+      id: Potong
+    copy:
+      en: Copy
+      id: Salin
+    paste:
+      en: Paste
+      id: Tempel
+    select_all:
+      en: Select All
+      id: Pilih Semua
+    find_in_session:
+      en: Find in Session...
+      id: Cari di Sesi...
+    search_in_workspace:
+      en: Search in Workspace...
+      id: Cari di Ruang Kerja...
+    preferences:
+      en: Preferences / Settings
+      id: Preferensi / Pengaturan
+  view:
+    explorer_panel:
+      en: Explorer Panel
+      id: Panel Penjelajah
+    chat_panel:
+      en: Chat Panel
+      id: Panel Obrolan
+    wrap_text:
+      en: Wrap Text
+      id: Bungkus Teks
+    theme:
+      en: Theme
+      id: Tema
+    light:
+      en: Light
+      id: Terang
+    dark:
+      en: Dark
+      id: Gelap
+    language:
+      en: Language
+      id: Bahasa
+    toggle_fullscreen:
+      en: Toggle Fullscreen
+      id: Layar Penuh
+  apps:
+    grid:
+      en: "GridCraft  (.xlsx / .csv)"
+      id: "GridCraft  (.xlsx / .csv)"
+    word:
+      en: "WordCraft  (.docx / .md)"
+      id: "WordCraft  (.docx / .md)"
+    pdf:
+      en: "PdfCraft  (.pdf)"
+      id: "PdfCraft  (.pdf)"
+    deck:
+      en: "DeckCraft  (.pptx)"
+      id: "DeckCraft  (.pptx)"
+  help:
+    knowledge_rules:
+      en: Knowledge & Rules
+      id: Pengetahuan & Aturan
+    documentation:
+      en: Documentation
+      id: Dokumentasi
+    github_repo:
+      en: GitHub Repository
+      id: Repositori GitHub
+    report_issue:
+      en: Report an Issue
+      id: Laporkan Masalah
+    settings:
+      en: Settings
+      id: Pengaturan
+    about:
+      en: About Arunika
+      id: Tentang Arunika
+  title_bar:
+    toggle_theme_tooltip:
+      en: Toggle Theme (Ctrl+Shift+L)
+      id: Ganti Tema (Ctrl+Shift+L)
+    settings_tooltip:
+      en: Settings
+      id: Pengaturan
+  toast:
+    checkpoint_accepted:
+      en: "Agent changes accepted on save (%{name})"
+      id: "Perubahan dari agent diterima saat menyimpan (%{name})"
+    undo:
+      en: Undo
+      id: Urungkan
+  about:
+    version:
+      en: Arunika Version
+      id: Versi Arunika
+    ui_framework:
+      en: UI Framework
+      id: Kerangka UI
+    rendering:
+      en: Rendering
+      id: Render
+    engine_runtime:
+      en: Engine Runtime
+      id: Runtime Mesin
+    document_suite:
+      en: Document Suite
+      id: Paket Dokumen
+    pdf_engine:
+      en: PDF Engine
+      id: Mesin PDF
+    os:
+      en: OS
+      id: Sistem Operasi
+    workspace:
+      en: Workspace
+      id: Ruang Kerja
+    close:
+      en: Close
+      id: Tutup
+    copy:
+      en: Copy
+      id: Salin
+    ok:
+      en: OK
+      id: OK

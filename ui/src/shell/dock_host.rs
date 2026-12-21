@@ -145,7 +145,7 @@ impl BasePanel for CenterWorkspaceHost {
 
 impl Panel for CenterWorkspaceHost {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Workspace"
+        rust_i18n::t!("shell.dock.workspace").to_string()
     }
 
     fn title_bar(&self, _: &App) -> bool {
@@ -201,7 +201,7 @@ impl BasePanel for RightChatHost {
 
 impl Panel for RightChatHost {
     fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        "Chat"
+        rust_i18n::t!("shell.dock.chat").to_string()
     }
 
     fn title_bar(&self, _: &App) -> bool {

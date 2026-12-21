@@ -21,13 +21,13 @@ pub struct ShellStatusState {
 impl Default for ShellStatusState {
     fn default() -> Self {
         Self {
-            workspace_label: "No Folder".into(),
+            workspace_label: SharedString::default(),
             diff_count: 0,
             active_runs: 0,
             cursor_line: 1,
             cursor_col: 1,
             word_wrap: true,
-            lang_mode: "Plain Text".into(),
+            lang_mode: SharedString::default(),
         }
     }
 }
@@ -42,9 +42,14 @@ where
     R: Fn(AppRoute, &mut Window, &mut App) + Clone + 'static,
 {
     let run_text: SharedString = if status.active_runs > 0 {
-        "Working...".into()
+        rust_i18n::t!("shell.status.working").to_string().into()
     } else {
-        "Online".into()
+        rust_i18n::t!("shell.status.online").to_string().into()
+    };
+    let ws_label: SharedString = if status.workspace_label.is_empty() {
+        rust_i18n::t!("shell.status.no_folder").to_string().into()
+    } else {
+        status.workspace_label.clone()
     };
 
     div()
@@ -81,7 +86,7 @@ where
                         .text_color(cx.theme().secondary_foreground)
                         .max_w(px(190.))
                         .child(Icon::new(IconName::Folder).size_3())
-                        .child(div().truncate().child(status.workspace_label.clone())),
+                        .child(div().truncate().child(ws_label)),
                 ),
         )
         .child(
@@ -98,7 +103,7 @@ where
                 .children(AppRoute::all().into_iter().map(|route| {
                     let is_active = route == active_route;
                     let on_select = on_select_route.clone();
-                    let id_str: SharedString = format!("nav-{}", route.label()).into();
+                    let id_str: SharedString = format!("nav-{}", route.id_key()).into();
                     let selector_str = id_str.to_string();
                     let icon_color = if is_active {
                         cx.theme().foreground

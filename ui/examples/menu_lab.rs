@@ -48,6 +48,7 @@ impl Render for MenuLabView {
         let view_settings = view.clone();
         let view_find = view.clone();
         let view_search = view.clone();
+        let view_lang = view.clone();
         let route_label = self.route.label();
         let frames_text = format!("frames: {}", self.frames);
         let event_text = format!("last: {}", self.last_event);
@@ -63,6 +64,7 @@ impl Render for MenuLabView {
                 self.left_open,
                 self.right_open,
                 self.word_wrap,
+                arunika_ui::i18n::current_locale(),
                 TitleBarActions {
                     on_toggle_theme: |window: &mut Window, cx: &mut gpui_kit::App| {
                         toggle_theme_mode(window, cx)
@@ -86,6 +88,14 @@ impl Render for MenuLabView {
                             cx.notify();
                         });
                     },
+                    on_set_locale: move |code: &'static str, window: &mut Window, cx: &mut gpui_kit::App| {
+                        arunika_ui::i18n::set_locale(code);
+                        view_lang.update(cx, |this, cx| {
+                            this.last_event = format!("locale:{code}");
+                            cx.notify();
+                        });
+                        window.refresh();
+                    },
                 },
                 window,
                 cx,
@@ -104,14 +114,15 @@ impl Render for MenuLabView {
                             .gap_2()
                             .children(AppRoute::all().into_iter().map(|route| {
                                 let label = route.label();
+                                let id_key = route.id_key();
                                 let active = route == self.route;
-                                Button::new(format!("lab-route-{label}"))
-                                    .label(label)
+                                Button::new(format!("lab-route-{id_key}"))
+                                    .label(label.clone())
                                     .when(active, |b| b.primary())
                                     .when(!active, |b| b.ghost())
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.route = route;
-                                        this.last_event = format!("route:{label}");
+                                        this.last_event = format!("route:{id_key}");
                                         cx.notify();
                                     }))
                             })),

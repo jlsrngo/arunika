@@ -1,3 +1,5 @@
+rust_i18n::i18n!("locales", fallback = "en");
+
 pub mod assets;
 pub mod components;
 #[cfg(all(feature = "engine", not(feature = "no-engine")))]
@@ -7,6 +9,7 @@ pub mod engine_stub;
 #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
 pub use engine_stub as engine_api;
 pub mod engine_bridge;
+pub mod i18n;
 pub mod pages;
 pub mod panels;
 pub mod shell;

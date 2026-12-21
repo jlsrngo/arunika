@@ -17,6 +17,7 @@ fn main() {
         .run(move |cx| {
             arunika_ui::engine_api::perf::timed("ui.main.app_init", || {
                 gpui_kit::init(cx);
+                arunika_ui::i18n::init_locale();
                 gpui_kit::base::set_popups_beyond_window(false, cx);
                 apply_arunika_theme(cx);
                 register_shell_keybindings(cx);

@@ -179,8 +179,8 @@ impl WorkstationShell {
             }
             ExplorerEvent::WorkspaceChanged(root_opt) => {
                 let next_ws = root_opt.clone().unwrap_or_default();
-                let next_label = if next_ws.is_empty() {
-                    "No Folder".into()
+                let next_label: SharedString = if next_ws.is_empty() {
+                    SharedString::default()
                 } else {
                     workspace_short_name(&next_ws)
                 };
@@ -256,7 +256,7 @@ impl WorkstationShell {
             SourceControlEvent::OpenDiff(item) => {
                 let it = item.clone();
                 shell.center_panel.update(cx, |cp, cx| cp.open_diff(it, cx));
-                shell.status.lang_mode = format!("Diff: {}", item.file_name).into();
+                shell.status.lang_mode = rust_i18n::t!("shell.status.diff_prefix", name = item.file_name).to_string().into();
                 cx.notify();
             }
             SourceControlEvent::CountChanged(count) => {
@@ -403,7 +403,7 @@ impl WorkstationShell {
 
         let workspace_path = initial_ws.unwrap_or_default();
         let workspace_name: SharedString = if workspace_path.is_empty() {
-            "No Folder".into()
+            SharedString::default()
         } else {
             workspace_short_name(&workspace_path)
         };
@@ -880,7 +880,7 @@ impl WorkstationShell {
             }
             cx.notify();
         }
-        let note = format!("route={}", route.label());
+        let note = format!("route={}", route.id_key());
         crate::engine_api::perf::record_metric(
             "ui.shell.select_route",
             started.elapsed().as_secs_f64() * 1000.0,
@@ -925,7 +925,7 @@ impl WorkstationShell {
             }
             cx.notify();
         }
-        let note = format!("route={}", route.label());
+        let note = format!("route={}", route.id_key());
         crate::engine_api::perf::record_metric(
             "ui.shell.select_route_in",
             started.elapsed().as_secs_f64() * 1000.0,
@@ -1120,6 +1120,34 @@ impl Render for WorkstationShell {
                 });
             }
         };
+        let on_set_locale = {
+            let view = view_entity.clone();
+            move |code: &'static str, window: &mut Window, cx: &mut App| {
+                crate::i18n::set_and_persist_locale(code);
+                view.update(cx, |shell, cx| {
+                    shell.explorer.update(cx, |_, cx| cx.notify());
+                    shell.search_panel.update(cx, |_, cx| cx.notify());
+                    shell.source_control.update(cx, |_, cx| cx.notify());
+                    shell.center_panel.update(cx, |_, cx| cx.notify());
+                    shell.chat_panel.update(cx, |_, cx| cx.notify());
+                    shell.quick_open.update(cx, |_, cx| cx.notify());
+                    if let Some(ref hp) = shell.history_page {
+                        hp.update(cx, |_, cx| cx.notify());
+                    }
+                    if let Some(ref tp) = shell.tasks_page {
+                        tp.update(cx, |_, cx| cx.notify());
+                    }
+                    if let Some(ref kp) = shell.knowledge_page {
+                        kp.update(cx, |_, cx| cx.notify());
+                    }
+                    if let Some(ref sp) = shell.settings_page {
+                        sp.update(cx, |_, cx| cx.notify());
+                    }
+                    cx.notify();
+                });
+                window.refresh();
+            }
+        };
 
         div()
             .relative()
@@ -1257,11 +1285,13 @@ impl Render for WorkstationShell {
                 left_open,
                 right_open,
                 self.status.word_wrap,
+                crate::i18n::current_locale(),
                 TitleBarActions {
                     on_toggle_theme,
                     on_open_settings: on_title_settings,
                     on_find_in_session,
                     on_search_workspace,
+                    on_set_locale,
                 },
                 window,
                 cx,
@@ -1291,7 +1321,7 @@ impl Render for WorkstationShell {
                                     let shell_cb = shell_on_close.clone();
                                     dialog
                                         .w(px(900.))
-                                        .title("Workspace Settings")
+                                        .title(rust_i18n::t!("shell.sidebar.workspace_settings").to_string())
                                         .overlay_closable(true)
                                         .on_close(move |_, _, cx| {
                                             shell_cb.update(cx, |s, _| {
@@ -1363,11 +1393,11 @@ impl Render for WorkstationShell {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().foreground)
-                                .child(format!("Perubahan dari agent diterima saat menyimpan ({})", fname)),
+                                .child(rust_i18n::t!("shell.toast.checkpoint_accepted", name = fname).to_string()),
                         )
                         .child(
                             Button::new("toast-undo-checkpoint")
-                                .label("Urungkan")
+                                .label(rust_i18n::t!("shell.toast.undo").to_string())
                                 .primary()
                                 .xsmall()
                                 .on_click(cx.listener(move |shell, _, _, cx| {
@@ -1408,29 +1438,29 @@ impl Render for WorkstationShell {
             })
             .child(self.quick_open.clone())
             .when(self.about_open, |this| {
-                let ws_label: &str = if self.workspace_path.is_empty() {
-                    "No Folder"
+                let ws_label: String = if self.workspace_path.is_empty() {
+                    rust_i18n::t!("shell.status.no_folder").to_string()
                 } else {
-                    self.workspace_path.as_ref()
+                    self.workspace_path.to_string()
                 };
-                let about_rows: [(&str, String); 8] = [
-                    ("Arunika Version", env!("CARGO_PKG_VERSION").to_string()),
-                    ("UI Framework", "Native GPUI + gpui-component".to_string()),
-                    ("Rendering", "gpui-pre (Direct3D 11 GPU)".to_string()),
+                let about_rows: [(String, String); 8] = [
+                    (rust_i18n::t!("shell.about.version").to_string(), env!("CARGO_PKG_VERSION").to_string()),
+                    (rust_i18n::t!("shell.about.ui_framework").to_string(), "Native GPUI + gpui-component".to_string()),
+                    (rust_i18n::t!("shell.about.rendering").to_string(), "gpui-pre (Direct3D 11 GPU)".to_string()),
                     (
-                        "Engine Runtime",
+                        rust_i18n::t!("shell.about.engine_runtime").to_string(),
                         "arunika-engine + arunika-llm-runtime + arunika-tool-runtime".to_string(),
                     ),
                     (
-                        "Document Suite",
+                        rust_i18n::t!("shell.about.document_suite").to_string(),
                         "arunika-grid, arunika-word, arunika-deck".to_string(),
                     ),
-                    ("PDF Engine", "arunika-pdf + arunika-krilla (Pure Rust)".to_string()),
+                    (rust_i18n::t!("shell.about.pdf_engine").to_string(), "arunika-pdf + arunika-krilla (Pure Rust)".to_string()),
                     (
-                        "OS",
+                        rust_i18n::t!("shell.about.os").to_string(),
                         format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
                     ),
-                    ("Workspace", ws_label.to_string()),
+                    (rust_i18n::t!("shell.about.workspace").to_string(), ws_label),
                 ];
                 let copy_text = std::iter::once("Arunika".to_string())
                     .chain(about_rows.iter().map(|(k, v)| format!("{}: {}", k, v)))
@@ -1507,7 +1537,7 @@ impl Render for WorkstationShell {
                                                 .w(px(30.))
                                                 .h(px(30.))
                                                 .rounded(ButtonRounded::Size(px(999.)))
-                                                .tooltip("Close")
+                                                .tooltip(rust_i18n::t!("shell.about.close").to_string())
                                                 .on_click(cx.listener(|shell, _, _, cx| {
                                                     shell.about_open = false;
                                                     cx.notify();
@@ -1534,7 +1564,7 @@ impl Render for WorkstationShell {
                                         .pt_1()
                                         .child(
                                             Button::new("about-copy-btn")
-                                                .label("Copy")
+                                                .label(rust_i18n::t!("shell.about.copy").to_string())
                                                 .secondary()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -1547,7 +1577,7 @@ impl Render for WorkstationShell {
                                         )
                                         .child(
                                             Button::new("about-ok-btn")
-                                                .label("OK")
+                                                .label(rust_i18n::t!("shell.about.ok").to_string())
                                                 .primary()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
