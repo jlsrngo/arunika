@@ -1014,6 +1014,53 @@ impl<'a> Parser<'a> {
                 let matched = collect_multi_criteria_indices(None, &args)?;
                 Ok(ArgVal::Scalar(GridValue::Number(matched.len() as f64)))
             }
+            "AVERAGEIF" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err("#VALUE!".to_string());
+                }
+                let range_vals = args[0].flat_vals();
+                let crit = args[1].clone().into_scalar();
+                let avg_vals = args
+                    .get(2)
+                    .map(|a| a.flat_vals())
+                    .unwrap_or_else(|| range_vals.clone());
+                let mut sum = 0.0;
+                let mut count = 0usize;
+                for (idx, v) in range_vals.iter().enumerate() {
+                    if matches_criteria(v, &crit) {
+                        if let Some(GridValue::Number(n)) = avg_vals.get(idx) {
+                            sum += n;
+                            count += 1;
+                        }
+                    }
+                }
+                if count == 0 {
+                    return Err("#DIV/0!".to_string());
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(sum / count as f64)))
+            }
+            "AVERAGEIFS" => {
+                let Some(avg_arg) = args.first() else {
+                    return Err("#VALUE!".to_string());
+                };
+                if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+                    return Err("#VALUE!".to_string());
+                }
+                let matched = collect_multi_criteria_indices(Some(avg_arg), &args[1..])?;
+                let avg_vals = avg_arg.flat_vals();
+                let mut sum = 0.0;
+                let mut count = 0usize;
+                for idx in matched {
+                    if let Some(GridValue::Number(n)) = avg_vals.get(idx) {
+                        sum += n;
+                        count += 1;
+                    }
+                }
+                if count == 0 {
+                    return Err("#DIV/0!".to_string());
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(sum / count as f64)))
+            }
             "MATCH" => {
                 let needle = args
                     .first()
