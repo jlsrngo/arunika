@@ -35,9 +35,10 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     let mut num_fmts: Vec<(u32, String)> = Vec::new();
     let mut num_fmt_map: BTreeMap<String, u32> = BTreeMap::new();
 
-    let mut fonts: Vec<(bool, bool, Option<String>)> = vec![(false, false, None)];
-    let mut font_map: BTreeMap<(bool, bool, Option<String>), usize> = BTreeMap::new();
-    font_map.insert((false, false, None), 0);
+    type FontKey = (bool, bool, bool, Option<String>, Option<u16>, Option<String>);
+    let mut fonts: Vec<FontKey> = vec![(false, false, false, None, None, None)];
+    let mut font_map: BTreeMap<FontKey, usize> = BTreeMap::new();
+    font_map.insert((false, false, false, None, None, None), 0);
 
     let mut fills: Vec<Option<String>> = vec![None, Some("__gray125__".to_string())];
     let mut fill_map: BTreeMap<String, usize> = BTreeMap::new();
@@ -45,7 +46,8 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     let mut borders: Vec<Option<(BorderStyle, Option<String>)>> = vec![None];
     let mut border_map: BTreeMap<(BorderStyle, Option<String>), usize> = BTreeMap::new();
 
-    let mut xfs: Vec<(u32, usize, usize, usize, Option<TextAlign>)> = vec![(0, 0, 0, 0, None)];
+    let mut xfs: Vec<(u32, usize, usize, usize, Option<TextAlign>, bool, u8)> =
+        vec![(0, 0, 0, 0, None, false, 0)];
     let mut xf_map: BTreeMap<CellStyle, usize> = BTreeMap::new();
     let mut cell_xf_per_sheet: Vec<BTreeMap<CellRef, usize>> = Vec::with_capacity(sheets.len());
 
@@ -68,7 +70,14 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
                     0
                 };
 
-                let f_key = (style.bold, style.italic, style.font_color_hex.clone());
+                let f_key = (
+                    style.bold,
+                    style.italic,
+                    style.underline,
+                    style.font_family.clone(),
+                    style.font_size,
+                    style.font_color_hex.clone(),
+                );
                 let font_id = if let Some(&id) = font_map.get(&f_key) {
                     id
                 } else {
@@ -106,7 +115,15 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
                 };
 
                 let idx = xfs.len();
-                xfs.push((num_fmt_id, font_id, fill_id, border_id, style.align));
+                xfs.push((
+                    num_fmt_id,
+                    font_id,
+                    fill_id,
+                    border_id,
+                    style.align,
+                    style.wrap_text,
+                    style.indent,
+                ));
                 xf_map.insert(style.clone(), idx);
                 idx
             };
@@ -130,7 +147,7 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     };
 
     let mut fonts_xml = format!("<fonts count=\"{}\">", fonts.len());
-    for (bold, italic, color) in &fonts {
+    for (bold, italic, underline, family, size, color) in &fonts {
         fonts_xml.push_str("<font>");
         if *bold {
             fonts_xml.push_str("<b/>");
@@ -138,7 +155,15 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
         if *italic {
             fonts_xml.push_str("<i/>");
         }
-        fonts_xml.push_str("<sz val=\"11\"/><name val=\"Calibri\"/>");
+        if *underline {
+            fonts_xml.push_str("<u/>");
+        }
+        let sz = size.unwrap_or(11);
+        let fam = family.as_deref().unwrap_or("Calibri");
+        fonts_xml.push_str(&format!(
+            "<sz val=\"{sz}\"/><name val=\"{}\"/>",
+            xml_escape(fam)
+        ));
         if let Some(hex) = color {
             fonts_xml.push_str(&format!("<color rgb=\"FF{hex}\"/>"));
         }
@@ -168,6 +193,7 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
                 let st = match bs {
                     BorderStyle::Thin => "thin",
                     BorderStyle::Medium => "medium",
+                    BorderStyle::Double => "double",
                 };
                 let color_el = match color_hex {
                     Some(hex) => format!("<color rgb=\"FF{hex}\"/>"),
@@ -182,20 +208,31 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     borders_xml.push_str("</borders>");
 
     let mut xfs_xml = format!("<cellXfs count=\"{}\">", xfs.len());
-    for (num_fmt_id, font_id, fill_id, border_id, align) in &xfs {
+    for (num_fmt_id, font_id, fill_id, border_id, align, wrap_text, indent) in &xfs {
         let apply_num = if *num_fmt_id > 0 { " applyNumberFormat=\"1\"" } else { "" };
         let apply_font = if *font_id > 0 { " applyFont=\"1\"" } else { "" };
         let apply_fill = if *fill_id > 0 { " applyFill=\"1\"" } else { "" };
         let apply_border = if *border_id > 0 { " applyBorder=\"1\"" } else { "" };
-        let apply_align = if align.is_some() { " applyAlignment=\"1\"" } else { "" };
-        if let Some(al) = align {
-            let h = match al {
-                TextAlign::Left => "left",
-                TextAlign::Center => "center",
-                TextAlign::Right => "right",
-            };
+        let has_align = align.is_some() || *wrap_text || *indent > 0;
+        let apply_align = if has_align { " applyAlignment=\"1\"" } else { "" };
+        if has_align {
+            let mut al_attrs = String::new();
+            if let Some(al) = align {
+                let h = match al {
+                    TextAlign::Left => "left",
+                    TextAlign::Center => "center",
+                    TextAlign::Right => "right",
+                };
+                al_attrs.push_str(&format!(" horizontal=\"{h}\""));
+            }
+            if *wrap_text {
+                al_attrs.push_str(" wrapText=\"1\"");
+            }
+            if *indent > 0 {
+                al_attrs.push_str(&format!(" indent=\"{indent}\""));
+            }
             xfs_xml.push_str(&format!(
-                "<xf numFmtId=\"{num_fmt_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\" xfId=\"0\"{apply_num}{apply_font}{apply_fill}{apply_border}{apply_align}><alignment horizontal=\"{h}\"/></xf>"
+                "<xf numFmtId=\"{num_fmt_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\" xfId=\"0\"{apply_num}{apply_font}{apply_fill}{apply_border}{apply_align}><alignment{al_attrs}/></xf>"
             ));
         } else {
             xfs_xml.push_str(&format!(
@@ -1193,6 +1230,9 @@ fn split_top_blocks<'a>(section: &'a str, tag: &str) -> Vec<&'a str> {
 struct ParsedFont {
     bold: bool,
     italic: bool,
+    underline: bool,
+    font_family: Option<String>,
+    font_size: Option<u16>,
     color_hex: Option<String>,
 }
 
@@ -1215,6 +1255,19 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
         for block in split_top_blocks(sec, "font") {
             let bold = block.contains("<b/") || block.contains("<b>") || block.contains("<b ");
             let italic = block.contains("<i/") || block.contains("<i>") || block.contains("<i ");
+            let underline = block.contains("<u/") || block.contains("<u>") || block.contains("<u ");
+            let font_family = block.find("<name ").and_then(|pos| {
+                let tail = &block[pos..];
+                let end = tail.find('>')?;
+                extract_attr(&tail[..end], "val").map(|s| xml_unescape(s))
+            });
+            let font_size = block.find("<sz ").and_then(|pos| {
+                let tail = &block[pos..];
+                let end = tail.find('>')?;
+                extract_attr(&tail[..end], "val")
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .map(|v| v.round() as u16)
+            });
             let color_hex = block
                 .find("<color ")
                 .and_then(|pos| {
@@ -1225,6 +1278,9 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
             fonts.push(ParsedFont {
                 bold,
                 italic,
+                underline,
+                font_family,
+                font_size,
                 color_hex,
             });
         }
@@ -1259,6 +1315,7 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
                         if let Some(st) = extract_attr(open, "style") {
                             bstyle = match st {
                                 "medium" | "thick" => Some(BorderStyle::Medium),
+                                "double" => Some(BorderStyle::Double),
                                 "none" => None,
                                 _ => Some(BorderStyle::Thin),
                             };
@@ -1297,6 +1354,9 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
                     if let Some(font) = fonts.get(f_id) {
                         style.bold = font.bold;
                         style.italic = font.italic;
+                        style.underline = font.underline;
+                        style.font_family = font.font_family.clone();
+                        style.font_size = font.font_size;
                         style.font_color_hex = font.color_hex.clone();
                     }
                 }
@@ -1319,13 +1379,21 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
             if let Some(pos) = block.find("<alignment ") {
                 let tail = &block[pos..];
                 if let Some(end) = tail.find('>') {
-                    if let Some(h) = extract_attr(&tail[..end], "horizontal") {
+                    let attrs = &tail[..end];
+                    if let Some(h) = extract_attr(attrs, "horizontal") {
                         style.align = match h {
                             "center" => Some(TextAlign::Center),
                             "right" => Some(TextAlign::Right),
                             "left" => Some(TextAlign::Left),
                             _ => None,
                         };
+                    }
+                    style.wrap_text =
+                        matches!(extract_attr(attrs, "wrapText"), Some("1") | Some("true"));
+                    if let Some(ind) =
+                        extract_attr(attrs, "indent").and_then(|s| s.parse::<u8>().ok())
+                    {
+                        style.indent = ind;
                     }
                 }
             }

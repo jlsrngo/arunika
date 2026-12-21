@@ -117,6 +117,7 @@ mod tests {
                 border: Some(BorderStyle::Thin),
                 border_color_hex: Some("222222".to_string()),
                 num_fmt: Some("#,##0".to_string()),
+                ..Default::default()
             },
         );
         eng.model.merge_cells(RangeRef::parse("A3:B3").unwrap());
@@ -277,5 +278,40 @@ mod tests {
             "Kopi, Tubruk"
         );
         assert_eq!(csv_eng.get_cell(CellRef::new(1, 1)), GridValue::Number(3.0));
+    }
+
+    #[test]
+    fn extended_cell_style_roundtrips_through_xlsx() {
+        let mut eng = GridEngine::new("Styled", 3, 2);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Total"));
+        eng.model.set_style(
+            RangeRef::parse("A1:A1").unwrap(),
+            CellStyle {
+                bold: true,
+                italic: true,
+                underline: true,
+                font_family: Some("Georgia".to_string()),
+                font_size: Some(14),
+                wrap_text: true,
+                indent: 2,
+                border: Some(BorderStyle::Double),
+                border_color_hex: Some("112233".to_string()),
+                align: Some(TextAlign::Right),
+                ..Default::default()
+            },
+        );
+        let bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+        let imported = import_xlsx_bytes(&bytes).unwrap();
+        let st = imported.model.get_style(CellRef::new(0, 0)).unwrap();
+        assert!(st.bold);
+        assert!(st.italic);
+        assert!(st.underline);
+        assert_eq!(st.font_family.as_deref(), Some("Georgia"));
+        assert_eq!(st.font_size, Some(14));
+        assert!(st.wrap_text);
+        assert_eq!(st.indent, 2);
+        assert_eq!(st.border, Some(BorderStyle::Double));
+        assert_eq!(st.border_color_hex.as_deref(), Some("112233"));
+        assert_eq!(st.align, Some(TextAlign::Right));
     }
 }

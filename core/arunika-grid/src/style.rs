@@ -13,6 +13,7 @@ pub enum TextAlign {
 pub enum BorderStyle {
     Thin,
     Medium,
+    Double,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -57,6 +58,16 @@ pub struct CellStyle {
     pub font_color_hex: Option<String>,
     pub bold: bool,
     pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub font_family: Option<String>,
+    #[serde(default)]
+    pub font_size: Option<u16>,
+    #[serde(default)]
+    pub wrap_text: bool,
+    #[serde(default)]
+    pub indent: u8,
     pub align: Option<TextAlign>,
     pub border: Option<BorderStyle>,
     pub border_color_hex: Option<String>,

@@ -27,6 +27,16 @@ pub enum GridIrAction {
         font_color: Option<String>,
         bold: Option<bool>,
         italic: Option<bool>,
+        #[serde(default)]
+        underline: Option<bool>,
+        #[serde(default)]
+        font_family: Option<String>,
+        #[serde(default)]
+        font_size: Option<u16>,
+        #[serde(default)]
+        wrap_text: Option<bool>,
+        #[serde(default)]
+        indent: Option<u8>,
         align: Option<TextAlign>,
         border: Option<BorderStyle>,
         border_color: Option<String>,
@@ -176,6 +186,11 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                 font_color,
                 bold,
                 italic,
+                underline,
+                font_family,
+                font_size,
+                wrap_text,
+                indent,
                 align,
                 border,
                 border_color,
@@ -212,6 +227,11 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                         font_color_hex,
                         bold: bold.unwrap_or(false),
                         italic: italic.unwrap_or(false),
+                        underline: underline.unwrap_or(false),
+                        font_family: font_family.clone(),
+                        font_size: *font_size,
+                        wrap_text: wrap_text.unwrap_or(false),
+                        indent: indent.unwrap_or(0),
                         align: *align,
                         border: *border,
                         border_color_hex,
