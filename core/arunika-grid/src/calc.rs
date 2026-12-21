@@ -775,6 +775,37 @@ impl<'a> Parser<'a> {
                 let nums = collect_nums(&args);
                 Ok(ArgVal::Scalar(GridValue::Number(nums.into_iter().sum())))
             }
+            "SUMPRODUCT" => {
+                if args.is_empty() {
+                    return Err("#VALUE!".to_string());
+                }
+                let expected = args[0].dims();
+                let mut flats = Vec::with_capacity(args.len());
+                for a in &args {
+                    if a.dims() != expected {
+                        return Err("#VALUE!".to_string());
+                    }
+                    flats.push(a.flat_vals());
+                }
+                let len = expected.0 * expected.1;
+                let mut total = 0.0;
+                for idx in 0..len {
+                    let mut prod = 1.0;
+                    for arr in &flats {
+                        let v = &arr[idx];
+                        let n = match v {
+                            GridValue::Number(x) => *x,
+                            GridValue::Text(s) if s.starts_with('#') => {
+                                return Err(s.to_string());
+                            }
+                            _ => 0.0,
+                        };
+                        prod *= n;
+                    }
+                    total += prod;
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(total)))
+            }
             "AVERAGE" | "AVG" => {
                 let nums = collect_nums(&args);
                 if nums.is_empty() {
