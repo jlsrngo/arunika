@@ -2004,118 +2004,25 @@ pub fn register_local_cli_to_config(bridge_port: u16) {
     let creds = get_all_credentials();
     let mut models = serde_json::Map::new();
 
-    if creds.contains_key("codex") {
-        for (id, name, reasoning) in [
-            ("gpt-5.6-terra", "GPT-5.6 Terra (Codex CLI)", true),
-            ("gpt-5.4", "GPT-5.4 (Codex CLI)", true),
-            ("gpt-5.4-mini", "GPT-5.4 Mini (Codex CLI)", true),
-            ("gpt-5.3-codex", "GPT-5.3 Codex (Codex CLI)", true),
-            ("gpt-5.2-codex", "GPT-5.2 Codex (Codex CLI)", true),
-            ("gpt-5.2", "GPT-5.2 (Codex CLI)", false),
-            ("gpt-5.1-codex-max", "GPT-5.1 Codex Max (Codex CLI)", true),
-            ("gpt-5.1-codex-mini", "GPT-5.1 Codex Mini (Codex CLI)", false),
-        ] {
-            models.insert(
-                id.to_string(),
-                json!({
-                    "name": name,
-                    "attachment": true,
-                    "reasoning": reasoning,
-                    "tool_call": true,
-                    "limit": { "context": 200000, "output": 32768 }
-                }),
-            );
+    for source in ["codex", "claude", "kiro", "antigravity", "opencode", "9router"] {
+        if source != "9router" && !creds.contains_key(source) {
+            continue;
         }
-    }
-
-    if creds.contains_key("claude") {
-        for (id, name, reasoning, out_limit) in [
-            ("claude-sonnet-4-6", "Claude Sonnet 4.6 (Claude CLI)", true, 64000),
-            ("claude-opus-4-6", "Claude Opus 4.6 (Claude CLI)", true, 64000),
-            ("claude-haiku-4-5", "Claude Haiku 4.5 (Claude CLI)", false, 16384),
-        ] {
-            models.insert(
-                id.to_string(),
-                json!({
-                    "name": name,
-                    "attachment": true,
-                    "reasoning": reasoning,
-                    "tool_call": true,
-                    "limit": { "context": 200000, "output": out_limit }
-                }),
-            );
-        }
-    }
-
-    if creds.contains_key("kiro") {
-        for (id, name, reasoning, out_limit) in [
-            ("kiro/auto", "Auto (Kiro CLI)", false, 32768),
-            ("kiro/claude-opus-4.6", "Claude Opus 4.6 (Kiro CLI)", true, 64000),
-            ("kiro/claude-sonnet-4.6", "Claude Sonnet 4.6 (Kiro CLI)", true, 64000),
-            ("kiro/claude-sonnet-4.5", "Claude Sonnet 4.5 (Kiro CLI)", true, 64000),
-            ("kiro/claude-haiku-4.5", "Claude Haiku 4.5 (Kiro CLI)", false, 16384),
-            ("kiro/deepseek-3.2", "DeepSeek 3.2 (Kiro CLI)", true, 32768),
-            ("kiro/minimax-m2.5", "MiniMax M2.5 (Kiro CLI)", false, 32768),
-            ("kiro/glm-5", "GLM-5 (Kiro CLI)", false, 32768),
-            ("kiro/qwen3-coder-next", "Qwen3 Coder Next (Kiro CLI)", false, 32768),
-        ] {
-            models.insert(
-                id.to_string(),
-                json!({
-                    "name": name,
-                    "attachment": true,
-                    "reasoning": reasoning,
-                    "tool_call": true,
-                    "limit": { "context": 200000, "output": out_limit }
-                }),
-            );
-        }
-    }
-
-    if creds.contains_key("antigravity") {
-        for (id, name, reasoning) in [
-            ("gemini-3.8-pro-high", "Gemini 3.8 Pro High (Antigravity)", true),
-            ("gemini-3.8-pro-low", "Gemini 3.8 Pro Low (Antigravity)", true),
-            ("gemini-3.8-flash-high", "Gemini 3.8 Flash High (Antigravity)", true),
-            ("gemini-3.8-flash-medium", "Gemini 3.8 Flash Medium (Antigravity)", true),
-            ("gemini-3.8-flash-low", "Gemini 3.8 Flash Low (Antigravity)", false),
-            ("gemini-3.8-flash-minimal", "Gemini 3.8 Flash Minimal (Antigravity)", false),
-            ("claude-sonnet-4-6-agy", "Claude Sonnet 4.6 (Antigravity)", true),
-            ("claude-opus-4-6-thinking", "Claude Opus 4.6 Thinking (Antigravity)", true),
-            ("gpt-oss-120b-medium", "GPT-OSS 120B Medium (Antigravity)", false),
-        ] {
-            models.insert(
-                id.to_string(),
-                json!({
-                    "name": name,
-                    "attachment": true,
-                    "reasoning": reasoning,
-                    "tool_call": true,
-                    "limit": { "context": 1000000, "output": 65536 }
-                }),
-            );
-        }
-    }
-
-    if creds.contains_key("opencode") {
-        for (id, name, reasoning) in [
-            ("opencode/big-pickle", "Big Pickle (OpenCode Free)", true),
-            ("opencode/mimo-v2-pro-free", "MiMo V2 Pro (OpenCode Free)", true),
-            ("opencode/mimo-v2-omni-free", "MiMo V2 Omni (OpenCode Free)", true),
-            ("opencode/nemotron-3-super-free", "Nemotron 3 Super (OpenCode Free)", true),
-            ("opencode/minimax-m2.5-free", "MiniMax M2.5 (OpenCode Free)", true),
-            ("opencode/gpt-5-nano", "GPT-5 Nano (OpenCode Free)", true),
-        ] {
-            models.insert(
-                id.to_string(),
-                json!({
-                    "name": name,
-                    "attachment": true,
-                    "reasoning": reasoning,
-                    "tool_call": true,
-                    "limit": { "context": 200000, "output": 32768 }
-                }),
-            );
+        if let Some(live_list) = crate::provider::local_cli::get_cached_live_models(source) {
+            let ctx_limit = if source == "antigravity" { 1_000_000 } else { 200_000 };
+            let out_limit = if source == "antigravity" { 65_536 } else { 32_768 };
+            for id in live_list {
+                models.insert(
+                    id.clone(),
+                    json!({
+                        "name": id,
+                        "attachment": true,
+                        "reasoning": true,
+                        "tool_call": true,
+                        "limit": { "context": ctx_limit, "output": out_limit }
+                    }),
+                );
+            }
         }
     }
 

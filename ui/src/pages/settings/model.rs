@@ -167,57 +167,8 @@ pub fn cli_catalog_descriptors() -> &'static [(&'static str, &'static str, &'sta
     ]
 }
 
-pub fn default_cli_models(id: &str) -> Vec<String> {
-    let list: &[&str] = match id {
-        "claude" => &["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
-        "codex" => &[
-            "gpt-5.6-terra",
-            "gpt-5.4",
-            "gpt-5.4-mini",
-            "gpt-5.3-codex",
-            "gpt-5.2-codex",
-            "gpt-5.2",
-            "gpt-5.1-codex-max",
-            "gpt-5.1-codex-mini",
-        ],
-        "antigravity" => &[
-            "gemini-3.8-pro-high",
-            "gemini-3.8-pro-low",
-            "gemini-3.8-flash-high",
-            "gemini-3.8-flash-medium",
-            "gemini-3.8-flash-low",
-            "gemini-3.8-flash-minimal",
-            "claude-sonnet-4-6-agy",
-            "claude-opus-4-6-thinking",
-            "gpt-oss-120b-medium",
-        ],
-        "opencode" => &[
-            "opencode/big-pickle",
-            "opencode/mimo-v2-pro-free",
-            "opencode/mimo-v2-omni-free",
-            "opencode/nemotron-3-super-free",
-            "opencode/minimax-m2.5-free",
-            "opencode/gpt-5-nano",
-        ],
-        "kiro" => &[
-            "kiro/auto",
-            "kiro/claude-opus-4.6",
-            "kiro/claude-sonnet-4.6",
-            "kiro/claude-sonnet-4.5",
-            "kiro/claude-haiku-4.5",
-            "kiro/deepseek-3.2",
-            "kiro/minimax-m2.5",
-            "kiro/glm-5",
-            "kiro/qwen3-coder-next",
-        ],
-        "9router" => &[
-            "claude-sonnet-4-6",
-            "gpt-5.4",
-            "gemini-3.8-pro-high",
-        ],
-        _ => &[],
-    };
-    list.iter().map(|s| (*s).to_string()).collect()
+pub fn default_cli_models(_id: &str) -> Vec<String> {
+    Vec::new()
 }
 
 pub fn format_cli_model_label(model_id: &str) -> String {

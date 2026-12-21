@@ -61,8 +61,8 @@ pub fn build_catalog() -> (Vec<Value>, Vec<Value>) {
                 _ => None,
             };
             if let Some(t) = cli_target {
-                for m in super::local_cli::default_models_for_target(t) {
-                    combined_models.entry(m.to_string()).or_insert_with(|| {
+                for m in super::local_cli::get_cached_live_models(t).unwrap_or_default() {
+                    combined_models.entry(m.clone()).or_insert_with(|| {
                         json!({
                             "name": m,
                             "attachment": true,

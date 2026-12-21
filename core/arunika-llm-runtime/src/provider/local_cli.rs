@@ -18,60 +18,8 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-pub fn default_models_for_target(target: &str) -> Vec<&'static str> {
-    match target {
-        "claude" => vec![
-            "claude-sonnet-4-6",
-            "claude-opus-4-6",
-            "claude-haiku-4-5",
-        ],
-        "codex" => vec![
-            "gpt-5.6-terra",
-            "gpt-5.4",
-            "gpt-5.4-mini",
-            "gpt-5.3-codex",
-            "gpt-5.2-codex",
-            "gpt-5.2",
-            "gpt-5.1-codex-max",
-            "gpt-5.1-codex-mini",
-        ],
-        "kiro" => vec![
-            "kiro/auto",
-            "kiro/claude-opus-4.6",
-            "kiro/claude-sonnet-4.6",
-            "kiro/claude-sonnet-4.5",
-            "kiro/claude-haiku-4.5",
-            "kiro/deepseek-3.2",
-            "kiro/minimax-m2.5",
-            "kiro/glm-5",
-            "kiro/qwen3-coder-next",
-        ],
-        "antigravity" => vec![
-            "gemini-3.8-pro-high",
-            "gemini-3.8-pro-low",
-            "gemini-3.8-flash-high",
-            "gemini-3.8-flash-medium",
-            "gemini-3.8-flash-low",
-            "gemini-3.8-flash-minimal",
-            "claude-sonnet-4-6-agy",
-            "claude-opus-4-6-thinking",
-            "gpt-oss-120b-medium",
-        ],
-        "opencode" => vec![
-            "opencode/big-pickle",
-            "opencode/mimo-v2-pro-free",
-            "opencode/mimo-v2-omni-free",
-            "opencode/nemotron-3-super-free",
-            "opencode/minimax-m2.5-free",
-            "opencode/gpt-5-nano",
-        ],
-        "9router" => vec![
-            "claude-sonnet-4-6",
-            "gpt-5.4",
-            "gemini-3.8-pro-high",
-        ],
-        _ => vec![],
-    }
+pub fn default_models_for_target(_target: &str) -> Vec<&'static str> {
+    Vec::new()
 }
 
 pub fn build_discovered_list() -> Vec<Value> {
@@ -83,45 +31,46 @@ pub fn build_discovered_list() -> Vec<Value> {
             "Google Antigravity (agy)",
             "oauth",
             "Windows CredMan (gemini:antigravity)",
-            "gemini-3.8-flash-high",
         ),
         (
             "claude",
             "Claude Code",
             "oauth",
             "~/.claude/.credentials.json",
-            "claude-sonnet-4-6",
         ),
         (
             "codex",
             "OpenAI Codex / ChatGPT",
             "oauth",
             "~/.codex/auth.json",
-            "gpt-5.4",
         ),
         (
             "kiro",
             "Kiro (AWS)",
             "oauth",
             "~/.aws/sso/cache",
-            "kiro/auto",
         ),
         (
             "opencode",
             "OpenCode Zen",
             "api_key",
             "~/.local/share/opencode/auth.json",
-            "opencode/big-pickle",
         ),
     ];
 
-    for (prov, disp, ctype, src_path, def_mod) in specs {
+    for (prov, disp, ctype, src_path) in specs {
         let entry = creds.get(prov);
         let has_token = entry.map(|e| !e.access_token.is_empty()).unwrap_or(false);
         let expired = entry
             .and_then(|e| e.expires_at)
             .map(|exp| now_ms() >= exp)
             .unwrap_or(false);
+        let live_models = if has_token {
+            get_cached_live_models(prov).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let def_mod = live_models.first().cloned().unwrap_or_default();
         out.push(json!({
             "provider": prov,
             "displayName": disp,
@@ -135,7 +84,7 @@ pub fn build_discovered_list() -> Vec<Value> {
             "accountEmail": entry.and_then(|e| e.account_email.clone()).or_else(|| entry.and_then(|e| e.account_info.clone()).filter(|s| s.contains('@'))),
             "region": entry.and_then(|e| e.region.clone()),
             "defaultModel": def_mod,
-            "models": default_models_for_target(prov)
+            "models": live_models
         }));
     }
     out
@@ -151,12 +100,7 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
             "loginCommand": "claude auth login",
             "credentialPath": "~/.claude/.credentials.json",
             "quota": "claude",
-            "models": [
-                "claude-3-7-sonnet",
-                "claude-3-5-sonnet",
-                "claude-3-5-haiku",
-                "claude-3-opus"
-            ],
+            "models": [],
             "requiresCli": false,
             "loginMode": "terminal",
             "supportsAutoConfigure": true,
@@ -175,13 +119,7 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
             "loginCommand": "codex login",
             "credentialPath": "~/.codex/auth.json",
             "quota": "codex",
-            "models": [
-                "gpt-5.6-terra",
-                "gpt-5.6-luna",
-                "gpt-5.5",
-                "gpt-6-luna",
-                "gpt-reserve"
-            ],
+            "models": [],
             "requiresCli": false,
             "loginMode": "terminal",
             "supportsAutoConfigure": false,
@@ -201,14 +139,7 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
             "loginCommand": "opencode auth login",
             "credentialPath": "~/.local/share/opencode/auth.json",
             "quota": "none",
-            "models": [
-                "groq/openai/gpt-oss-120b",
-                "groq/qwen/qwen3.8-27b",
-                "groq/openai/gpt-oss-20b",
-                "opencode/big-pickle",
-                "9router/ComboMaut",
-                "opencode/nemotron-3.5-lightning-free"
-            ],
+            "models": [],
             "requiresCli": false,
             "loginMode": "browser",
             "supportsAutoConfigure": false,
@@ -229,14 +160,7 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
             "credentialPath": "~/.gemini/oauth_creds.json",
             "credentialTarget": "gemini:antigravity",
             "quota": "antigravity",
-            "models": [
-                "gemini-3.8-flash-medium",
-                "gemini-3.8-flash-low",
-                "gemini-3.8-flash-high",
-                "gemini-2.5-pro",
-                "gemini-2.5-flash",
-                "claude-sonnet-4-6"
-            ],
+            "models": [],
             "requiresCli": false,
             "loginMode": "browser",
             "supportsAutoConfigure": false,
@@ -248,17 +172,7 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
             "vendor": "AWS",
             "docsUrl": "https://kiro.dev",
             "quota": "kiro",
-            "models": [
-                "kiro/auto",
-                "kiro/claude-opus-4.6",
-                "kiro/claude-sonnet-4.6",
-                "kiro/claude-sonnet-4.5",
-                "kiro/claude-haiku-4.5",
-                "kiro/deepseek-3.2",
-                "kiro/minimax-m2.5",
-                "kiro/glm-5",
-                "kiro/qwen3-coder-next"
-            ],
+            "models": [],
             "requiresCli": false,
             "loginMode": "browser",
             "supportsAutoConfigure": false,
@@ -270,15 +184,7 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
             "vendor": "9Router",
             "docsUrl": "https://9router.com",
             "quota": "none",
-            "models": [
-                "9router/ComboMaut",
-                "oc/big-pickle",
-                "oc/claude-sonnet-4.5",
-                "kr/claude-sonnet-4.5",
-                "vx/gemini-2.5-pro",
-                "deepseek-r1",
-                "cx/gpt-5.6-terra"
-            ],
+            "models": [],
             "requiresCli": true,
             "loginMode": "terminal",
             "supportsAutoConfigure": false,
@@ -419,7 +325,7 @@ async fn handle_local_cli_status_inner() -> Response {
         "port": LOCAL_CLI_BRIDGE_PORT,
         "baseUrl": format!("http://127.0.0.1:{}/v1", LOCAL_CLI_BRIDGE_PORT),
         "url": format!("http://127.0.0.1:{}/v1", LOCAL_CLI_BRIDGE_PORT),
-        "models": default_models_for_target("9router"),
+        "models": get_cached_live_models("9router").unwrap_or_default(),
         "detail": "Built-in Rust Local-CLI Bridge active"
     });
 
@@ -472,7 +378,7 @@ fn live_model_cache() -> &'static Mutex<HashMap<String, (u64, Vec<String>)>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn get_cached_live_models(target: &str) -> Option<Vec<String>> {
+pub(crate) fn get_cached_live_models(target: &str) -> Option<Vec<String>> {
     let guard = live_model_cache().lock().ok()?;
     let (ts, list) = guard.get(target)?;
     if now_ms().saturating_sub(*ts) < LIVE_MODEL_CACHE_TTL_MS {
@@ -740,6 +646,9 @@ pub async fn handle_local_cli_models(Json(body): Json<Value>) -> Response {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let (authenticated, models) = fetch_live_models_for_target(target, force_refresh).await;
+    if !models.is_empty() {
+        register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
+    }
     Json(json!({
         "data": {
             "target": target,
@@ -795,9 +704,30 @@ pub fn detect_active_cli_target(
         }
         if pid == "local-cli" || pid.is_empty() {
             for target in ["codex", "claude", "kiro", "antigravity", "opencode", "9router"] {
-                if default_models_for_target(target).contains(&mid) {
+                if get_cached_live_models(target)
+                    .map(|list| list.iter().any(|m| m == mid))
+                    .unwrap_or(false)
+                {
                     return Some(target.to_string());
                 }
+            }
+            if mid.starts_with("gemini-") {
+                return Some("antigravity".to_string());
+            }
+            if mid.starts_with("claude-") {
+                return Some("claude".to_string());
+            }
+            if mid.starts_with("gpt-") {
+                return Some("codex".to_string());
+            }
+            if mid.starts_with("kiro/") {
+                return Some("kiro".to_string());
+            }
+            if mid.starts_with("opencode/") {
+                return Some("opencode".to_string());
+            }
+            if mid.starts_with("9router/") {
+                return Some("9router".to_string());
             }
         }
     }
@@ -820,15 +750,25 @@ pub async fn handle_local_cli_connect(Json(body): Json<Value>) -> Response {
         .and_then(|v| v.as_str())
         .unwrap_or("kiro");
     let target = normalize_cli_target_id(raw_target);
-    let default_mods = default_models_for_target(target);
+    if get_credential(target).is_none() && target != "9router" {
+        harvest_all();
+    }
+    let (_, live_mods) = fetch_live_models_for_target(target, false).await;
     let chosen_model = body
         .get("model")
         .and_then(|v| v.as_str())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| default_mods.first().copied().unwrap_or("kiro/auto"));
-
-    if get_credential(target).is_none() {
-        harvest_all();
+        .map(|s| s.to_string())
+        .or_else(|| live_mods.first().cloned())
+        .unwrap_or_default();
+    if chosen_model.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": format!("No live models returned for {}. Please sign in and refresh models first.", target)
+            })),
+        )
+            .into_response();
     }
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
 
@@ -866,9 +806,9 @@ pub async fn handle_local_cli_connect(Json(body): Json<Value>) -> Response {
 
     if cfg.pointer("/provider/local-cli").is_none() {
         let mut models_obj = serde_json::Map::new();
-        for m in &default_mods {
+        for m in &live_mods {
             models_obj.insert(
-                (*m).to_string(),
+                m.clone(),
                 json!({
                     "name": m,
                     "attachment": true,
@@ -878,7 +818,7 @@ pub async fn handle_local_cli_connect(Json(body): Json<Value>) -> Response {
                 }),
             );
         }
-        models_obj.entry(chosen_model.to_string()).or_insert_with(|| {
+        models_obj.entry(chosen_model.clone()).or_insert_with(|| {
             json!({
                 "name": chosen_model,
                 "attachment": true,
