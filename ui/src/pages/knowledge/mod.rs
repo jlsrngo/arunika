@@ -483,15 +483,21 @@ impl KnowledgePage {
 
         div()
             .flex_1()
+            .h_full()
             .min_h_0()
             .w_full()
-            .h_flex()
+            .flex()
+            .flex_row()
+            .items_stretch()
             .child(
                 div()
                     .flex_1()
+                    .h_full()
                     .min_w_0()
                     .min_h_0()
-                    .v_flex()
+                    .flex()
+                    .flex_col()
+                    .justify_start()
                     .child(
                         div()
                             .flex_shrink_0()
@@ -1181,15 +1187,22 @@ impl KnowledgePage {
                                 )
                                 .child(
                                     div()
-                                        .h_flex()
+                                        .flex()
+                                        .flex_row()
                                         .flex_wrap()
+                                        .items_stretch()
+                                        .w_full()
                                         .gap_3()
                                         .children(clusters.into_iter().map(|c| {
                                             let cid = c.id;
                                             let accent = self.cluster_accent(cid, cx);
                                             div()
                                                 .id(("kg-rep-cluster", cid))
-                                                .w(px(280.))
+                                                .flex_1()
+                                                .min_w(px(240.))
+                                                .min_h(px(108.))
+                                                .v_flex()
+                                                .justify_start()
                                                 .p_4()
                                                 .rounded_xl()
                                                 .border_1()
@@ -1849,5 +1862,75 @@ impl Render for KnowledgePage {
                         ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KnowledgePage;
+    use crate::engine_bridge::EngineBridge;
+    use crate::theme::apply_arunika_theme;
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+
+    #[gpui_kit::test]
+    async fn knowledge_graph_filter_bar_stays_top_and_viewport_expands_on_sample(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+        });
+
+        let (handle, _page) = cx
+            .update(|cx| {
+                let b = bridge.clone();
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |window, cx| cx.new(|cx| KnowledgePage::new(b, None, window, cx)),
+                )
+            })
+            .await
+            .expect("open knowledge window");
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let insp = window.find("kg-insp-collapse").bounds();
+            let zoom = window.find("kg-zoom-reset").bounds();
+            let sample_btn = window.find("kg-empty-sample").bounds();
+            assert!(
+                (zoom.origin.y.as_f32() - insp.origin.y.as_f32()).abs() < 24.0,
+                "filter bar must align at top with inspector header: zoom_y={}, insp_y={}",
+                zoom.origin.y.as_f32(),
+                insp.origin.y.as_f32()
+            );
+            assert!(
+                sample_btn.origin.y.as_f32() > zoom.origin.y.as_f32() + 120.0,
+                "empty state must be centered well below filter bar: sample_y={}, zoom_y={}",
+                sample_btn.origin.y.as_f32(),
+                zoom.origin.y.as_f32()
+            );
+            window.click("kg-empty-sample", cx);
+            window.render_frame(cx);
+            let zoom_after = window.find("kg-zoom-reset").bounds();
+            assert!(
+                (zoom_after.origin.y.as_f32() - insp.origin.y.as_f32()).abs() < 24.0,
+                "filter bar must stay pinned at top after Preview Sample: zoom_y={}, insp_y={}",
+                zoom_after.origin.y.as_f32(),
+                insp.origin.y.as_f32()
+            );
+            assert!(window.try_find("kg-btn-affected").is_some());
+        })
+        .unwrap();
     }
 }

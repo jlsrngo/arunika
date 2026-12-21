@@ -5485,8 +5485,8 @@ fn tab_icon(tab: SettingsTab) -> Icon {
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tabs_row = div()
-            .h_flex()
-            .flex_wrap()
+            .flex()
+            .flex_row()
             .items_center()
             .gap_1p5()
             .p_1p5()
@@ -5507,13 +5507,14 @@ impl Render for SettingsPage {
             tabs_row = tabs_row.child(
                 div()
                     .id(SharedString::from(format!("settings-tab-{}", tab.id())))
-                    .flex_shrink_0()
+                    .flex_1()
+                    .min_w_0()
                     .h_flex()
                     .items_center()
                     .justify_center()
                     .gap_2()
                     .h(px(34.))
-                    .px_3p5()
+                    .px_3()
                     .rounded_full()
                     .cursor_pointer()
                     .text_xs()
