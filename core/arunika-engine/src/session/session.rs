@@ -40,6 +40,96 @@ impl Drop for WithStoreScopeGuard {
     }
 }
 
+const MAX_STORE_FILE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_INLINE_DATA_URI_BYTES: usize = 128 * 1024;
+
+fn strip_oversized_data_uris_in_value(val: &mut Value) -> usize {
+    match val {
+        Value::String(s) if s.starts_with("data:") && s.len() > MAX_INLINE_DATA_URI_BYTES => {
+            let removed = s.len();
+            s.clear();
+            removed
+        }
+        Value::Array(arr) => arr.iter_mut().map(strip_oversized_data_uris_in_value).sum(),
+        Value::Object(map) => {
+            let mut removed = 0usize;
+            for v in map.values_mut() {
+                removed += strip_oversized_data_uris_in_value(v);
+            }
+            if removed > 0 && map.contains_key("uri") {
+                map.insert("inlineOmitted".to_string(), Value::Bool(true));
+                map.insert("omittedBytes".to_string(), serde_json::json!(removed));
+            }
+            removed
+        }
+        _ => 0,
+    }
+}
+
+fn sanitize_oversized_data_uris_in_store(store: &mut SessionStoreData) -> usize {
+    let mut removed = 0usize;
+    for msgs in store.messages.values_mut() {
+        for m in msgs.iter_mut() {
+            removed += strip_oversized_data_uris_in_value(m);
+        }
+    }
+    removed
+}
+
+fn flush_snapshot_to_path(p: &PathBuf, mut snapshot: SessionStoreData) -> bool {
+    let Ok(mut raw) = serde_json::to_string(&snapshot) else {
+        return false;
+    };
+    if raw.len() > MAX_STORE_FILE_BYTES {
+        let stripped = sanitize_oversized_data_uris_in_store(&mut snapshot);
+        if stripped > 0 {
+            arunika_contracts::paths::log_engine(
+                "store",
+                &format!(
+                    "Stripped {} bytes of inline data URIs before saving sessions store",
+                    stripped
+                ),
+            );
+            let Ok(next_raw) = serde_json::to_string(&snapshot) else {
+                return false;
+            };
+            raw = next_raw;
+        }
+    }
+    if raw.len() > MAX_STORE_FILE_BYTES {
+        arunika_contracts::paths::log_engine(
+            "store",
+            &format!(
+                "Refused to write sessions store exceeding {} bytes (got {} bytes)",
+                MAX_STORE_FILE_BYTES,
+                raw.len()
+            ),
+        );
+        return false;
+    }
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut tmp_name = p.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp_path = p.with_file_name(tmp_name);
+    let mut bak_name = p.file_name().unwrap_or_default().to_os_string();
+    bak_name.push(".bak");
+    let bak_path = p.with_file_name(bak_name);
+
+    if std::fs::write(&tmp_path, raw.as_bytes()).is_ok() {
+        if p.exists() {
+            let _ = std::fs::copy(p, &bak_path);
+        }
+        if std::fs::rename(&tmp_path, p).is_err() {
+            let _ = std::fs::write(p, raw.as_bytes());
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+        return true;
+    }
+    false
+}
+
 pub struct EngineSessionState {
     store: Mutex<Option<SessionStoreData>>,
     store_path: Option<PathBuf>,
@@ -150,27 +240,7 @@ impl EngineSessionState {
                 continue;
             }
             arunika_contracts::perf::timed("engine.save_store", || {
-                if let Ok(raw) = serde_json::to_string(&snapshot) {
-                    if let Some(parent) = p.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let mut tmp_name = p.file_name().unwrap_or_default().to_os_string();
-                    tmp_name.push(".tmp");
-                    let tmp_path = p.with_file_name(tmp_name);
-                    let mut bak_name = p.file_name().unwrap_or_default().to_os_string();
-                    bak_name.push(".bak");
-                    let bak_path = p.with_file_name(bak_name);
-
-                    if std::fs::write(&tmp_path, raw.as_bytes()).is_ok() {
-                        if p.exists() {
-                            let _ = std::fs::copy(p, &bak_path);
-                        }
-                        if std::fs::rename(&tmp_path, p).is_err() {
-                            let _ = std::fs::write(p, raw.as_bytes());
-                            let _ = std::fs::remove_file(&tmp_path);
-                        }
-                    }
-                }
+                let _ = flush_snapshot_to_path(p, snapshot);
             });
             self.flushed_version.fetch_max(version, Ordering::SeqCst);
         }
@@ -423,6 +493,53 @@ mod tests {
 
         let loaded = load_store_from(&store_path);
         assert_eq!(loaded.sessions.len(), 250);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_store_strips_oversized_data_uris_and_caps_at_5mb() {
+        let dir = std::env::temp_dir().join(format!("arunika_store_cap_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store_path = dir.join("sessions-store.json");
+        let state = EngineSessionState::with_store_file(store_path.clone());
+
+        let big_uri = format!("data:image/png;base64,{}", "A".repeat(5 * 1024 * 1024));
+        state.with_store(|s| {
+            s.sessions.insert(
+                "ses_img".to_string(),
+                serde_json::json!({ "id": "ses_img", "title": "Img" }),
+            );
+            s.messages.insert(
+                "ses_img".to_string(),
+                vec![serde_json::json!({
+                    "id": "m1",
+                    "role": "user",
+                    "files": [{ "name": "shot.png", "mime": "image/png", "uri": big_uri }]
+                })],
+            );
+            state.save_store(s);
+        });
+        let len_after_uri = std::fs::metadata(&store_path).unwrap().len() as usize;
+        assert!(len_after_uri < MAX_STORE_FILE_BYTES);
+        let loaded = load_store_from(&store_path);
+        assert_eq!(loaded.messages["ses_img"][0]["files"][0]["uri"], "");
+        assert_eq!(
+            loaded.messages["ses_img"][0]["files"][0]["inlineOmitted"],
+            true
+        );
+
+        let refused_path = dir.join("sessions-store-refused.json");
+        let mut huge = SessionStoreData::default();
+        huge.messages.insert(
+            "ses_txt".to_string(),
+            vec![serde_json::json!({
+                "id": "m2",
+                "text": "X".repeat(6 * 1024 * 1024)
+            })],
+        );
+        assert!(!flush_snapshot_to_path(&refused_path, huge));
+        assert!(!refused_path.exists());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -168,7 +168,7 @@ pub async fn handle_prompt(
         "time": { "created": created_ms }
     });
     if let Some(ref f) = files_val {
-        user_msg["files"] = f.clone();
+        user_msg["files"] = sanitize_files_for_store(f);
     }
 
     let mut updated_title: Option<String> = None;
@@ -495,4 +495,63 @@ pub async fn run_direct_prompt(
 ) -> String {
     let session_id = format!("ses_tg_{}", now_ms());
     run_session_prompt_sync(rt, &session_id, workspace_dir, prompt_text, None).await
+}
+
+const MAX_INLINE_DATA_URI_BYTES: usize = 128 * 1024;
+
+pub fn sanitize_files_for_store(files: &Value) -> Value {
+    let Some(arr) = files.as_array() else {
+        return files.clone();
+    };
+    let out: Vec<Value> = arr
+        .iter()
+        .map(|item| {
+            let Some(obj) = item.as_object() else {
+                return item.clone();
+            };
+            let Some(uri) = obj.get("uri").and_then(|v| v.as_str()) else {
+                return item.clone();
+            };
+            if uri.starts_with("data:") && uri.len() > MAX_INLINE_DATA_URI_BYTES {
+                let mut cleaned = obj.clone();
+                cleaned.insert("uri".to_string(), Value::String(String::new()));
+                cleaned.insert("inlineOmitted".to_string(), Value::Bool(true));
+                cleaned.insert("omittedBytes".to_string(), json!(uri.len()));
+                Value::Object(cleaned)
+            } else {
+                item.clone()
+            }
+        })
+        .collect();
+    Value::Array(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_files_for_store_strips_oversized_data_uris() {
+        let large_uri = format!("data:image/png;base64,{}", "A".repeat(5 * 1024 * 1024));
+        let files = json!([
+            {
+                "name": "screenshot.png",
+                "mime": "image/png",
+                "uri": large_uri
+            },
+            {
+                "name": "tiny.txt",
+                "mime": "text/plain",
+                "uri": "data:text/plain;base64,aGVsbG8="
+            }
+        ]);
+        let sanitized = sanitize_files_for_store(&files);
+        let serialized = serde_json::to_string(&sanitized).unwrap();
+        assert!(serialized.len() < 1024);
+        assert_eq!(sanitized[0]["name"], "screenshot.png");
+        assert_eq!(sanitized[0]["mime"], "image/png");
+        assert_eq!(sanitized[0]["uri"], "");
+        assert_eq!(sanitized[0]["inlineOmitted"], true);
+        assert_eq!(sanitized[1]["uri"], "data:text/plain;base64,aGVsbG8=");
+    }
 }
