@@ -4,7 +4,7 @@ use crate::store::CellStore;
 use crate::style::{CellStyle, CondFormat};
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridConfig {
@@ -121,6 +121,8 @@ pub struct GridModel {
     pub freeze_panes: Option<CellRef>,
     pub row_heights: BTreeMap<u32, f32>,
     pub col_widths: BTreeMap<u32, f32>,
+    #[serde(default)]
+    pub hidden_rows: BTreeSet<u32>,
     pub config: GridConfig,
 }
 
@@ -145,6 +147,7 @@ impl GridModel {
             freeze_panes: None,
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
+            hidden_rows: BTreeSet::new(),
             config: GridConfig::default(),
         }
     }
@@ -233,6 +236,12 @@ impl GridModel {
                 }
             }
             self.row_heights = next_heights;
+            let next_hidden: BTreeSet<u32> = self
+                .hidden_rows
+                .iter()
+                .map(|&r| if r < insert_at { r } else { r + 1 })
+                .collect();
+            self.hidden_rows = next_hidden;
         }
         self.row_count += 1;
     }
@@ -256,6 +265,20 @@ impl GridModel {
             }
         }
         self.row_heights = next_heights;
+        let next_hidden: BTreeSet<u32> = self
+            .hidden_rows
+            .iter()
+            .filter_map(|&r| {
+                if r < index {
+                    Some(r)
+                } else if r > index {
+                    Some(r - 1)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        self.hidden_rows = next_hidden;
         self.row_count -= 1;
         true
     }

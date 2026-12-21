@@ -211,6 +211,15 @@ fn isnumber_and_subtotal_cases() {
     assert_approx(eval_num(&m, "SUBTOTAL(3, C1:C5)"), 5.0, 1e-12, "subtotal counta");
     assert_approx(eval_num(&m, "SUBTOTAL(6, D1:D4)"), 120.0, 1e-12, "subtotal product");
     assert_eq!(eval_str(&m, "SUBTOTAL(99, C1:C4)"), "#VALUE!");
+
+    let mut sub = GridModel::new("Sub", 6, 2);
+    sub.set_cell(CellRef::new(0, 0), GridValue::Number(10.0));
+    sub.set_cell(CellRef::new(1, 0), GridValue::Number(20.0));
+    sub.set_cell(CellRef::new(2, 0), GridValue::from_input("=SUBTOTAL(9, A1:A2)"));
+    sub.set_cell(CellRef::new(3, 0), GridValue::Number(30.0));
+    sub.hidden_rows.insert(1);
+    assert_approx(eval_num(&sub, "SUBTOTAL(9, A1:A4)"), 60.0, 1e-12, "skips nested subtotal");
+    assert_approx(eval_num(&sub, "SUBTOTAL(109, A1:A4)"), 40.0, 1e-12, "109 skips nested and hidden");
 }
 
 #[test]

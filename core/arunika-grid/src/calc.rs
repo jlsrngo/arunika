@@ -169,7 +169,22 @@ enum ArgVal {
         vals: Vec<GridValue>,
         rows: usize,
         cols: usize,
+        meta: Vec<(bool, bool)>,
     },
+}
+
+fn formula_calls_subtotal(expr: &str) -> bool {
+    let Ok(toks) = tokenize(expr) else {
+        return false;
+    };
+    for pair in toks.windows(2) {
+        if let (Tok::Ident(name), Tok::LParen) = (&pair[0], &pair[1]) {
+            if name.eq_ignore_ascii_case("SUBTOTAL") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 impl ArgVal {
@@ -543,15 +558,25 @@ impl<'a> Parser<'a> {
 
     fn eval_range_on(&mut self, target: &'a GridModel, range: RangeRef) -> Result<ArgVal, String> {
         let mut vals = Vec::new();
+        let mut meta = Vec::new();
         for r in range.start.row..=range.end.row {
+            let is_hidden = target.hidden_rows.contains(&r);
             for c in range.start.col..=range.end.col {
-                vals.push(self.eval_cell_on(target, CellRef::new(r, c))?);
+                let addr = CellRef::new(r, c);
+                let is_sub = target
+                    .formulas
+                    .get(&addr)
+                    .map(|expr| formula_calls_subtotal(expr))
+                    .unwrap_or(false);
+                vals.push(self.eval_cell_on(target, addr)?);
+                meta.push((is_sub, is_hidden));
             }
         }
         Ok(ArgVal::Range {
             vals,
             rows: range.height() as usize,
             cols: range.width() as usize,
+            meta,
         })
     }
 
@@ -860,17 +885,7 @@ impl<'a> Parser<'a> {
                         let a = CellRef::parse(&name).ok_or_else(|| "#REF!".to_string())?;
                         let b = CellRef::parse(&end_name).ok_or_else(|| "#REF!".to_string())?;
                         let range = RangeRef::new(a, b);
-                        let mut vals = Vec::new();
-                        for r in range.start.row..=range.end.row {
-                            for c in range.start.col..=range.end.col {
-                                vals.push(self.eval_cell(CellRef::new(r, c))?);
-                            }
-                        }
-                        return Ok(ArgVal::Range {
-                            vals,
-                            rows: range.height() as usize,
-                            cols: range.width() as usize,
-                        });
+                        return self.eval_range_on(self.model, range);
                     }
                     return Err("#REF!".to_string());
                 }
@@ -1102,15 +1117,38 @@ impl<'a> Parser<'a> {
                     return Err("#VALUE!".to_string());
                 }
                 let code_i = raw_code as i32;
+                let skip_hidden = (101..=111).contains(&code_i);
                 let code = if (1..=11).contains(&code_i) {
                     code_i
-                } else if (101..=111).contains(&code_i) {
+                } else if skip_hidden {
                     code_i - 100
                 } else {
                     return Err("#VALUE!".to_string());
                 };
                 let rest = &args[1..];
-                let nums = collect_nums(rest);
+                let mut filtered_vals = Vec::new();
+                for item in rest {
+                    match item {
+                        ArgVal::Scalar(v) => filtered_vals.push(v.clone()),
+                        ArgVal::Range { vals, meta, .. } => {
+                            for (idx, v) in vals.iter().enumerate() {
+                                let (is_sub, is_hidden) =
+                                    meta.get(idx).copied().unwrap_or((false, false));
+                                if is_sub || (skip_hidden && is_hidden) {
+                                    continue;
+                                }
+                                filtered_vals.push(v.clone());
+                            }
+                        }
+                    }
+                }
+                let nums: Vec<f64> = filtered_vals
+                    .iter()
+                    .filter_map(|v| match v {
+                        GridValue::Number(n) => Some(*n),
+                        _ => None,
+                    })
+                    .collect();
                 let result = match code {
                     1 => {
                         if nums.is_empty() {
@@ -1119,11 +1157,7 @@ impl<'a> Parser<'a> {
                         nums.iter().sum::<f64>() / nums.len() as f64
                     }
                     2 => nums.len() as f64,
-                    3 => rest
-                        .iter()
-                        .flat_map(|a| a.flat_vals())
-                        .filter(|v| !v.is_empty())
-                        .count() as f64,
+                    3 => filtered_vals.iter().filter(|v| !v.is_empty()).count() as f64,
                     4 => nums.into_iter().reduce(f64::max).unwrap_or(0.0),
                     5 => nums.into_iter().reduce(f64::min).unwrap_or(0.0),
                     6 => {
@@ -1617,7 +1651,7 @@ impl<'a> Parser<'a> {
                     .ok_or_else(|| "#N/A".to_string())
             }
             "INDEX" => {
-                let Some(ArgVal::Range { vals, rows, cols }) = args.first() else {
+                let Some(ArgVal::Range { vals, rows, cols, .. }) = args.first() else {
                     return Err("#REF!".to_string());
                 };
                 let row_1 = args.get(1).map(|a| a.as_number() as isize).unwrap_or(1);
@@ -1633,7 +1667,7 @@ impl<'a> Parser<'a> {
                     .first()
                     .map(|a| a.clone().into_scalar())
                     .unwrap_or(GridValue::Empty);
-                let Some(ArgVal::Range { vals, rows, cols }) = args.get(1) else {
+                let Some(ArgVal::Range { vals, rows, cols, .. }) = args.get(1) else {
                     return Err("#VALUE!".to_string());
                 };
                 let row_idx = args.get(2).map(|a| a.as_number() as isize).unwrap_or(1);
@@ -1674,7 +1708,7 @@ impl<'a> Parser<'a> {
                     .first()
                     .map(|a| a.clone().into_scalar())
                     .unwrap_or(GridValue::Empty);
-                let Some(ArgVal::Range { vals, rows, cols }) = args.get(1) else {
+                let Some(ArgVal::Range { vals, rows, cols, .. }) = args.get(1) else {
                     return Err("#VALUE!".to_string());
                 };
                 let col_idx = args.get(2).map(|a| a.as_number() as isize).unwrap_or(1);
