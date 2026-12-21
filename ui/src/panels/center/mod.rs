@@ -493,12 +493,26 @@ impl CenterPanel {
         cx: &mut Context<Self>,
     ) -> bool {
         let key = normalize_diff_path(&self.relative_workspace_path(path));
+        let ws = self.workspace_root.clone();
         let Some((tab_id, original)) = self.tabs.iter_mut().find_map(|tab| {
             if tab.kind != TabKind::File || !tab.dirty {
                 return None;
             }
             let p = tab.path.as_deref()?;
-            if normalize_diff_path(&self.relative_workspace_path(p)) == key {
+            let norm_target = p.replace('\\', "/");
+            let rel = if let Some(w) = ws.as_deref() {
+                let norm_ws = w.replace('\\', "/").trim_end_matches('/').to_string();
+                let lower_ws = norm_ws.to_lowercase();
+                let lower_t = norm_target.to_lowercase();
+                if !norm_ws.is_empty() && lower_t.starts_with(&format!("{}/", lower_ws)) {
+                    norm_target[norm_ws.len() + 1..].to_string()
+                } else {
+                    norm_target.trim_start_matches("./").to_string()
+                }
+            } else {
+                norm_target.trim_start_matches("./").to_string()
+            };
+            if normalize_diff_path(&rel) == key {
                 tab.content = tab.original_content.clone();
                 tab.dirty = false;
                 Some((tab.id.clone(), tab.original_content.clone()))

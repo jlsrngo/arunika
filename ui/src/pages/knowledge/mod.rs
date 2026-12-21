@@ -260,6 +260,34 @@ impl KnowledgePage {
         .detach();
     }
 
+    fn export_report_and_html(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let body = json!({ "workspace": self.workspace_path.to_string() });
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("POST", "/api/graph/export-html", body).await;
+            _ = this.update(cx, |page, cx| {
+                match res {
+                    Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
+                        let report_p = v.get("reportPath").and_then(|x| x.as_str()).unwrap_or("GRAPH_REPORT.md");
+                        let html_p = v.get("htmlPath").and_then(|x| x.as_str()).unwrap_or("graph.html");
+                        page.banner = Some((true, format!("Exported {report_p} & {html_p}").into()));
+                    }
+                    Ok(v) => {
+                        let err = v
+                            .get("error")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_export_fail").to_string());
+                        page.banner = Some((false, err.into()));
+                    }
+                    Err(e) => page.banner = Some((false, e.into())),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn load_affected(&mut self, node_id: String, cx: &mut Context<Self>) {
         let ws = self.workspace_path.to_string();
         let route = format!(
@@ -1115,7 +1143,7 @@ impl KnowledgePage {
                                         .nodes
                                         .iter()
                                         .find(|n| n.id == e.source)
-                                        .map(|n| n.label.clone())
+                                        .map(|n| n.effective_label().to_string())
                                         .unwrap_or_else(|| e.source.clone());
                                     let rel = relation_label(&e.kind);
                                     let conf_tag = format!("{} · {}", e.confidence, e.origin);
@@ -1201,15 +1229,15 @@ impl KnowledgePage {
                                         .nodes
                                         .iter()
                                         .find(|n| n.id == e.target)
-                                        .map(|n| n.label.clone())
+                                        .map(|n| n.effective_label().to_string())
                                         .unwrap_or_else(|| e.target.clone());
                                     let rel = relation_label(&e.kind);
+                                    let conf_tag = format!("{} · {}", e.confidence, e.origin);
+                                    let ev_text = e.evidence.clone();
                                     div()
                                         .id(("kg-out", ix))
-                                        .h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
+                                        .v_flex()
+                                        .gap_1()
                                         .px_2p5()
                                         .py_1p5()
                                         .rounded_lg()
@@ -1224,23 +1252,40 @@ impl KnowledgePage {
                                         }))
                                         .child(
                                             div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(11.))
-                                                .text_color(cx.theme().foreground)
-                                                .child(label),
+                                                .h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_size(px(11.))
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(label),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .px_2()
+                                                        .py_0p5()
+                                                        .rounded_full()
+                                                        .bg(cx.theme().secondary)
+                                                        .text_size(px(10.))
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(rel),
+                                                ),
                                         )
                                         .child(
                                             div()
-                                                .flex_shrink_0()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_full()
-                                                .bg(cx.theme().secondary)
-                                                .text_size(px(10.))
+                                                .text_size(px(9.5))
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child(rel),
+                                                .truncate()
+                                                .child(match ev_text {
+                                                    Some(ev) if !ev.is_empty() => format!("{conf_tag} · \"{ev}\""),
+                                                    _ => conf_tag,
+                                                }),
                                         )
                                 })),
                         );
@@ -1925,6 +1970,17 @@ impl Render for KnowledgePage {
                                     .tooltip(rust_i18n::t!("knowledge.export_wiki_tip").to_string())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.export_wiki(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("kg-export-html-btn")
+                                    .icon(Icon::new(IconName::Globe).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .rounded(ButtonRounded::Size(px(999.)))
+                                    .tooltip("Export GRAPH_REPORT.md & graph.html")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.export_report_and_html(cx);
                                     })),
                             ),
                     ),
