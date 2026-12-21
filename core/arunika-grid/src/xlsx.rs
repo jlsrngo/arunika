@@ -1,8 +1,8 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
 use crate::model::{
-    CellComment, ChartType, DataValidation, DataValidationKind, GridChart, GridModel, GridTable,
-    PageOrientation, PageSetup,
+    CellComment, ChartType, DataValidation, DataValidationKind, EmbeddedImage, GridChart,
+    GridModel, GridTable, PageOrientation, PageSetup,
 };
 use crate::style::{
     BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign, ThemeColorRef,
@@ -402,8 +402,9 @@ fn build_sheet_xml(
     );
 
     if !model.hyperlinks.is_empty() {
+        let has_drawing = !model.charts.is_empty() || !model.embedded_images.is_empty();
         let hl_base = model.tables.len()
-            + if model.charts.is_empty() { 0 } else { 1 }
+            + if has_drawing { 1 } else { 0 }
             + if model.comments.is_empty() { 0 } else { 1 };
         xml.push_str("<hyperlinks>");
         for (hl_idx, cell) in model.hyperlinks.keys().enumerate() {
@@ -692,8 +693,9 @@ fn build_sheet_xml(
     }
 
     if !model.hyperlinks.is_empty() {
+        let has_drawing = !model.charts.is_empty() || !model.embedded_images.is_empty();
         let hl_base = model.tables.len()
-            + if model.charts.is_empty() { 0 } else { 1 }
+            + if has_drawing { 1 } else { 0 }
             + if model.comments.is_empty() { 0 } else { 1 };
         xml.push_str("<hyperlinks>");
         for (hl_idx, cell) in model.hyperlinks.keys().enumerate() {
@@ -725,7 +727,7 @@ fn build_sheet_xml(
         ));
     }
 
-    if !model.charts.is_empty() {
+    if !model.charts.is_empty() || !model.embedded_images.is_empty() {
         let drawing_rid = model.tables.len() + 1;
         xml.push_str(&format!("<drawing r:id=\"rId{drawing_rid}\"/>"));
     }
@@ -826,10 +828,36 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 "<Override PartName=\"/xl/tables/table{t_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/>"
             ));
         }
-        let total_drawings = sheets.iter().filter(|s| !s.charts.is_empty()).count();
+        let total_drawings = sheets
+            .iter()
+            .filter(|s| !s.charts.is_empty() || !s.embedded_images.is_empty())
+            .count();
         for d_id in 1..=total_drawings {
             content_types.push_str(&format!(
                 "<Override PartName=\"/xl/drawings/drawing{d_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>"
+            ));
+        }
+        let mut media_exts: BTreeSet<String> = BTreeSet::new();
+        for sheet in sheets {
+            for img in &sheet.embedded_images {
+                let ext = img.media_ext.to_ascii_lowercase();
+                if !ext.is_empty() && ext != "xml" && ext != "rels" {
+                    media_exts.insert(ext);
+                }
+            }
+        }
+        for ext in media_exts {
+            let mime = match ext.as_str() {
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "gif" => "image/gif",
+                "bmp" => "image/bmp",
+                "webp" => "image/webp",
+                "svg" => "image/svg+xml",
+                _ => "application/octet-stream",
+            };
+            content_types.push_str(&format!(
+                "<Default Extension=\"{ext}\" ContentType=\"{mime}\"/>"
             ));
         }
         let total_charts: usize = sheets.iter().map(|s| s.charts.len()).sum();
@@ -939,6 +967,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         let mut next_drawing_id = 1usize;
         let mut next_chart_id = 1usize;
         let mut next_comment_id = 1usize;
+        let mut next_media_id = 1usize;
         for (idx, sheet) in sheets.iter().enumerate() {
             let id = idx + 1;
             let sheet_xml = build_sheet_xml(
@@ -950,8 +979,9 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 .map_err(|e| e.to_string())?;
             zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
 
+            let has_drawing = !sheet.charts.is_empty() || !sheet.embedded_images.is_empty();
             if !sheet.tables.is_empty()
-                || !sheet.charts.is_empty()
+                || has_drawing
                 || !sheet.comments.is_empty()
                 || !sheet.hyperlinks.is_empty()
             {
@@ -1009,7 +1039,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                     zip.write_all(table_xml.as_bytes()).map_err(|e| e.to_string())?;
                 }
 
-                if !sheet.charts.is_empty() {
+                if has_drawing {
                     let did = next_drawing_id;
                     next_drawing_id += 1;
                     let drawing_rid = sheet.tables.len() + 1;
@@ -1019,7 +1049,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
 
                     let mut drawing_xml = String::from(
                         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">",
+<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">",
                     );
                     let mut drawing_rels = String::from(
                         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -1053,6 +1083,27 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                         zip.start_file(format!("xl/charts/chart{cid}.xml"), opts)
                             .map_err(|e| e.to_string())?;
                         zip.write_all(chart_xml.as_bytes()).map_err(|e| e.to_string())?;
+                    }
+                    let img_rid_base = sheet.charts.len();
+                    for (i_idx, img) in sheet.embedded_images.iter().enumerate() {
+                        let mid = next_media_id;
+                        next_media_id += 1;
+                        let irid = img_rid_base + i_idx + 1;
+                        let ext = if img.media_ext.trim().is_empty() {
+                            "png"
+                        } else {
+                            img.media_ext.trim()
+                        };
+                        drawing_rels.push_str(&format!(
+                            "<Relationship Id=\"rId{irid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image{mid}.{ext}\"/>"
+                        ));
+                        let anchor = img
+                            .anchor_xml
+                            .replace("__ARUNIKA_IMG_RID__", &format!("rId{irid}"));
+                        drawing_xml.push_str(&anchor);
+                        zip.start_file(format!("xl/media/image{mid}.{ext}"), opts)
+                            .map_err(|e| e.to_string())?;
+                        zip.write_all(&img.bytes).map_err(|e| e.to_string())?;
                     }
                     drawing_xml.push_str("</xdr:wsDr>");
                     drawing_rels.push_str("</Relationships>");
@@ -1109,7 +1160,7 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
 
                 if !sheet.hyperlinks.is_empty() {
                     let hl_base = sheet.tables.len()
-                        + if sheet.charts.is_empty() { 0 } else { 1 }
+                        + if has_drawing { 1 } else { 0 }
                         + if sheet.comments.is_empty() { 0 } else { 1 };
                     for (hl_idx, url) in sheet.hyperlinks.values().enumerate() {
                         let rid = hl_base + hl_idx + 1;
@@ -1724,6 +1775,108 @@ fn parse_chart_xml(
         values_range: val_range,
         anchor_cell,
     })
+}
+
+fn read_zip_bytes(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
+    let mut file = archive.by_name(name).ok()?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn parse_drawing_image_rels(rels_xml: &str, drawing_dir: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for block in split_top_blocks(rels_xml, "Relationship") {
+        let is_img = extract_attr(block, "Type")
+            .map(|t| t.ends_with("/image"))
+            .unwrap_or(false);
+        if !is_img {
+            continue;
+        }
+        if let (Some(id), Some(target)) = (extract_attr(block, "Id"), extract_attr(block, "Target"))
+        {
+            out.insert(
+                id.to_string(),
+                resolve_rel_target(drawing_dir, &xml_unescape(target)),
+            );
+        }
+    }
+    out
+}
+
+fn load_images_from_drawings(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    drawing_paths: &[String],
+) -> Vec<EmbeddedImage> {
+    let mut images = Vec::new();
+    for draw_path in drawing_paths {
+        let Some(draw_xml) = read_zip_text(archive, draw_path) else {
+            continue;
+        };
+        let (draw_dir, draw_file) = match draw_path.rfind('/') {
+            Some(pos) => (&draw_path[..pos], &draw_path[pos + 1..]),
+            None => ("", draw_path.as_str()),
+        };
+        let rels_path = if draw_dir.is_empty() {
+            format!("_rels/{draw_file}.rels")
+        } else {
+            format!("{draw_dir}/_rels/{draw_file}.rels")
+        };
+        let img_rels = read_zip_text(archive, &rels_path)
+            .map(|s| parse_drawing_image_rels(&s, draw_dir))
+            .unwrap_or_default();
+        if img_rels.is_empty() {
+            continue;
+        }
+        for tag in ["oneCellAnchor", "twoCellAnchor"] {
+            for block in split_local_blocks(&draw_xml, tag) {
+                if !block.contains("<xdr:pic") && !block.contains("<pic") {
+                    continue;
+                }
+                let Some(rid) = block.find("blip ").and_then(|pos| {
+                    let tail = &block[pos..];
+                    let end = tail.find('>')?;
+                    extract_attr(&tail[..end], "r:embed").map(String::from)
+                }) else {
+                    continue;
+                };
+                let Some(media_path) = img_rels.get(&rid) else {
+                    continue;
+                };
+                let Some(bytes) = read_zip_bytes(archive, media_path) else {
+                    continue;
+                };
+                let media_ext = media_path
+                    .rsplit('.')
+                    .next()
+                    .map(|s| s.to_ascii_lowercase())
+                    .filter(|s| !s.is_empty() && s.len() <= 8)
+                    .unwrap_or_else(|| "png".to_string());
+                let replaced = block
+                    .replace(&format!("r:embed=\"{rid}\""), "r:embed=\"__ARUNIKA_IMG_RID__\"")
+                    .replace(&format!("r:embed='{rid}'"), "r:embed=\"__ARUNIKA_IMG_RID__\"");
+                let anchor_xml = if (replaced.starts_with("<oneCellAnchor")
+                    || replaced.starts_with("<twoCellAnchor"))
+                    && !replaced[..replaced.find('>').unwrap_or(replaced.len())].contains("xmlns=")
+                {
+                    let ins = replaced.find(' ').or_else(|| replaced.find('>')).unwrap_or(0);
+                    format!(
+                        "{} xmlns=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\"{}",
+                        &replaced[..ins],
+                        &replaced[ins..]
+                    )
+                } else {
+                    replaced
+                };
+                images.push(EmbeddedImage {
+                    anchor_xml,
+                    media_ext,
+                    bytes,
+                });
+            }
+        }
+    }
+    images
 }
 
 fn load_charts_from_drawings(
@@ -2605,9 +2758,6 @@ fn detect_xlsx_loss_warnings(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<Str
     if has_entry(archive, "xl/pivotTables/") {
         warnings.push("Pivot tables are not preserved on export.".to_string());
     }
-    if has_entry(archive, "xl/media/") {
-        warnings.push("Embedded images/media are not preserved on export.".to_string());
-    }
     warnings
 }
 
@@ -2685,6 +2835,10 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
     if !charts0.is_empty() {
         eng.model.charts.extend(charts0);
     }
+    let imgs0 = load_images_from_drawings(&mut archive, &sheet_rels_list[0].drawings);
+    if !imgs0.is_empty() {
+        eng.model.embedded_images.extend(imgs0);
+    }
     if !sheet_xmls[0].is_empty() {
         eng.model
             .cond_formats
@@ -2726,6 +2880,10 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
             load_charts_from_drawings(&mut archive, &sheet_rels_list[idx].drawings, &sheet_entries);
         if !charts_i.is_empty() {
             eng.model.charts.extend(charts_i);
+        }
+        let imgs_i = load_images_from_drawings(&mut archive, &sheet_rels_list[idx].drawings);
+        if !imgs_i.is_empty() {
+            eng.model.embedded_images.extend(imgs_i);
         }
         if !sheet_xmls[idx].is_empty() {
             eng.model

@@ -14,8 +14,8 @@ pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRe
 pub use engine::{GridEngine, VisibleWindow};
 pub use ir::{apply_ir, GridIrAction, GridIrSummary};
 pub use model::{
-    CellComment, ChartType, DataValidation, DataValidationKind, GridChart, GridConfig, GridModel,
-    GridTable, PageOrientation, PageSetup,
+    CellComment, ChartType, DataValidation, DataValidationKind, EmbeddedImage, GridChart,
+    GridConfig, GridModel, GridTable, PageOrientation, PageSetup,
 };
 pub use numfmt::format_value;
 pub use selection::Selection;

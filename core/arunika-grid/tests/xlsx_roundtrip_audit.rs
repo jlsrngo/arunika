@@ -269,3 +269,58 @@ fn datatable_formula_passes_through_xlsx_roundtrip() {
         .unwrap();
     assert!(sheet_xml.contains(r#"<f t="dataTable" ref="B2:D5" r1="A1" dt2D="1"/><v>123</v>"#));
 }
+
+#[test]
+fn embedded_image_media_passes_through_xlsx_roundtrip() {
+    use std::io::{Read, Write};
+    let png_bytes: Vec<u8> = vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><sheets><sheet name=\"Logo\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>").unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        z.write_all(b"<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Report</t></is></c></row></sheetData><drawing r:id=\"rId1\"/></worksheet>").unwrap();
+        z.start_file("xl/worksheets/_rels/sheet1.xml.rels", opts).unwrap();
+        z.write_all(b"<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing1.xml\"/></Relationships>").unwrap();
+        z.start_file("xl/drawings/drawing1.xml", opts).unwrap();
+        z.write_all(
+            br#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="952500" cy="952500"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo"/><xdr:cNvPicPr/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId7"/></xdr:blipFill><xdr:spPr/></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>"#,
+        )
+        .unwrap();
+        z.start_file("xl/drawings/_rels/drawing1.xml.rels", opts).unwrap();
+        z.write_all(b"<Relationships><Relationship Id=\"rId7\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image1.png\"/></Relationships>").unwrap();
+        z.start_file("xl/media/image1.png", opts).unwrap();
+        z.write_all(&png_bytes).unwrap();
+        z.finish().unwrap();
+    }
+    let (eng, warnings) = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap();
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    assert_eq!(eng.model.embedded_images.len(), 1);
+    assert_eq!(eng.model.embedded_images[0].media_ext, "png");
+    assert_eq!(eng.model.embedded_images[0].bytes, png_bytes);
+
+    let rt = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut arch = zip::ZipArchive::new(std::io::Cursor::new(rt)).unwrap();
+    let mut rt_png = Vec::new();
+    arch.by_name("xl/media/image1.png")
+        .unwrap()
+        .read_to_end(&mut rt_png)
+        .unwrap();
+    assert_eq!(rt_png, png_bytes);
+
+    let mut ct = String::new();
+    arch.by_name("[Content_Types].xml")
+        .unwrap()
+        .read_to_string(&mut ct)
+        .unwrap();
+    assert!(ct.contains("Extension=\"png\" ContentType=\"image/png\""));
+
+    let mut draw_rels = String::new();
+    arch.by_name("xl/drawings/_rels/drawing1.xml.rels")
+        .unwrap()
+        .read_to_string(&mut draw_rels)
+        .unwrap();
+    assert!(draw_rels.contains("Target=\"../media/image1.png\""));
+}

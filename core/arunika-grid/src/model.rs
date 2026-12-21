@@ -81,6 +81,13 @@ pub struct GridChart {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmbeddedImage {
+    pub anchor_xml: String,
+    pub media_ext: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GridTable {
     pub name: String,
     pub range: RangeRef,
@@ -109,6 +116,8 @@ pub struct GridModel {
     pub tables: Vec<GridTable>,
     #[serde(default)]
     pub charts: Vec<GridChart>,
+    #[serde(default)]
+    pub embedded_images: Vec<EmbeddedImage>,
     #[serde(default)]
     pub validations: Vec<DataValidation>,
     #[serde(default)]
@@ -162,6 +171,7 @@ impl GridModel {
             auto_filter: None,
             tables: Vec::new(),
             charts: Vec::new(),
+            embedded_images: Vec::new(),
             validations: Vec::new(),
             named_ranges: BTreeMap::new(),
             page_setup: None,
