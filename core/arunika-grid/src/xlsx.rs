@@ -1,7 +1,8 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
 use crate::model::{
-    ChartType, DataValidationKind, GridChart, GridModel, PageOrientation, PageSetup,
+    CellComment, ChartType, DataValidation, DataValidationKind, GridChart, GridModel, GridTable,
+    PageOrientation, PageSetup,
 };
 use crate::style::{BorderStyle, CellStyle, CondFormatRule, CondOperator, TextAlign};
 use crate::value::GridValue;
@@ -1118,20 +1119,218 @@ fn parse_print_defined_names(workbook_xml: &str) -> BTreeMap<usize, (Option<Stri
     out
 }
 
-fn parse_external_hyperlink_rels(rels_xml: &str) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    for block in split_top_blocks(rels_xml, "Relationship") {
-        let is_hl = extract_attr(block, "Type")
-            .map(|t| t.ends_with("/hyperlink"))
-            .unwrap_or(false);
-        if !is_hl {
-            continue;
+#[derive(Default)]
+struct SheetRels {
+    hyperlinks: BTreeMap<String, String>,
+    comments: Vec<String>,
+    tables: Vec<String>,
+    drawings: Vec<String>,
+}
+
+fn resolve_rel_target(base_dir: &str, target: &str) -> String {
+    if let Some(abs) = target.strip_prefix('/') {
+        return abs.to_string();
+    }
+    let mut parts: Vec<&str> = base_dir.split('/').filter(|s| !s.is_empty()).collect();
+    for seg in target.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
         }
-        if let (Some(id), Some(target)) = (extract_attr(block, "Id"), extract_attr(block, "Target")) {
-            out.insert(id.to_string(), xml_unescape(target));
+    }
+    parts.join("/")
+}
+
+fn parse_sheet_rels(rels_xml: &str) -> SheetRels {
+    let mut out = SheetRels::default();
+    for block in split_top_blocks(rels_xml, "Relationship") {
+        let (Some(rel_type), Some(target)) =
+            (extract_attr(block, "Type"), extract_attr(block, "Target"))
+        else {
+            continue;
+        };
+        let target_unesc = xml_unescape(target);
+        if rel_type.ends_with("/hyperlink") {
+            if let Some(id) = extract_attr(block, "Id") {
+                out.hyperlinks.insert(id.to_string(), target_unesc);
+            }
+        } else if rel_type.ends_with("/comments") {
+            out.comments
+                .push(resolve_rel_target("xl/worksheets", &target_unesc));
+        } else if rel_type.ends_with("/table") {
+            out.tables
+                .push(resolve_rel_target("xl/worksheets", &target_unesc));
+        } else if rel_type.ends_with("/drawing") {
+            out.drawings
+                .push(resolve_rel_target("xl/worksheets", &target_unesc));
         }
     }
     out
+}
+
+fn parse_sheet_qualified_range(raw: &str, sheet_entries: &[(String, bool)]) -> Option<(usize, RangeRef)> {
+    let trimmed = raw.trim();
+    let (sheet_part, range_part) = if let Some(excl) = trimmed.rfind('!') {
+        (Some(&trimmed[..excl]), &trimmed[excl + 1..])
+    } else {
+        (None, trimmed)
+    };
+    let sheet_idx = if let Some(sp) = sheet_part {
+        let unquoted = sp
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .map(|s| s.replace("''", "'"))
+            .unwrap_or_else(|| sp.to_string());
+        sheet_entries
+            .iter()
+            .position(|(n, _)| n == &unquoted)
+            .or_else(|| sheet_entries.iter().position(|(n, _)| n.eq_ignore_ascii_case(&unquoted)))?
+    } else {
+        0
+    };
+    let clean_range = range_part.replace('$', "");
+    let range = RangeRef::parse(&clean_range)?;
+    Some((sheet_idx, range))
+}
+
+fn parse_user_defined_names(
+    workbook_xml: &str,
+    sheet_entries: &[(String, bool)],
+) -> BTreeMap<usize, Vec<(String, RangeRef)>> {
+    let mut out: BTreeMap<usize, Vec<(String, RangeRef)>> = BTreeMap::new();
+    let Some(sec) = extract_tag_inner(workbook_xml, "definedNames") else {
+        return out;
+    };
+    for block in split_top_blocks(sec, "definedName") {
+        let Some(name) = extract_attr(block, "name") else {
+            continue;
+        };
+        if name.starts_with("_xlnm.") {
+            continue;
+        }
+        let Some(gt) = block.find('>') else {
+            continue;
+        };
+        let Some(close) = block[gt + 1..].find("</definedName>") else {
+            continue;
+        };
+        let val = xml_unescape(block[gt + 1..gt + 1 + close].trim());
+        let local_idx = extract_attr(block, "localSheetId").and_then(|s| s.parse::<usize>().ok());
+        if let Some((parsed_idx, range)) = parse_sheet_qualified_range(&val, sheet_entries) {
+            let target_idx = if val.contains('!') {
+                parsed_idx
+            } else {
+                local_idx.unwrap_or(parsed_idx)
+            };
+            out.entry(target_idx)
+                .or_default()
+                .push((xml_unescape(name), range));
+        }
+    }
+    out
+}
+
+fn parse_comments_xml(xml: &str) -> BTreeMap<CellRef, CellComment> {
+    let mut authors = Vec::new();
+    if let Some(sec) = extract_tag_inner(xml, "authors") {
+        for block in split_top_blocks(sec, "author") {
+            if let Some(gt) = block.find('>') {
+                if let Some(close) = block[gt + 1..].find("</author>") {
+                    authors.push(xml_unescape(&block[gt + 1..gt + 1 + close]));
+                }
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    if let Some(sec) = extract_tag_inner(xml, "commentList") {
+        for block in split_top_blocks(sec, "comment") {
+            let Some(cell_ref) = extract_attr(block, "ref").and_then(CellRef::parse) else {
+                continue;
+            };
+            let author_id = extract_attr(block, "authorId")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            let author = authors.get(author_id).cloned().unwrap_or_default();
+            let text = extract_tag_inner(block, "text")
+                .map(extract_all_t_runs)
+                .unwrap_or_default();
+            out.insert(cell_ref, CellComment { author, text });
+        }
+    }
+    out
+}
+
+fn parse_data_validations_xml(sheet_xml: &str) -> Vec<DataValidation> {
+    let mut out = Vec::new();
+    let Some(sec) = extract_tag_inner(sheet_xml, "dataValidations") else {
+        return out;
+    };
+    for block in split_top_blocks(sec, "dataValidation") {
+        let kind = match extract_attr(block, "type").unwrap_or("") {
+            "list" => DataValidationKind::List,
+            "whole" => DataValidationKind::Whole,
+            "decimal" => DataValidationKind::Decimal,
+            _ => continue,
+        };
+        let Some(sqref) = extract_attr(block, "sqref") else {
+            continue;
+        };
+        let formula1 = extract_tag_inner(block, "formula1")
+            .map(xml_unescape)
+            .unwrap_or_default();
+        let formula2 = extract_tag_inner(block, "formula2").map(xml_unescape);
+        for token in sqref.split_whitespace() {
+            if let Some(range) = RangeRef::parse(token) {
+                out.push(DataValidation {
+                    range,
+                    kind,
+                    formula1: formula1.clone(),
+                    formula2: formula2.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn parse_table_xml(xml: &str) -> Option<GridTable> {
+    let start = xml.find("<table ")?;
+    let after = &xml[start..];
+    let gt = after.find('>')?;
+    let open = &after[..gt];
+    let name = extract_attr(open, "displayName")
+        .or_else(|| extract_attr(open, "name"))
+        .map(xml_unescape)?;
+    let range = extract_attr(open, "ref").and_then(RangeRef::parse)?;
+    let totals_row = extract_attr(open, "totalsRowCount")
+        .and_then(|s| s.parse::<u32>().ok())
+        .map(|n| n > 0)
+        .unwrap_or(false);
+    let (style_name, banded_rows) = if let Some(sp) = after.find("<tableStyleInfo ") {
+        let stail = &after[sp..];
+        let send = stail.find('>').unwrap_or(stail.len());
+        let stag = &stail[..send];
+        let sname = extract_attr(stag, "name")
+            .map(xml_unescape)
+            .unwrap_or_else(|| "TableStyleMedium2".to_string());
+        let banded = matches!(
+            extract_attr(stag, "showRowStripes"),
+            Some("1") | Some("true")
+        );
+        (sname, banded)
+    } else {
+        ("TableStyleMedium2".to_string(), true)
+    };
+    Some(GridTable {
+        name,
+        range,
+        style_name,
+        banded_rows,
+        totals_row,
+    })
 }
 
 fn extract_all_t_runs(xml: &str) -> String {
@@ -1452,6 +1651,10 @@ fn populate_sheet_from_xml(
             }
         }
     }
+    let parsed_dvs = parse_data_validations_xml(xml);
+    if !parsed_dvs.is_empty() {
+        model.validations.extend(parsed_dvs);
+    }
     if let Some(pane_pos) = xml.find("<pane ") {
         let after = &xml[pane_pos..];
         if let Some(end) = after.find('>') {
@@ -1692,6 +1895,7 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         .ok_or_else(|| "[CHECK] missing xl/workbook.xml".to_string())?;
     let sheet_entries = parse_sheet_entries(&workbook_xml);
     let print_defs = parse_print_defined_names(&workbook_xml);
+    let user_defined_names = parse_user_defined_names(&workbook_xml, &sheet_entries);
 
     let shared_strings_xml = read_zip_text(&mut archive, "xl/sharedStrings.xml");
     let shared_strings = shared_strings_xml
@@ -1706,19 +1910,19 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         .unwrap_or_default();
 
     let mut sheet_xmls = Vec::with_capacity(sheet_entries.len());
-    let mut sheet_hl_rels = Vec::with_capacity(sheet_entries.len());
+    let mut sheet_rels_list = Vec::with_capacity(sheet_entries.len());
     for idx in 0..sheet_entries.len() {
         let sheet_num = idx + 1;
         let xml = read_zip_text(&mut archive, &format!("xl/worksheets/sheet{sheet_num}.xml"))
             .unwrap_or_default();
-        let hl_rels = read_zip_text(
+        let rels = read_zip_text(
             &mut archive,
             &format!("xl/worksheets/_rels/sheet{sheet_num}.xml.rels"),
         )
-        .map(|s| parse_external_hyperlink_rels(&s))
+        .map(|s| parse_sheet_rels(&s))
         .unwrap_or_default();
         sheet_xmls.push(xml);
-        sheet_hl_rels.push(hl_rels);
+        sheet_rels_list.push(rels);
     }
 
     let warnings = detect_xlsx_loss_warnings(
@@ -1735,13 +1939,30 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         eng.model.print_area = pa.clone();
         eng.model.print_titles = pt.clone();
     }
+    if let Some(names) = user_defined_names.get(&0) {
+        for (k, v) in names {
+            eng.model.named_ranges.insert(k.clone(), *v);
+        }
+    }
+    for cm_path in &sheet_rels_list[0].comments {
+        if let Some(cm_xml) = read_zip_text(&mut archive, cm_path) {
+            eng.model.comments.extend(parse_comments_xml(&cm_xml));
+        }
+    }
+    for tbl_path in &sheet_rels_list[0].tables {
+        if let Some(tbl_xml) = read_zip_text(&mut archive, tbl_path) {
+            if let Some(tbl) = parse_table_xml(&tbl_xml) {
+                eng.model.tables.push(tbl);
+            }
+        }
+    }
     if !sheet_xmls[0].is_empty() {
         populate_sheet_from_xml(
             &mut eng.model,
             &sheet_xmls[0],
             &shared_strings,
             &styles,
-            &sheet_hl_rels[0],
+            &sheet_rels_list[0].hyperlinks,
         );
     }
 
@@ -1752,13 +1973,30 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
             eng.model.print_area = pa.clone();
             eng.model.print_titles = pt.clone();
         }
+        if let Some(names) = user_defined_names.get(&idx) {
+            for (k, v) in names {
+                eng.model.named_ranges.insert(k.clone(), *v);
+            }
+        }
+        for cm_path in &sheet_rels_list[idx].comments {
+            if let Some(cm_xml) = read_zip_text(&mut archive, cm_path) {
+                eng.model.comments.extend(parse_comments_xml(&cm_xml));
+            }
+        }
+        for tbl_path in &sheet_rels_list[idx].tables {
+            if let Some(tbl_xml) = read_zip_text(&mut archive, tbl_path) {
+                if let Some(tbl) = parse_table_xml(&tbl_xml) {
+                    eng.model.tables.push(tbl);
+                }
+            }
+        }
         if !sheet_xmls[idx].is_empty() {
             populate_sheet_from_xml(
                 &mut eng.model,
                 &sheet_xmls[idx],
                 &shared_strings,
                 &styles,
-                &sheet_hl_rels[idx],
+                &sheet_rels_list[idx].hyperlinks,
             );
         }
     }
