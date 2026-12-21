@@ -51,6 +51,7 @@ pub struct ExplorerPanel {
     expanded_dirs: HashSet<String>,
     selected_path: Option<String>,
     recent_canvases: Vec<RecentCanvasItem>,
+    workspace_section_open: bool,
     canvas_section_open: bool,
     load_status: LoadStatus,
     prompt_mode: Option<PromptMode>,
@@ -87,6 +88,7 @@ impl ExplorerPanel {
             expanded_dirs: HashSet::new(),
             selected_path: None,
             recent_canvases: Vec::new(),
+            workspace_section_open: true,
             canvas_section_open: true,
             load_status: LoadStatus::Idle,
             prompt_mode: None,
@@ -497,6 +499,12 @@ impl ExplorerPanel {
 impl Render for ExplorerPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_ws = self.workspace_root.is_some();
+        let ws_section_title: SharedString = self
+            .workspace_root
+            .as_deref()
+            .map(|r| crate::shell::workspace_short_name(r).to_uppercase())
+            .unwrap_or_default()
+            .into();
         let has_selected = self.selected_path.is_some();
         let canvas_count: SharedString = self.recent_canvases.len().to_string().into();
         let row_count = self.visible_rows.len();
@@ -512,8 +520,10 @@ impl Render for ExplorerPanel {
                     .h(px(34.))
                     .px_3()
                     .h_flex()
+                    .flex_shrink_0()
                     .items_center()
                     .justify_between()
+                    .gap_2()
                     .border_b_1()
                     .border_color(cx.theme().sidebar_border)
                     .child(
@@ -521,23 +531,118 @@ impl Render for ExplorerPanel {
                             .h_flex()
                             .items_center()
                             .gap_2()
+                            .flex_1()
                             .min_w_0()
-                            .child(Icon::new(IconName::Folder).size_3())
+                            .child(Icon::new(IconName::Folder).size_3().flex_shrink_0())
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child(rust_i18n::t!("workspace.explorer.title").to_string()),
+                                    .child(rust_i18n::t!("workspace.explorer.title").to_string().to_uppercase()),
                             ),
                     )
                     .child(
                         div()
                             .h_flex()
+                            .flex_shrink_0()
                             .items_center()
                             .gap_1()
                             .when(has_ws, |this| {
                                 this.child(
+                                    Button::new("exp-close-folder")
+                                        .icon(AssetIcon::FolderX)
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip(rust_i18n::t!("workspace.explorer.close_folder").to_string())
+                                        .on_click(cx.listener(|panel, _, _, cx| {
+                                            panel.set_workspace(None, cx);
+                                        })),
+                                )
+                            })
+                            .child(
+                                Button::new("exp-open-folder")
+                                    .icon(IconName::FolderOpen)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip(rust_i18n::t!("workspace.explorer.open_folder").to_string())
+                                    .on_click(cx.listener(|panel, _, _, cx| {
+                                        panel.pick_folder_native(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("exp-close-panel")
+                                    .debug_selector(|| "exp-close-panel".into())
+                                    .icon(IconName::PanelLeftClose)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip(rust_i18n::t!("workspace.explorer.hide_panel").to_string())
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(ExplorerEvent::RequestClosePanel);
+                                    })),
+                            ),
+                    ),
+            )
+            .when(has_ws, |this| {
+                this.child(
+                    div()
+                        .id("exp-ws-section-header")
+                        .h(px(28.))
+                        .px_2()
+                        .h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .bg(cx.theme().tab_bar)
+                        .border_b_1()
+                        .border_color(cx.theme().sidebar_border)
+                        .child(
+                            div()
+                                .id("exp-ws-section-toggle")
+                                .h_flex()
+                                .items_center()
+                                .gap_1()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(cx.theme().foreground))
+                                .on_click(cx.listener(|panel, _, _, cx| {
+                                    panel.workspace_section_open = !panel.workspace_section_open;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    Icon::new(if self.workspace_section_open {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .size_3()
+                                    .flex_shrink_0()
+                                    .text_color(cx.theme().muted_foreground),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(11.))
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child(ws_section_title),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap_0p5()
+                                .child(
                                     Button::new("exp-new-file")
                                         .icon(AssetIcon::FilePlus)
                                         .ghost()
@@ -545,6 +650,7 @@ impl Render for ExplorerPanel {
                                         .tooltip(rust_i18n::t!("workspace.explorer.new_file").to_string())
                                         .on_click(cx.listener(|panel, _, window, cx| {
                                             if let Some(base_dir) = panel.selected_parent_dir() {
+                                                panel.workspace_section_open = true;
                                                 panel.begin_prompt(
                                                     PromptMode::NewFile { base_dir },
                                                     window,
@@ -561,6 +667,7 @@ impl Render for ExplorerPanel {
                                         .tooltip(rust_i18n::t!("workspace.explorer.new_folder").to_string())
                                         .on_click(cx.listener(|panel, _, window, cx| {
                                             if let Some(base_dir) = panel.selected_parent_dir() {
+                                                panel.workspace_section_open = true;
                                                 panel.begin_prompt(
                                                     PromptMode::NewFolder { base_dir },
                                                     window,
@@ -569,8 +676,8 @@ impl Render for ExplorerPanel {
                                             }
                                         })),
                                 )
-                                .when(has_selected, |this| {
-                                    this.child(
+                                .when(has_selected, |row| {
+                                    row.child(
                                         Button::new("exp-rename")
                                             .icon(AssetIcon::Pencil)
                                             .ghost()
@@ -611,41 +718,10 @@ impl Render for ExplorerPanel {
                                         .on_click(cx.listener(|panel, _, _, cx| {
                                             panel.refresh(cx);
                                         })),
-                                )
-                                .child(
-                                    Button::new("exp-close-folder")
-                                        .icon(AssetIcon::FolderX)
-                                        .ghost()
-                                        .xsmall()
-                                        .tooltip(rust_i18n::t!("workspace.explorer.close_folder").to_string())
-                                        .on_click(cx.listener(|panel, _, _, cx| {
-                                            panel.set_workspace(None, cx);
-                                        })),
-                                )
-                            })
-                            .child(
-                                Button::new("exp-open-folder")
-                                    .icon(IconName::FolderOpen)
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip(rust_i18n::t!("workspace.explorer.open_folder").to_string())
-                                    .on_click(cx.listener(|panel, _, _, cx| {
-                                        panel.pick_folder_native(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("exp-close-panel")
-                                    .debug_selector(|| "exp-close-panel".into())
-                                    .icon(IconName::PanelLeftClose)
-                                    .ghost()
-                                    .xsmall()
-                                    .tooltip(rust_i18n::t!("workspace.explorer.hide_panel").to_string())
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(ExplorerEvent::RequestClosePanel);
-                                    })),
-                            ),
-                    ),
-            )
+                                ),
+                        ),
+                )
+            })
             .when_some(self.prompt_mode.clone(), |this, _| {
                 this.child(
                     div()
@@ -809,7 +885,7 @@ impl Render for ExplorerPanel {
                                 ),
                         )
                     })
-                    .when(has_ws, |this| match &self.load_status {
+                    .when(has_ws && self.workspace_section_open, |this| match &self.load_status {
                         LoadStatus::Loading if row_count == 0 => this.child(
                             div()
                                 .v_flex()

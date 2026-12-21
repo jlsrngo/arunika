@@ -12,12 +12,13 @@ use crate::viewers::word::WordViewer;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, relative, uniform_list,
+    StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use model::{
     CenterTabItem, TabKind, breadcrumb_segments, build_split_diff_rows, classify_tab_kind,
@@ -63,6 +64,7 @@ pub struct CenterPanel {
     word_wrap: bool,
     copied_notice: bool,
     empty_state_hidden: bool,
+    diff_v_scroll: UniformListScrollHandle,
 }
 
 const EMPTY_STATE_MIN_WIDTH: f32 = 220.0;
@@ -89,6 +91,7 @@ impl CenterPanel {
             word_wrap: true,
             copied_notice: false,
             empty_state_hidden: false,
+            diff_v_scroll: UniformListScrollHandle::new(),
         }
     }
 
@@ -1156,15 +1159,22 @@ impl Render for CenterPanel {
                                                     .child(table),
                                             );
                                         }
-                                        parent.child(container)
+                                        parent.child(container.overflow_scrollbar())
                                     })
                                     .when(!has_grid_diff, |parent| {
+                                        let diff_scroll_list = self.diff_v_scroll.clone();
+                                        let diff_scroll_bar = self.diff_v_scroll.clone();
                                         parent.child(
-                                            div().flex_1().min_h_0().overflow_hidden().child(
-                                                uniform_list(
-                                                    "split-diff-rows",
-                                                    row_count,
-                                                    cx.processor(
+                                            div()
+                                                .relative()
+                                                .flex_1()
+                                                .min_h_0()
+                                                .overflow_hidden()
+                                                .child(
+                                                    uniform_list(
+                                                        "split-diff-rows",
+                                                        row_count,
+                                                        cx.processor(
                                                         |panel, range: std::ops::Range<usize>, _, cx| {
                                                             let Some(tab) = panel.active_tab() else {
                                                                 return Vec::new();
@@ -1268,8 +1278,20 @@ impl Render for CenterPanel {
                                                         },
                                                     ),
                                                 )
+                                                .track_scroll(&diff_scroll_list)
                                                 .size_full(),
-                                            ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .absolute()
+                                                        .inset_0()
+                                                        .child(
+                                                            Scrollbar::vertical(&diff_scroll_bar)
+                                                                .id("split-diff-v-scrollbar")
+                                                                .mode(ScrollbarMode::Always)
+                                                                .viewport_from_layout(),
+                                                        ),
+                                                ),
                                         )
                                     }),
                             )

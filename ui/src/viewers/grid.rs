@@ -5,12 +5,14 @@ use arunika_grid::{
     import_xlsx_bytes_with_warnings,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{
+    ScrollableElement as _, Scrollbar, ScrollbarHandle as _, ScrollbarMode,
+};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-    uniform_list,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
+    div, point, prelude::FluentBuilder as _, px, uniform_list,
 };
 use std::ops::Range;
 use std::path::Path;
@@ -56,6 +58,10 @@ fn parse_hex_u32(hex: &str) -> Option<u32> {
     }
 }
 
+const ROW_HDR_WIDTH: f32 = 48.0;
+const COL_WIDTH: f32 = 108.0;
+const HEADER_HEIGHT: f32 = 26.0;
+
 pub struct GridViewer {
     engine: EngineBridge,
     file_path: String,
@@ -64,7 +70,8 @@ pub struct GridViewer {
     warnings: Vec<String>,
     active_sheet: usize,
     selected_cell: Option<(u32, u32)>,
-    col_offset: usize,
+    h_scroll: ScrollHandle,
+    v_scroll: UniformListScrollHandle,
     loading: bool,
     error_msg: Option<String>,
 }
@@ -84,7 +91,8 @@ impl GridViewer {
             warnings: Vec::new(),
             active_sheet: 0,
             selected_cell: None,
-            col_offset: 0,
+            h_scroll: ScrollHandle::new(),
+            v_scroll: UniformListScrollHandle::new(),
             loading: true,
             error_msg: None,
         };
@@ -118,7 +126,8 @@ impl GridViewer {
             warnings: Vec::new(),
             active_sheet: 0,
             selected_cell: Some((0, 0)),
-            col_offset: 0,
+            h_scroll: ScrollHandle::new(),
+            v_scroll: UniformListScrollHandle::new(),
             loading: false,
             error_msg: None,
         }
@@ -142,7 +151,6 @@ impl GridViewer {
                             v.warnings = wb.warnings;
                             v.active_sheet = 0;
                             v.selected_cell = None;
-                            v.col_offset = 0;
                             v.error_msg = None;
                         }
                         Err(e) => {
@@ -438,7 +446,6 @@ impl Render for GridViewer {
                             )
                         })
                         .when_some(active_sheet.as_ref(), |this, sh| {
-                            let max_offset = sh.cols.saturating_sub(6) as usize;
                             this.when(sh.cols > 6, |bar| {
                                 bar.child(
                                     Button::new("grid-col-left")
@@ -446,7 +453,10 @@ impl Render for GridViewer {
                                         .ghost()
                                         .xsmall()
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            this.col_offset = this.col_offset.saturating_sub(4);
+                                            let cur_x = f32::from(this.h_scroll.offset().x);
+                                            let max_x = f32::from(this.h_scroll.max_offset().x);
+                                            let next_x = (cur_x + COL_WIDTH * 4.0).clamp(-max_x, 0.0);
+                                            this.h_scroll.set_offset(point(px(next_x), px(0.0)));
                                             cx.notify();
                                         })),
                                 )
@@ -455,8 +465,11 @@ impl Render for GridViewer {
                                         .label(rust_i18n::t!("viewers.grid.col_right").to_string())
                                         .ghost()
                                         .xsmall()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.col_offset = (this.col_offset + 4).min(max_offset);
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let cur_x = f32::from(this.h_scroll.offset().x);
+                                            let max_x = f32::from(this.h_scroll.max_offset().x);
+                                            let next_x = (cur_x - COL_WIDTH * 4.0).clamp(-max_x, 0.0);
+                                            this.h_scroll.set_offset(point(px(next_x), px(0.0)));
                                             cx.notify();
                                         })),
                                 )
@@ -527,22 +540,22 @@ impl Render for GridViewer {
             );
         };
 
-        let col_start = self.col_offset.min(sheet.cols as usize);
-        let col_end = (col_start + 12).min(sheet.cols as usize);
-        let visible_headers = sheet.headers[col_start..col_end].to_vec();
+        let col_count = sheet.headers.len();
+        let table_w = ROW_HDR_WIDTH + (col_count as f32) * COL_WIDTH;
         let row_count = sheet.cells.len();
         let selected_cell = self.selected_cell;
 
         let mut header_row = div()
-            .h(px(26.0))
+            .h(px(HEADER_HEIGHT))
             .w_full()
+            .flex_shrink_0()
             .h_flex()
             .bg(cx.theme().secondary)
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
                 div()
-                    .w(px(48.0))
+                    .w(px(ROW_HDR_WIDTH))
                     .h_full()
                     .flex_shrink_0()
                     .h_flex()
@@ -554,11 +567,11 @@ impl Render for GridViewer {
                     .text_color(cx.theme().muted_foreground)
                     .child("#"),
             );
-        for hdr in &visible_headers {
+        for hdr in &sheet.headers {
             header_row = header_row.child(
                 div()
-                    .flex_1()
-                    .min_w(px(96.0))
+                    .w(px(COL_WIDTH))
+                    .flex_shrink_0()
                     .h_full()
                     .h_flex()
                     .items_center()
@@ -588,125 +601,181 @@ impl Render for GridViewer {
         }
 
         let sheet_cells = sheet.cells.clone();
-        root = root
-            .child(header_row)
-            .child(
-                div().flex_1().min_w_0().min_h_0().child(
-                    uniform_list(
-                        "grid-viewer-rows",
-                        row_count,
-                        cx.processor(move |_, range: Range<usize>, _, cx| {
-                            let mut out = Vec::with_capacity(range.len());
-                            for r_idx in range {
-                                let row_cells = &sheet_cells[r_idx];
-                                let mut row_el = div()
-                                    .id(SharedString::from(format!("gv-row-{}", r_idx)))
-                                    .h(px(24.0))
-                                    .w_full()
-                                    .h_flex()
-                                    .border_b_1()
-                                    .border_color(cx.theme().border)
-                                    .child(
-                                        div()
-                                            .w(px(48.0))
-                                            .h_full()
-                                            .flex_shrink_0()
-                                            .h_flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .bg(cx.theme().secondary)
-                                            .border_r_1()
-                                            .border_color(cx.theme().border)
-                                            .text_size(px(11.0))
-                                            .font_features(tabular_nums())
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(format!("{}", r_idx + 1)),
-                                    );
-                                for c_idx in col_start..col_end {
-                                    let cell = row_cells
-                                        .get(c_idx)
-                                        .cloned()
-                                        .unwrap_or_default();
-                                    let is_sel = selected_cell == Some((r_idx as u32, c_idx as u32));
-                                    let is_hdr = r_idx == 0;
-                                    let justify = match cell.align {
-                                        Some(TextAlign::Left) => Some(false),
-                                        Some(TextAlign::Center) => None,
-                                        Some(TextAlign::Right) => Some(true),
-                                        None => {
-                                            if cell.is_num {
-                                                Some(true)
-                                            } else {
-                                                Some(false)
-                                            }
-                                        }
-                                    };
-                                    let bg_color = if is_sel {
-                                        Some(cx.theme().secondary)
-                                    } else if let Some(rgb) = cell.fill_rgb {
-                                        Some(gpui_kit::rgb(rgb).into())
-                                    } else if is_hdr {
-                                        Some(cx.theme().secondary)
-                                    } else {
-                                        None
-                                    };
-                                    let fg_color = cell
-                                        .font_rgb
-                                        .map(|rgb| gpui_kit::rgb(rgb).into())
-                                        .unwrap_or(cx.theme().foreground);
-                                    let cell_el = div()
-                                        .id(SharedString::from(format!(
-                                            "gv-c-{}-{}",
-                                            r_idx, c_idx
-                                        )))
+        let v_scroll_for_list = self.v_scroll.clone();
+        let v_scroll_for_bar = self.v_scroll.clone();
+        let h_scroll_for_div = self.h_scroll.clone();
+        let h_scroll_for_bar = self.h_scroll.clone();
+        root = root.child(
+            div()
+                .id("grid-scroll-viewport")
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id("grid-h-scroll")
+                        .size_full()
+                        .overflow_x_scroll()
+                        .track_scroll(&h_scroll_for_div)
+                        .child(
+                            div()
+                                .v_flex()
+                                .h_full()
+                                .w(px(table_w))
+                                .min_w_full()
+                                .child(header_row)
+                                .child(
+                                    div()
                                         .flex_1()
-                                        .min_w(px(96.0))
-                                        .h_full()
-                                        .h_flex()
-                                        .items_center()
-                                        .when(justify == Some(true), |d| d.justify_end())
-                                        .when(justify.is_none(), |d| d.justify_center())
-                                        .px_2()
-                                        .when(cell.indent > 0, |d| {
-                                            d.pl(px(8.0 + cell.indent as f32 * 10.0))
-                                        })
-                                        .border_r_1()
-                                        .border_color(if is_sel {
-                                            cx.theme().primary
-                                        } else {
-                                            cx.theme().border
-                                        })
-                                        .when(cell.double_bottom, |d| {
-                                            d.border_b_2().border_color(cx.theme().foreground)
-                                        })
-                                        .when_some(bg_color, |d, c| d.bg(c))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.selected_cell =
-                                                Some((r_idx as u32, c_idx as u32));
-                                            cx.notify();
-                                        }))
-                                        .text_xs()
-                                        .when_some(cell.font_size, |d, sz| {
-                                            d.text_size(px(sz.clamp(9, 18) as f32))
-                                        })
-                                        .when(cell.bold || is_hdr, |d| d.font_semibold())
-                                        .when(cell.italic, |d| d.italic())
-                                        .when(cell.underline, |d| d.underline())
-                                        .when(cell.is_num, |d| d.font_features(tabular_nums()))
-                                        .text_color(fg_color)
-                                        .when(!cell.wrap_text, |d| d.truncate())
-                                        .child(cell.text);
-                                    row_el = row_el.child(cell_el);
-                                }
-                                out.push(row_el);
-                            }
-                            out
-                        }),
-                    )
-                    .size_full(),
+                                        .min_h_0()
+                                        .w_full()
+                                        .child(
+                                            uniform_list(
+                                                "grid-viewer-rows",
+                                                row_count,
+                                                cx.processor(move |_, range: Range<usize>, _, cx| {
+                                                    let mut out = Vec::with_capacity(range.len());
+                                                    for r_idx in range {
+                                                        let row_cells = &sheet_cells[r_idx];
+                                                        let mut row_el = div()
+                                                            .id(SharedString::from(format!("gv-row-{}", r_idx)))
+                                                            .h(px(24.0))
+                                                            .w_full()
+                                                            .h_flex()
+                                                            .border_b_1()
+                                                            .border_color(cx.theme().border)
+                                                            .child(
+                                                                div()
+                                                                    .w(px(ROW_HDR_WIDTH))
+                                                                    .h_full()
+                                                                    .flex_shrink_0()
+                                                                    .h_flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .bg(cx.theme().secondary)
+                                                                    .border_r_1()
+                                                                    .border_color(cx.theme().border)
+                                                                    .text_size(px(11.0))
+                                                                    .font_features(tabular_nums())
+                                                                    .text_color(cx.theme().muted_foreground)
+                                                                    .child(format!("{}", r_idx + 1)),
+                                                            );
+                                                        for c_idx in 0..col_count {
+                                                            let cell = row_cells
+                                                                .get(c_idx)
+                                                                .cloned()
+                                                                .unwrap_or_default();
+                                                            let is_sel = selected_cell == Some((r_idx as u32, c_idx as u32));
+                                                            let is_hdr = r_idx == 0;
+                                                            let justify = match cell.align {
+                                                                Some(TextAlign::Left) => Some(false),
+                                                                Some(TextAlign::Center) => None,
+                                                                Some(TextAlign::Right) => Some(true),
+                                                                None => {
+                                                                    if cell.is_num {
+                                                                        Some(true)
+                                                                    } else {
+                                                                        Some(false)
+                                                                    }
+                                                                }
+                                                            };
+                                                            let bg_color = if is_sel {
+                                                                Some(cx.theme().secondary)
+                                                            } else if let Some(rgb) = cell.fill_rgb {
+                                                                Some(gpui_kit::rgb(rgb).into())
+                                                            } else if is_hdr {
+                                                                Some(cx.theme().secondary)
+                                                            } else {
+                                                                None
+                                                            };
+                                                            let fg_color = cell
+                                                                .font_rgb
+                                                                .map(|rgb| gpui_kit::rgb(rgb).into())
+                                                                .unwrap_or(cx.theme().foreground);
+                                                            let cell_el = div()
+                                                                .id(SharedString::from(format!(
+                                                                    "gv-c-{}-{}",
+                                                                    r_idx, c_idx
+                                                                )))
+                                                                .w(px(COL_WIDTH))
+                                                                .flex_shrink_0()
+                                                                .h_full()
+                                                                .h_flex()
+                                                                .items_center()
+                                                                .when(justify == Some(true), |d| d.justify_end())
+                                                                .when(justify.is_none(), |d| d.justify_center())
+                                                                .px_2()
+                                                                .when(cell.indent > 0, |d| {
+                                                                    d.pl(px(8.0 + cell.indent as f32 * 10.0))
+                                                                })
+                                                                .border_r_1()
+                                                                .border_color(if is_sel {
+                                                                    cx.theme().primary
+                                                                } else {
+                                                                    cx.theme().border
+                                                                })
+                                                                .when(cell.double_bottom, |d| {
+                                                                    d.border_b_2().border_color(cx.theme().foreground)
+                                                                })
+                                                                .when_some(bg_color, |d, c| d.bg(c))
+                                                                .cursor_pointer()
+                                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                                    this.selected_cell =
+                                                                        Some((r_idx as u32, c_idx as u32));
+                                                                    cx.notify();
+                                                                }))
+                                                                .text_xs()
+                                                                .when_some(cell.font_size, |d, sz| {
+                                                                    d.text_size(px(sz.clamp(9, 18) as f32))
+                                                                })
+                                                                .when(cell.bold || is_hdr, |d| d.font_semibold())
+                                                                .when(cell.italic, |d| d.italic())
+                                                                .when(cell.underline, |d| d.underline())
+                                                                .when(cell.is_num, |d| d.font_features(tabular_nums()))
+                                                                .text_color(fg_color)
+                                                                .when(!cell.wrap_text, |d| d.truncate())
+                                                                .child(cell.text);
+                                                            row_el = row_el.child(cell_el);
+                                                        }
+                                                        out.push(row_el);
+                                                    }
+                                                    out
+                                                }),
+                                            )
+                                            .track_scroll(&v_scroll_for_list)
+                                            .size_full(),
+                                        ),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(HEADER_HEIGHT))
+                        .right_0()
+                        .bottom_0()
+                        .left_0()
+                        .child(
+                            Scrollbar::vertical(&v_scroll_for_bar)
+                                .id("grid-v-scrollbar")
+                                .mode(ScrollbarMode::Always)
+                                .viewport_from_layout(),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(
+                            Scrollbar::horizontal(&h_scroll_for_bar)
+                                .id("grid-h-scrollbar")
+                                .mode(ScrollbarMode::Always)
+                                .viewport_from_layout(),
+                        ),
                 ),
-            );
+        );
 
         if !self.sheets.is_empty() {
             let mut sheet_tabs = div()
@@ -732,7 +801,8 @@ impl Render for GridViewer {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.active_sheet = idx;
                             this.selected_cell = None;
-                            this.col_offset = 0;
+                            this.h_scroll.set_offset(point(px(0.0), px(0.0)));
+                            this.v_scroll.set_offset(point(px(0.0), px(0.0)));
                             cx.notify();
                         })),
                 );
