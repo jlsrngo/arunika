@@ -115,6 +115,16 @@ pub(super) fn prepare_turn_context(
         instruction_sources.insert("core/knowledge_index".to_string(), index_text);
     }
 
+    sys_prompt.push_str("\n\n");
+    sys_prompt.push_str(GRAPH_GUIDANCE_BLOCK);
+    if let Some(graph_summary) = format_workspace_graph_summary(workspace_dir, 800) {
+        sys_prompt.push_str(&format!(
+            "\n\n<workspace_graph>\n{}\n</workspace_graph>",
+            graph_summary
+        ));
+        instruction_sources.insert("core/workspace_graph".to_string(), graph_summary);
+    }
+
     let prev_hashes: std::collections::BTreeMap<String, String> = rt.with_store(|store| {
         store
             .sessions
@@ -479,6 +489,95 @@ pub(super) fn build_chat_messages_from_history(sys_prompt: &str, effective_histo
         }
     }
     chat_messages
+}
+
+pub const GRAPH_GUIDANCE_BLOCK: &str = "<graph_guidance>\n\
+Call `graph_report` or `graph_query` before reading many files or running broad workspace searches.\n\
+Use `graph_lookup` (`def|callers|callees|importers|outline|tests`) for exact symbol lookups, and `graph_affected` before editing heavily-depended files.\n\
+Edges marked `inferred` are hypotheses; verify them in the source file before relying on them.\n\
+</graph_guidance>";
+
+pub fn format_workspace_graph_summary(workspace_dir: &str, max_chars: usize) -> Option<String> {
+    if workspace_dir.trim().is_empty() {
+        return None;
+    }
+    let path = std::path::Path::new(workspace_dir)
+        .join(".arunika")
+        .join("graph.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let node_count = val.get("nodes").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    if node_count == 0 {
+        return None;
+    }
+    let edge_count = val.get("edges").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    let cluster_count = val.get("clusters").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    let hubs: Vec<&str> = val
+        .get("god_nodes")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str()).take(5).collect())
+        .unwrap_or_default();
+    let truncated = val
+        .pointer("/meta/truncated")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let orphan_count = val
+        .pointer("/meta/orphan_count")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let orphan_pct = val
+        .pointer("/meta/orphan_pct")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let hub_str = if hubs.is_empty() {
+        "none".to_string()
+    } else {
+        hubs.join(", ")
+    };
+    let text = format!(
+        "Nodes: {} | Edges: {} | Clusters: {} | Unconnected: {} ({}%) | Truncated: {}\nTop hubs: {}",
+        node_count, edge_count, cluster_count, orphan_count, orphan_pct, truncated, hub_str
+    );
+    Some(clip_with_budget(&text, max_chars))
+}
+
+#[cfg(test)]
+mod graph_context_tests {
+    use super::*;
+
+    #[test]
+    fn graph_guidance_and_summary_respect_budgets_and_stay_stable() {
+        assert!(GRAPH_GUIDANCE_BLOCK.chars().count() <= 600);
+        assert!(GRAPH_GUIDANCE_BLOCK.contains("graph_report"));
+        assert!(GRAPH_GUIDANCE_BLOCK.contains("graph_query"));
+        assert!(GRAPH_GUIDANCE_BLOCK.contains("graph_affected"));
+        assert!(GRAPH_GUIDANCE_BLOCK.contains("inferred"));
+
+        let ws = std::env::temp_dir().join(format!("arunika-gctx-{}", now_ms()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join(".arunika")).unwrap();
+        let ws_str = ws.to_string_lossy().to_string();
+        assert!(format_workspace_graph_summary(&ws_str, 800).is_none());
+
+        let sample = json!({
+            "version": 2,
+            "generated_at_ms": 999,
+            "nodes": [{ "id": "a" }, { "id": "b" }],
+            "edges": [{ "source": "a", "target": "b" }],
+            "clusters": [{ "id": 0 }],
+            "god_nodes": ["engine.rs", "main.rs"],
+            "meta": { "truncated": true, "orphan_count": 1, "orphan_pct": 50 }
+        });
+        std::fs::write(ws.join(".arunika/graph.json"), sample.to_string()).unwrap();
+        let s1 = format_workspace_graph_summary(&ws_str, 800).unwrap();
+        let s2 = format_workspace_graph_summary(&ws_str, 800).unwrap();
+        assert_eq!(s1, s2);
+        assert!(s1.chars().count() <= 800);
+        assert!(s1.contains("Truncated: true"));
+        assert!(s1.contains("engine.rs"));
+        assert!(!s1.contains("999"));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
 }
 
 #[cfg(test)]
