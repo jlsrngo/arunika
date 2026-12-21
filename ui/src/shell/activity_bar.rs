@@ -108,12 +108,18 @@ where
                         })
                         .child(styled_btn)
                         .when(view == SidebarView::SourceControl && changes_count > 0, |this| {
+                            let wide_badge = badge_text.chars().count() > 1;
                             this.child(
                                 div()
                                     .absolute()
                                     .top_0()
                                     .right_1()
-                                    .px_1()
+                                    .h_flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .h(px(18.))
+                                    .min_w(px(18.))
+                                    .when(wide_badge, |d| d.px_1())
                                     .rounded_full()
                                     .bg(cx.theme().primary)
                                     .text_color(cx.theme().primary_foreground)
