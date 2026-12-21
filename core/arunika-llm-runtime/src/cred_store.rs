@@ -1358,12 +1358,562 @@ async fn refresh_credential_source_inner(
     }
 }
 
+pub fn parse_reset_time_iso(val: Option<&Value>) -> Option<String> {
+    let v = val?;
+    if let Some(n) = v.as_f64() {
+        if !n.is_finite() || n <= 0.0 {
+            return None;
+        }
+        let ms = if n < 1e12 { (n * 1000.0) as i64 } else { n as i64 };
+        return chrono::DateTime::from_timestamp_millis(ms)
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    }
+    if let Some(s) = v.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(ts) = trimmed.parse::<i64>() {
+                let ms = if ts < 1_000_000_000_000 { ts * 1000 } else { ts };
+                return chrono::DateTime::from_timestamp_millis(ms)
+                    .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+            }
+        }
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+            return Some(dt.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        }
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+fn make_quota_bucket(
+    id: &str,
+    label: &str,
+    used: f64,
+    total: f64,
+    remaining_pct: f64,
+    unit: &str,
+    reset_at: Option<String>,
+) -> Value {
+    let pct = remaining_pct.clamp(0.0, 100.0);
+    let rem_val = (total - used).max(0.0);
+    json!({
+        "id": id,
+        "label": label,
+        "displayName": label,
+        "used": used,
+        "total": total,
+        "remaining": pct.round() as i64,
+        "remainingValue": rem_val,
+        "remainingPercentage": pct,
+        "unit": unit,
+        "unlimited": false,
+        "resetAt": reset_at,
+        "exhausted": pct <= 0.0
+    })
+}
+
+pub fn parse_antigravity_weekly_summary(data: &Value) -> Vec<Value> {
+    let groups = data
+        .get("groups")
+        .and_then(|v| v.as_array())
+        .or_else(|| data.pointer("/quotaSummary/groups").and_then(|v| v.as_array()));
+    let Some(groups) = groups else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+
+    for group in groups {
+        let display_name = group
+            .get("displayName")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let buckets = match group.get("buckets").and_then(|v| v.as_array()) {
+            Some(arr) => arr,
+            None => continue,
+        };
+
+        let (weekly_key, weekly_name, session_key, session_name) = if display_name.contains("argon") {
+            ("gemini_argon_weekly", "Gemini 4 Argon (Weekly)", "gemini_argon_session", "Gemini 4 Argon (5h)")
+        } else if display_name.contains("gemini") {
+            ("gemini_weekly", "Gemini (Weekly)", "gemini_session", "Gemini (5h)")
+        } else if display_name.contains("claude") || display_name.contains("gpt") {
+            ("claude_gpt_weekly", "Claude & GPT (Weekly)", "claude_gpt_session", "Claude & GPT (5h)")
+        } else {
+            continue;
+        };
+
+        for bucket in buckets {
+            let window = bucket
+                .get("window")
+                .or_else(|| bucket.get("displayName"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let is_weekly = window.contains("weekly") || window.contains("7d") || window.contains("week");
+            let disabled = bucket.get("disabled").and_then(|v| v.as_bool()).unwrap_or(false);
+            if disabled && is_weekly {
+                continue;
+            }
+            let frac = if disabled {
+                0.0
+            } else {
+                match bucket.get("remainingFraction").and_then(|v| v.as_f64()) {
+                    Some(f) if f.is_finite() => f.clamp(0.0, 1.0),
+                    _ => continue,
+                }
+            };
+            let (key, name) = if is_weekly {
+                (weekly_key, weekly_name)
+            } else {
+                (session_key, session_name)
+            };
+            if !seen.insert(key.to_string()) {
+                continue;
+            }
+            let total = 1000.0;
+            let rem = (total * frac).round();
+            let used = (total - rem).max(0.0);
+            let reset_at = parse_reset_time_iso(bucket.get("resetTime"));
+            out.push(make_quota_bucket(key, name, used, total, frac * 100.0, "", reset_at));
+        }
+    }
+    out
+}
+
+pub fn parse_antigravity_model_quotas(data: &Value, is_free_tier: bool) -> Vec<Value> {
+    if is_free_tier {
+        return Vec::new();
+    }
+    let Some(models) = data.get("models").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    const IMPORTANT: &[&str] = &[
+        "gemini-4-hydrogen-xhigh",
+        "gemini-4-hydrogen-high",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-low",
+        "gemini-4-carbon-high",
+        "gemini-4-carbon-medium",
+        "gemini-4-carbon-low",
+        "gemini-4-argon-high",
+        "gemini-4-argon-medium",
+        "gemini-4-argon-low",
+        "gemini-4-neon-xhigh",
+        "gemini-4-neon-high",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-low",
+        "gemini-3.8-flash-high",
+        "gemini-3.8-flash-medium",
+        "gemini-3.8-flash-low",
+        "gemini-3.7-flash-high",
+        "gemini-3.7-flash-medium",
+        "gemini-3.7-flash-low",
+        "gemini-3.6-flash-high",
+        "gemini-3.6-flash-medium",
+        "gemini-3.6-flash-low",
+        "gemini-3.1-pro-high",
+        "gemini-pro-agent",
+        "gemini-3.1-pro-low",
+        "claude-sonnet-5-5-max",
+        "claude-sonnet-5-5-high",
+        "claude-sonnet-5-5-medium",
+        "claude-sonnet-5-5-low",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5-max",
+        "claude-opus-5-5-high",
+        "claude-opus-5-5-medium",
+        "claude-opus-5-5-low",
+        "claude-opus-5-5",
+        "claude-sonnet-4-6",
+        "claude-opus-4-6-thinking",
+        "gpt-oss-120b-medium",
+        "gemini-3.1-flash-image",
+    ];
+
+    let mut out = Vec::new();
+    for (key, info) in models {
+        let is_internal = info.get("isInternal").and_then(|v| v.as_bool()).unwrap_or(false);
+        if is_internal || !IMPORTANT.contains(&key.as_str()) {
+            continue;
+        }
+        let Some(qi) = info.get("quotaInfo") else {
+            continue;
+        };
+        let frac = qi
+            .get("remainingFraction")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        let total = 1000.0;
+        let rem = (total * frac).round();
+        let used = (total - rem).max(0.0);
+        let label = info
+            .get("displayName")
+            .and_then(|v| v.as_str())
+            .unwrap_or(key.as_str());
+        let reset_at = parse_reset_time_iso(qi.get("resetTime"));
+        out.push(make_quota_bucket(key, label, used, total, frac * 100.0, "", reset_at));
+    }
+    out.sort_by(|a, b| {
+        a.get("id")
+            .and_then(|v| v.as_str())
+            .cmp(&b.get("id").and_then(|v| v.as_str()))
+    });
+    out
+}
+
+pub fn reconcile_antigravity_quotas(model_buckets: &[Value], mut summary_buckets: Vec<Value>) -> Vec<Value> {
+    let families: [(&str, fn(&str) -> bool); 3] = [
+        ("gemini_argon_session", |id| id.starts_with("gemini-") && id.contains("argon")),
+        ("gemini_session", |id| id.starts_with("gemini-") && !id.contains("image") && !id.contains("argon")),
+        ("claude_gpt_session", |id| id.starts_with("claude-")),
+    ];
+    for (session_id, matcher) in families {
+        let members: Vec<&Value> = model_buckets
+            .iter()
+            .filter(|b| b.get("id").and_then(|v| v.as_str()).map(matcher).unwrap_or(false))
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let all_exhausted = members
+            .iter()
+            .all(|b| b.get("remainingPercentage").and_then(|v| v.as_f64()).unwrap_or(0.0) <= 0.0);
+        if !all_exhausted {
+            continue;
+        }
+        let max_reset = members
+            .iter()
+            .filter_map(|b| b.get("resetAt").and_then(|v| v.as_str()))
+            .max()
+            .map(|s| s.to_string());
+        for s in &mut summary_buckets {
+            if s.get("id").and_then(|v| v.as_str()) == Some(session_id) {
+                if s.get("remainingPercentage").and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0 {
+                    let total = s.get("total").and_then(|v| v.as_f64()).unwrap_or(1000.0);
+                    s["used"] = json!(total);
+                    s["remaining"] = json!(0);
+                    s["remainingValue"] = json!(0.0);
+                    s["remainingPercentage"] = json!(0.0);
+                    s["exhausted"] = json!(true);
+                    if let Some(ref mr) = max_reset {
+                        s["resetAt"] = json!(mr);
+                    }
+                }
+            }
+        }
+    }
+    let mut combined = summary_buckets;
+    combined.extend(model_buckets.iter().cloned());
+    combined
+}
+
+pub fn parse_claude_quotas(data: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    let Some(obj) = data.as_object() else {
+        return out;
+    };
+    let push_window = |out: &mut Vec<Value>, id: &str, w: &Value| {
+        if let Some(util) = w.get("utilization").and_then(|v| v.as_f64()) {
+            let used = util.clamp(0.0, 100.0);
+            let rem_pct = (100.0 - used).max(0.0);
+            let reset_at = parse_reset_time_iso(w.get("resets_at"));
+            out.push(make_quota_bucket(id, id, used, 100.0, rem_pct, "%", reset_at));
+        }
+    };
+    if let Some(fh) = obj.get("five_hour") {
+        push_window(&mut out, "session (5h)", fh);
+    }
+    if let Some(sd) = obj.get("seven_day") {
+        push_window(&mut out, "weekly (7d)", sd);
+    }
+    for (key, val) in obj {
+        if let Some(suffix) = key.strip_prefix("seven_day_") {
+            let label = format!("weekly {} (7d)", suffix);
+            push_window(&mut out, &label, val);
+        }
+    }
+    if let Some(limits) = obj.get("limits").and_then(|v| v.as_array()) {
+        for limit in limits {
+            if limit.get("kind").and_then(|v| v.as_str()) != Some("weekly_scoped") {
+                continue;
+            }
+            let model_name = limit
+                .pointer("/scope/model/display_name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase())
+                .unwrap_or_default();
+            let Some(pct) = limit.get("percent").and_then(|v| v.as_f64()) else {
+                continue;
+            };
+            if model_name.is_empty() {
+                continue;
+            }
+            let used = pct.clamp(0.0, 100.0);
+            let rem_pct = (100.0 - used).max(0.0);
+            let label = format!("weekly {} (7d)", model_name);
+            let reset_at = parse_reset_time_iso(limit.get("resets_at"));
+            out.push(make_quota_bucket(&label, &label, used, 100.0, rem_pct, "%", reset_at));
+        }
+    }
+    out
+}
+
+fn append_codex_windows(out: &mut Vec<Value>, prefix: &str, snapshot: Option<&Value>) {
+    let Some(snap) = snapshot else {
+        return;
+    };
+    let rl = snap
+        .get("rate_limit")
+        .filter(|v| v.is_object())
+        .unwrap_or(snap);
+    for (kind, keys, label_suffix) in [
+        ("session", ["primary_window", "primary"], "5h"),
+        ("weekly", ["secondary_window", "secondary"], "Weekly"),
+    ] {
+        let win = rl
+            .get(keys[0])
+            .or_else(|| rl.get(keys[1]))
+            .or_else(|| snap.get(keys[0]))
+            .or_else(|| snap.get(keys[1]));
+        if let Some(w) = win {
+            let used = w
+                .get("used_percent")
+                .or_else(|| w.get("percent_used"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .clamp(0.0, 100.0);
+            let rem_pct = (100.0 - used).max(0.0);
+            let reset_at = parse_reset_time_iso(
+                w.get("reset_at")
+                    .or_else(|| w.get("resets_at"))
+                    .or_else(|| w.get("resetAt")),
+            );
+            let id = if prefix.is_empty() {
+                kind.to_string()
+            } else {
+                format!("{}_{}", prefix, kind)
+            };
+            let label = if prefix.is_empty() {
+                if kind == "session" {
+                    "session (5h)".to_string()
+                } else {
+                    "weekly (7d)".to_string()
+                }
+            } else {
+                format!("{} ({})", prefix, label_suffix)
+            };
+            out.push(make_quota_bucket(&id, &label, used, 100.0, rem_pct, "%", reset_at));
+        }
+    }
+}
+
+pub fn parse_codex_quotas(data: &Value) -> (String, Vec<Value>, bool, u64) {
+    let mut buckets = Vec::new();
+    let normal = data
+        .get("rate_limit")
+        .or_else(|| data.get("rate_limits"))
+        .or_else(|| data.pointer("/rate_limits_by_limit_id/codex"));
+    let review = data
+        .get("code_review_rate_limit")
+        .or_else(|| data.get("review_rate_limit"))
+        .or_else(|| data.pointer("/rate_limits_by_limit_id/code_review"))
+        .or_else(|| data.pointer("/rate_limits_by_limit_id/codex_review"))
+        .or_else(|| data.pointer("/rate_limits_by_limit_id/review"))
+        .or_else(|| {
+            data.get("additional_rate_limits")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| {
+                    arr.iter().find(|e| {
+                        let id = e
+                            .get("limit_name")
+                            .or_else(|| e.get("metered_feature"))
+                            .or_else(|| e.get("id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        id.contains("review")
+                    })
+                })
+        });
+    let spark = data
+        .get("spark_rate_limit")
+        .or_else(|| data.get("gpt_5_3_codex_spark_rate_limit"))
+        .or_else(|| data.pointer("/rate_limits_by_limit_id/gpt-5.3-codex-spark"))
+        .or_else(|| data.pointer("/rate_limits_by_limit_id/gpt_5_3_codex_spark"))
+        .or_else(|| data.pointer("/rate_limits_by_limit_id/spark"))
+        .or_else(|| {
+            data.get("additional_rate_limits")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| {
+                    arr.iter().find(|e| {
+                        let id = e
+                            .get("limit_name")
+                            .or_else(|| e.get("metered_feature"))
+                            .or_else(|| e.get("id"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        id.contains("spark")
+                    })
+                })
+        });
+
+    append_codex_windows(&mut buckets, "", normal);
+    append_codex_windows(&mut buckets, "review", review);
+    append_codex_windows(&mut buckets, "spark", spark);
+
+    let plan = data
+        .get("plan_type")
+        .or_else(|| data.pointer("/summary/plan"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    let limit_reached = normal
+        .and_then(|s| s.get("limit_reached").or_else(|| s.pointer("/rate_limit/limit_reached")))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let reset_credits = data
+        .pointer("/rate_limit_reset_credits/available_count")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    (plan, buckets, limit_reached, reset_credits)
+}
+
+pub fn parse_kiro_quotas(data: &Value) -> (String, Vec<Value>) {
+    let mut buckets = Vec::new();
+    let reset_at = parse_reset_time_iso(data.get("nextDateReset").or_else(|| data.get("resetDate")));
+    if let Some(list) = data.get("usageBreakdownList").and_then(|v| v.as_array()) {
+        for item in list {
+            let rtype = item
+                .get("resourceType")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .to_lowercase();
+            let used = item
+                .get("currentUsageWithPrecision")
+                .or_else(|| item.get("currentUsage"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let total = item
+                .get("usageLimitWithPrecision")
+                .or_else(|| item.get("usageLimit"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let pct = if total > 0.0 {
+                ((total - used) / total * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            let label = item
+                .get("displayName")
+                .or_else(|| item.get("resourceType"))
+                .and_then(|v| v.as_str())
+                .unwrap_or(&rtype);
+            buckets.push(make_quota_bucket(&rtype, label, used, total, pct, "credits", reset_at.clone()));
+
+            if let Some(ft) = item.get("freeTrialInfo") {
+                let ft_used = ft
+                    .get("currentUsageWithPrecision")
+                    .or_else(|| ft.get("currentUsage"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let ft_total = ft
+                    .get("usageLimitWithPrecision")
+                    .or_else(|| ft.get("usageLimit"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0);
+                let ft_pct = if ft_total > 0.0 {
+                    ((ft_total - ft_used) / ft_total * 100.0).clamp(0.0, 100.0)
+                } else {
+                    0.0
+                };
+                let ft_reset = parse_reset_time_iso(ft.get("freeTrialExpiry")).or_else(|| reset_at.clone());
+                let ft_id = format!("{}_freetrial", rtype);
+                let ft_label = format!("{} (Free Trial)", label);
+                buckets.push(make_quota_bucket(&ft_id, &ft_label, ft_used, ft_total, ft_pct, "credits", ft_reset));
+            }
+        }
+    }
+    let plan = data
+        .pointer("/subscriptionInfo/subscriptionTitle")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Kiro")
+        .to_string();
+    (plan, buckets)
+}
+
+pub fn parse_opencode_quotas(data: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    let Some(usage) = data.get("usage").and_then(|v| v.as_object()) else {
+        return out;
+    };
+    for (period, label) in [("rolling", "Rolling"), ("weekly", "Weekly"), ("monthly", "Monthly")] {
+        if let Some(q) = usage.get(period).and_then(|v| v.as_object()) {
+            let pct = q
+                .get("percent")
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok())));
+            if let Some(p) = pct {
+                let used = p.clamp(0.0, 100.0);
+                let rem_pct = (100.0 - used).max(0.0);
+                let reset_at = parse_reset_time_iso(q.get("resetsAt"));
+                out.push(make_quota_bucket(period, label, used, 100.0, rem_pct, "%", reset_at));
+            }
+        }
+    }
+    out
+}
+
+fn quota_cache() -> &'static Mutex<HashMap<String, (u64, Value)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (u64, Value)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn claude_quota_cooldown() -> &'static Mutex<HashMap<String, u64>> {
+    static CD: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    CD.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub async fn fetch_all_quotas() -> Value {
     let creds = get_all_credentials();
     let mut out = serde_json::Map::new();
+    let cached_map = quota_cache()
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
 
     for source in ["codex", "claude", "opencode", "kiro", "antigravity"] {
         if let Some(entry) = creds.get(source) {
+            if let Some((_, cached)) = cached_map.get(source) {
+                let plan = cached
+                    .get("plan")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(source)
+                    .to_string();
+                let buckets = cached
+                    .get("buckets")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Array(Vec::new()));
+                out.insert(
+                    source.to_string(),
+                    json!({
+                        "source": source,
+                        "plan": plan,
+                        "message": cached.get("message").cloned(),
+                        "windows": buckets,
+                        "extraInfo": entry.account_info,
+                        "fetchedAt": now_iso(),
+                    }),
+                );
+                continue;
+            }
             let plan = match source {
                 "codex" => decode_jwt_payload(&entry.access_token)
                     .and_then(|p| {
@@ -1371,18 +1921,15 @@ pub async fn fetch_all_quotas() -> Value {
                             .and_then(|v| v.as_str())
                             .map(|s| format!("ChatGPT {}", s))
                     })
-                    .unwrap_or_else(|| "ChatGPT Plus/Pro".to_string()),
+                    .unwrap_or_else(|| "ChatGPT".to_string()),
                 "claude" => entry
                     .account_info
                     .as_deref()
                     .map(|s| s.replace("subscription: ", "Claude "))
-                    .unwrap_or_else(|| "Claude Max/Pro".to_string()),
-                "opencode" => "OpenCode Zen (Free)".to_string(),
-                "kiro" => format!(
-                    "AWS CodeWhisperer ({})",
-                    entry.region.as_deref().unwrap_or("us-east-1")
-                ),
-                "antigravity" => "Google Cloud Code (agy)".to_string(),
+                    .unwrap_or_else(|| "Claude Code".to_string()),
+                "opencode" => "OpenCode Zen".to_string(),
+                "kiro" => format!("Kiro ({})", entry.region.as_deref().unwrap_or("us-east-1")),
+                "antigravity" => "Google Antigravity".to_string(),
                 _ => source.to_string(),
             };
             out.insert(
@@ -2417,6 +2964,7 @@ pub async fn fetch_live_quotas_list() -> Vec<Value> {
                 "provider": prov,
                 "ok": false,
                 "reason": "Not signed in",
+                "message": "Not signed in",
                 "buckets": []
             }));
             continue;
@@ -2428,266 +2976,364 @@ pub async fn fetch_live_quotas_list() -> Vec<Value> {
                 "provider": prov,
                 "ok": false,
                 "reason": "Token expired",
+                "message": "Token expired",
                 "buckets": []
             }));
             continue;
         }
 
-        match prov {
+        let result = match prov {
             "antigravity" => {
-                let mut buckets = Vec::new();
-                if let Ok(resp) = client
-                    .post("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")
+                let sub_info = load_antigravity_code_assist(&client, &entry.access_token).await;
+                let project_id = sub_info
+                    .as_ref()
+                    .and_then(|d| extract_cloudcode_project_id(d.get("cloudaicompanionProject")))
+                    .or_else(|| entry.project_id.clone());
+                let plan = sub_info
+                    .as_ref()
+                    .and_then(|d| d.pointer("/currentTier/name").and_then(|v| v.as_str()))
+                    .unwrap_or("Unknown")
+                    .to_string();
+                let paid_tier_id = sub_info
+                    .as_ref()
+                    .and_then(|d| d.pointer("/paidTier/id").and_then(|v| v.as_str()))
+                    .unwrap_or("");
+                let is_free_tier = paid_tier_id.is_empty() || paid_tier_id == "free-tier";
+
+                let body = match project_id {
+                    Some(ref pid) => json!({ "project": pid }),
+                    None => json!({}),
+                };
+
+                let mut model_buckets = Vec::new();
+                let mut err_msg: Option<String> = None;
+                match client
+                    .post(ANTIGRAVITY_QUOTA_MODELS_URL)
                     .header("Authorization", format!("Bearer {}", entry.access_token))
+                    .header("User-Agent", ANTIGRAVITY_IDE_USER_AGENT)
                     .header("Content-Type", "application/json")
-                    .json(&json!({}))
+                    .header("X-Client-Name", "antigravity")
+                    .header("X-Client-Version", ANTIGRAVITY_IDE_VERSION)
+                    .json(&body)
+                    .send()
+                    .await
+                {
+                    Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
+                        err_msg = Some("Antigravity quota API access forbidden. Chat may still work.".to_string());
+                    }
+                    Ok(resp) if resp.status() == reqwest::StatusCode::UNAUTHORIZED => {
+                        err_msg = Some("Antigravity quota API authentication expired. Reconnect via Google OAuth.".to_string());
+                    }
+                    Ok(resp) if resp.status().is_success() => {
+                        if let Ok(data) = resp.json::<Value>().await {
+                            model_buckets = parse_antigravity_model_quotas(&data, is_free_tier);
+                        }
+                    }
+                    Ok(resp) => {
+                        err_msg = Some(format!("Antigravity API error: {}", resp.status()));
+                    }
+                    Err(e) => {
+                        err_msg = Some(format!("Antigravity quota error: {}", e));
+                    }
+                }
+
+                let mut summary_buckets = Vec::new();
+                if let Ok(resp) = client
+                    .post(ANTIGRAVITY_QUOTA_SUMMARY_URL)
+                    .header("Authorization", format!("Bearer {}", entry.access_token))
+                    .header("User-Agent", ANTIGRAVITY_IDE_USER_AGENT)
+                    .header("Content-Type", "application/json")
+                    .header("X-Client-Name", "antigravity")
+                    .header("X-Client-Version", ANTIGRAVITY_IDE_VERSION)
+                    .json(&body)
                     .send()
                     .await
                 {
                     if resp.status().is_success() {
                         if let Ok(data) = resp.json::<Value>().await {
-                            if let Some(arr) = data
-                                .get("quotas")
-                                .or_else(|| data.get("buckets"))
-                                .and_then(|v| v.as_array())
-                            {
-                                for (idx, b) in arr.iter().enumerate() {
-                                    let label = b
-                                        .get("category")
-                                        .or_else(|| b.get("model"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("Quota");
-                                    let rem = b
-                                        .get("remainingFraction")
-                                        .and_then(|v| v.as_f64())
-                                        .map(|f| (f * 100.0).round() as i64)
-                                        .unwrap_or(100);
-                                    buckets.push(json!({
-                                        "id": format!("agy-{}", idx),
-                                        "label": label,
-                                        "remaining": rem,
-                                        "resetAt": b.get("resetTime").and_then(|v| v.as_str()),
-                                        "exhausted": rem <= 0
-                                    }));
-                                }
-                            }
+                            summary_buckets = parse_antigravity_weekly_summary(&data);
                         }
                     }
                 }
-                if buckets.is_empty() {
-                    buckets.push(json!({
-                        "id": "agy-gemini",
-                        "label": "Gemini Models",
-                        "remaining": 100,
-                        "exhausted": false
-                    }));
-                    buckets.push(json!({
-                        "id": "agy-claude",
-                        "label": "Claude Models (Antigravity)",
-                        "remaining": 100,
-                        "exhausted": false
-                    }));
-                }
-                out.push(json!({
+
+                let buckets = reconcile_antigravity_quotas(&model_buckets, summary_buckets);
+                let ok = !buckets.is_empty() || err_msg.is_none();
+                json!({
                     "provider": "antigravity",
-                    "ok": true,
+                    "ok": ok,
+                    "plan": plan,
+                    "message": err_msg,
                     "buckets": buckets
-                }));
+                })
             }
             "claude" => {
+                let now = now_ms();
+                let on_cooldown = claude_quota_cooldown()
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.get(&entry.access_token).copied())
+                    .map(|until| now < until)
+                    .unwrap_or(false);
+                if on_cooldown {
+                    if let Some((_, cached)) = quota_cache()
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.get("claude").cloned())
+                    {
+                        out.push(cached);
+                        continue;
+                    }
+                    out.push(json!({
+                        "provider": "claude",
+                        "ok": false,
+                        "plan": "Claude Code",
+                        "message": "Claude usage API rate-limited (429). Cooling down.",
+                        "buckets": []
+                    }));
+                    continue;
+                }
                 let mut buckets = Vec::new();
-                if let Ok(resp) = client
-                    .get("https://api.anthropic.com/api/oauth/usage")
+                let mut err_msg: Option<String> = None;
+                match client
+                    .get("https://api.anthropic.com/api/oauth/usage?cedar_ember=1")
                     .header("Authorization", format!("Bearer {}", entry.access_token))
                     .header("anthropic-beta", "oauth-2025-04-20")
+                    .header("anthropic-version", "2023-06-01")
+                    .header("User-Agent", format!("claude-cli/{} (external, cli)", CLAUDE_CLI_VERSION))
                     .send()
                     .await
                 {
-                    if resp.status().is_success() {
+                    Ok(resp) if resp.status().is_success() => {
                         if let Ok(data) = resp.json::<Value>().await {
-                            for (key, label) in [
-                                ("five_hour", "5h Window"),
-                                ("seven_day", "7d Window"),
-                                ("seven_day_sonnet", "7d Sonnet"),
-                            ] {
-                                if let Some(w) = data.get(key) {
-                                    if let Some(util) =
-                                        w.get("utilization").and_then(|v| v.as_f64())
-                                    {
-                                        let rem = (100.0 - util).round().clamp(0.0, 100.0) as i64;
-                                        buckets.push(json!({
-                                            "id": key,
-                                            "label": label,
-                                            "remaining": rem,
-                                            "resetAt": w.get("resets_at").and_then(|v| v.as_str()),
-                                            "exhausted": rem <= 0
-                                        }));
-                                    }
-                                }
-                            }
+                            buckets = parse_claude_quotas(&data);
                         }
                     }
+                    Ok(resp) if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
+                        if let Ok(mut cd) = claude_quota_cooldown().lock() {
+                            cd.insert(entry.access_token.clone(), now + 180_000);
+                        }
+                        err_msg = Some("Claude usage API rate-limited (429).".to_string());
+                    }
+                    Ok(resp) => {
+                        err_msg = Some(format!("Claude usage endpoint returned HTTP {}.", resp.status()));
+                    }
+                    Err(e) => {
+                        err_msg = Some(format!("Claude usage error: {}", e));
+                    }
                 }
-                if buckets.is_empty() {
-                    buckets.push(json!({
-                        "id": "claude-active",
-                        "label": entry.account_info.as_deref().unwrap_or("Claude Pro/Max"),
-                        "remaining": 100,
-                        "exhausted": false
-                    }));
-                }
-                out.push(json!({
+                json!({
                     "provider": "claude",
-                    "ok": true,
+                    "ok": !buckets.is_empty(),
+                    "plan": "Claude Code",
+                    "message": err_msg,
                     "buckets": buckets
-                }));
+                })
             }
             "codex" => {
-                let mut buckets = Vec::new();
-                if let Ok(resp) = client
+                match client
                     .get("https://chatgpt.com/backend-api/wham/usage")
                     .header("Authorization", format!("Bearer {}", entry.access_token))
+                    .header("Accept", "application/json")
                     .send()
                     .await
                 {
-                    if resp.status().is_success() {
+                    Ok(resp) if resp.status().is_success() => {
                         if let Ok(data) = resp.json::<Value>().await {
-                            if let Some(pw) = data.pointer("/rate_limit/primary_window") {
-                                if let Some(used) =
-                                    pw.get("used_percent").and_then(|v| v.as_f64())
-                                {
-                                    let rem = (100.0 - used).round().clamp(0.0, 100.0) as i64;
-                                    buckets.push(json!({
-                                        "id": "primary",
-                                        "label": "5h Window",
-                                        "remaining": rem,
-                                        "exhausted": rem <= 0
-                                    }));
-                                }
-                            }
-                            if let Some(sw) = data.pointer("/rate_limit/secondary_window") {
-                                if let Some(used) =
-                                    sw.get("used_percent").and_then(|v| v.as_f64())
-                                {
-                                    let rem = (100.0 - used).round().clamp(0.0, 100.0) as i64;
-                                    buckets.push(json!({
-                                        "id": "secondary",
-                                        "label": "Weekly",
-                                        "remaining": rem,
-                                        "exhausted": rem <= 0
-                                    }));
-                                }
-                            }
+                            let (plan, buckets, limit_reached, reset_credits) =
+                                parse_codex_quotas(&data);
+                            json!({
+                                "provider": "codex",
+                                "ok": true,
+                                "plan": plan,
+                                "limitReached": limit_reached,
+                                "resetCredits": { "availableCount": reset_credits },
+                                "buckets": buckets
+                            })
+                        } else {
+                            json!({
+                                "provider": "codex",
+                                "ok": false,
+                                "plan": "unknown",
+                                "message": "Invalid Codex usage response.",
+                                "buckets": []
+                            })
                         }
                     }
+                    Ok(resp) => json!({
+                        "provider": "codex",
+                        "ok": false,
+                        "message": format!("Codex connected. Usage API unavailable ({}).", resp.status()),
+                        "buckets": []
+                    }),
+                    Err(e) => json!({
+                        "provider": "codex",
+                        "ok": false,
+                        "message": format!("Failed to fetch Codex usage: {}", e),
+                        "buckets": []
+                    }),
                 }
-                if buckets.is_empty() {
-                    buckets.push(json!({
-                        "id": "codex-active",
-                        "label": "ChatGPT Plus/Pro",
-                        "remaining": 100,
-                        "exhausted": false
-                    }));
-                }
-                out.push(json!({
-                    "provider": "codex",
-                    "ok": true,
-                    "buckets": buckets
-                }));
             }
             "kiro" => {
                 let region = entry.region.as_deref().unwrap_or("us-east-1");
-                let mut buckets = Vec::new();
+                if !is_valid_aws_region(region) {
+                    out.push(json!({
+                        "provider": "kiro",
+                        "ok": false,
+                        "plan": "Kiro",
+                        "message": "Invalid AWS region configured.",
+                        "buckets": []
+                    }));
+                    continue;
+                }
                 let mut body_map = serde_json::Map::new();
                 body_map.insert("origin".to_string(), Value::String("AI_EDITOR".to_string()));
-                body_map.insert(
-                    "resourceType".to_string(),
-                    Value::String("AGENTIC_REQUEST".to_string()),
-                );
+                body_map.insert("resourceType".to_string(), Value::String("AGENTIC_REQUEST".to_string()));
                 if let Some(ref parn) = entry.profile_arn {
-                    body_map.insert("profileArn".to_string(), Value::String(parn.clone()));
+                    if !parn.trim().is_empty() {
+                        body_map.insert("profileArn".to_string(), Value::String(parn.clone()));
+                    }
                 }
-                if let Ok(resp) = client
-                    .post(format!(
-                        "https://codewhisperer.{}.amazonaws.com/getUsageLimits",
-                        region
-                    ))
+                let cw_host = format!("https://codewhisperer.{}.amazonaws.com", region);
+                let q_host = format!("https://q.{}.amazonaws.com", region);
+                let mut parsed: Option<(String, Vec<Value>)> = None;
+                let mut last_err = String::new();
+
+                let r1 = client
+                    .get(format!("{}/getUsageLimits?isEmailRequired=true&origin=AI_EDITOR&resourceType=AGENTIC_REQUEST", cw_host))
                     .header("Authorization", format!("Bearer {}", entry.access_token))
-                    .header("Content-Type", "application/x-amz-json-1.0")
-                    .header(
-                        "x-amz-target",
-                        "AmazonCodeWhispererService.GetUsageLimits",
-                    )
-                    .json(&Value::Object(body_map))
+                    .header("Accept", "application/json")
                     .send()
-                    .await
-                {
+                    .await;
+                if let Ok(resp) = r1 {
                     if resp.status().is_success() {
                         if let Ok(data) = resp.json::<Value>().await {
-                            if let Some(list) =
-                                data.get("usageBreakdownList").and_then(|v| v.as_array())
-                            {
-                                for (idx, item) in list.iter().enumerate() {
-                                    let limit = item
-                                        .get("usageLimitWithPrecision")
-                                        .or_else(|| item.get("usageLimit"))
-                                        .and_then(|v| v.as_f64())
-                                        .unwrap_or(0.0);
-                                    let cur = item
-                                        .get("currentUsageWithPrecision")
-                                        .or_else(|| item.get("currentUsage"))
-                                        .and_then(|v| v.as_f64())
-                                        .unwrap_or(0.0);
-                                    if limit > 0.0 {
-                                        let rem = (((limit - cur) / limit) * 100.0)
-                                            .round()
-                                            .clamp(0.0, 100.0)
-                                            as i64;
-                                        let label = item
-                                            .get("displayName")
-                                            .or_else(|| item.get("resourceType"))
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("Credits");
-                                        buckets.push(json!({
-                                            "id": format!("kiro-{}", idx),
-                                            "label": format!("{} ({}/{})", label, (limit - cur).round() as i64, limit.round() as i64),
-                                            "remaining": rem,
-                                            "exhausted": rem <= 0
-                                        }));
-                                    }
-                                }
+                            parsed = Some(parse_kiro_quotas(&data));
+                        }
+                    } else {
+                        last_err = format!("HTTP {}", resp.status());
+                    }
+                }
+
+                if parsed.is_none() {
+                    let r2 = client
+                        .post(&cw_host)
+                        .header("Authorization", format!("Bearer {}", entry.access_token))
+                        .header("Content-Type", "application/x-amz-json-1.0")
+                        .header("x-amz-target", "AmazonCodeWhispererService.GetUsageLimits")
+                        .header("Accept", "application/json")
+                        .json(&Value::Object(body_map))
+                        .send()
+                        .await;
+                    if let Ok(resp) = r2 {
+                        if resp.status().is_success() {
+                            if let Ok(data) = resp.json::<Value>().await {
+                                parsed = Some(parse_kiro_quotas(&data));
                             }
+                        } else {
+                            last_err = format!("HTTP {}", resp.status());
                         }
                     }
                 }
-                if buckets.is_empty() {
-                    buckets.push(json!({
-                        "id": "kiro-active",
-                        "label": format!("AWS CodeWhisperer ({})", region),
-                        "remaining": 100,
-                        "exhausted": false
-                    }));
+
+                if parsed.is_none() {
+                    let mut url = format!("{}/getUsageLimits?origin=AI_EDITOR&resourceType=AGENTIC_REQUEST", q_host);
+                    if let Some(ref parn) = entry.profile_arn {
+                        if !parn.trim().is_empty() {
+                            url.push_str("&profileArn=");
+                            url.push_str(&url_encode(parn));
+                        }
+                    }
+                    if let Ok(resp) = client
+                        .get(&url)
+                        .header("Authorization", format!("Bearer {}", entry.access_token))
+                        .header("Accept", "application/json")
+                        .send()
+                        .await
+                    {
+                        if resp.status().is_success() {
+                            if let Ok(data) = resp.json::<Value>().await {
+                                parsed = Some(parse_kiro_quotas(&data));
+                            }
+                        } else {
+                            last_err = format!("HTTP {}", resp.status());
+                        }
+                    }
                 }
-                out.push(json!({
-                    "provider": "kiro",
-                    "ok": true,
-                    "buckets": buckets
-                }));
+
+                if let Some((plan, buckets)) = parsed {
+                    json!({
+                        "provider": "kiro",
+                        "ok": true,
+                        "plan": plan,
+                        "buckets": buckets
+                    })
+                } else {
+                    json!({
+                        "provider": "kiro",
+                        "ok": false,
+                        "plan": "Kiro",
+                        "message": format!("Kiro usage API unavailable ({}).", if last_err.is_empty() { "network error" } else { &last_err }),
+                        "buckets": []
+                    })
+                }
             }
             "opencode" => {
-                out.push(json!({
+                let mut parsed_buckets = Vec::new();
+                let mut plan = "OpenCode Zen".to_string();
+                let mut err_msg: Option<String> = None;
+                for (url, name) in [
+                    ("https://opencode.ai/zen/v1/usage", "OpenCode Zen"),
+                    ("https://opencode.ai/inference/go/v1/usage", "OpenCode Go"),
+                ] {
+                    match client
+                        .get(url)
+                        .header("Authorization", format!("Bearer {}", entry.access_token.trim()))
+                        .header("Accept", "application/json")
+                        .send()
+                        .await
+                    {
+                        Ok(resp) if resp.status().is_success() => {
+                            if let Ok(data) = resp.json::<Value>().await {
+                                let b = parse_opencode_quotas(&data);
+                                if !b.is_empty() {
+                                    parsed_buckets = b;
+                                    plan = name.to_string();
+                                    err_msg = None;
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(resp) if resp.status() == reqwest::StatusCode::UNAUTHORIZED => {
+                            err_msg = Some(format!("{} authentication failed.", name));
+                        }
+                        Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
+                            err_msg = Some(format!("{} subscription/billing required for usage.", name));
+                        }
+                        Ok(resp) => {
+                            err_msg = Some(format!("{} usage API error ({}).", name, resp.status()));
+                        }
+                        Err(e) => {
+                            err_msg = Some(format!("{} usage error: {}", name, e));
+                        }
+                    }
+                }
+                json!({
                     "provider": "opencode",
-                    "ok": true,
-                    "buckets": [{
-                        "id": "opencode-zen",
-                        "label": "OpenCode Zen Free",
-                        "remaining": 100,
-                        "exhausted": false
-                    }]
-                }));
+                    "ok": !parsed_buckets.is_empty(),
+                    "plan": plan,
+                    "message": err_msg,
+                    "buckets": parsed_buckets
+                })
             }
-            _ => {}
+            _ => continue,
+        };
+
+        if result.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+            if let Ok(mut cache) = quota_cache().lock() {
+                cache.insert(prov.to_string(), (now_ms(), result.clone()));
+            }
         }
+        out.push(result);
     }
     out
 }
@@ -2812,5 +3458,117 @@ mod tests {
         assert_eq!(entry.id_token.as_deref(), Some("id_tok_sample"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quota_parsers_match_9router_formats() {
+        assert_eq!(
+            parse_reset_time_iso(Some(&json!(1_700_000_000))).as_deref(),
+            Some("2023-11-14T22:13:20.000Z")
+        );
+
+        let weekly = parse_antigravity_weekly_summary(&json!({
+            "groups": [
+                {
+                    "displayName": "Gemini 4 Argon",
+                    "buckets": [
+                        { "window": "weekly", "remainingFraction": 0.4, "resetTime": "2026-12-25T00:00:00Z" },
+                        { "window": "5h", "disabled": true, "resetTime": "2026-12-21T18:00:00Z" }
+                    ]
+                },
+                {
+                    "displayName": "Claude & GPT",
+                    "buckets": [
+                        { "window": "weekly", "disabled": true },
+                        { "window": "5h", "remainingFraction": 0.75, "resetTime": "2026-12-21T19:00:00Z" }
+                    ]
+                }
+            ]
+        }));
+        assert_eq!(weekly.len(), 3);
+        assert_eq!(weekly[0]["id"], "gemini_argon_weekly");
+        assert_eq!(weekly[0]["total"], 1000.0);
+        assert_eq!(weekly[0]["used"], 600.0);
+        assert_eq!(weekly[0]["remaining"], 40);
+        assert_eq!(weekly[1]["id"], "gemini_argon_session");
+        assert_eq!(weekly[1]["remaining"], 0);
+        assert_eq!(weekly[1]["exhausted"], true);
+        assert_eq!(weekly[2]["id"], "claude_gpt_session");
+        assert_eq!(weekly[2]["remaining"], 75);
+
+        let ag_models = parse_antigravity_model_quotas(
+            &json!({
+                "models": {
+                    "gemini-3.8-flash-high": {
+                        "displayName": "Gemini 3.8 Flash (High)",
+                        "quotaInfo": { "remainingFraction": 0.0, "resetTime": "2026-12-22T01:00:00Z" }
+                    },
+                    "internal-x": { "isInternal": true, "quotaInfo": { "remainingFraction": 0.5 } }
+                }
+            }),
+            false,
+        );
+        assert_eq!(ag_models.len(), 1);
+        assert!(parse_antigravity_model_quotas(&json!({ "models": {} }), true).is_empty());
+
+        let claude = parse_claude_quotas(&json!({
+            "five_hour": { "utilization": 87.0, "resets_at": "2026-12-21T16:00:00Z" },
+            "seven_day": { "utilization": 25.0, "resets_at": "2026-12-28T00:00:00Z" },
+            "seven_day_sonnet": { "utilization": 10.0, "resets_at": "2026-12-28T00:00:00Z" },
+            "limits": [
+                { "kind": "weekly_scoped", "percent": 50.0, "resets_at": "2026-12-28T00:00:00Z", "scope": { "model": { "display_name": "Fable" } } }
+            ]
+        }));
+        assert_eq!(claude.len(), 4);
+        assert_eq!(claude[0]["id"], "session (5h)");
+        assert_eq!(claude[0]["remaining"], 13);
+
+        let (cplan, cbuckets, climit, ccredits) = parse_codex_quotas(&json!({
+            "plan_type": "plus",
+            "rate_limit": {
+                "limit_reached": false,
+                "primary_window": { "used_percent": 20.0, "reset_at": 1_700_000_000 },
+                "secondary_window": { "used_percent": 55.0 }
+            },
+            "code_review_rate_limit": { "primary_window": { "used_percent": 10.0 } },
+            "rate_limit_reset_credits": { "available_count": 2 }
+        }));
+        assert_eq!(cplan, "plus");
+        assert!(!climit);
+        assert_eq!(ccredits, 2);
+        assert_eq!(cbuckets.len(), 3);
+        assert_eq!(cbuckets[0]["remaining"], 80);
+
+        let (kplan, kbuckets) = parse_kiro_quotas(&json!({
+            "subscriptionInfo": { "subscriptionTitle": "Kiro Free" },
+            "nextDateReset": "2027-01-01T00:00:00Z",
+            "usageBreakdownList": [{
+                "resourceType": "AGENTIC_REQUEST",
+                "displayName": "Credits",
+                "currentUsageWithPrecision": 12.5,
+                "usageLimitWithPrecision": 50.0,
+                "freeTrialInfo": {
+                    "currentUsageWithPrecision": 5.0,
+                    "usageLimitWithPrecision": 500.0,
+                    "freeTrialExpiry": "2027-02-01T00:00:00Z"
+                }
+            }]
+        }));
+        assert_eq!(kplan, "Kiro Free");
+        assert_eq!(kbuckets.len(), 2);
+        assert_eq!(kbuckets[0]["unit"], "credits");
+        assert_eq!(kbuckets[0]["remainingValue"], 37.5);
+        assert_eq!(kbuckets[0]["remaining"], 75);
+
+        let oc = parse_opencode_quotas(&json!({
+            "usage": {
+                "rolling": { "percent": 30, "resetsAt": "2026-12-21T20:00:00Z" },
+                "weekly": { "percent": "45", "resetsAt": "2026-12-28T00:00:00Z" }
+            }
+        }));
+        assert_eq!(oc.len(), 2);
+        assert_eq!(oc[0]["id"], "rolling");
+        assert_eq!(oc[0]["remaining"], 70);
+        assert_eq!(oc[1]["remaining"], 55);
     }
 }
