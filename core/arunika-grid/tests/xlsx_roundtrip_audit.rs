@@ -372,3 +372,67 @@ fn vba_project_xlsm_passes_through_with_codenames_and_content_types() {
     arch.by_name("xl/_rels/workbook.xml.rels").unwrap().read_to_string(&mut wb_rels).unwrap();
     assert!(wb_rels.contains("relationships/vbaProject"));
 }
+
+#[test]
+fn pivot_table_and_cache_pass_through_with_refresh_on_load() {
+    use std::io::{Read, Write};
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><sheets><sheet name=\"Summary\" sheetId=\"1\" r:id=\"rId1\"/></sheets><pivotCaches><pivotCache cacheId=\"7\" r:id=\"rId9\"/></pivotCaches></workbook>").unwrap();
+        z.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+        z.write_all(b"<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId9\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition\" Target=\"pivotCache/pivotCacheDefinition1.xml\"/></Relationships>").unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        z.write_all(b"<worksheet><sheetData><row r=\"1\"><c r=\"A1\"><v>10</v></c></row></sheetData></worksheet>").unwrap();
+        z.start_file("xl/worksheets/_rels/sheet1.xml.rels", opts).unwrap();
+        z.write_all(b"<Relationships><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable\" Target=\"../pivotTables/pivotTable1.xml\"/></Relationships>").unwrap();
+        z.start_file("xl/pivotTables/pivotTable1.xml", opts).unwrap();
+        z.write_all(b"<pivotTableDefinition name=\"SalesPivot\" cacheId=\"7\"/>").unwrap();
+        z.start_file("xl/pivotTables/_rels/pivotTable1.xml.rels", opts).unwrap();
+        z.write_all(b"<Relationships><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition\" Target=\"../pivotCache/pivotCacheDefinition1.xml\"/></Relationships>").unwrap();
+        z.start_file("xl/pivotCache/pivotCacheDefinition1.xml", opts).unwrap();
+        z.write_all(b"<pivotCacheDefinition recordCount=\"1\"/>").unwrap();
+        z.start_file("xl/pivotCache/pivotCacheRecords1.xml", opts).unwrap();
+        z.write_all(b"<pivotCacheRecords count=\"1\"/>").unwrap();
+        z.finish().unwrap();
+    }
+    let (eng, warnings) = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("pass-through XML") && w.contains("refreshOnLoad=1")));
+    assert_eq!(eng.model.pivot_package.as_ref().unwrap().parts.len(), 4);
+
+    let rt = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut arch = zip::ZipArchive::new(std::io::Cursor::new(rt)).unwrap();
+    let mut pcd = String::new();
+    arch.by_name("xl/pivotCache/pivotCacheDefinition1.xml").unwrap().read_to_string(&mut pcd).unwrap();
+    assert!(pcd.contains("refreshOnLoad=\"1\""));
+
+    let mut pt = String::new();
+    arch.by_name("xl/pivotTables/pivotTable1.xml").unwrap().read_to_string(&mut pt).unwrap();
+    assert!(pt.contains("name=\"SalesPivot\""));
+
+    let mut ct = String::new();
+    arch.by_name("[Content_Types].xml").unwrap().read_to_string(&mut ct).unwrap();
+    assert!(ct.contains("spreadsheetml.pivotTable+xml"));
+    assert!(ct.contains("spreadsheetml.pivotCacheDefinition+xml"));
+    assert!(ct.contains("spreadsheetml.pivotCacheRecords+xml"));
+
+    let mut wb = String::new();
+    arch.by_name("xl/workbook.xml").unwrap().read_to_string(&mut wb).unwrap();
+    assert!(wb.contains("<pivotCaches>"));
+    let mut wb_rels = String::new();
+    arch.by_name("xl/_rels/workbook.xml.rels").unwrap().read_to_string(&mut wb_rels).unwrap();
+    assert!(wb_rels.contains("pivotCache/pivotCacheDefinition1.xml"));
+    let new_rid = wb_rels
+        .split("Relationship ")
+        .find(|s| s.contains("pivotCacheDefinition1.xml"))
+        .and_then(|s| s.split("Id=\"").nth(1))
+        .and_then(|s| s.split('"').next())
+        .unwrap();
+    assert!(wb.contains(&format!("r:id=\"{new_rid}\"")));
+
+    let mut s1_rels = String::new();
+    arch.by_name("xl/worksheets/_rels/sheet1.xml.rels").unwrap().read_to_string(&mut s1_rels).unwrap();
+    assert!(s1_rels.contains("relationships/pivotTable"));
+}

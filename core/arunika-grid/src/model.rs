@@ -81,6 +81,20 @@ pub struct GridChart {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RawZipPart {
+    pub path: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PivotPackage {
+    pub workbook_pivot_caches_xml: Option<String>,
+    pub workbook_rels: Vec<(String, String)>,
+    pub sheet_rels: BTreeMap<usize, Vec<String>>,
+    pub parts: Vec<RawZipPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmbeddedImage {
     pub anchor_xml: String,
     pub media_ext: String,
@@ -159,6 +173,8 @@ pub struct GridModel {
     #[serde(default)]
     pub sheet_code_name: Option<String>,
     #[serde(default)]
+    pub pivot_package: Option<PivotPackage>,
+    #[serde(default)]
     pub spill_sources: BTreeMap<CellRef, RangeRef>,
     pub config: GridConfig,
 }
@@ -199,6 +215,7 @@ impl GridModel {
             vba_project_bin: None,
             workbook_code_name: None,
             sheet_code_name: None,
+            pivot_package: None,
             spill_sources: BTreeMap::new(),
             config: GridConfig::default(),
         }

@@ -2,7 +2,7 @@ use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
 use crate::model::{
     CellComment, ChartType, DataValidation, DataValidationKind, EmbeddedImage, GridChart,
-    GridModel, GridTable, PageOrientation, PageSetup,
+    GridModel, GridTable, PageOrientation, PageSetup, PivotPackage, RawZipPart,
 };
 use crate::style::{
     BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign, ThemeColorRef,
@@ -902,6 +902,27 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 "<Override PartName=\"/xl/vbaProject.bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/>",
             );
         }
+        let pivot_pkg = sheets.iter().find_map(|s| s.pivot_package.as_ref());
+        if let Some(pkg) = pivot_pkg {
+            for part in &pkg.parts {
+                if part.path.ends_with(".rels") {
+                    continue;
+                }
+                let ct = if part.path.starts_with("xl/pivotTables/") {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"
+                } else if part.path.contains("pivotCacheDefinition") {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"
+                } else if part.path.contains("pivotCacheRecords") {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml"
+                } else {
+                    continue;
+                };
+                content_types.push_str(&format!(
+                    "<Override PartName=\"/{}\" ContentType=\"{ct}\"/>",
+                    xml_escape(&part.path)
+                ));
+            }
+        }
         content_types.push_str("</Types>");
 
         let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -964,7 +985,6 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         if !defined_names_xml.is_empty() {
             workbook.push_str(&format!("<definedNames>{defined_names_xml}</definedNames>"));
         }
-        workbook.push_str("</workbook>");
         wb_rels.push_str(&format!(
             "<Relationship Id=\"rId{styles_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
         ));
@@ -978,10 +998,41 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         }
         if vba_bin.is_some() {
             let vba_rid = next_wb_rid;
+            next_wb_rid += 1;
             wb_rels.push_str(&format!(
                 "<Relationship Id=\"rId{vba_rid}\" Type=\"http://schemas.microsoft.com/office/2006/relationships/vbaProject\" Target=\"vbaProject.bin\"/>"
             ));
         }
+        if let Some(pkg) = pivot_pkg {
+            let mut caches_xml = pkg.workbook_pivot_caches_xml.clone();
+            let mut rid_map: Vec<(String, String)> = Vec::new();
+            for (old_rid, target) in &pkg.workbook_rels {
+                let new_rid = format!("rId{next_wb_rid}");
+                next_wb_rid += 1;
+                wb_rels.push_str(&format!(
+                    "<Relationship Id=\"{new_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition\" Target=\"{}\"/>",
+                    xml_escape(target)
+                ));
+                rid_map.push((old_rid.clone(), new_rid));
+            }
+            if let Some(ref mut cx) = caches_xml {
+                let mut tmp = cx.clone();
+                for (i, (old_rid, _)) in rid_map.iter().enumerate() {
+                    tmp = tmp.replace(
+                        &format!("r:id=\"{old_rid}\""),
+                        &format!("r:id=\"__ARUNIKA_PVT_RID_{i}__\""),
+                    );
+                }
+                for (i, (_, new_rid)) in rid_map.iter().enumerate() {
+                    tmp = tmp.replace(
+                        &format!("r:id=\"__ARUNIKA_PVT_RID_{i}__\""),
+                        &format!("r:id=\"{new_rid}\""),
+                    );
+                }
+                workbook.push_str(&tmp);
+            }
+        }
+        workbook.push_str("</workbook>");
         wb_rels.push_str("</Relationships>");
 
         let compiled = compile_styles(sheets);
@@ -1006,6 +1057,13 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 .map_err(|e| e.to_string())?;
             zip.write_all(vba).map_err(|e| e.to_string())?;
         }
+        if let Some(pkg) = pivot_pkg {
+            for part in &pkg.parts {
+                zip.start_file(&part.path, opts)
+                    .map_err(|e| e.to_string())?;
+                zip.write_all(&part.bytes).map_err(|e| e.to_string())?;
+            }
+        }
 
         let mut next_table_id = 1usize;
         let mut next_drawing_id = 1usize;
@@ -1023,11 +1081,16 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 .map_err(|e| e.to_string())?;
             zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
 
+            let sheet_pivots = pivot_pkg
+                .and_then(|pkg| pkg.sheet_rels.get(&idx))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let has_drawing = !sheet.charts.is_empty() || !sheet.embedded_images.is_empty();
             if !sheet.tables.is_empty()
                 || has_drawing
                 || !sheet.comments.is_empty()
                 || !sheet.hyperlinks.is_empty()
+                || !sheet_pivots.is_empty()
             {
                 let mut sheet_rels = String::from(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -1214,6 +1277,19 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                         ));
                     }
                 }
+                if !sheet_pivots.is_empty() {
+                    let pv_base = sheet.tables.len()
+                        + if has_drawing { 1 } else { 0 }
+                        + if sheet.comments.is_empty() { 0 } else { 1 }
+                        + sheet.hyperlinks.len();
+                    for (pv_idx, target) in sheet_pivots.iter().enumerate() {
+                        let rid = pv_base + pv_idx + 1;
+                        sheet_rels.push_str(&format!(
+                            "<Relationship Id=\"rId{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable\" Target=\"{}\"/>",
+                            xml_escape(target)
+                        ));
+                    }
+                }
 
                 sheet_rels.push_str("</Relationships>");
                 zip.start_file(format!("xl/worksheets/_rels/sheet{id}.xml.rels"), opts)
@@ -1351,6 +1427,7 @@ struct SheetRels {
     comments: Vec<String>,
     tables: Vec<String>,
     drawings: Vec<String>,
+    pivot_tables: Vec<String>,
 }
 
 fn resolve_rel_target(base_dir: &str, target: &str) -> String {
@@ -1392,6 +1469,8 @@ fn parse_sheet_rels(rels_xml: &str) -> SheetRels {
         } else if rel_type.ends_with("/drawing") {
             out.drawings
                 .push(resolve_rel_target("xl/worksheets", &target_unesc));
+        } else if rel_type.ends_with("/pivotTable") {
+            out.pivot_tables.push(target_unesc);
         }
     }
     out
@@ -2915,6 +2994,93 @@ pub fn evaluate_data_tables(model: &mut GridModel) {
     }
 }
 
+fn inject_pivot_refresh_on_load(bytes: Vec<u8>) -> Vec<u8> {
+    let Ok(text) = String::from_utf8(bytes.clone()) else {
+        return bytes;
+    };
+    let Some(pos) = text.find("<pivotCacheDefinition") else {
+        return bytes;
+    };
+    let Some(gt_off) = text[pos..].find('>') else {
+        return bytes;
+    };
+    let open = &text[pos..pos + gt_off];
+    if open.contains("refreshOnLoad=") {
+        return bytes;
+    }
+    let ins = pos + "<pivotCacheDefinition".len();
+    let mut updated = String::with_capacity(text.len() + 20);
+    updated.push_str(&text[..ins]);
+    updated.push_str(" refreshOnLoad=\"1\"");
+    updated.push_str(&text[ins..]);
+    updated.into_bytes()
+}
+
+fn load_pivot_package(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    workbook_xml: &str,
+    sheet_rels_list: &[SheetRels],
+) -> Option<PivotPackage> {
+    let names: Vec<String> = (0..archive.len())
+        .filter_map(|i| {
+            let n = archive.by_index(i).ok()?.name().to_string();
+            if n.starts_with("xl/pivotTables/") || n.starts_with("xl/pivotCache/") {
+                Some(n)
+            } else {
+                None
+            }
+        })
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::with_capacity(names.len());
+    for path in names {
+        if let Some(raw) = read_zip_bytes(archive, &path) {
+            let bytes = if path.contains("pivotCacheDefinition") && !path.ends_with(".rels") {
+                inject_pivot_refresh_on_load(raw)
+            } else {
+                raw
+            };
+            parts.push(RawZipPart { path, bytes });
+        }
+    }
+    let workbook_pivot_caches_xml = workbook_xml.find("<pivotCaches").and_then(|start| {
+        let after = &workbook_xml[start..];
+        let close = after.find("</pivotCaches>")?;
+        Some(after[..close + "</pivotCaches>".len()].to_string())
+    });
+    let workbook_rels = read_zip_text(archive, "xl/_rels/workbook.xml.rels")
+        .map(|rels| {
+            split_top_blocks(&rels, "Relationship")
+                .into_iter()
+                .filter_map(|b| {
+                    let rt = extract_attr(b, "Type")?;
+                    if !rt.ends_with("/pivotCacheDefinition") {
+                        return None;
+                    }
+                    Some((
+                        extract_attr(b, "Id")?.to_string(),
+                        xml_unescape(extract_attr(b, "Target")?),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut sheet_rels = BTreeMap::new();
+    for (idx, sr) in sheet_rels_list.iter().enumerate() {
+        if !sr.pivot_tables.is_empty() {
+            sheet_rels.insert(idx, sr.pivot_tables.clone());
+        }
+    }
+    Some(PivotPackage {
+        workbook_pivot_caches_xml,
+        workbook_rels,
+        sheet_rels,
+        parts,
+    })
+}
+
 fn detect_xlsx_loss_warnings(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<String> {
     let mut warnings = Vec::new();
     let has_entry = |a: &mut ZipArchive<Cursor<&[u8]>>, prefix: &str| -> bool {
@@ -2926,7 +3092,7 @@ fn detect_xlsx_loss_warnings(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<Str
         })
     };
     if has_entry(archive, "xl/pivotTables/") {
-        warnings.push("Pivot tables are preserved as pass-through XML and are not recalculated by Arunika.".to_string());
+        warnings.push("Pivot tables are preserved as pass-through XML (refreshOnLoad=1) and are not recalculated by Arunika.".to_string());
     }
     warnings
 }
@@ -2982,12 +3148,14 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
     }
 
     let warnings = detect_xlsx_loss_warnings(&mut archive);
+    let pivot_package = load_pivot_package(&mut archive, &workbook_xml, &sheet_rels_list);
 
     let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
     eng.model.hidden = sheet_entries[0].1;
     eng.model.theme_xml = theme_xml;
     eng.model.vba_project_bin = vba_project_bin;
     eng.model.workbook_code_name = workbook_code_name;
+    eng.model.pivot_package = pivot_package;
     if let Some((pa, pt)) = print_defs.get(&0) {
         eng.model.print_area = pa.clone();
         eng.model.print_titles = pt.clone();

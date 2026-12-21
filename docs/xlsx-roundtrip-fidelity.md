@@ -12,8 +12,8 @@ Referensi perilaku: Microsoft Excel (OOXML SpreadsheetML).
 - **Sesudah Batch 1 (`CellStyle` lengkap) & Batch 2 (impor 6 fitur OOXML):** 15 Terjaga, 3 Berubah, 0 Hilang.
 - **Sesudah lanjutan (tint tema `theme1.xml`, rich-text `<rPr>`, `SetCondFormat` `expression`):** 16 Terjaga, 2 Berubah, 0 Hilang.
 - **Sesudah final (`array_formula` `t="array"`/`ref` + slot dinamis `theme=`/`tint=` + `xl/theme/theme1.xml`):** **18 Terjaga, 0 Berubah, 0 Hilang**.
-- **Tambahan di luar 18 fixture:** dukungan warna `indexed=` (palet ECMA-376 64 warna + override `<indexedColors>`), *pass-through* formula `<f t="dataTable" .../>`, dan *pass-through* gambar/logo tersemat `xl/media/*` (`<xdr:pic>` + drawing rels + `Content_Types`).
-- **Kebijakan keselamatan aktif:** `import_xlsx_bytes_with_warnings` mengembalikan daftar peringatan untuk 2 fitur kompleks yang sengaja belum dimutasi (`xl/vbaProject.bin` macro `.xlsm`, `xl/pivotTables/`), dan tool `grid_ir` **tidak menimpa file `.xlsx` yang sudah ada** secara default (menyimpan salinan `<nama>.arunika.xlsx` kecuali `overwrite: true` dikirim eksplisit).
+- **Tambahan di luar 18 fixture:** dukungan warna `indexed=` (palet ECMA-376 64 warna + override `<indexedColors>`), evaluasi formula what-if `<f t="dataTable" .../>` (1D kolom, 1D baris, dan 2D terverifikasi silang dengan LibreOffice Calc `26.8.3.1`), *pass-through* gambar/logo tersemat `xl/media/*`, *pass-through* macro `.xlsm` (`xl/vbaProject.bin`, `codeName`, `macroEnabled.main+xml`, penjagaan ekstensi `.xlsm` di `grid_ir`), dan *pass-through* `xl/pivotTables/` + `xl/pivotCache/` dengan injeksi `refreshOnLoad="1"`.
+- **Kebijakan keselamatan aktif:** `import_xlsx_bytes_with_warnings` tetap memberi peringatan eksplisit saat mengimpor `xl/pivotTables/` (dijaga sebagai *pass-through XML* dengan `refreshOnLoad="1"`, tidak dihitung ulang oleh Arunika), dan tool `grid_ir` **tidak menimpa file `.xlsx`/`.xlsm` yang sudah ada** secara default (menyimpan salinan `<nama>.arunika.<ext>` kecuali `overwrite: true` dikirim eksplisit).
 
 ## Tabel Fidelity per Fitur
 

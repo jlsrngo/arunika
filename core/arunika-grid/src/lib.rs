@@ -15,7 +15,7 @@ pub use engine::{GridEngine, VisibleWindow};
 pub use ir::{apply_ir, GridIrAction, GridIrSummary};
 pub use model::{
     CellComment, ChartType, DataValidation, DataValidationKind, EmbeddedImage, GridChart,
-    GridConfig, GridModel, GridTable, PageOrientation, PageSetup,
+    GridConfig, GridModel, GridTable, PageOrientation, PageSetup, PivotPackage, RawZipPart,
 };
 pub use numfmt::format_value;
 pub use selection::Selection;
