@@ -1,10 +1,18 @@
 pub mod mcp_model;
 
-use crate::components::{modal_backdrop, popup_card, popup_header, rounded_input_box};
+use crate::components::rounded_input_box;
 use crate::engine_bridge::EngineBridge;
+use crate::pages::settings::model::{
+    DEFAULT_PAIRING_TTL_SECS, MAX_PAIRING_ATTEMPTS, PairedDeviceItem, PairingChallengeItem,
+    RemoteAccessStatusItem, default_pairing_scopes, format_pairing_countdown,
+    format_pairing_timestamp, pairing_attempts_label, pairing_create_payload, pairing_revoke_path,
+    pairing_scope_catalog, pairing_ttl_presets, parse_pairing_challenge, parse_pairing_summary,
+    parse_remote_access_status, remote_access_state_label, scope_label,
+};
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputState, Textarea, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
@@ -39,6 +47,7 @@ enum WorkspaceSettingsTab {
     #[default]
     General,
     Mcp,
+    Pairing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +84,20 @@ pub struct WorkspaceSettingsModal {
     mcp_remove_confirm: Option<String>,
     mcp_resource_preview: Option<(String, String)>,
     mcp_resource_loading: Option<String>,
+
+    pairing_state: McpLoadState,
+    pairing_challenges: Vec<PairingChallengeItem>,
+    pairing_devices: Vec<PairedDeviceItem>,
+    pairing_code_challenge: Option<PairingChallengeItem>,
+    pairing_seq: u64,
+    pairing_busy: bool,
+    pairing_label_input: Entity<InputState>,
+    pairing_ttl_secs: u64,
+    pairing_scopes: Vec<String>,
+    pairing_revoke_confirm: Option<String>,
+    remote_status: Option<RemoteAccessStatusItem>,
+    remote_disable_confirm: bool,
+    remote_busy: bool,
 }
 
 fn config_path_for_workspace(workspace_dir: &str) -> Option<PathBuf> {
@@ -177,6 +200,20 @@ impl WorkspaceSettingsModal {
             mcp_remove_confirm: None,
             mcp_resource_preview: None,
             mcp_resource_loading: None,
+            pairing_state: McpLoadState::Idle,
+            pairing_challenges: Vec::new(),
+            pairing_devices: Vec::new(),
+            pairing_code_challenge: None,
+            pairing_seq: 0,
+            pairing_busy: false,
+            pairing_label_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("e.g. My Phone")),
+            pairing_ttl_secs: DEFAULT_PAIRING_TTL_SECS,
+            pairing_scopes: default_pairing_scopes(),
+            pairing_revoke_confirm: None,
+            remote_status: None,
+            remote_disable_confirm: false,
+            remote_busy: false,
         }
     }
 
@@ -1608,6 +1645,1065 @@ impl WorkspaceSettingsModal {
         }
         container.child(resources_card)
     }
+
+    fn load_pairing(&mut self, cx: &mut Context<Self>) {
+        self.pairing_state = McpLoadState::Loading;
+        self.pairing_seq = self.pairing_seq.wrapping_add(1);
+        let seq = self.pairing_seq;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let pairing_res = engine.dispatch_json("GET", "/api/pairing", Value::Null).await;
+            let remote_res = engine
+                .dispatch_json("GET", "/api/remote-access", Value::Null)
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if page.pairing_seq != seq {
+                    return;
+                }
+                if let Ok(rv) = remote_res {
+                    page.remote_status = Some(parse_remote_access_status(&rv));
+                }
+                match pairing_res {
+                    Ok(v) => {
+                        let mut summary = parse_pairing_summary(&v);
+                        if let Some(cached) = page.pairing_code_challenge.clone() {
+                            if let Some(ch) =
+                                summary.challenges.iter_mut().find(|c| c.id == cached.id)
+                            {
+                                ch.code = cached.code.clone();
+                                page.pairing_code_challenge = Some(ch.clone());
+                            } else {
+                                page.pairing_code_challenge = None;
+                            }
+                        }
+                        page.pairing_challenges = summary.challenges;
+                        page.pairing_devices = summary.devices;
+                        page.pairing_state = McpLoadState::Ready;
+                    }
+                    Err(e) => {
+                        page.pairing_state = McpLoadState::Failed(e.into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn create_pairing_challenge(&mut self, cx: &mut Context<Self>) {
+        if self.pairing_busy {
+            return;
+        }
+        let label = self.pairing_label_input.read(cx).value().to_string();
+        let payload =
+            match pairing_create_payload(&label, &self.pairing_scopes, self.pairing_ttl_secs) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.set_banner(false, e, cx);
+                    return;
+                }
+            };
+        self.pairing_busy = true;
+        self.pairing_revoke_confirm = None;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine.dispatch_json("POST", "/api/pairing", payload).await;
+            let _ = this.update(cx, |page, cx| {
+                page.pairing_busy = false;
+                match res {
+                    Ok(v) => {
+                        if let Some(ch) = parse_pairing_challenge(&v) {
+                            page.pairing_seq = page.pairing_seq.wrapping_add(1);
+                            page.pairing_challenges.retain(|c| c.id != ch.id);
+                            page.pairing_challenges.insert(0, ch.clone());
+                            page.pairing_code_challenge = Some(ch.clone());
+                            page.pairing_state = McpLoadState::Ready;
+                            if let Some(status) = page.remote_status.as_mut() {
+                                status.pending_challenges_count = page.pairing_challenges.len();
+                            }
+                            page.set_banner(
+                                true,
+                                format!("Pairing code generated for '{}'.", ch.label),
+                                cx,
+                            );
+                        } else {
+                            page.set_banner(false, "Unexpected pairing response.", cx);
+                        }
+                    }
+                    Err(e) => {
+                        page.set_banner(
+                            false,
+                            format!("Failed to generate pairing code: {}", e),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_pairing_challenge(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.pairing_busy {
+            return;
+        }
+        self.pairing_busy = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        let path = pairing_revoke_path(&id);
+        cx.spawn(async move |this, cx| {
+            let res = engine.dispatch_json("DELETE", &path, Value::Null).await;
+            let _ = this.update(cx, |page, cx| {
+                page.pairing_busy = false;
+                match res {
+                    Ok(_) => {
+                        page.pairing_seq = page.pairing_seq.wrapping_add(1);
+                        page.pairing_challenges.retain(|c| c.id != id);
+                        if page
+                            .pairing_code_challenge
+                            .as_ref()
+                            .map(|c| c.id == id)
+                            .unwrap_or(false)
+                        {
+                            page.pairing_code_challenge = None;
+                        }
+                        if let Some(status) = page.remote_status.as_mut() {
+                            status.pending_challenges_count = page.pairing_challenges.len();
+                        }
+                        page.set_banner(true, "Pairing code cancelled.", cx);
+                    }
+                    Err(e) => {
+                        page.set_banner(
+                            false,
+                            format!("Failed to cancel pairing code: {}", e),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn revoke_paired_device(&mut self, id: String, cx: &mut Context<Self>) {
+        if self.pairing_busy {
+            return;
+        }
+        let name = self
+            .pairing_devices
+            .iter()
+            .find(|d| d.id == id)
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| id.clone());
+        self.pairing_busy = true;
+        self.pairing_revoke_confirm = None;
+        cx.notify();
+        let engine = self.engine.clone();
+        let path = pairing_revoke_path(&id);
+        cx.spawn(async move |this, cx| {
+            let res = engine.dispatch_json("DELETE", &path, Value::Null).await;
+            let _ = this.update(cx, |page, cx| {
+                page.pairing_busy = false;
+                match res {
+                    Ok(_) => {
+                        page.pairing_seq = page.pairing_seq.wrapping_add(1);
+                        if let Some(dev) = page.pairing_devices.iter_mut().find(|d| d.id == id) {
+                            dev.revoked = true;
+                        }
+                        if let Some(status) = page.remote_status.as_mut() {
+                            status.paired_devices_count =
+                                page.pairing_devices.iter().filter(|d| !d.revoked).count();
+                        }
+                        page.set_banner(true, format!("Revoked access for '{}'.", name), cx);
+                    }
+                    Err(e) => {
+                        page.set_banner(false, format!("Failed to revoke device: {}", e), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn disable_remote_access(&mut self, cx: &mut Context<Self>) {
+        if self.remote_busy {
+            return;
+        }
+        self.remote_busy = true;
+        cx.notify();
+        let engine = self.engine.clone();
+        cx.spawn(async move |this, cx| {
+            let res = engine
+                .dispatch_json("POST", "/api/remote-access/disable", json!({}))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.remote_busy = false;
+                page.remote_disable_confirm = false;
+                match res {
+                    Ok(v) => {
+                        page.remote_status = Some(parse_remote_access_status(&v));
+                        page.set_banner(true, "Remote access disabled globally.", cx);
+                    }
+                    Err(e) => {
+                        page.set_banner(
+                            false,
+                            format!("Failed to disable remote access: {}", e),
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_pairing_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut container = div().v_flex().gap_4().w_full();
+        container = container.child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .flex_wrap()
+                .child(
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .flex_1()
+                        .min_w(px(260.))
+                        .child(
+                            div()
+                                .text_base()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child("Pairing & Remote Access"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Generate one-time pairing codes for trusted remote devices, review paired clients, and disable remote access in an emergency."),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(
+                            Button::new("pairing-refresh")
+                                .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                .label("Refresh")
+                                .secondary()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.load_pairing(cx);
+                                })),
+                        ),
+                ),
+        );
+        container = container.child(self.render_pairing_generator_card(cx));
+        container = container.child(self.render_pairing_challenges_card(cx));
+        container = container.child(self.render_paired_devices_card(cx));
+        container = container.child(self.render_remote_access_card(cx));
+        container
+    }
+
+    fn render_pairing_generator_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut ttl_pills = div().h_flex().items_center().gap_1().flex_wrap();
+        for (label, secs) in pairing_ttl_presets() {
+            let secs = *secs;
+            let active = self.pairing_ttl_secs == secs;
+            ttl_pills = ttl_pills.child(
+                Button::new(SharedString::from(format!("pairing-ttl-{}", label)))
+                    .label(*label)
+                    .with_variant(if active {
+                        gpui_kit::component::button::ButtonVariant::Secondary
+                    } else {
+                        gpui_kit::component::button::ButtonVariant::Ghost
+                    })
+                    .small()
+                    .rounded(ButtonRounded::Size(px(999.)))
+                    .px_3()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pairing_ttl_secs = secs;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut scope_row = div().h_flex().items_center().gap_3().flex_wrap();
+        for (scope, label, desc) in pairing_scope_catalog() {
+            let scope_s = (*scope).to_string();
+            let checked = self.pairing_scopes.iter().any(|s| s == scope);
+            scope_row = scope_row.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        Checkbox::new(SharedString::from(format!("pairing-scope-{}", scope)))
+                            .label(*label)
+                            .checked(checked)
+                            .on_change(cx.listener(move |this, now_checked, _, cx| {
+                                let scope = scope_s.clone();
+                                if *now_checked {
+                                    if !this.pairing_scopes.iter().any(|s| s == &scope) {
+                                        this.pairing_scopes.push(scope);
+                                    }
+                                } else {
+                                    this.pairing_scopes.retain(|s| s != &scope);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(*desc),
+                    ),
+            );
+        }
+        Self::render_section_card(cx)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .child("Pairing Code Generator"),
+                    ),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Device Label"),
+                    )
+                    .child(Self::render_input_box(&self.pairing_label_input, cx)),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Code TTL"),
+                    )
+                    .child(ttl_pills),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().secondary_foreground)
+                            .child("Allowed Scopes"),
+                    )
+                    .child(scope_row),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .text_size(px(11.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "One-time codes expire after the selected TTL and allow at most {} pairing attempts.",
+                                MAX_PAIRING_ATTEMPTS
+                            )),
+                    )
+                    .child(
+                        Button::new("pairing-generate")
+                            .icon(Icon::new(AssetIcon::KeyRound).xsmall())
+                            .label(if self.pairing_busy {
+                                "Generating..."
+                            } else {
+                                "Generate Pairing Code"
+                            })
+                            .primary()
+                            .h(px(34.))
+                            .px_4()
+                            .rounded_full()
+                            .disabled(self.pairing_busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.create_pairing_challenge(cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn render_pairing_challenges_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let now_ms = crate::engine_api::paths::now_ms();
+        let mut card = Self::render_section_card(cx).child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Active Pairing Codes"),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_size(px(11.))
+                        .font_medium()
+                        .text_color(cx.theme().secondary_foreground)
+                        .font_features(tabular_nums())
+                        .child(format!("{} Active", self.pairing_challenges.len())),
+                ),
+        );
+        if self.pairing_challenges.is_empty() {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No active pairing codes. Generate one above to pair a new device."),
+            );
+        } else {
+            let total = self.pairing_challenges.len();
+            let mut list = div().v_flex().w_full();
+            for (idx, ch) in self.pairing_challenges.iter().enumerate() {
+                list = list.child(self.render_pairing_challenge_row(
+                    ch,
+                    idx,
+                    idx + 1 < total,
+                    now_ms,
+                    cx,
+                ));
+            }
+            card = card.child(list);
+        }
+        card
+    }
+
+    fn render_pairing_challenge_row(
+        &self,
+        ch: &PairingChallengeItem,
+        idx: usize,
+        divider: bool,
+        now_ms: u64,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id_cancel = ch.id.clone();
+        let busy = self.pairing_busy;
+        let code = ch.code.trim().to_string();
+        let copy_code = code.clone();
+        let countdown = format_pairing_countdown(ch.expires_ms, now_ms);
+        let expiry = format_pairing_timestamp(ch.expires_ms);
+        let attempts = pairing_attempts_label(ch.attempts);
+        let mut scopes = div().h_flex().items_center().gap_1().flex_wrap();
+        for scope in ch.scopes.iter() {
+            scopes = scopes.child(
+                div()
+                    .px_2()
+                    .py(px(1.))
+                    .rounded_full()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_size(px(11.))
+                    .font_medium()
+                    .text_color(cx.theme().secondary_foreground)
+                    .child(scope_label(scope)),
+            );
+        }
+        let mut row = div()
+            .v_flex()
+            .w_full()
+            .gap_2()
+            .py_3()
+            .when(divider, |d| {
+                d.border_b_1().border_color(cx.theme().border)
+            })
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(ch.label.clone()),
+                            )
+                            .child(scopes)
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!("Attempts {}", attempts)),
+                            ),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!(
+                            "pairing-challenge-cancel-{}",
+                            idx
+                        )))
+                        .icon(Icon::new(IconName::Close).xsmall())
+                        .label("Cancel Code")
+                        .secondary()
+                        .small()
+                        .rounded(ButtonRounded::Size(px(999.)))
+                        .px_3()
+                        .text_color(cx.theme().danger_foreground)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.cancel_pairing_challenge(id_cancel.clone(), cx);
+                        })),
+                    ),
+            );
+        if code.is_empty() {
+            row = row.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("This code was created in another session and cannot be displayed here. Generate a new code to view it."),
+            );
+        } else {
+            row = row.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().input)
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .font_features(tabular_nums())
+                            .child(code),
+                    )
+                    .child(
+                        Button::new("pairing-code-copy")
+                            .icon(Icon::new(AssetIcon::Copy).xsmall())
+                            .label("Copy Code")
+                            .secondary()
+                            .small()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .px_3()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    copy_code.clone(),
+                                ));
+                                this.set_banner(true, "Pairing code copied to clipboard.", cx);
+                            })),
+                    ),
+            );
+        }
+        row.child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_3()
+                .flex_wrap()
+                .text_size(px(11.))
+                .text_color(cx.theme().muted_foreground)
+                .font_features(tabular_nums())
+                .child(format!("Expires in {} ({})", countdown, expiry))
+                .child(format!("Attempts {}/{}", ch.attempts.min(MAX_PAIRING_ATTEMPTS), MAX_PAIRING_ATTEMPTS)),
+        )
+    }
+
+    fn render_paired_devices_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_count = self.pairing_devices.iter().filter(|d| !d.revoked).count();
+        let mut card = Self::render_section_card(cx).child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Paired Devices"),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .py(px(1.))
+                        .rounded_full()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_size(px(11.))
+                        .font_medium()
+                        .text_color(cx.theme().secondary_foreground)
+                        .font_features(tabular_nums())
+                        .child(format!(
+                            "{} Active / {} Total",
+                            active_count,
+                            self.pairing_devices.len()
+                        )),
+                ),
+        );
+        if self.pairing_devices.is_empty() {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("No paired devices yet. Paired clients appear here with their token prefix and scopes; raw tokens are never shown."),
+            );
+        } else {
+            let total = self.pairing_devices.len();
+            let mut list = div().v_flex().w_full();
+            for (idx, dev) in self.pairing_devices.iter().enumerate() {
+                list = list.child(self.render_paired_device_row(
+                    dev,
+                    idx,
+                    idx + 1 < total,
+                    cx,
+                ));
+            }
+            card = card.child(list);
+        }
+        card
+    }
+
+    fn render_paired_device_row(
+        &self,
+        dev: &PairedDeviceItem,
+        idx: usize,
+        divider: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let id_confirm = dev.id.clone();
+        let id_revoke = dev.id.clone();
+        let busy = self.pairing_busy;
+        let confirming = self.pairing_revoke_confirm.as_deref() == Some(dev.id.as_str());
+        let last_used = dev
+            .last_used_ms
+            .map(format_pairing_timestamp)
+            .unwrap_or_else(|| "Never".to_string());
+        let created = format_pairing_timestamp(dev.created_ms);
+        let mut scopes = div().h_flex().items_center().gap_1().flex_wrap();
+        for scope in dev.scopes.iter() {
+            scopes = scopes.child(
+                div()
+                    .px_2()
+                    .py(px(1.))
+                    .rounded_full()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .text_size(px(11.))
+                    .font_medium()
+                    .text_color(cx.theme().secondary_foreground)
+                    .child(scope_label(scope)),
+            );
+        }
+        let mut row = div()
+            .v_flex()
+            .w_full()
+            .gap_2()
+            .py_3()
+            .when(divider, |d| {
+                d.border_b_1().border_color(cx.theme().border)
+            })
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w(px(200.))
+                            .gap_1()
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .flex_wrap()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(dev.name.clone()),
+                                    )
+                                    .when(dev.revoked, |d| {
+                                        d.child(
+                                            div()
+                                                .px_2()
+                                                .py(px(1.))
+                                                .rounded_full()
+                                                .bg(cx.theme().background)
+                                                .border_1()
+                                                .border_color(cx.theme().danger)
+                                                .text_size(px(11.))
+                                                .font_medium()
+                                                .text_color(cx.theme().danger_foreground)
+                                                .child("Revoked"),
+                                        )
+                                    })
+                                    .child(scopes),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_family(cx.theme().mono_font_family.clone())
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(format!("Token prefix: {}", dev.token_prefix)),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .flex_wrap()
+                                    .text_size(px(11.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .font_features(tabular_nums())
+                                    .child(format!("Created: {}", created))
+                                    .child(format!("Last used: {}", last_used)),
+                            ),
+                    )
+                    .when(!dev.revoked, |d| {
+                        d.child(
+                            Button::new(SharedString::from(format!("pairing-device-revoke-{}", idx)))
+                                .icon(Icon::new(AssetIcon::Trash).xsmall())
+                                .label("Revoke")
+                                .secondary()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .text_color(cx.theme().danger_foreground)
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.pairing_revoke_confirm = Some(id_revoke.clone());
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            );
+        if confirming && !dev.revoked {
+            row = row.child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().danger)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .child(format!(
+                                "Revoke access for '{}'? The device will need to pair again.",
+                                dev.name
+                            )),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "pairing-revoke-cancel-{}",
+                                    idx
+                                )))
+                                .label("Cancel")
+                                .ghost()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.pairing_revoke_confirm = None;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                Button::new(SharedString::from(format!(
+                                    "pairing-revoke-confirm-{}",
+                                    idx
+                                )))
+                                .label("Confirm Revoke")
+                                .danger()
+                                .small()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .px_3()
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.revoke_paired_device(id_confirm.clone(), cx);
+                                })),
+                            ),
+                    ),
+            );
+        }
+        row
+    }
+
+    fn render_remote_access_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = self.remote_status.clone();
+        let mut card = Self::render_section_card(cx).child(
+            div()
+                .h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child("Remote Access"),
+                )
+                .when_some(status.clone(), |d, st| {
+                    d.child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .w(px(7.))
+                                    .h(px(7.))
+                                    .rounded_full()
+                                    .bg(if st.enabled {
+                                        cx.theme().success
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_medium()
+                                    .text_color(cx.theme().secondary_foreground)
+                                    .child(remote_access_state_label(st.enabled)),
+                            ),
+                    )
+                }),
+        );
+        match status {
+            None => {
+                card = card.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("Remote access status is unavailable."),
+                );
+            }
+            Some(st) => {
+                let mut meta = div()
+                    .v_flex()
+                    .gap_1()
+                    .text_size(px(11.))
+                    .text_color(cx.theme().secondary_foreground)
+                    .font_features(tabular_nums())
+                    .child(format!("Bind Host: {}", st.bind_hostname))
+                    .child(format!(
+                        "Require Pairing: {}",
+                        if st.require_pairing { "Yes" } else { "No" }
+                    ))
+                    .child(format!(
+                        "Auth Configured: {}",
+                        if st.auth_configured { "Yes" } else { "No" }
+                    ))
+                    .child(format!("Paired Devices: {}", st.paired_devices_count))
+                    .child(format!(
+                        "Pending Challenges: {}",
+                        st.pending_challenges_count
+                    ));
+                if let Some(url) = st.listen_url.as_ref().filter(|s| !s.trim().is_empty()) {
+                    meta = meta.child(format!("Listen URL: {}", url));
+                }
+                if let Some(url) = st.public_url.as_ref().filter(|s| !s.trim().is_empty()) {
+                    meta = meta.child(format!("Public URL: {}", url));
+                }
+                if !st.allowed_origins.is_empty() {
+                    meta = meta.child(format!("Allowed Origins: {}", st.allowed_origins.join(", ")));
+                }
+                card = card.child(meta);
+                if st.enabled {
+                    if self.remote_disable_confirm {
+                        card = card.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .flex_wrap()
+                                .px_3()
+                                .py_2()
+                                .rounded_lg()
+                                .bg(cx.theme().background)
+                                .border_1()
+                                .border_color(cx.theme().danger)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(200.))
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Disable remote access for all clients? Paired devices keep their credentials until revoked."),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .flex_shrink_0()
+                                        .child(
+                                            Button::new("remote-disable-cancel")
+                                                .label("Cancel")
+                                                .ghost()
+                                                .small()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .px_3()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.remote_disable_confirm = false;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            Button::new("remote-disable-confirm")
+                                                .label("Confirm Disable")
+                                                .danger()
+                                                .small()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .px_3()
+                                                .disabled(self.remote_busy)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.disable_remote_access(cx);
+                                                })),
+                                        ),
+                                ),
+                        );
+                    } else {
+                        card = card.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .flex_wrap()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(200.))
+                                        .text_size(px(11.))
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Emergency control: disable the remote access listener immediately without deleting paired devices."),
+                                )
+                                .child(
+                                    Button::new("remote-disable")
+                                        .icon(Icon::new(AssetIcon::Lock).xsmall())
+                                        .label(if self.remote_busy {
+                                            "Disabling..."
+                                        } else {
+                                            "Disable Remote Access"
+                                        })
+                                        .danger()
+                                        .small()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .px_3()
+                                        .disabled(self.remote_busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.remote_disable_confirm = true;
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
+                    }
+                } else {
+                    card = card.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Remote access is currently disabled."),
+                    );
+                }
+            }
+        }
+        card
+    }
+
+
+    fn render_section_card(cx: &gpui_kit::App) -> gpui_kit::Div {
+        div()
+            .v_flex()
+            .flex_shrink_0()
+            .gap_3()
+            .p_4()
+            .rounded_lg()
+            .bg(cx.theme().secondary)
+            .border_1()
+            .border_color(cx.theme().border)
+    }
+
+    fn render_input_box(state: &Entity<InputState>, cx: &gpui_kit::App) -> impl IntoElement {
+        rounded_input_box(state, cx).h(px(38.))
+    }
 }
 
 impl Render for WorkspaceSettingsModal {
@@ -1617,13 +2713,22 @@ impl Render for WorkspaceSettingsModal {
         } else {
             self.workspace_dir.clone().into()
         };
-        let card_width = match self.active_tab {
-            WorkspaceSettingsTab::General => 540.,
-            WorkspaceSettingsTab::Mcp => 840.,
-        };
         let tabs = [
-            (WorkspaceSettingsTab::General, "General", IconName::Settings2),
-            (WorkspaceSettingsTab::Mcp, "MCP Servers", IconName::Network),
+            (
+                WorkspaceSettingsTab::General,
+                "General",
+                Icon::new(IconName::Settings2),
+            ),
+            (
+                WorkspaceSettingsTab::Mcp,
+                "MCP Servers",
+                Icon::new(IconName::Network),
+            ),
+            (
+                WorkspaceSettingsTab::Pairing,
+                "Pairing & Remote",
+                Icon::new(AssetIcon::Link),
+            ),
         ];
 
         let tabs_bar = div()
@@ -1667,105 +2772,94 @@ impl Render for WorkspaceSettingsModal {
                         if tab == WorkspaceSettingsTab::Mcp && this.mcp_state == McpLoadState::Idle {
                             this.load_mcp(cx);
                         }
+                        if tab == WorkspaceSettingsTab::Pairing
+                            && this.pairing_state == McpLoadState::Idle
+                        {
+                            this.load_pairing(cx);
+                        }
                         cx.notify();
                     }))
-                    .child(Icon::new(icon).xsmall())
+                    .child(icon.xsmall())
                     .child(label)
             }));
 
-        modal_backdrop()
-            .id("workspace-settings-backdrop")
-            .on_click(cx.listener(|_, _, _, cx| {
-                cx.emit(WorkspaceSettingsEvent::CloseRequested);
-            }))
+        div()
+            .id("workspace-settings-body")
+            .v_flex()
+            .w_full()
+            .h(px(540.))
+            .gap_3()
             .child(
-                popup_card(card_width, cx)
-                    .id("workspace-settings-card")
-                    .on_click(|_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(
-                        div()
-                            .h_flex()
-                            .w_full()
-                            .items_center()
-                            .justify_between()
-                            .flex_shrink_0()
-                            .child(popup_header("Workspace Settings", ws_label, cx))
-                            .child(
-                                Button::new("workspace-settings-close")
-                                    .icon(IconName::Close)
-                                    .ghost()
-                                    .small()
-                                    .rounded(ButtonRounded::Large)
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(WorkspaceSettingsEvent::CloseRequested);
-                                    })),
-                            ),
-                    )
-                    .child(tabs_bar)
-                    .when_some(self.status_message.clone(), |this, (ok, msg)| {
-                        this.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(ws_label),
+            )
+            .child(tabs_bar)
+            .when_some(self.status_message.clone(), |this, (ok, msg)| {
+                this.child(
+                    div()
+                        .h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(if ok {
+                            cx.theme().input
+                        } else {
+                            cx.theme().danger
+                        })
+                        .child(
                             div()
-                                .h_flex()
-                                .flex_shrink_0()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .px_3()
-                                .py_2()
-                                .rounded_lg()
-                                .bg(cx.theme().background)
-                                .border_1()
-                                .border_color(if ok {
-                                    cx.theme().input
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(if ok {
+                                    cx.theme().foreground
                                 } else {
-                                    cx.theme().danger
+                                    cx.theme().danger_foreground
                                 })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .text_color(if ok {
-                                            cx.theme().foreground
-                                        } else {
-                                            cx.theme().danger_foreground
-                                        })
-                                        .child(msg),
-                                )
-                                .child(
-                                    Button::new("ws-banner-close")
-                                        .icon(Icon::new(IconName::Close).xsmall())
-                                        .ghost()
-                                        .xsmall()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.status_message = None;
-                                            cx.notify();
-                                        })),
-                                ),
+                                .child(msg),
                         )
-                    })
+                        .child(
+                            Button::new("ws-banner-close")
+                                .icon(Icon::new(IconName::Close).xsmall())
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.status_message = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
                     .child(
                         div()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .v_flex()
-                                    .size_full()
-                                    .pr_1()
-                                    .overflow_y_scrollbar()
-                                    .child(match self.active_tab {
-                                        WorkspaceSettingsTab::General => {
-                                            self.render_general_tab(cx).into_any_element()
-                                        }
-                                        WorkspaceSettingsTab::Mcp => {
-                                            self.render_mcp_tab(cx).into_any_element()
-                                        }
-                                    }),
-                            ),
+                            .v_flex()
+                            .size_full()
+                            .pr_1()
+                            .overflow_y_scrollbar()
+                            .child(match self.active_tab {
+                                WorkspaceSettingsTab::General => {
+                                    self.render_general_tab(cx).into_any_element()
+                                }
+                                WorkspaceSettingsTab::Mcp => {
+                                    self.render_mcp_tab(cx).into_any_element()
+                                }
+                                WorkspaceSettingsTab::Pairing => {
+                                    self.render_pairing_tab(cx).into_any_element()
+                                }
+                            }),
                     ),
             )
     }

@@ -14,7 +14,7 @@ use crate::panels::explorer::{ExplorerEvent, ExplorerPanel};
 use crate::panels::onboarding::{MemoryOnboardingEvent, MemoryOnboardingModal, should_show_onboarding};
 use crate::panels::search::{QuickOpenEvent, QuickOpenModal, QuickOpenMode, SearchPanelEvent, WorkspaceSearchPanel};
 use crate::panels::source_control::{SourceControlEvent, SourceControlPanel};
-use crate::panels::workspace_settings::{WorkspaceSettingsEvent, WorkspaceSettingsModal};
+use crate::panels::workspace_settings::WorkspaceSettingsModal;
 use crate::theme::{set_theme_mode, toggle_theme_mode};
 use activity_bar::{SidebarView, render_activity_bar};
 use dock_host::{CenterWorkspaceHost, LeftSidebarHost, RightChatHost};
@@ -1267,24 +1267,31 @@ impl Render for WorkstationShell {
                         let on_open_ws_settings = {
                             let shell = cx.entity().clone();
                             move |window: &mut Window, cx: &mut gpui_kit::App| {
-                                shell.update(cx, |shell, cx| {
-                                    let ws = shell.workspace_path.to_string();
-                                    let engine = shell.engine.clone();
-                                    let modal = cx.new(|cx| {
-                                        WorkspaceSettingsModal::new(engine, ws, window, cx)
-                                    });
-                                    let sub = cx.subscribe(
-                                        &modal,
-                                        |shell, _, ev: &WorkspaceSettingsEvent, cx| match ev {
-                                            WorkspaceSettingsEvent::CloseRequested => {
-                                                shell.workspace_settings_modal = None;
-                                                cx.notify();
-                                            }
-                                        },
-                                    );
-                                    shell._subscriptions.push(sub);
+                                use gpui_kit::component::WindowExt as _;
+                                let (ws, engine) = {
+                                    let s = shell.read(cx);
+                                    (s.workspace_path.to_string(), s.engine.clone())
+                                };
+                                let modal = cx.new(|cx| {
+                                    WorkspaceSettingsModal::new(engine, ws, window, cx)
+                                });
+                                let shell_on_close = shell.clone();
+                                let modal_view = modal.clone();
+                                window.open_dialog(cx, move |dialog, _, _| {
+                                    let shell_cb = shell_on_close.clone();
+                                    dialog
+                                        .w(px(900.))
+                                        .title("Workspace Settings")
+                                        .overlay_closable(true)
+                                        .on_close(move |_, _, cx| {
+                                            shell_cb.update(cx, |s, _| {
+                                                s.workspace_settings_modal = None;
+                                            });
+                                        })
+                                        .child(modal_view.clone())
+                                });
+                                shell.update(cx, |shell, _| {
                                     shell.workspace_settings_modal = Some(modal);
-                                    cx.notify();
                                 });
                             }
                         };
@@ -1475,6 +1482,5 @@ impl Render for WorkstationShell {
                 )
             })
             .when_some(self.onboarding_modal.clone(), |this, modal| this.child(modal))
-            .when_some(self.workspace_settings_modal.clone(), |this, modal| this.child(modal))
     }
 }
