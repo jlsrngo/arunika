@@ -417,9 +417,22 @@ fn build_sheet_xml(
         xml.push_str("</hyperlinks>");
     }
 
-    if let Some(ps) = &model.page_setup {
-        if ps.fit_to_width.is_some() || ps.fit_to_height.is_some() {
-            xml.push_str("<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>");
+    let has_fit = model
+        .page_setup
+        .as_ref()
+        .is_some_and(|ps| ps.fit_to_width.is_some() || ps.fit_to_height.is_some());
+    if has_fit || model.sheet_code_name.is_some() {
+        let cn_attr = model
+            .sheet_code_name
+            .as_deref()
+            .map(|cn| format!(" codeName=\"{}\"", xml_escape(cn)))
+            .unwrap_or_default();
+        if has_fit {
+            xml.push_str(&format!(
+                "<sheetPr{cn_attr}><pageSetUpPr fitToPage=\"1\"/></sheetPr>"
+            ));
+        } else {
+            xml.push_str(&format!("<sheetPr{cn_attr}/>"));
         }
     }
 
@@ -809,13 +822,19 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         let mut zip = ZipWriter::new(&mut buf);
         let opts = FileOptions::default().compression_method(CompressionMethod::Deflated);
 
-        let mut content_types = String::from(
+        let vba_bin = sheets.iter().find_map(|s| s.vba_project_bin.as_deref());
+        let wb_main_ct = if vba_bin.is_some() {
+            "application/vnd.ms-excel.sheet.macroEnabled.main+xml"
+        } else {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+        };
+        let mut content_types = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
 <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
-<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
-<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>",
+<Override PartName=\"/xl/workbook.xml\" ContentType=\"{wb_main_ct}\"/>\
+<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
         );
         for i in 1..=sheets.len() {
             content_types.push_str(&format!(
@@ -878,6 +897,11 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 "<Override PartName=\"/xl/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>",
             );
         }
+        if vba_bin.is_some() {
+            content_types.push_str(
+                "<Override PartName=\"/xl/vbaProject.bin\" ContentType=\"application/vnd.ms-office.vbaProject\"/>",
+            );
+        }
         content_types.push_str("</Types>");
 
         let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -885,10 +909,17 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\
 </Relationships>";
 
+        let wb_code_name = sheets
+            .iter()
+            .find_map(|s| s.workbook_code_name.as_deref());
         let mut workbook = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>",
+<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">",
         );
+        if let Some(cn) = wb_code_name {
+            workbook.push_str(&format!("<workbookPr codeName=\"{}\"/>", xml_escape(cn)));
+        }
+        workbook.push_str("<sheets>");
         let mut wb_rels = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
@@ -937,10 +968,18 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         wb_rels.push_str(&format!(
             "<Relationship Id=\"rId{styles_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
         ));
+        let mut next_wb_rid = styles_rid + 1;
         if theme_xml.is_some() {
-            let theme_rid = styles_rid + 1;
+            let theme_rid = next_wb_rid;
+            next_wb_rid += 1;
             wb_rels.push_str(&format!(
                 "<Relationship Id=\"rId{theme_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"theme/theme1.xml\"/>"
+            ));
+        }
+        if vba_bin.is_some() {
+            let vba_rid = next_wb_rid;
+            wb_rels.push_str(&format!(
+                "<Relationship Id=\"rId{vba_rid}\" Type=\"http://schemas.microsoft.com/office/2006/relationships/vbaProject\" Target=\"vbaProject.bin\"/>"
             ));
         }
         wb_rels.push_str("</Relationships>");
@@ -961,6 +1000,11 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
             zip.start_file("xl/theme/theme1.xml", opts)
                 .map_err(|e| e.to_string())?;
             zip.write_all(txml.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        if let Some(vba) = vba_bin {
+            zip.start_file("xl/vbaProject.bin", opts)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(vba).map_err(|e| e.to_string())?;
         }
 
         let mut next_table_id = 1usize;
@@ -2471,6 +2515,17 @@ fn populate_sheet_from_xml(
     styles: &[CellStyle],
     hl_rels: &BTreeMap<String, String>,
 ) {
+    if let Some(spr_pos) = xml.find("<sheetPr") {
+        let after = &xml[spr_pos..];
+        let next_b = after.as_bytes().get(8).copied();
+        if matches!(next_b, Some(b' ') | Some(b'>') | Some(b'/')) {
+            if let Some(end) = after.find('>') {
+                if let Some(cn) = extract_attr(&after[..end], "codeName") {
+                    model.sheet_code_name = Some(xml_unescape(cn));
+                }
+            }
+        }
+    }
     if let Some(ps_pos) = xml.find("<pageSetup ") {
         let after = &xml[ps_pos..];
         if let Some(end) = after.find('>') {
@@ -2870,11 +2925,8 @@ fn detect_xlsx_loss_warnings(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<Str
                 .unwrap_or(false)
         })
     };
-    if has_entry(archive, "xl/vbaProject.bin") {
-        warnings.push("VBA macros are not preserved on export.".to_string());
-    }
     if has_entry(archive, "xl/pivotTables/") {
-        warnings.push("Pivot tables are not preserved on export.".to_string());
+        warnings.push("Pivot tables are preserved as pass-through XML and are not recalculated by Arunika.".to_string());
     }
     warnings
 }
@@ -2896,6 +2948,12 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         .unwrap_or_default();
 
     let theme_xml = read_zip_text(&mut archive, "xl/theme/theme1.xml");
+    let vba_project_bin = read_zip_bytes(&mut archive, "xl/vbaProject.bin");
+    let workbook_code_name = workbook_xml.find("<workbookPr").and_then(|pos| {
+        let after = &workbook_xml[pos..];
+        let end = after.find('>')?;
+        extract_attr(&after[..end], "codeName").map(xml_unescape)
+    });
     let theme_palette = parse_theme_palette(theme_xml.as_deref());
     let styles_xml = read_zip_text(&mut archive, "xl/styles.xml");
     let styles = styles_xml
@@ -2928,6 +2986,8 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
     let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
     eng.model.hidden = sheet_entries[0].1;
     eng.model.theme_xml = theme_xml;
+    eng.model.vba_project_bin = vba_project_bin;
+    eng.model.workbook_code_name = workbook_code_name;
     if let Some((pa, pt)) = print_defs.get(&0) {
         eng.model.print_area = pa.clone();
         eng.model.print_titles = pt.clone();

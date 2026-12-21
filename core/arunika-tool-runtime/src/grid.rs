@@ -20,14 +20,20 @@ fn warnings_store() -> &'static Mutex<HashMap<String, Vec<String>>> {
 }
 
 fn safe_copy_xlsx_path(target: &Path) -> PathBuf {
+    let ext = target
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| s == "xlsx" || s == "xlsm")
+        .unwrap_or_else(|| "xlsx".to_string());
     let stem = target
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("workbook");
     let new_name = if stem.ends_with(".arunika") {
-        format!("{stem}.xlsx")
+        format!("{stem}.{ext}")
     } else {
-        format!("{stem}.arunika.xlsx")
+        format!("{stem}.arunika.{ext}")
     };
     match target.parent() {
         Some(parent) => parent.join(new_name),
@@ -261,12 +267,21 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
             let csv_str = eng.model.to_csv();
             std::fs::write(&target, csv_str.as_bytes()).map_err(|e| e.to_string())?;
         } else {
+            let sheets = eng.all_sheets();
+            let has_vba = sheets.iter().any(|s| s.vba_project_bin.is_some());
+            if has_vba
+                && target
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"))
+            {
+                target.set_extension("xlsm");
+            }
             if !overwrite && target.exists() {
                 requested_output_path = Some(target.to_string_lossy().to_string());
                 target = safe_copy_xlsx_path(&target);
                 saved_as_copy = true;
             }
-            let sheets = eng.all_sheets();
             let bytes = export_workbook_xlsx_bytes(&sheets)?;
             std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
         }

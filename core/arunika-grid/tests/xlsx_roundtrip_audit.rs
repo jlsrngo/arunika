@@ -170,7 +170,6 @@ fn detects_warnings_for_unpreserved_ooxml_parts() {
     }
     let (_, warnings) = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap();
     assert!(warnings.iter().any(|w| w.contains("Pivot tables")));
-    assert!(warnings.iter().any(|w| w.contains("VBA macros")));
 }
 
 #[test]
@@ -323,4 +322,53 @@ fn embedded_image_media_passes_through_xlsx_roundtrip() {
         .read_to_string(&mut draw_rels)
         .unwrap();
     assert!(draw_rels.contains("Target=\"../media/image1.png\""));
+}
+
+#[test]
+fn vba_project_xlsm_passes_through_with_codenames_and_content_types() {
+    use std::io::{Read, Write};
+    let fake_vba: Vec<u8> = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1MACRO_STUB".to_vec();
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><workbookPr codeName=\"ThisWorkbook\"/><sheets><sheet name=\"Macros\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>").unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        z.write_all(b"<worksheet><sheetPr codeName=\"Sheet1\"/><sheetData><row r=\"1\"><c r=\"A1\"><v>99</v></c></row></sheetData></worksheet>").unwrap();
+        z.start_file("xl/vbaProject.bin", opts).unwrap();
+        z.write_all(&fake_vba).unwrap();
+        z.finish().unwrap();
+    }
+    let (eng, warnings) = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap();
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    assert_eq!(eng.model.vba_project_bin.as_deref(), Some(fake_vba.as_slice()));
+    assert_eq!(eng.model.workbook_code_name.as_deref(), Some("ThisWorkbook"));
+    assert_eq!(eng.model.sheet_code_name.as_deref(), Some("Sheet1"));
+
+    let rt = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut arch = zip::ZipArchive::new(std::io::Cursor::new(rt)).unwrap();
+    let mut rt_vba = Vec::new();
+    arch.by_name("xl/vbaProject.bin")
+        .unwrap()
+        .read_to_end(&mut rt_vba)
+        .unwrap();
+    assert_eq!(rt_vba, fake_vba);
+
+    let mut ct = String::new();
+    arch.by_name("[Content_Types].xml").unwrap().read_to_string(&mut ct).unwrap();
+    assert!(ct.contains("macroEnabled.main+xml"));
+    assert!(ct.contains("application/vnd.ms-office.vbaProject"));
+
+    let mut wb = String::new();
+    arch.by_name("xl/workbook.xml").unwrap().read_to_string(&mut wb).unwrap();
+    assert!(wb.contains("codeName=\"ThisWorkbook\""));
+
+    let mut s1 = String::new();
+    arch.by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut s1).unwrap();
+    assert!(s1.contains("codeName=\"Sheet1\""));
+
+    let mut wb_rels = String::new();
+    arch.by_name("xl/_rels/workbook.xml.rels").unwrap().read_to_string(&mut wb_rels).unwrap();
+    assert!(wb_rels.contains("relationships/vbaProject"));
 }

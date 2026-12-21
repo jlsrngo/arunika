@@ -153,6 +153,12 @@ pub struct GridModel {
     #[serde(default)]
     pub theme_xml: Option<String>,
     #[serde(default)]
+    pub vba_project_bin: Option<Vec<u8>>,
+    #[serde(default)]
+    pub workbook_code_name: Option<String>,
+    #[serde(default)]
+    pub sheet_code_name: Option<String>,
+    #[serde(default)]
     pub spill_sources: BTreeMap<CellRef, RangeRef>,
     pub config: GridConfig,
 }
@@ -190,6 +196,9 @@ impl GridModel {
             array_formulas: BTreeMap::new(),
             data_table_formulas: BTreeMap::new(),
             theme_xml: None,
+            vba_project_bin: None,
+            workbook_code_name: None,
+            sheet_code_name: None,
             spill_sources: BTreeMap::new(),
             config: GridConfig::default(),
         }
