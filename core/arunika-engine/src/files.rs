@@ -31,6 +31,8 @@ pub fn router() -> Router {
         .route("/api/file/revert", post(handle_revert))
         .route("/file/accept", post(handle_accept))
         .route("/api/file/accept", post(handle_accept))
+        .route("/file/undo", post(handle_undo))
+        .route("/api/file/undo", post(handle_undo))
         .route("/find", get(handle_find_text))
         .route("/api/find", get(handle_find_text))
         .route("/find/file", get(handle_find_file))
@@ -313,12 +315,479 @@ impl WriteOrigin {
     }
 }
 
+const MAX_HISTORY_VERSIONS_PER_FILE: usize = 20;
+const MAX_HISTORY_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
+const HISTORY_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CheckpointOutcome {
+    pub path: String,
+    pub origin: String,
+    pub checkpointed: bool,
+    pub had_pending_agent_change: bool,
+    pub undo_snapshot: Option<String>,
+    pub skipped_large: bool,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{:02x}", b));
+    }
+    out
+}
+
+fn history_root(base_dir: &Path) -> PathBuf {
+    base_dir.join(".arunika").join("history")
+}
+
+fn history_snapshot_filename(ts: u64, origin: &str, rel_path: &str, is_new_marker: bool) -> String {
+    if is_new_marker {
+        return format!("{}-{}.__new__", ts, origin);
+    }
+    match Path::new(rel_path).extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => format!("{}-{}.{}", ts, origin, ext),
+        _ => format!("{}-{}", ts, origin),
+    }
+}
+
+fn collect_history_snapshots(dir: &Path, root: &Path, out: &mut Vec<(PathBuf, u64, u64)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_history_snapshots(&path, root, out);
+        } else {
+            if path.parent() == Some(root)
+                && path.file_name().and_then(|n| n.to_str()) == Some("log.jsonl")
+            {
+                continue;
+            }
+            let meta = path.metadata().ok();
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let mtime = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+            let ts_prefix = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.split('-').next())
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            out.push((path, size, ts_prefix.max(mtime / 1_000_000)));
+        }
+    }
+}
+
+fn prune_history(base_dir: &Path, file_hist_dir: &Path) {
+    let hroot = history_root(base_dir);
+    if file_hist_dir.is_dir() {
+        let mut file_snaps = Vec::new();
+        collect_history_snapshots(file_hist_dir, &hroot, &mut file_snaps);
+        file_snaps.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+        if file_snaps.len() > MAX_HISTORY_VERSIONS_PER_FILE {
+            let excess = file_snaps.len() - MAX_HISTORY_VERSIONS_PER_FILE;
+            for (p, _, _) in file_snaps.into_iter().take(excess) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let mut all_snaps = Vec::new();
+    collect_history_snapshots(&hroot, &hroot, &mut all_snaps);
+    let mut total: u64 = all_snaps.iter().map(|(_, s, _)| *s).sum();
+    if total > MAX_HISTORY_TOTAL_BYTES {
+        all_snaps.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+        for (p, size, _) in all_snaps {
+            if total <= MAX_HISTORY_TOTAL_BYTES {
+                break;
+            }
+            if std::fs::remove_file(&p).is_ok() {
+                total = total.saturating_sub(size);
+            }
+        }
+    }
+}
+
+fn append_history_log(base_dir: &Path, entry: &Value) {
+    use std::io::Write;
+    let hroot = history_root(base_dir);
+    if std::fs::create_dir_all(&hroot).is_err() {
+        return;
+    }
+    let log_path = hroot.join("log.jsonl");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+    {
+        if let Ok(line) = serde_json::to_string(entry) {
+            let _ = writeln!(f, "{}", line);
+        }
+    }
+}
+
+fn save_history_snapshot(
+    base_dir: &Path,
+    rel: &str,
+    origin: &str,
+    bytes: Option<&[u8]>,
+    is_new_marker: bool,
+    ts: u64,
+) -> (Option<String>, u64, String, bool) {
+    let hroot = history_root(base_dir);
+    let file_dir = hroot.join(rel);
+    if !contains_path(&hroot, &file_dir) {
+        return (None, 0, String::new(), false);
+    }
+    let Some(data) = bytes else {
+        if is_new_marker {
+            if std::fs::create_dir_all(&file_dir).is_ok() {
+                let fname = history_snapshot_filename(ts, origin, rel, true);
+                let full = file_dir.join(&fname);
+                if contains_path(&hroot, &full) && std::fs::write(&full, b"").is_ok() {
+                    prune_history(base_dir, &file_dir);
+                    let snap_rel = format!("{}/{}", rel.replace('\\', "/"), fname);
+                    return (Some(snap_rel), 0, sha256_hex(b""), false);
+                }
+            }
+        }
+        return (None, 0, String::new(), false);
+    };
+    let size = data.len() as u64;
+    let hash = sha256_hex(data);
+    if size > MAX_DIFF_FILE_BYTES {
+        return (None, size, hash, true);
+    }
+    if std::fs::create_dir_all(&file_dir).is_err() {
+        return (None, size, hash, false);
+    }
+    let fname = history_snapshot_filename(ts, origin, rel, false);
+    let full = file_dir.join(&fname);
+    if !contains_path(&hroot, &full) || std::fs::write(&full, data).is_err() {
+        return (None, size, hash, false);
+    }
+    prune_history(base_dir, &file_dir);
+    let snap_rel = format!("{}/{}", rel.replace('\\', "/"), fname);
+    (Some(snap_rel), size, hash, false)
+}
+
+pub(crate) fn has_pending_change_for_rel_pub(base_dir: &Path, raw_rel: &str) -> bool {
+    let rel = normalize_rel_file(base_dir, raw_rel);
+    has_pending_change_for_rel(base_dir, &rel)
+}
+
+pub(crate) fn capture_undo_snapshot_pub(base_dir: &Path, raw_rel: &str) -> Option<String> {
+    let rel = normalize_rel_file(base_dir, raw_rel);
+    capture_undo_snapshot(base_dir, &rel, crate::paths::now_ms())
+}
+
+fn has_pending_change_for_rel(base_dir: &Path, rel: &str) -> bool {
+    let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
+    let in_store = store
+        .lock()
+        .ok()
+        .map(|lock| {
+            lock.iter().any(|(k, (before, after, _))| {
+                before != after && normalize_rel_file(base_dir, k).eq_ignore_ascii_case(rel)
+            })
+        })
+        .unwrap_or(false);
+    if in_store {
+        return true;
+    }
+    let baseline_root = base_dir.join(".arunika").join("baseline");
+    let baseline_file = baseline_root.join(rel);
+    let new_marker = baseline_root.join(format!("{}.__new__", rel));
+    let target_file = base_dir.join(rel);
+    if new_marker.exists() {
+        return true;
+    }
+    if baseline_root.join(".initialized").exists() {
+        if target_file.exists() && !baseline_file.exists() {
+            return true;
+        }
+        if !target_file.exists() && baseline_file.exists() {
+            return true;
+        }
+        if target_file.exists() && baseline_file.exists() {
+            let b_size = baseline_file.metadata().map(|m| m.len()).unwrap_or(0);
+            let t_size = target_file.metadata().map(|m| m.len()).unwrap_or(0);
+            if b_size != t_size {
+                return true;
+            }
+            if t_size <= MAX_DIFF_FILE_BYTES {
+                if let (Ok(bb), Ok(tb)) = (std::fs::read(&baseline_file), std::fs::read(&target_file)) {
+                    return bb != tb;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn capture_undo_snapshot(base_dir: &Path, rel: &str, ts: u64) -> Option<String> {
+    if is_ignored_change_path(rel) {
+        return None;
+    }
+    let baseline_root = base_dir.join(".arunika").join("baseline");
+    let baseline_file = baseline_root.join(rel);
+    let new_marker = baseline_root.join(format!("{}.__new__", rel));
+    let target_file = base_dir.join(rel);
+    if new_marker.exists() || (!baseline_file.exists() && target_file.exists()) {
+        let (snap, _, _, _) = save_history_snapshot(base_dir, rel, "pre", None, true, ts);
+        return snap;
+    }
+    if baseline_file.exists() {
+        let size = baseline_file.metadata().map(|m| m.len()).unwrap_or(0);
+        if size <= MAX_DIFF_FILE_BYTES {
+            if let Ok(bytes) = std::fs::read(&baseline_file) {
+                let (snap, _, _, _) = save_history_snapshot(base_dir, rel, "pre", Some(&bytes), false, ts);
+                return snap;
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn record_history_event(
+    base_dir: &Path,
+    rel: &str,
+    origin: &str,
+    had_pending_agent_change: bool,
+    session_id: Option<&str>,
+    bytes: Option<&[u8]>,
+    undo_snapshot: Option<&str>,
+) -> (Option<String>, bool) {
+    if base_dir.as_os_str().is_empty() || is_ignored_change_path(rel) {
+        return (None, false);
+    }
+    let ts = crate::paths::now_ms();
+    let (snapshot, size, sha256, skipped_large) =
+        save_history_snapshot(base_dir, rel, origin, bytes, false, ts);
+    let mut entry = json!({
+        "v": HISTORY_SCHEMA_VERSION,
+        "ts": ts,
+        "path": rel,
+        "origin": origin,
+        "had_pending_agent_change": had_pending_agent_change,
+        "size": size,
+        "sha256": sha256,
+        "snapshot": snapshot,
+        "skipped_large": skipped_large
+    });
+    if let Some(sid) = session_id.filter(|s| !s.trim().is_empty()) {
+        entry["session_id"] = json!(sid);
+    }
+    if let Some(undo_s) = undo_snapshot {
+        entry["undo_snapshot"] = json!(undo_s);
+    }
+    append_history_log(base_dir, &entry);
+    (snapshot, skipped_large)
+}
+
+pub(crate) fn checkpoint_file_at(
+    base_dir: &Path,
+    raw_rel: &str,
+    origin: &str,
+    session_id: Option<&str>,
+    precomputed_pending: Option<bool>,
+    precomputed_undo: Option<String>,
+) -> CheckpointOutcome {
+    let file_rel = normalize_rel_file(base_dir, raw_rel);
+    if is_ignored_change_path(&file_rel) {
+        return CheckpointOutcome {
+            path: file_rel,
+            origin: origin.to_string(),
+            checkpointed: false,
+            had_pending_agent_change: false,
+            undo_snapshot: None,
+            skipped_large: false,
+        };
+    }
+
+    let target_file = base_dir.join(&file_rel);
+    let baseline_root = base_dir.join(".arunika").join("baseline");
+    let baseline_file = baseline_root.join(&file_rel);
+    let new_marker = baseline_root.join(format!("{}.__new__", file_rel));
+
+    let had_pending =
+        precomputed_pending.unwrap_or_else(|| has_pending_change_for_rel(base_dir, &file_rel));
+    let ts = crate::paths::now_ms();
+    let undo_snapshot = precomputed_undo.or_else(|| {
+        if had_pending {
+            capture_undo_snapshot(base_dir, &file_rel, ts)
+        } else {
+            None
+        }
+    });
+
+    if contains_path(&baseline_root, &baseline_file) {
+        let _ = std::fs::remove_file(&new_marker);
+        if target_file.exists() {
+            let t_size = target_file.metadata().map(|m| m.len()).unwrap_or(0);
+            if t_size <= MAX_DIFF_FILE_BYTES {
+                if let Some(parent) = baseline_file.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::copy(&target_file, &baseline_file);
+            }
+        } else if baseline_file.exists() {
+            let _ = std::fs::remove_file(&baseline_file);
+        }
+    }
+
+    let bak_file = base_dir.join(format!("{}.bak", file_rel));
+    if bak_file.exists() {
+        let _ = std::fs::remove_file(&bak_file);
+    }
+    remove_document_change(&file_rel);
+
+    let skipped_large = if target_file.exists() {
+        let t_size = target_file.metadata().map(|m| m.len()).unwrap_or(0);
+        if t_size > MAX_DIFF_FILE_BYTES {
+            let entry = json!({
+                "v": HISTORY_SCHEMA_VERSION,
+                "ts": ts,
+                "path": file_rel,
+                "origin": origin,
+                "had_pending_agent_change": had_pending,
+                "size": t_size,
+                "sha256": "",
+                "snapshot": Value::Null,
+                "skipped_large": true,
+                "undo_snapshot": undo_snapshot
+            });
+            append_history_log(base_dir, &entry);
+            true
+        } else {
+            let bytes = std::fs::read(&target_file).ok();
+            let (_, sl) = record_history_event(
+                base_dir,
+                &file_rel,
+                origin,
+                had_pending,
+                session_id,
+                bytes.as_deref(),
+                undo_snapshot.as_deref(),
+            );
+            sl
+        }
+    } else {
+        let (_, sl) = record_history_event(
+            base_dir,
+            &file_rel,
+            origin,
+            had_pending,
+            session_id,
+            None,
+            undo_snapshot.as_deref(),
+        );
+        sl
+    };
+
+    CheckpointOutcome {
+        path: file_rel,
+        origin: origin.to_string(),
+        checkpointed: true,
+        had_pending_agent_change: had_pending,
+        undo_snapshot,
+        skipped_large,
+    }
+}
+
+pub(crate) fn undo_checkpoint_at(
+    base_dir: &Path,
+    raw_rel: &str,
+    explicit_snapshot: Option<&str>,
+) -> Result<String, String> {
+    let file_rel = normalize_rel_file(base_dir, raw_rel);
+    let hroot = history_root(base_dir);
+    let snap_rel = if let Some(s) = explicit_snapshot.filter(|x| !x.trim().is_empty()) {
+        s.replace('\\', "/")
+    } else {
+        let log_path = hroot.join("log.jsonl");
+        let raw = std::fs::read_to_string(&log_path)
+            .map_err(|_| "History log not found".to_string())?;
+        raw.lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|v| {
+                v.get("path").and_then(|x| x.as_str()) == Some(file_rel.as_str())
+                    && v.get("undo_snapshot").and_then(|x| x.as_str()).is_some()
+            })
+            .and_then(|v| {
+                v.get("undo_snapshot")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .ok_or_else(|| format!("No undo snapshot found for {}", file_rel))?
+    };
+
+    let snap_path = hroot.join(&snap_rel);
+    if !contains_path(&hroot, &snap_path) || !snap_path.exists() {
+        return Err("Undo snapshot missing or invalid".to_string());
+    }
+
+    let baseline_root = base_dir.join(".arunika").join("baseline");
+    let baseline_file = baseline_root.join(&file_rel);
+    let new_marker = baseline_root.join(format!("{}.__new__", file_rel));
+    if !contains_path(&baseline_root, &baseline_file) {
+        return Err("Invalid baseline path".to_string());
+    }
+
+    if snap_rel.ends_with(".__new__") {
+        if baseline_file.exists() {
+            let _ = std::fs::remove_file(&baseline_file);
+        }
+        if let Some(parent) = new_marker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&new_marker, b"").map_err(|e| e.to_string())?;
+    } else {
+        let _ = std::fs::remove_file(&new_marker);
+        if let Some(parent) = baseline_file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::copy(&snap_path, &baseline_file).map_err(|e| e.to_string())?;
+    }
+
+    let snap_bytes = if snap_rel.ends_with(".__new__") {
+        None
+    } else {
+        std::fs::read(&snap_path).ok()
+    };
+    record_history_event(
+        base_dir,
+        &file_rel,
+        "undo",
+        false,
+        None,
+        snap_bytes.as_deref(),
+        None,
+    );
+    crate::session::message::emit_event(
+        &base_dir.to_string_lossy(),
+        "file.edited",
+        json!({ "file": file_rel, "origin": "undo", "checkpoint_undone": true }),
+    );
+    Ok(file_rel)
+}
+
 pub(crate) fn write_file_payload(
     base_dir: &Path,
     req_path: &str,
     content: &[u8],
 ) -> Result<String, (StatusCode, String)> {
     write_file_payload_with_origin(base_dir, req_path, content, WriteOrigin::Agent)
+        .map(|o| o.path)
 }
 
 pub(crate) fn write_file_payload_with_origin(
@@ -326,7 +795,7 @@ pub(crate) fn write_file_payload_with_origin(
     req_path: &str,
     content: &[u8],
     origin: WriteOrigin,
-) -> Result<String, (StatusCode, String)> {
+) -> Result<CheckpointOutcome, (StatusCode, String)> {
     let p = Path::new(req_path);
     let target = if p.is_absolute() {
         p.to_path_buf()
@@ -345,21 +814,50 @@ pub(crate) fn write_file_payload_with_origin(
         let _ = std::fs::create_dir_all(parent);
     }
 
-    if origin == WriteOrigin::Agent {
+    let rel_file = normalize_rel_file(base_dir, req_path);
+    let (pre_pending, pre_undo) = if origin == WriteOrigin::User {
+        ensure_workspace_baseline(base_dir);
+        let pending = has_pending_change_for_rel(base_dir, &rel_file);
+        let undo = if pending {
+            capture_undo_snapshot(base_dir, &rel_file, crate::paths::now_ms())
+        } else {
+            None
+        };
+        (Some(pending), undo)
+    } else {
         capture_baseline_before_write(&base_dir.to_string_lossy(), req_path);
-    }
+        (None, None)
+    };
 
     if let Err(e) = std::fs::write(&target, content) {
         return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
     }
 
-    let rel_file = normalize_rel_file(base_dir, req_path);
+    let outcome = if origin == WriteOrigin::User {
+        checkpoint_file_at(base_dir, &rel_file, "user_save", None, pre_pending, pre_undo)
+    } else {
+        CheckpointOutcome {
+            path: rel_file.clone(),
+            origin: origin.as_str().to_string(),
+            checkpointed: false,
+            had_pending_agent_change: false,
+            undo_snapshot: None,
+            skipped_large: false,
+        }
+    };
+
     crate::session::message::emit_event(
         &base_dir.to_string_lossy(),
         "file.edited",
-        json!({ "file": rel_file, "origin": origin.as_str() }),
+        json!({
+            "file": outcome.path,
+            "origin": outcome.origin,
+            "checkpointed": outcome.checkpointed,
+            "had_pending_agent_change": outcome.had_pending_agent_change,
+            "undo_snapshot": outcome.undo_snapshot
+        }),
     );
-    Ok(rel_file)
+    Ok(outcome)
 }
 
 async fn handle_write_content(
@@ -391,12 +889,52 @@ async fn handle_write_content(
             .or_else(|| q.get("origin").map(|s| s.as_str())),
     );
     match write_file_payload_with_origin(&base_dir, req_path, content.as_bytes(), origin) {
-        Ok(_) => Json(json!({
+        Ok(outcome) => Json(json!({
             "success": true,
-            "data": { "success": true, "origin": origin.as_str() }
+            "checkpointed": outcome.checkpointed,
+            "had_pending_agent_change": outcome.had_pending_agent_change,
+            "undo_snapshot": outcome.undo_snapshot,
+            "data": {
+                "success": true,
+                "origin": outcome.origin,
+                "checkpointed": outcome.checkpointed,
+                "had_pending_agent_change": outcome.had_pending_agent_change,
+                "undo_snapshot": outcome.undo_snapshot
+            }
         }))
         .into_response(),
         Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+async fn handle_undo(
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let Ok(base_dir) = resolve_base_dir(&q, &headers) else {
+        return workspace_not_set_error_response();
+    };
+    let req_path = body
+        .get("path")
+        .or_else(|| body.get("filePath"))
+        .or_else(|| body.get("file"))
+        .and_then(|v| v.as_str())
+        .or_else(|| q.get("path").map(|s| s.as_str()));
+    let Some(raw_rel) = req_path else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "path is required" })),
+        )
+            .into_response();
+    };
+    let snap = body
+        .get("undoSnapshot")
+        .or_else(|| body.get("undo_snapshot"))
+        .and_then(|v| v.as_str());
+    match undo_checkpoint_at(&base_dir, raw_rel, snap) {
+        Ok(path) => Json(json!({ "success": true, "path": path })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
     }
 }
 

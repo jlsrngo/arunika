@@ -697,9 +697,18 @@ impl EngineRuntime {
         path: &str,
         content: &[u8],
         origin: files::WriteOrigin,
-    ) -> Result<String, String> {
+    ) -> Result<files::CheckpointOutcome, String> {
         files::write_file_payload_with_origin(base_dir, path, content, origin)
             .map_err(|(_, msg)| msg)
+    }
+
+    pub fn undo_checkpoint(
+        &self,
+        base_dir: &Path,
+        path: &str,
+        undo_snapshot: Option<&str>,
+    ) -> Result<String, String> {
+        files::undo_checkpoint_at(base_dir, path, undo_snapshot)
     }
 
     pub fn create_directory(&self, base_dir: &Path, path: &str) -> Result<String, String> {

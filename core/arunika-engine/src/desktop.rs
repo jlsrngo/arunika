@@ -367,10 +367,23 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
         Ok(p) => p,
         Err(e) => return Json(json!({ "error": e })).into_response(),
     };
+    let mut pre_pending = None;
+    let mut pre_undo = None;
     let ws_root = match require_workspace_root() {
         Ok(root) => {
             let root_str = root.to_string_lossy().to_string();
-            if origin == crate::files::WriteOrigin::Agent {
+            if origin == crate::files::WriteOrigin::User {
+                crate::files::ensure_workspace_baseline(&root);
+                let rel = path
+                    .strip_prefix(&root)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
+                let pending = crate::files::has_pending_change_for_rel_pub(&root, &rel);
+                pre_pending = Some(pending);
+                if pending {
+                    pre_undo = crate::files::capture_undo_snapshot_pub(&root, &rel);
+                }
+            } else {
                 crate::files::capture_baseline_before_write(&root_str, &path.to_string_lossy());
             }
             root_str
@@ -439,12 +452,38 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
 
     match final_res {
         Ok(_) => {
+            let (checkpointed, had_pending, undo_snapshot) = if origin == crate::files::WriteOrigin::User && !ws_root.is_empty() {
+                let outcome = crate::files::checkpoint_file_at(
+                    Path::new(&ws_root),
+                    &path.to_string_lossy(),
+                    "user_save",
+                    None,
+                    pre_pending,
+                    pre_undo,
+                );
+                (outcome.checkpointed, outcome.had_pending_agent_change, outcome.undo_snapshot)
+            } else {
+                (false, false, None)
+            };
             crate::session::message::emit_event(
                 &ws_root,
                 "file.edited",
-                json!({ "file": path.to_string_lossy(), "origin": origin.as_str() }),
+                json!({
+                    "file": path.to_string_lossy(),
+                    "origin": origin.as_str(),
+                    "checkpointed": checkpointed,
+                    "had_pending_agent_change": had_pending,
+                    "undo_snapshot": undo_snapshot
+                }),
             );
-            Json(json!({ "success": true, "origin": origin.as_str() })).into_response()
+            Json(json!({
+                "success": true,
+                "origin": origin.as_str(),
+                "checkpointed": checkpointed,
+                "had_pending_agent_change": had_pending,
+                "undo_snapshot": undo_snapshot
+            }))
+            .into_response()
         }
         Err(e) => Json(json!({ "error": e.to_string() })).into_response(),
     }
@@ -708,8 +747,20 @@ async fn handle_write_excel(Json(body): Json<Value>) -> Response {
     let origin = crate::files::WriteOrigin::from_opt_str(
         body.get("origin").and_then(|v| v.as_str()),
     );
-    if origin == crate::files::WriteOrigin::Agent {
-        crate::files::capture_baseline_before_write(&ws_root, &fp);
+    let mut pre_pending = None;
+    let mut pre_undo = None;
+    if !ws_root.is_empty() {
+        let root_path = Path::new(&ws_root);
+        if origin == crate::files::WriteOrigin::User {
+            crate::files::ensure_workspace_baseline(root_path);
+            let pending = crate::files::has_pending_change_for_rel_pub(root_path, &fp);
+            pre_pending = Some(pending);
+            if pending {
+                pre_undo = crate::files::capture_undo_snapshot_pub(root_path, &fp);
+            }
+        } else {
+            crate::files::capture_baseline_before_write(&ws_root, &fp);
+        }
     }
     let fp_for_event = fp.clone();
 
@@ -736,12 +787,38 @@ async fn handle_write_excel(Json(body): Json<Value>) -> Response {
 
     match res {
         Ok(Ok(_)) => {
+            let (checkpointed, had_pending, undo_snapshot) = if origin == crate::files::WriteOrigin::User && !ws_root.is_empty() {
+                let outcome = crate::files::checkpoint_file_at(
+                    Path::new(&ws_root),
+                    &fp_for_event,
+                    "user_save",
+                    None,
+                    pre_pending,
+                    pre_undo,
+                );
+                (outcome.checkpointed, outcome.had_pending_agent_change, outcome.undo_snapshot)
+            } else {
+                (false, false, None)
+            };
             crate::session::message::emit_event(
                 &ws_root,
                 "file.edited",
-                json!({ "file": fp_for_event, "origin": origin.as_str() }),
+                json!({
+                    "file": fp_for_event,
+                    "origin": origin.as_str(),
+                    "checkpointed": checkpointed,
+                    "had_pending_agent_change": had_pending,
+                    "undo_snapshot": undo_snapshot
+                }),
             );
-            Json(json!({ "success": true, "origin": origin.as_str() })).into_response()
+            Json(json!({
+                "success": true,
+                "origin": origin.as_str(),
+                "checkpointed": checkpointed,
+                "had_pending_agent_change": had_pending,
+                "undo_snapshot": undo_snapshot
+            }))
+            .into_response()
         }
         Ok(Err(e)) => Json(json!({ "error": e })).into_response(),
         Err(e) => Json(json!({ "error": e.to_string() })).into_response(),
