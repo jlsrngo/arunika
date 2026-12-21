@@ -1266,10 +1266,13 @@ impl Render for WorkstationShell {
                     .when(self.active_route == AppRoute::Workstation, |this| {
                         let on_open_ws_settings = {
                             let shell = cx.entity().clone();
-                            move |_: &mut Window, cx: &mut gpui_kit::App| {
+                            move |window: &mut Window, cx: &mut gpui_kit::App| {
                                 shell.update(cx, |shell, cx| {
                                     let ws = shell.workspace_path.to_string();
-                                    let modal = cx.new(|cx| WorkspaceSettingsModal::new(ws, cx));
+                                    let engine = shell.engine.clone();
+                                    let modal = cx.new(|cx| {
+                                        WorkspaceSettingsModal::new(engine, ws, window, cx)
+                                    });
                                     let sub = cx.subscribe(
                                         &modal,
                                         |shell, _, ev: &WorkspaceSettingsEvent, cx| match ev {
