@@ -115,37 +115,47 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
         std::fs::write(out_dir.join(path.file_name().unwrap()), rt_bytes).unwrap();
     }
 
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audit_roundtrip.py");
-    let output = Command::new("python")
-        .arg(&script)
-        .arg(&fixtures_dir)
-        .arg(&out_dir)
-        .output();
-    if let Ok(out) = output {
-        print!("{}", String::from_utf8_lossy(&out.stdout));
-        if !out.status.success() {
-            eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+    let py_bin = ["python3", "python"].into_iter().find(|bin| {
+        Command::new(bin)
+            .args(["-c", "import openpyxl"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    });
+    if let Some(bin) = py_bin {
+        let script =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/audit_roundtrip.py");
+        let output = Command::new(bin)
+            .arg(&script)
+            .arg(&fixtures_dir)
+            .arg(&out_dir)
+            .output()
+            .unwrap();
+        print!("{}", String::from_utf8_lossy(&output.stdout));
+        if !output.status.success() {
+            eprintln!("{}", String::from_utf8_lossy(&output.stderr));
         }
-        assert!(out.status.success());
-    }
+        assert!(output.status.success());
 
-    let mut w_eng = GridEngine::new("Widths", 3, 5);
-    w_eng.resize_column(0, 100.0);
-    w_eng.resize_column(1, 210.0);
-    w_eng.resize_column(2, 300.0);
-    let w_bytes = export_workbook_xlsx_bytes(&w_eng.all_sheets()).unwrap();
-    let w_path = out_dir.join("_widths.xlsx");
-    std::fs::write(&w_path, w_bytes).unwrap();
-    let py = Command::new("python")
-        .args([
-            "-c",
-            "import sys; from openpyxl import load_workbook; ws=load_workbook(sys.argv[1]).active; print('WIDTHS:', [(c, ws.column_dimensions[c].width) for c in ['A','B','C']])",
-        ])
-        .arg(&w_path)
-        .output();
-    if let Ok(out) = py {
-        print!("{}", String::from_utf8_lossy(&out.stdout));
-        assert!(out.status.success());
+        let mut w_eng = GridEngine::new("Widths", 3, 5);
+        w_eng.resize_column(0, 100.0);
+        w_eng.resize_column(1, 210.0);
+        w_eng.resize_column(2, 300.0);
+        let w_bytes = export_workbook_xlsx_bytes(&w_eng.all_sheets()).unwrap();
+        let w_path = out_dir.join("_widths.xlsx");
+        std::fs::write(&w_path, w_bytes).unwrap();
+        let py = Command::new(bin)
+            .args([
+                "-c",
+                "import sys; from openpyxl import load_workbook; ws=load_workbook(sys.argv[1]).active; print('WIDTHS:', [(c, ws.column_dimensions[c].width) for c in ['A','B','C']])",
+            ])
+            .arg(&w_path)
+            .output()
+            .unwrap();
+        print!("{}", String::from_utf8_lossy(&py.stdout));
+        assert!(py.status.success());
+    } else {
+        eprintln!("SKIP: python with openpyxl not installed on this machine");
     }
 
     let _ = std::fs::remove_dir_all(&out_dir);
