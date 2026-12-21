@@ -290,10 +290,42 @@ async fn handle_content(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WriteOrigin {
+    User,
+    #[default]
+    Agent,
+}
+
+impl WriteOrigin {
+    pub fn from_opt_str(raw: Option<&str>) -> Self {
+        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("user") => Self::User,
+            _ => Self::Agent,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Agent => "agent",
+        }
+    }
+}
+
 pub(crate) fn write_file_payload(
     base_dir: &Path,
     req_path: &str,
     content: &[u8],
+) -> Result<String, (StatusCode, String)> {
+    write_file_payload_with_origin(base_dir, req_path, content, WriteOrigin::Agent)
+}
+
+pub(crate) fn write_file_payload_with_origin(
+    base_dir: &Path,
+    req_path: &str,
+    content: &[u8],
+    origin: WriteOrigin,
 ) -> Result<String, (StatusCode, String)> {
     let p = Path::new(req_path);
     let target = if p.is_absolute() {
@@ -313,7 +345,9 @@ pub(crate) fn write_file_payload(
         let _ = std::fs::create_dir_all(parent);
     }
 
-    capture_baseline_before_write(&base_dir.to_string_lossy(), req_path);
+    if origin == WriteOrigin::Agent {
+        capture_baseline_before_write(&base_dir.to_string_lossy(), req_path);
+    }
 
     if let Err(e) = std::fs::write(&target, content) {
         return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string()));
@@ -323,7 +357,7 @@ pub(crate) fn write_file_payload(
     crate::session::message::emit_event(
         &base_dir.to_string_lossy(),
         "file.edited",
-        json!({ "file": rel_file }),
+        json!({ "file": rel_file, "origin": origin.as_str() }),
     );
     Ok(rel_file)
 }
@@ -351,10 +385,15 @@ async fn handle_write_content(
         .get("content")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    match write_file_payload(&base_dir, req_path, content.as_bytes()) {
+    let origin = WriteOrigin::from_opt_str(
+        body.get("origin")
+            .and_then(|v| v.as_str())
+            .or_else(|| q.get("origin").map(|s| s.as_str())),
+    );
+    match write_file_payload_with_origin(&base_dir, req_path, content.as_bytes(), origin) {
         Ok(_) => Json(json!({
             "success": true,
-            "data": { "success": true }
+            "data": { "success": true, "origin": origin.as_str() }
         }))
         .into_response(),
         Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),

@@ -360,6 +360,9 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let content = body.get("content").and_then(|v| v.as_str()).unwrap_or("");
+    let origin = crate::files::WriteOrigin::from_opt_str(
+        body.get("origin").and_then(|v| v.as_str()),
+    );
     let path = match check_allowed_path(Path::new(fp)) {
         Ok(p) => p,
         Err(e) => return Json(json!({ "error": e })).into_response(),
@@ -367,7 +370,9 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
     let ws_root = match require_workspace_root() {
         Ok(root) => {
             let root_str = root.to_string_lossy().to_string();
-            crate::files::capture_baseline_before_write(&root_str, &path.to_string_lossy());
+            if origin == crate::files::WriteOrigin::Agent {
+                crate::files::capture_baseline_before_write(&root_str, &path.to_string_lossy());
+            }
             root_str
         }
         Err(WorkspaceNotSet) => {
@@ -437,9 +442,9 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
             crate::session::message::emit_event(
                 &ws_root,
                 "file.edited",
-                json!({ "file": path.to_string_lossy() }),
+                json!({ "file": path.to_string_lossy(), "origin": origin.as_str() }),
             );
-            Json(json!({ "success": true })).into_response()
+            Json(json!({ "success": true, "origin": origin.as_str() })).into_response()
         }
         Err(e) => Json(json!({ "error": e.to_string() })).into_response(),
     }
@@ -700,7 +705,12 @@ async fn handle_write_excel(Json(body): Json<Value>) -> Response {
     }
 
     let ws_root = get_active_workspace_root().unwrap_or_default();
-    crate::files::capture_baseline_before_write(&ws_root, &fp);
+    let origin = crate::files::WriteOrigin::from_opt_str(
+        body.get("origin").and_then(|v| v.as_str()),
+    );
+    if origin == crate::files::WriteOrigin::Agent {
+        crate::files::capture_baseline_before_write(&ws_root, &fp);
+    }
     let fp_for_event = fp.clone();
 
     let res = tokio::task::spawn_blocking(move || {
@@ -729,9 +739,9 @@ async fn handle_write_excel(Json(body): Json<Value>) -> Response {
             crate::session::message::emit_event(
                 &ws_root,
                 "file.edited",
-                json!({ "file": fp_for_event }),
+                json!({ "file": fp_for_event, "origin": origin.as_str() }),
             );
-            Json(json!({ "success": true })).into_response()
+            Json(json!({ "success": true, "origin": origin.as_str() })).into_response()
         }
         Ok(Err(e)) => Json(json!({ "error": e })).into_response(),
         Err(e) => Json(json!({ "error": e.to_string() })).into_response(),

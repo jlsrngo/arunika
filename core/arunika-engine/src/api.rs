@@ -691,6 +691,17 @@ impl EngineRuntime {
         files::write_file_payload(base_dir, path, content).map_err(|(_, msg)| msg)
     }
 
+    pub fn write_file_with_origin(
+        &self,
+        base_dir: &Path,
+        path: &str,
+        content: &[u8],
+        origin: files::WriteOrigin,
+    ) -> Result<String, String> {
+        files::write_file_payload_with_origin(base_dir, path, content, origin)
+            .map_err(|(_, msg)| msg)
+    }
+
     pub fn create_directory(&self, base_dir: &Path, path: &str) -> Result<String, String> {
         let trimmed = path.trim();
         if trimmed.is_empty() {
