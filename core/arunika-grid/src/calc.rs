@@ -685,6 +685,30 @@ impl<'a> Parser<'a> {
                             _ => Ok(fallback),
                         };
                     }
+                    if name.eq_ignore_ascii_case("ISNUMBER") {
+                        let first_res = if !matches!(self.peek(), Some(Tok::RParen)) {
+                            Some(self.parse_cmp())
+                        } else {
+                            None
+                        };
+                        let mut extra = false;
+                        while matches!(self.peek(), Some(Tok::Comma)) {
+                            self.next();
+                            extra = true;
+                            let _ = self.parse_cmp();
+                        }
+                        if matches!(self.peek(), Some(Tok::RParen)) {
+                            self.next();
+                        }
+                        if first_res.is_none() || extra {
+                            return Err("#VALUE!".to_string());
+                        }
+                        let is_num = matches!(
+                            first_res,
+                            Some(Ok(ArgVal::Scalar(GridValue::Number(_))))
+                        );
+                        return Ok(ArgVal::Scalar(GridValue::Bool(is_num)));
+                    }
                     let mut args = Vec::new();
                     if !matches!(self.peek(), Some(Tok::RParen)) {
                         loop {
@@ -827,6 +851,84 @@ impl<'a> Parser<'a> {
             "COUNT" => {
                 let nums = collect_nums(&args);
                 Ok(ArgVal::Scalar(GridValue::Number(nums.len() as f64)))
+            }
+            "SUBTOTAL" => {
+                if args.len() < 2 {
+                    return Err("#VALUE!".to_string());
+                }
+                let raw_code = to_num_strict(&args[0].clone().into_scalar())?;
+                if raw_code.fract() != 0.0 {
+                    return Err("#VALUE!".to_string());
+                }
+                let code_i = raw_code as i32;
+                let code = if (1..=11).contains(&code_i) {
+                    code_i
+                } else if (101..=111).contains(&code_i) {
+                    code_i - 100
+                } else {
+                    return Err("#VALUE!".to_string());
+                };
+                let rest = &args[1..];
+                let nums = collect_nums(rest);
+                let result = match code {
+                    1 => {
+                        if nums.is_empty() {
+                            return Err("#DIV/0!".to_string());
+                        }
+                        nums.iter().sum::<f64>() / nums.len() as f64
+                    }
+                    2 => nums.len() as f64,
+                    3 => rest
+                        .iter()
+                        .flat_map(|a| a.flat_vals())
+                        .filter(|v| !v.is_empty())
+                        .count() as f64,
+                    4 => nums.into_iter().reduce(f64::max).unwrap_or(0.0),
+                    5 => nums.into_iter().reduce(f64::min).unwrap_or(0.0),
+                    6 => {
+                        if nums.is_empty() {
+                            0.0
+                        } else {
+                            nums.into_iter().product()
+                        }
+                    }
+                    7 => {
+                        if nums.len() < 2 {
+                            return Err("#DIV/0!".to_string());
+                        }
+                        let mean = nums.iter().sum::<f64>() / nums.len() as f64;
+                        let var = nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>()
+                            / (nums.len() - 1) as f64;
+                        var.sqrt()
+                    }
+                    8 => {
+                        if nums.is_empty() {
+                            return Err("#DIV/0!".to_string());
+                        }
+                        let mean = nums.iter().sum::<f64>() / nums.len() as f64;
+                        let var =
+                            nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / nums.len() as f64;
+                        var.sqrt()
+                    }
+                    9 => nums.into_iter().sum(),
+                    10 => {
+                        if nums.len() < 2 {
+                            return Err("#DIV/0!".to_string());
+                        }
+                        let mean = nums.iter().sum::<f64>() / nums.len() as f64;
+                        nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>()
+                            / (nums.len() - 1) as f64
+                    }
+                    11 => {
+                        if nums.is_empty() {
+                            return Err("#DIV/0!".to_string());
+                        }
+                        let mean = nums.iter().sum::<f64>() / nums.len() as f64;
+                        nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / nums.len() as f64
+                    }
+                    _ => return Err("#VALUE!".to_string()),
+                };
+                Ok(ArgVal::Scalar(GridValue::Number(result)))
             }
             "COUNTA" => {
                 let mut count = 0usize;
