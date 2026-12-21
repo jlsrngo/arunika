@@ -1,5 +1,8 @@
 pub mod analysis;
+#[cfg(feature = "graph-ast")]
+pub mod ast;
 pub mod parsers;
+pub mod resolve;
 pub mod tools;
 
 use arunika_contracts::memory::workspace_arunika_dir;
@@ -10,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub const GRAPH_FILE_NAME: &str = "graph.json";
+pub const GRAPH_CACHE_DIR_NAME: &str = "graph-cache";
 pub const GRAPH_WIKI_FILE_NAME: &str = "graph-wiki.md";
 pub const GRAPH_SCHEMA_VERSION: u32 = 2;
 pub const ARUNIKA_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -184,10 +188,81 @@ pub struct WorkspaceGraph {
     pub meta: GraphMetaStats,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ImportRef {
+    pub source_file_id: String,
+    pub specifier: String,
+    #[serde(default)]
+    pub imported_names: Vec<String>,
+    #[serde(default)]
+    pub is_relative: bool,
+    #[serde(default)]
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CallRef {
+    pub caller_id: String,
+    pub callee_name: String,
+    #[serde(default)]
+    pub receiver_is_self: bool,
+    #[serde(default)]
+    pub line: usize,
+    #[serde(default)]
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InheritRef {
+    pub child_id: String,
+    pub parent_name: String,
+    pub relation: String,
+    #[serde(default)]
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CitationRef {
+    pub source_id: String,
+    pub token: String,
+    #[serde(default)]
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ParsedFileFragment {
     pub nodes: Vec<GraphNode>,
+    #[serde(default)]
     pub raw_refs: Vec<(String, String, String)>,
+    #[serde(default)]
+    pub imports: Vec<ImportRef>,
+    #[serde(default)]
+    pub calls: Vec<CallRef>,
+    #[serde(default)]
+    pub inherits: Vec<InheritRef>,
+    #[serde(default)]
+    pub rationale_edges: Vec<GraphEdge>,
+    #[serde(default)]
+    pub citations: Vec<CitationRef>,
+}
+
+pub fn graph_cache_dir(workspace_dir: &str) -> PathBuf {
+    workspace_arunika_dir(workspace_dir).join(GRAPH_CACHE_DIR_NAME)
+}
+
+fn load_cached_fragment(cache_dir: &Path, hash: &str) -> Option<ParsedFileFragment> {
+    let p = cache_dir.join(format!("{hash}.json"));
+    let raw = std::fs::read_to_string(p).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_cached_fragment(cache_dir: &Path, hash: &str, frag: &ParsedFileFragment) {
+    if std::fs::create_dir_all(cache_dir).is_err() {
+        return;
+    }
+    if let Ok(json) = serde_json::to_string(frag) {
+        let _ = std::fs::write(cache_dir.join(format!("{hash}.json")), json);
+    }
 }
 
 pub fn graph_file_path(workspace_dir: &str) -> PathBuf {
@@ -495,30 +570,6 @@ pub fn build_or_update_graph(
     let mut files = Vec::new();
     collect_workspace_files(root, root, &ignore, &mut files, MAX_SCAN_FILES);
 
-    let mut prev_nodes_by_path: BTreeMap<String, Vec<GraphNode>> = BTreeMap::new();
-    let mut prev_edges_by_src_path: BTreeMap<String, Vec<GraphEdge>> = BTreeMap::new();
-    if let Some(ref pg) = previous {
-        let id_to_path: BTreeMap<&str, &str> = pg
-            .nodes
-            .iter()
-            .map(|n| (n.id.as_str(), n.path.as_str()))
-            .collect();
-        for n in &pg.nodes {
-            prev_nodes_by_path
-                .entry(n.path.clone())
-                .or_default()
-                .push(n.clone());
-        }
-        for e in &pg.edges {
-            if let Some(sp) = id_to_path.get(e.source.as_str()) {
-                prev_edges_by_src_path
-                    .entry((*sp).to_string())
-                    .or_default()
-                    .push(e.clone());
-            }
-        }
-    }
-
     let mut current_paths: BTreeSet<String> = BTreeSet::new();
     let mut known_files: Vec<parsers::KnownFileEntry> = Vec::with_capacity(files.len());
     for full_path in &files {
@@ -542,51 +593,94 @@ pub fn build_or_update_graph(
         });
     }
 
-    let file_set_changed = match previous.as_ref() {
-        None => true,
-        Some(pg) => {
-            pg.file_hashes.len() != current_paths.len()
-                || pg.file_hashes.keys().any(|k| !current_paths.contains(k))
-        }
-    };
-
+    let cache_dir = graph_cache_dir(workspace_dir);
     let mut new_hashes: BTreeMap<String, String> = BTreeMap::new();
+    let mut work_items: Vec<(PathBuf, String, String, Vec<u8>)> = Vec::new();
     let mut all_nodes: Vec<GraphNode> = Vec::new();
     let mut raw_refs: Vec<(String, String, String)> = Vec::new();
-    let mut reused_edges: Vec<GraphEdge> = Vec::new();
+    let mut all_imports: Vec<ImportRef> = Vec::new();
+    let mut all_calls: Vec<CallRef> = Vec::new();
+    let mut all_inherits: Vec<InheritRef> = Vec::new();
+    let mut all_rationale_edges: Vec<GraphEdge> = Vec::new();
+    let mut all_citations: Vec<CitationRef> = Vec::new();
+    let mut skipped_files: Vec<String> = Vec::new();
     let mut reparsed_files = 0usize;
     let mut reused_files = 0usize;
 
     for full_path in &files {
         let rel = normalize_rel(root, full_path);
         let Ok(bytes) = std::fs::read(full_path) else {
+            skipped_files.push(format!("{rel} (read_error)"));
             continue;
         };
         let hash = sha256_hex(&bytes);
-        let unchanged = !file_set_changed
-            && previous
-                .as_ref()
-                .and_then(|pg| pg.file_hashes.get(&rel))
-                .map(|h| h == &hash)
-                .unwrap_or(false)
-            && prev_nodes_by_path.contains_key(&rel);
-
-        new_hashes.insert(rel.clone(), hash);
-        if unchanged {
-            reused_files += 1;
-            if let Some(ns) = prev_nodes_by_path.get(&rel) {
-                all_nodes.extend(ns.iter().cloned());
+        new_hashes.insert(rel.clone(), hash.clone());
+        if !force_full {
+            if let Some(frag) = load_cached_fragment(&cache_dir, &hash) {
+                reused_files += 1;
+                all_nodes.extend(frag.nodes);
+                raw_refs.extend(frag.raw_refs);
+                all_imports.extend(frag.imports);
+                all_calls.extend(frag.calls);
+                all_inherits.extend(frag.inherits);
+                all_rationale_edges.extend(frag.rationale_edges);
+                all_citations.extend(frag.citations);
+                continue;
             }
-            if let Some(es) = prev_edges_by_src_path.get(&rel) {
-                reused_edges.extend(es.iter().cloned());
-            }
-        } else {
-            reparsed_files += 1;
-            let frag =
-                parsers::parse_file_fragment_with_known(root, full_path, &rel, &bytes, &known_files);
-            all_nodes.extend(frag.nodes);
-            raw_refs.extend(frag.raw_refs);
         }
+        work_items.push((full_path.clone(), rel, hash, bytes));
+    }
+
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .clamp(1, 4);
+    let parsed_results: Vec<(String, ParsedFileFragment)> = if work_items.len() <= 2 || worker_count == 1 {
+        work_items
+            .iter()
+            .map(|(fp, rel, hash, bytes)| {
+                let frag = parsers::parse_file_fragment_with_known(root, fp, rel, bytes, &known_files);
+                (hash.clone(), frag)
+            })
+            .collect()
+    } else {
+        let chunk_size = (work_items.len() + worker_count - 1) / worker_count;
+        std::thread::scope(|s| {
+            let handles: Vec<_> = work_items
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    let known = &known_files;
+                    s.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|(fp, rel, hash, bytes)| {
+                                let frag = parsers::parse_file_fragment_with_known(root, fp, rel, bytes, known);
+                                (hash.clone(), frag)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            let mut merged = Vec::with_capacity(work_items.len());
+            for h in handles {
+                if let Ok(part) = h.join() {
+                    merged.extend(part);
+                }
+            }
+            merged
+        })
+    };
+
+    for (hash, frag) in parsed_results {
+        reparsed_files += 1;
+        save_cached_fragment(&cache_dir, &hash, &frag);
+        all_nodes.extend(frag.nodes);
+        raw_refs.extend(frag.raw_refs);
+        all_imports.extend(frag.imports);
+        all_calls.extend(frag.calls);
+        all_inherits.extend(frag.inherits);
+        all_rationale_edges.extend(frag.rationale_edges);
+        all_citations.extend(frag.citations);
     }
 
     let removed_files = previous
@@ -600,14 +694,18 @@ pub fn build_or_update_graph(
         .unwrap_or(0);
 
     let mut edges = parsers::resolve_raw_refs(&all_nodes, &raw_refs);
+    let ast_resolved = resolve::resolve_ast_refs(
+        &all_nodes,
+        &all_imports,
+        &all_calls,
+        &all_inherits,
+        &all_citations,
+    );
+    let ambiguous_calls = ast_resolved.ambiguous_calls;
+    edges.extend(ast_resolved.edges);
+    edges.extend(all_rationale_edges);
     edges.extend(build_same_series_edges(&all_nodes));
     disambiguate_node_labels(&mut all_nodes);
-    let node_ids: BTreeSet<String> = all_nodes.iter().map(|n| n.id.clone()).collect();
-    for e in reused_edges {
-        if node_ids.contains(&e.source) && node_ids.contains(&e.target) {
-            edges.push(e);
-        }
-    }
 
     let mut edge_seen: BTreeSet<(String, String, String)> = BTreeSet::new();
     edges.retain(|e| {
@@ -637,6 +735,8 @@ pub fn build_or_update_graph(
                 summary_report,
                 meta: GraphMetaStats {
                     max_files: MAX_SCAN_FILES,
+                    skipped_files,
+                    ambiguous_calls,
                     orphan_count,
                     orphan_pct,
                     cluster_algo: "folder".to_string(),

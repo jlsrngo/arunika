@@ -144,10 +144,25 @@ fn graph_eval_metrics_report() {
     let mut pr_lines = BTreeMap::new();
     for kind in ["imports", "calls", "inherits"] {
         let (p, r, tp, got, exp) = edge_precision_recall(&graph, &expected, kind);
-        pr_lines.insert(
-            kind,
-            format!("{kind}: precision={p:.3} recall={r:.3} (tp={tp}, got={got}, exp={exp})"),
-        );
+        let exp_set: BTreeSet<(&str, &str)> = expected
+            .iter()
+            .filter(|(k, _, _)| k == kind)
+            .map(|(_, s, t)| (s.as_str(), t.as_str()))
+            .collect();
+        let got_set: BTreeSet<(&str, &str)> = graph
+            .edges
+            .iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| (e.source.as_str(), e.target.as_str()))
+            .collect();
+        let mut detail = format!("{kind}: precision={p:.3} recall={r:.3} (tp={tp}, got={got}, exp={exp})");
+        for (s, t) in exp_set.difference(&got_set) {
+            detail.push_str(&format!("\n  MISS: {s} -> {t}"));
+        }
+        for (s, t) in got_set.difference(&exp_set) {
+            detail.push_str(&format!("\n  EXTRA: {s} -> {t}"));
+        }
+        pr_lines.insert(kind, detail);
     }
 
     let q_raw = std::fs::read_to_string(fixture_root.join("questions.json")).unwrap();

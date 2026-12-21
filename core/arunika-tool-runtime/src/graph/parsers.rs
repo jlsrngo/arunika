@@ -1,4 +1,6 @@
-use super::{EdgeConfidence, EdgeOrigin, GraphEdge, GraphNode, ParsedFileFragment};
+use super::{
+    CitationRef, EdgeConfidence, EdgeOrigin, GraphEdge, GraphNode, ParsedFileFragment,
+};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -210,6 +212,10 @@ fn line_of_offset(text: &str, offset: usize) -> usize {
     text[..offset.min(text.len())].bytes().filter(|&b| b == b'\n').count() + 1
 }
 
+pub fn first_summary_line_pub(text: &str, fallback: &str) -> String {
+    first_summary_line(text, fallback)
+}
+
 fn first_summary_line(text: &str, fallback: &str) -> String {
     for line in text.lines() {
         let t = line.trim().trim_start_matches('#').trim();
@@ -249,6 +255,40 @@ pub fn parse_file_fragment(
     parse_file_fragment_with_known(root, full_path, rel, bytes, &[])
 }
 
+fn re_citation() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\b(ADR-\d+|RFC[\s-]\d+|#\d+)\b").unwrap())
+}
+
+pub fn extract_citations(source_id: &str, text: &str) -> Vec<CitationRef> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for cap in re_citation().captures_iter(text).take(30) {
+        let Some(m) = cap.get(1) else {
+            continue;
+        };
+        let raw = m.as_str().trim();
+        let lower = raw.to_ascii_lowercase();
+        let token = if let Some(num) = lower.strip_prefix("adr-") {
+            let trimmed = num.trim_start_matches('0');
+            format!("adr-{}", if trimmed.is_empty() { "0" } else { trimmed })
+        } else if let Some(num) = lower.strip_prefix("rfc-").or_else(|| lower.strip_prefix("rfc ")) {
+            let trimmed = num.trim_start_matches('0');
+            format!("rfc-{}", if trimmed.is_empty() { "0" } else { trimmed })
+        } else {
+            continue;
+        };
+        if seen.insert(token.clone()) {
+            out.push(CitationRef {
+                source_id: source_id.to_string(),
+                token,
+                evidence: raw.to_string(),
+            });
+        }
+    }
+    out
+}
+
 pub fn parse_file_fragment_with_known(
     _root: &Path,
     full_path: &Path,
@@ -261,6 +301,16 @@ pub fn parse_file_fragment_with_known(
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+
+    #[cfg(feature = "graph-ast")]
+    if let Some(lang_id) = super::ast::detect_lang(&ext) {
+        if let Ok(mut frag) = super::ast::parse_code_ast(full_path, rel, bytes, lang_id) {
+            let text = String::from_utf8_lossy(bytes);
+            let fid = file_node_id(rel);
+            extract_known_file_mentions(&fid, rel, &text, known_files, &mut frag.raw_refs);
+            return frag;
+        }
+    }
     let label = full_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -423,8 +473,59 @@ pub fn parse_file_fragment_with_known(
         }
     }
     extract_known_file_mentions(&fid, rel, &text, known_files, &mut raw_refs);
+    let citations = extract_citations(&fid, &text);
 
-    ParsedFileFragment { nodes, raw_refs }
+    let mut rationale_edges = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        let t = line.trim();
+        let stripped = t
+            .trim_start_matches("///")
+            .trim_start_matches("//!")
+            .trim_start_matches("//")
+            .trim_start_matches('#')
+            .trim();
+        let upper = stripped.to_ascii_uppercase();
+        for tag in ["NOTE:", "WHY:", "HACK:", "DECISION:"] {
+            if upper.starts_with(tag) && stripped.len() > tag.len() {
+                let body: String = stripped[tag.len()..].trim().chars().take(160).collect();
+                if !body.is_empty() {
+                    let rid = format!("rat:{}::L{}", rel, idx + 1);
+                    let rlabel = format!("{} {}", tag, body.chars().take(40).collect::<String>());
+                    nodes.push(GraphNode {
+                        id: rid.clone(),
+                        label: rlabel.clone(),
+                        display_label: rlabel,
+                        kind: "rationale".to_string(),
+                        path: rel.to_string(),
+                        line: idx + 1,
+                        cluster: 0,
+                        summary: format!("{} {}", tag, body),
+                        degree: 0,
+                    });
+                    rationale_edges.push(GraphEdge::with_meta(
+                        rid,
+                        fid.clone(),
+                        "explains".to_string(),
+                        1.0,
+                        EdgeConfidence::Extracted,
+                        EdgeOrigin::Parser,
+                        None,
+                    ));
+                }
+                break;
+            }
+        }
+    }
+
+    ParsedFileFragment {
+        nodes,
+        raw_refs,
+        imports: Vec::new(),
+        calls: Vec::new(),
+        inherits: Vec::new(),
+        rationale_edges,
+        citations,
+    }
 }
 
 pub fn resolve_raw_refs(
