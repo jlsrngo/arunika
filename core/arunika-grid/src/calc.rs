@@ -830,6 +830,119 @@ impl<'a> Parser<'a> {
                 }
                 Ok(ArgVal::Scalar(GridValue::Number(total)))
             }
+            "PMT" => {
+                if args.len() < 3 || args.len() > 5 {
+                    return Err("#VALUE!".to_string());
+                }
+                let rate = to_num_strict(&args[0].clone().into_scalar())?;
+                let nper = to_num_strict(&args[1].clone().into_scalar())?;
+                let pv = to_num_strict(&args[2].clone().into_scalar())?;
+                let fv = args
+                    .get(3)
+                    .map(|a| to_num_strict(&a.clone().into_scalar()))
+                    .transpose()?
+                    .unwrap_or(0.0);
+                let pay_type = args
+                    .get(4)
+                    .map(|a| to_num_strict(&a.clone().into_scalar()))
+                    .transpose()?
+                    .unwrap_or(0.0);
+                let pmt_type = if pay_type != 0.0 { 1.0 } else { 0.0 };
+                if nper == 0.0 {
+                    return Err("#NUM!".to_string());
+                }
+                let res = if rate == 0.0 {
+                    -(pv + fv) / nper
+                } else {
+                    let factor = (1.0 + rate).powf(nper);
+                    if !factor.is_finite() || (factor - 1.0).abs() < 1e-15 {
+                        return Err("#NUM!".to_string());
+                    }
+                    -(pv * factor + fv) * rate / ((1.0 + rate * pmt_type) * (factor - 1.0))
+                };
+                if !res.is_finite() {
+                    return Err("#NUM!".to_string());
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(res)))
+            }
+            "NPV" => {
+                if args.len() < 2 {
+                    return Err("#VALUE!".to_string());
+                }
+                let rate = to_num_strict(&args[0].clone().into_scalar())?;
+                if (1.0 + rate) == 0.0 {
+                    return Err("#DIV/0!".to_string());
+                }
+                if 1.0 + rate < 0.0 {
+                    return Err("#NUM!".to_string());
+                }
+                let vals = collect_nums(&args[1..]);
+                let mut total = 0.0;
+                for (i, v) in vals.iter().enumerate() {
+                    total += v / (1.0 + rate).powi((i + 1) as i32);
+                }
+                if !total.is_finite() {
+                    return Err("#NUM!".to_string());
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(total)))
+            }
+            "IRR" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err("#VALUE!".to_string());
+                }
+                let cash_flows = collect_nums(&args[..1]);
+                let has_pos = cash_flows.iter().any(|v| *v > 0.0);
+                let has_neg = cash_flows.iter().any(|v| *v < 0.0);
+                if cash_flows.len() < 2 || !has_pos || !has_neg {
+                    return Err("#NUM!".to_string());
+                }
+                let mut rate = args
+                    .get(1)
+                    .map(|a| to_num_strict(&a.clone().into_scalar()))
+                    .transpose()?
+                    .unwrap_or(0.1);
+                if rate <= -1.0 || !rate.is_finite() {
+                    return Err("#NUM!".to_string());
+                }
+                let mut converged = false;
+                for _ in 0..100 {
+                    let base = 1.0 + rate;
+                    if base <= 1e-12 || !base.is_finite() {
+                        break;
+                    }
+                    let mut npv = 0.0;
+                    let mut d_npv = 0.0;
+                    for (t, cf) in cash_flows.iter().enumerate() {
+                        let ti = t as i32;
+                        let denom = base.powi(ti);
+                        if !denom.is_finite() || denom == 0.0 {
+                            npv = f64::NAN;
+                            break;
+                        }
+                        npv += cf / denom;
+                        if ti > 0 {
+                            d_npv -= (ti as f64) * cf / (denom * base);
+                        }
+                    }
+                    if !npv.is_finite() || !d_npv.is_finite() || d_npv.abs() < 1e-18 {
+                        break;
+                    }
+                    let next_rate = rate - npv / d_npv;
+                    if !next_rate.is_finite() {
+                        break;
+                    }
+                    if (next_rate - rate).abs() < 1e-10 {
+                        rate = next_rate;
+                        converged = true;
+                        break;
+                    }
+                    rate = next_rate;
+                }
+                if !converged || rate <= -1.0 || !rate.is_finite() {
+                    return Err("#NUM!".to_string());
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(rate)))
+            }
             "AVERAGE" | "AVG" => {
                 let nums = collect_nums(&args);
                 if nums.is_empty() {
