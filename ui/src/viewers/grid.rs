@@ -1,6 +1,9 @@
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
-use arunika_grid::{CellRef, GridEngine, GridValue, col_to_letters, import_xlsx_bytes};
+use arunika_grid::{
+    BorderStyle, CellRef, GridEngine, GridValue, TextAlign, col_to_letters,
+    import_xlsx_bytes_with_warnings,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -12,14 +15,45 @@ use gpui_kit::{
 use std::ops::Range;
 use std::path::Path;
 
+#[derive(Debug, Clone, Default)]
+pub struct LoadedCell {
+    pub text: String,
+    pub is_num: bool,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub fill_rgb: Option<u32>,
+    pub font_rgb: Option<u32>,
+    pub align: Option<TextAlign>,
+    pub double_bottom: bool,
+    pub font_size: Option<u16>,
+    pub indent: u8,
+    pub wrap_text: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LoadedSheet {
     pub name: String,
     pub rows: u32,
     pub cols: u32,
     pub headers: Vec<String>,
-    pub cells: Vec<Vec<(String, bool, bool)>>,
+    pub cells: Vec<Vec<LoadedCell>>,
     pub formulas: Vec<(CellRef, String)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedWorkbook {
+    pub sheets: Vec<LoadedSheet>,
+    pub warnings: Vec<String>,
+}
+
+fn parse_hex_u32(hex: &str) -> Option<u32> {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6 {
+        u32::from_str_radix(clean, 16).ok()
+    } else {
+        None
+    }
 }
 
 pub struct GridViewer {
@@ -27,6 +61,7 @@ pub struct GridViewer {
     file_path: String,
     title: SharedString,
     sheets: Vec<LoadedSheet>,
+    warnings: Vec<String>,
     active_sheet: usize,
     selected_cell: Option<(u32, u32)>,
     col_offset: usize,
@@ -46,6 +81,7 @@ impl GridViewer {
             file_path,
             title,
             sheets: Vec::new(),
+            warnings: Vec::new(),
             active_sheet: 0,
             selected_cell: None,
             col_offset: 0,
@@ -65,7 +101,7 @@ impl GridViewer {
         let cols = 10u32;
         let headers = (0..cols).map(col_to_letters).collect();
         let cells = (0..rows)
-            .map(|_| vec![(String::new(), false, false); cols as usize])
+            .map(|_| vec![LoadedCell::default(); cols as usize])
             .collect();
         Self {
             engine,
@@ -79,6 +115,7 @@ impl GridViewer {
                 cells,
                 formulas: Vec::new(),
             }],
+            warnings: Vec::new(),
             active_sheet: 0,
             selected_cell: Some((0, 0)),
             col_offset: 0,
@@ -92,14 +129,17 @@ impl GridViewer {
             return;
         }
         let path = self.file_path.clone();
-        let rx = self.engine.spawn_blocking(move || load_grid_file(&path));
+        let rx = self
+            .engine
+            .spawn_blocking(move || load_grid_file_with_warnings(&path));
         cx.spawn(async move |this, cx| {
             if let Ok(res) = rx.await {
                 let _ = this.update(cx, |v, cx| {
                     v.loading = false;
                     match res {
-                        Ok(sheets) => {
-                            v.sheets = sheets;
+                        Ok(wb) => {
+                            v.sheets = wb.sheets;
+                            v.warnings = wb.warnings;
                             v.active_sheet = 0;
                             v.selected_cell = None;
                             v.col_offset = 0;
@@ -107,6 +147,7 @@ impl GridViewer {
                         }
                         Err(e) => {
                             v.sheets.clear();
+                            v.warnings.clear();
                             v.error_msg = Some(e);
                         }
                     }
@@ -125,7 +166,7 @@ impl GridViewer {
             .cells
             .get(r as usize)
             .and_then(|row| row.get(c as usize))
-            .map(|(text, _, _)| text.clone())
+            .map(|cell| cell.text.clone())
             .unwrap_or_default();
         let formula = sheet
             .formulas
@@ -136,23 +177,40 @@ impl GridViewer {
     }
 }
 
-pub fn load_grid_file(path: &str) -> Result<Vec<LoadedSheet>, String> {
+pub fn load_grid_file_with_warnings(path: &str) -> Result<LoadedWorkbook, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Failed to read spreadsheet: {}", e))?;
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    load_grid_bytes(&bytes, &ext)
+    load_grid_bytes_with_warnings(&bytes, &ext)
+}
+
+pub fn load_grid_bytes_with_warnings(
+    bytes: &[u8],
+    ext: &str,
+) -> Result<LoadedWorkbook, String> {
+    let (eng, warnings) = if ext == "csv" || ext == "tsv" {
+        (
+            parse_delimited_to_engine(bytes, if ext == "tsv" { '\t' } else { ',' }),
+            Vec::new(),
+        )
+    } else {
+        import_xlsx_bytes_with_warnings(bytes)?
+    };
+    Ok(LoadedWorkbook {
+        sheets: extract_sheets(&eng),
+        warnings,
+    })
+}
+
+pub fn load_grid_file(path: &str) -> Result<Vec<LoadedSheet>, String> {
+    load_grid_file_with_warnings(path).map(|wb| wb.sheets)
 }
 
 pub fn load_grid_bytes(bytes: &[u8], ext: &str) -> Result<Vec<LoadedSheet>, String> {
-    let eng = if ext == "csv" || ext == "tsv" {
-        parse_delimited_to_engine(bytes, if ext == "tsv" { '\t' } else { ',' })
-    } else {
-        import_xlsx_bytes(bytes)?
-    };
-    Ok(extract_sheets(&eng))
+    load_grid_bytes_with_warnings(bytes, ext).map(|wb| wb.sheets)
 }
 
 fn parse_delimited_to_engine(bytes: &[u8], delim: char) -> GridEngine {
@@ -248,8 +306,23 @@ fn extract_sheets(eng: &GridEngine) -> Vec<LoadedSheet> {
                     let addr = CellRef::new(r, c);
                     let display = model.display_cell(addr);
                     let numeric = matches!(model.get_cell(addr), GridValue::Number(_));
-                    let bold = model.styles.get(&addr).map(|s| s.bold).unwrap_or(false);
-                    row_vec.push((display, numeric, bold));
+                    let style = model.styles.get(&addr);
+                    row_vec.push(LoadedCell {
+                        text: display,
+                        is_num: numeric,
+                        bold: style.is_some_and(|s| s.bold),
+                        italic: style.is_some_and(|s| s.italic),
+                        underline: style.is_some_and(|s| s.underline),
+                        fill_rgb: style.and_then(|s| s.fill_hex.as_deref()).and_then(parse_hex_u32),
+                        font_rgb: style
+                            .and_then(|s| s.font_color_hex.as_deref())
+                            .and_then(parse_hex_u32),
+                        align: style.and_then(|s| s.align),
+                        double_bottom: style.is_some_and(|s| s.border == Some(BorderStyle::Double)),
+                        font_size: style.and_then(|s| s.font_size),
+                        indent: style.map(|s| s.indent).unwrap_or(0),
+                        wrap_text: style.is_some_and(|s| s.wrap_text),
+                    });
                 }
                 grid_rows.push(row_vec);
             }
@@ -499,6 +572,21 @@ impl Render for GridViewer {
             );
         }
 
+        if !self.warnings.is_empty() {
+            root = root.child(
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_1()
+                    .bg(cx.theme().secondary)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.warnings.join(" | ")),
+            );
+        }
+
         let sheet_cells = sheet.cells.clone();
         root = root
             .child(header_row)
@@ -535,45 +623,81 @@ impl Render for GridViewer {
                                             .child(format!("{}", r_idx + 1)),
                                     );
                                 for c_idx in col_start..col_end {
-                                    let (val, is_num, is_bold) = row_cells
+                                    let cell = row_cells
                                         .get(c_idx)
                                         .cloned()
                                         .unwrap_or_default();
                                     let is_sel = selected_cell == Some((r_idx as u32, c_idx as u32));
                                     let is_hdr = r_idx == 0;
-                                    row_el = row_el.child(
-                                        div()
-                                            .id(SharedString::from(format!(
-                                                "gv-c-{}-{}",
-                                                r_idx, c_idx
-                                            )))
-                                            .flex_1()
-                                            .min_w(px(96.0))
-                                            .h_full()
-                                            .h_flex()
-                                            .items_center()
-                                            .when(is_num, |d| d.justify_end())
-                                            .px_2()
-                                            .border_r_1()
-                                            .border_color(if is_sel {
-                                                cx.theme().primary
+                                    let justify = match cell.align {
+                                        Some(TextAlign::Left) => Some(false),
+                                        Some(TextAlign::Center) => None,
+                                        Some(TextAlign::Right) => Some(true),
+                                        None => {
+                                            if cell.is_num {
+                                                Some(true)
                                             } else {
-                                                cx.theme().border
-                                            })
-                                            .when(is_sel || is_hdr, |d| d.bg(cx.theme().secondary))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.selected_cell =
-                                                    Some((r_idx as u32, c_idx as u32));
-                                                cx.notify();
-                                            }))
-                                            .text_xs()
-                                            .when(is_bold || is_hdr, |d| d.font_semibold())
-                                            .when(is_num, |d| d.font_features(tabular_nums()))
-                                            .text_color(cx.theme().foreground)
-                                            .truncate()
-                                            .child(val),
-                                    );
+                                                Some(false)
+                                            }
+                                        }
+                                    };
+                                    let bg_color = if is_sel {
+                                        Some(cx.theme().secondary)
+                                    } else if let Some(rgb) = cell.fill_rgb {
+                                        Some(gpui_kit::rgb(rgb).into())
+                                    } else if is_hdr {
+                                        Some(cx.theme().secondary)
+                                    } else {
+                                        None
+                                    };
+                                    let fg_color = cell
+                                        .font_rgb
+                                        .map(|rgb| gpui_kit::rgb(rgb).into())
+                                        .unwrap_or(cx.theme().foreground);
+                                    let cell_el = div()
+                                        .id(SharedString::from(format!(
+                                            "gv-c-{}-{}",
+                                            r_idx, c_idx
+                                        )))
+                                        .flex_1()
+                                        .min_w(px(96.0))
+                                        .h_full()
+                                        .h_flex()
+                                        .items_center()
+                                        .when(justify == Some(true), |d| d.justify_end())
+                                        .when(justify.is_none(), |d| d.justify_center())
+                                        .px_2()
+                                        .when(cell.indent > 0, |d| {
+                                            d.pl(px(8.0 + cell.indent as f32 * 10.0))
+                                        })
+                                        .border_r_1()
+                                        .border_color(if is_sel {
+                                            cx.theme().primary
+                                        } else {
+                                            cx.theme().border
+                                        })
+                                        .when(cell.double_bottom, |d| {
+                                            d.border_b_2().border_color(cx.theme().foreground)
+                                        })
+                                        .when_some(bg_color, |d, c| d.bg(c))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_cell =
+                                                Some((r_idx as u32, c_idx as u32));
+                                            cx.notify();
+                                        }))
+                                        .text_xs()
+                                        .when_some(cell.font_size, |d, sz| {
+                                            d.text_size(px(sz.clamp(9, 18) as f32))
+                                        })
+                                        .when(cell.bold || is_hdr, |d| d.font_semibold())
+                                        .when(cell.italic, |d| d.italic())
+                                        .when(cell.underline, |d| d.underline())
+                                        .when(cell.is_num, |d| d.font_features(tabular_nums()))
+                                        .text_color(fg_color)
+                                        .when(!cell.wrap_text, |d| d.truncate())
+                                        .child(cell.text);
+                                    row_el = row_el.child(cell_el);
                                 }
                                 out.push(row_el);
                             }
@@ -630,18 +754,42 @@ mod tests {
         let csv = b"Account,Budget,Variance\n\"Ops, East\",1500000,-25000\n";
         let csv_sheets = load_grid_bytes(csv, "csv").unwrap();
         assert_eq!(csv_sheets.len(), 1);
-        assert_eq!(csv_sheets[0].cells[1][0].0, "Ops, East");
-        assert!(csv_sheets[0].cells[1][1].1);
+        assert_eq!(csv_sheets[0].cells[1][0].text, "Ops, East");
+        assert!(csv_sheets[0].cells[1][1].is_num);
 
         let mut eng = GridEngine::new("PnL", 4, 3);
         eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Metric"));
         eng.set_cell(CellRef::new(1, 0), GridValue::from_input("Revenue"));
         eng.set_cell(CellRef::new(1, 1), GridValue::from_input("100"));
         eng.set_cell(CellRef::new(1, 2), GridValue::from_input("=B2*2"));
+        eng.model.set_style(
+            arunika_grid::RangeRef::parse("C2:C2").unwrap(),
+            arunika_grid::CellStyle {
+                bold: true,
+                italic: true,
+                underline: true,
+                fill_hex: Some("1F4E79".to_string()),
+                font_color_hex: Some("FFFFFF".to_string()),
+                align: Some(TextAlign::Center),
+                border: Some(BorderStyle::Double),
+                font_size: Some(13),
+                indent: 2,
+                wrap_text: true,
+                ..Default::default()
+            },
+        );
         let xlsx = export_xlsx_bytes(&eng.model).unwrap();
-        let sheets = load_grid_bytes(&xlsx, "xlsx").unwrap();
-        assert_eq!(sheets[0].name, "PnL");
-        assert_eq!(sheets[0].cells[1][2].0, "200");
-        assert_eq!(sheets[0].formulas.len(), 1);
+        let wb = load_grid_bytes_with_warnings(&xlsx, "xlsx").unwrap();
+        assert!(wb.warnings.is_empty());
+        assert_eq!(wb.sheets[0].name, "PnL");
+        let c2 = &wb.sheets[0].cells[1][2];
+        assert_eq!(c2.text, "200");
+        assert!(c2.bold && c2.italic && c2.underline && c2.double_bottom && c2.wrap_text);
+        assert_eq!(c2.fill_rgb, Some(0x1F4E79));
+        assert_eq!(c2.font_rgb, Some(0xFFFFFF));
+        assert_eq!(c2.align, Some(TextAlign::Center));
+        assert_eq!(c2.font_size, Some(13));
+        assert_eq!(c2.indent, 2);
+        assert_eq!(wb.sheets[0].formulas.len(), 1);
     }
 }
