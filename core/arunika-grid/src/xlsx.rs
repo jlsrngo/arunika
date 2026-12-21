@@ -326,6 +326,9 @@ fn build_sheet_xml(
     for &cell in cell_xf.keys() {
         coords.insert(cell);
     }
+    for &cell in model.formulas.keys() {
+        coords.insert(cell);
+    }
 
     let mut rows_map: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for cell in coords {
@@ -432,22 +435,28 @@ fn build_sheet_xml(
             let val = model.get_cell(addr);
             if let Some(formula) = model.formulas.get(&addr) {
                 let f_esc = xml_escape(formula);
+                let f_tag = if let Some(arr_ref) = model.array_formulas.get(&addr) {
+                    format!("<f t=\"array\" ref=\"{}\">{f_esc}</f>", arr_ref.a1())
+                } else {
+                    format!("<f>{f_esc}</f>")
+                };
                 match val {
                     GridValue::Number(n) => {
-                        xml.push_str(&format!(
-                            "<c r=\"{a1}\"{s_attr}><f>{f_esc}</f><v>{n}</v></c>"
-                        ));
+                        xml.push_str(&format!("<c r=\"{a1}\"{s_attr}>{f_tag}<v>{n}</v></c>"));
                     }
                     GridValue::Bool(b) => {
                         let v = if b { "1" } else { "0" };
                         xml.push_str(&format!(
-                            "<c r=\"{a1}\"{s_attr} t=\"b\"><f>{f_esc}</f><v>{v}</v></c>"
+                            "<c r=\"{a1}\"{s_attr} t=\"b\">{f_tag}<v>{v}</v></c>"
                         ));
+                    }
+                    GridValue::Empty => {
+                        xml.push_str(&format!("<c r=\"{a1}\"{s_attr}>{f_tag}<v></v></c>"));
                     }
                     _ => {
                         let v_esc = xml_escape(&val.as_display_string());
                         xml.push_str(&format!(
-                            "<c r=\"{a1}\"{s_attr} t=\"str\"><f>{f_esc}</f><v>{v_esc}</v></c>"
+                            "<c r=\"{a1}\"{s_attr} t=\"str\">{f_tag}<v>{v_esc}</v></c>"
                         ));
                     }
                 }
@@ -2296,8 +2305,25 @@ fn populate_sheet_from_xml(
                 }
                 let cell_type = extract_attr(open_tag, "t").unwrap_or("");
                 if let Some(formula) = extract_tag_inner(cell_body, "f") {
+                    let array_ref = cell_body.find("<f").and_then(|pos| {
+                        let after_f = &cell_body[pos..];
+                        let gt_f = after_f.find('>')?;
+                        let f_open = &after_f[..gt_f];
+                        if extract_attr(f_open, "t") == Some("array") {
+                            Some(
+                                extract_attr(f_open, "ref")
+                                    .and_then(RangeRef::parse)
+                                    .unwrap_or_else(|| RangeRef::new(addr, addr)),
+                            )
+                        } else {
+                            None
+                        }
+                    });
                     let f_unesc = xml_unescape(formula);
                     model.set_cell(addr, GridValue::from_input(&format!("={f_unesc}")));
+                    if let Some(arr_ref) = array_ref {
+                        model.array_formulas.insert(addr, arr_ref);
+                    }
                     let cur = model.get_cell(addr);
                     let failed = matches!(&cur, GridValue::Empty)
                         || matches!(&cur, GridValue::Text(s) if s.starts_with('#'));
@@ -2386,12 +2412,9 @@ fn has_non_default_theme_color(styles_xml: &str) -> bool {
 
 fn detect_xlsx_loss_warnings(
     styles_xml: Option<&str>,
-    sheet_xmls: &[String],
+    _sheet_xmls: &[String],
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    if sheet_xmls.iter().any(|s| s.contains("t=\"array\"")) {
-        warnings.push("Array formulas may be flattened to regular formulas on export.".to_string());
-    }
     if styles_xml.is_some_and(has_non_default_theme_color) {
         warnings.push("Theme colors are resolved to static RGB on export.".to_string());
     }
