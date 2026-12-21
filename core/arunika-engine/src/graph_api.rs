@@ -1,7 +1,7 @@
 use crate::desktop::get_active_workspace_root;
 use arunika_tool_runtime::graph::{
     analysis::{affected_nodes, explain_node, query_graph, shortest_path},
-    build_or_update_graph, export_graph_wiki, load_graph, WorkspaceGraph,
+    build_or_update_graph, config, export, export_graph_wiki, load_graph, semantic, WorkspaceGraph,
 };
 use axum::{
     extract::Query,
@@ -25,6 +25,9 @@ pub fn router() -> Router {
         .route("/api/graph/explain", get(handle_explain_graph))
         .route("/api/graph/report", get(handle_report_graph))
         .route("/api/graph/export", post(handle_export_graph))
+        .route("/api/graph/export-html", post(handle_export_html))
+        .route("/api/graph/config", get(handle_get_config).post(handle_set_config))
+        .route("/api/graph/semantic/clear", post(handle_clear_semantic))
 }
 
 fn resolve_ws(query_ws: Option<&str>, body_ws: Option<&str>) -> String {
@@ -243,6 +246,103 @@ async fn handle_export_graph(Json(body): Json<Value>) -> Response {
         .into_response(),
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn handle_export_html(Json(body): Json<Value>) -> Response {
+    let ws = resolve_ws(
+        None,
+        body.get("workspace")
+            .or_else(|| body.get("directory"))
+            .and_then(|v| v.as_str()),
+    );
+    if ws.is_empty() {
+        return (
+            StatusCode::PRECONDITION_FAILED,
+            Json(json!({ "ok": false, "error": "workspace_not_set" })),
+        )
+            .into_response();
+    }
+    match tokio::task::spawn_blocking(move || {
+        let g = load_or_build(&ws)?;
+        let report_path = export::export_graph_report(&ws, &g)?;
+        let html_path = export::export_graph_html(&ws, &g)?;
+        Ok::<(String, String), String>((
+            report_path.to_string_lossy().to_string(),
+            html_path.to_string_lossy().to_string(),
+        ))
+    })
+    .await
+    {
+        Ok(Ok((report_path, html_path))) => Json(json!({
+            "ok": true,
+            "reportPath": report_path,
+            "htmlPath": html_path
+        }))
+        .into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn handle_get_config(Query(q): Query<HashMap<String, String>>) -> Response {
+    let ws = resolve_ws(
+        q.get("workspace")
+            .or_else(|| q.get("directory"))
+            .map(|s| s.as_str()),
+        None,
+    );
+    let cfg = config::load_graph_config(&ws);
+    Json(json!({ "ok": true, "config": cfg })).into_response()
+}
+
+async fn handle_set_config(Json(body): Json<Value>) -> Response {
+    let ws = resolve_ws(
+        None,
+        body.get("workspace")
+            .or_else(|| body.get("directory"))
+            .and_then(|v| v.as_str()),
+    );
+    if ws.is_empty() {
+        return (
+            StatusCode::PRECONDITION_FAILED,
+            Json(json!({ "ok": false, "error": "workspace_not_set" })),
+        )
+            .into_response();
+    }
+    let mut cfg = config::load_graph_config(&ws);
+    if let Some(m) = body.get("max_files").and_then(|v| v.as_u64()) {
+        cfg.max_files = m as usize;
+    }
+    if let Some(a) = body.get("cluster_algo").and_then(|v| v.as_str()) {
+        cfg.cluster_algo = a.to_string();
+    }
+    if let Some(s) = body.get("graph_semantic_enabled").and_then(|v| v.as_bool()) {
+        cfg.graph_semantic_enabled = s;
+    }
+    match config::save_graph_config(&ws, &cfg) {
+        Ok(path) => Json(json!({ "ok": true, "path": path.to_string_lossy().to_string(), "config": config::load_graph_config(&ws) })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+async fn handle_clear_semantic(Json(body): Json<Value>) -> Response {
+    let ws = resolve_ws(
+        None,
+        body.get("workspace")
+            .or_else(|| body.get("directory"))
+            .and_then(|v| v.as_str()),
+    );
+    if ws.is_empty() {
+        return (
+            StatusCode::PRECONDITION_FAILED,
+            Json(json!({ "ok": false, "error": "workspace_not_set" })),
+        )
+            .into_response();
+    }
+    match semantic::clear_semantic_cache(&ws) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
     }
 }
 

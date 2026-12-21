@@ -95,6 +95,7 @@ pub fn set_active_workspace_root(dir: &str) {
         .spawn(move || {
             let _ = arunika_contracts::memory::ensure_workspace_memory_scaffold(&bg_norm);
             crate::session::watcher::seed_baseline_snapshot(&bg_norm);
+            let _ = arunika_tool_runtime::graph::build_or_update_graph(&bg_norm, false);
         });
     crate::files::schedule_workspace_baseline_bg(PathBuf::from(norm));
 }

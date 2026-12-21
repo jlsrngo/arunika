@@ -237,6 +237,7 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
                 "timestamp": now_ms(),
             }),
         );
+        schedule_graph_refresh_debounced(&norm_dir);
     }
 
     let mut category_counts: HashMap<String, usize> = HashMap::new();
@@ -281,6 +282,30 @@ pub fn acknowledge_detected_documents(
         "remainingPending": remaining,
         "timestamp": now_ms(),
     })
+}
+
+static GRAPH_REFRESH_STATE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+
+pub fn schedule_graph_refresh_debounced(workspace_dir: &str) {
+    let norm = workspace_dir.replace('\\', "/");
+    if norm.trim().is_empty() || !Path::new(&norm).is_dir() {
+        return;
+    }
+    let now = now_ms();
+    if let Ok(mut map) = GRAPH_REFRESH_STATE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+        if let Some(&last_scheduled) = map.get(&norm) {
+            if now.saturating_sub(last_scheduled) < 3_000 {
+                return;
+            }
+        }
+        map.insert(norm.clone(), now);
+    }
+    let _ = std::thread::Builder::new()
+        .name("arunika-graph-refresh".to_string())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            let _ = arunika_tool_runtime::graph::build_or_update_graph(&norm, false);
+        });
 }
 
 pub fn start_folder_watcher_daemon() {
