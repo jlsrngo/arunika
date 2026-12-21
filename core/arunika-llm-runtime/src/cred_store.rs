@@ -8,6 +8,148 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+pub const ANTIGRAVITY_IDE_VERSION: &str = "2.33.0";
+pub const ANTIGRAVITY_IDE_USER_AGENT: &str = "antigravity/hub/2.33.0 darwin/arm64";
+pub const CLAUDE_CLI_VERSION: &str = "2.1.337";
+pub const OPENCODE_CLI_VERSION: &str = "1.18.31";
+pub const OPENCODE_USER_AGENT: &str = "opencode/1.18.31";
+pub const ANTIGRAVITY_LOAD_CODE_ASSIST_URL: &str = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
+pub const ANTIGRAVITY_ONBOARD_USER_URL: &str = "https://cloudcode-pa.googleapis.com/v1internal:onboardUser";
+pub const ANTIGRAVITY_QUOTA_MODELS_URL: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
+pub const ANTIGRAVITY_QUOTA_SUMMARY_URL: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
+const CLAUDE_TOKEN_URL: &str = "https://api.anthropic.com/v1/oauth/token";
+const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+const OPENCODE_CONSOLE_SERVER: &str = "https://opencode.ai/console";
+const OPENCODE_CLIENT_ID: &str = "opencode-cli";
+const KIRO_ISSUER_URL: &str = "https://identitycenter.amazonaws.com/ssoins-722374e8c3c8e6c6";
+
+pub fn antigravity_oauth_client() -> (String, String) {
+    let cid = std::env::var("ANTIGRAVITY_OAUTH_CLIENT_ID")
+        .or_else(|_| std::env::var("ARUNIKA_ANTIGRAVITY_CLIENT_ID"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default();
+    let csec = std::env::var("ANTIGRAVITY_OAUTH_CLIENT_SECRET")
+        .or_else(|_| std::env::var("ARUNIKA_ANTIGRAVITY_CLIENT_SECRET"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default();
+    (cid, csec)
+}
+
+pub fn antigravity_platform_enum() -> u8 {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => 2,
+        ("macos", _) => 1,
+        ("linux", "aarch64") => 4,
+        ("linux", _) => 3,
+        ("windows", _) => 5,
+        _ => 0,
+    }
+}
+
+pub fn antigravity_client_metadata() -> Value {
+    json!({
+        "ideType": 9,
+        "platform": antigravity_platform_enum(),
+        "pluginType": 2
+    })
+}
+
+pub fn is_valid_aws_region(region: &str) -> bool {
+    let parts: Vec<&str> = region.split('-').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    parts[0].len() == 2
+        && parts[0].bytes().all(|b| b.is_ascii_lowercase())
+        && !parts[1].is_empty()
+        && parts[1].bytes().all(|b| b.is_ascii_lowercase())
+        && matches!(parts[2].len(), 1..=2)
+        && parts[2].bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn is_loopback_origin(origin: &str) -> bool {
+    let o = origin.trim();
+    if o.is_empty() {
+        return true;
+    }
+    let rest = if let Some(r) = o.strip_prefix("http://127.0.0.1") {
+        r
+    } else if let Some(r) = o.strip_prefix("http://localhost") {
+        r
+    } else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(port) = rest.strip_prefix(':') else {
+        return false;
+    };
+    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn split_claude_code_state(code: &str, fallback_state: &str) -> (String, String) {
+    if let Some((c, s)) = code.split_once('#') {
+        let st = if s.is_empty() { fallback_state } else { s };
+        (c.to_string(), st.to_string())
+    } else {
+        (code.to_string(), fallback_state.to_string())
+    }
+}
+
+pub fn parse_callback_request(req_str: &str) -> (Option<String>, Option<String>, bool) {
+    let mut origin_ok = true;
+    for line in req_str.lines().skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, val)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("origin") {
+                origin_ok = is_loopback_origin(val);
+            }
+        }
+    }
+    let first_line = req_str.lines().next().unwrap_or("");
+    let path_part = first_line.split_whitespace().nth(1).unwrap_or("");
+    let mut code_opt = None;
+    let mut state_opt = None;
+    if let Some((_, query)) = path_part.split_once('?') {
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                let decoded = arunika_contracts::paths::urlencoding_decode(v);
+                if k == "code" {
+                    code_opt = Some(decoded);
+                } else if k == "state" {
+                    state_opt = Some(decoded);
+                }
+            }
+        }
+    }
+    (code_opt, state_opt, origin_ok)
+}
+
+pub fn extract_cloudcode_project_id(val: Option<&Value>) -> Option<String> {
+    val.and_then(|v| {
+        v.as_str()
+            .map(|s| s.trim().to_string())
+            .or_else(|| v.get("id").and_then(|x| x.as_str()).map(|s| s.trim().to_string()))
+    })
+    .filter(|s| !s.is_empty())
+}
+
+pub fn refresh_lead_ms(source: &str) -> u64 {
+    match source {
+        "claude" => 4 * 60 * 60 * 1000,
+        "codex" => 10 * 60 * 1000,
+        _ => 5 * 60 * 1000,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialEntry {
@@ -18,6 +160,8 @@ pub struct CredentialEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
@@ -27,6 +171,8 @@ pub struct CredentialEntry {
     pub region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_arn: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,6 +306,9 @@ fn save_store_to_path(path: &std::path::Path, store: &CredentialStore) {
         if let Some(ref rt) = entry.refresh_token {
             obj.insert("refreshToken".to_string(), Value::String(rt.clone()));
         }
+        if let Some(ref it) = entry.id_token {
+            obj.insert("idToken".to_string(), Value::String(it.clone()));
+        }
         if let Some(exp) = entry.expires_at {
             obj.insert("expiresAt".to_string(), json!(exp));
         }
@@ -174,6 +323,9 @@ fn save_store_to_path(path: &std::path::Path, store: &CredentialStore) {
         }
         if let Some(ref parn) = entry.profile_arn {
             obj.insert("profileArn".to_string(), Value::String(parn.clone()));
+        }
+        if let Some(ref pid) = entry.project_id {
+            obj.insert("projectId".to_string(), Value::String(pid.clone()));
         }
         if let Some(ref aid) = entry.account_id {
             obj.insert("accountId".to_string(), Value::String(aid.clone()));
@@ -386,6 +538,12 @@ fn harvest_codex() -> Option<CredentialEntry> {
         .pointer("/tokens/refresh_token")
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
+    let id_token = data
+        .pointer("/tokens/id_token")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let (account_email, account_id, plan) =
+        extract_codex_claims(id_token.as_deref(), &access_token);
 
     let expires_at = decode_jwt_payload(&access_token)
         .and_then(|p| p.get("exp").and_then(|v| v.as_u64()))
@@ -395,11 +553,14 @@ fn harvest_codex() -> Option<CredentialEntry> {
         source: "codex".to_string(),
         access_token,
         refresh_token,
+        id_token,
         expires_at,
         client_id: None,
         client_secret: None,
         region: None,
-        account_info: None,
+        account_id,
+        account_email,
+        account_info: plan.map(|p| format!("ChatGPT {}", p)),
         updated_at: now_iso(),
         auto_harvested: true,
         ..Default::default()
@@ -674,6 +835,17 @@ pub fn harvest_all() -> HashMap<String, bool> {
     })
 }
 
+fn refresh_lock_for(source: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(source.to_string())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
 pub async fn ensure_fresh_credential(source: &str) -> Option<CredentialEntry> {
     if is_signed_out(source) {
         return None;
@@ -685,16 +857,24 @@ pub async fn ensure_fresh_credential(source: &str) -> Option<CredentialEntry> {
     }
     let entry = entry?;
 
-    if source == "opencode" {
+    let lead = refresh_lead_ms(source);
+    if !is_expired(&entry, lead) {
         return Some(entry);
     }
 
-    if !is_expired(&entry, 5 * 60 * 1000) {
+    if source == "opencode" && entry.refresh_token.is_none() {
         return Some(entry);
     }
 
-    if let Some(refreshed) = refresh_credential_source(source, &entry).await {
-        return Some(refreshed);
+    let lock = refresh_lock_for(source);
+    let _guard = lock.lock().await;
+    if let Some(latest) = get_credential(source) {
+        if !is_expired(&latest, lead) {
+            return Some(latest);
+        }
+        if let Some(refreshed) = refresh_credential_source_inner(source, &latest).await {
+            return Some(refreshed);
+        }
     }
 
     harvest_all();
@@ -713,6 +893,124 @@ pub async fn refresh_credential_source(
     source: &str,
     entry: &CredentialEntry,
 ) -> Option<CredentialEntry> {
+    let lock = refresh_lock_for(source);
+    let _guard = lock.lock().await;
+    refresh_credential_source_inner(source, entry).await
+}
+
+pub async fn load_antigravity_code_assist(
+    client: &reqwest::Client,
+    access_token: &str,
+) -> Option<Value> {
+    let resp = client
+        .post(ANTIGRAVITY_LOAD_CODE_ASSIST_URL)
+        .header("Authorization", format!("Bearer {}", access_token))
+        .header("Content-Type", "application/json")
+        .header("User-Agent", ANTIGRAVITY_IDE_USER_AGENT)
+        .header("x-request-source", "local")
+        .json(&json!({
+            "metadata": antigravity_client_metadata(),
+            "mode": 1
+        }))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json::<Value>().await.ok()
+}
+
+pub async fn onboard_antigravity_user(
+    client: &reqwest::Client,
+    access_token: &str,
+    tier_id: &str,
+) -> Option<String> {
+    let metadata = antigravity_client_metadata();
+    for _ in 0..5 {
+        let resp = match client
+            .post(ANTIGRAVITY_ONBOARD_USER_URL)
+            .header("Authorization", format!("Bearer {}", access_token))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", ANTIGRAVITY_IDE_USER_AGENT)
+            .header("x-request-source", "local")
+            .json(&json!({
+                "tier_id": tier_id,
+                "metadata": metadata
+            }))
+            .timeout(std::time::Duration::from_secs(15))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(_) => return None,
+        };
+        let status = resp.status();
+        if status.is_success() {
+            if let Ok(data) = resp.json::<Value>().await {
+                if data.get("done").and_then(|v| v.as_bool()) == Some(true) {
+                    return extract_cloudcode_project_id(
+                        data.pointer("/response/cloudaicompanionProject"),
+                    );
+                }
+            }
+        } else if status.as_u16() != 429 && status.as_u16() < 500 {
+            return None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2000)).await;
+    }
+    None
+}
+
+fn extract_codex_claims(id_token: Option<&str>, access_token: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let id_payload = id_token.and_then(decode_jwt_payload);
+    let at_payload = decode_jwt_payload(access_token);
+    let email = id_payload
+        .as_ref()
+        .and_then(|p| p.get("email").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .or_else(|| {
+            at_payload.as_ref().and_then(|p| {
+                p.get("email")
+                    .or_else(|| p.pointer("/https:~1~1api.openai.com~1profile/email"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            })
+        });
+    let account_id = id_payload
+        .as_ref()
+        .and_then(|p| {
+            p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .or_else(|| {
+            at_payload.as_ref().and_then(|p| {
+                p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            })
+        });
+    let plan = id_payload
+        .as_ref()
+        .and_then(|p| {
+            p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_plan_type")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        })
+        .or_else(|| {
+            at_payload.as_ref().and_then(|p| {
+                p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_plan_type")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            })
+        });
+    (email, account_id, plan)
+}
+
+async fn refresh_credential_source_inner(
+    source: &str,
+    entry: &CredentialEntry,
+) -> Option<CredentialEntry> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
@@ -720,6 +1018,74 @@ pub async fn refresh_credential_source(
 
     match source {
         "antigravity" => {
+            if let Some(ref rt) = entry.refresh_token {
+                let (client_id, client_secret) = antigravity_oauth_client();
+                let cid = entry
+                    .client_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&client_id);
+                let csec = entry
+                    .client_secret
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&client_secret);
+                if !cid.is_empty() && !csec.is_empty() {
+                    let form_body = format!(
+                        "grant_type=refresh_token&refresh_token={}&client_id={}&client_secret={}",
+                        url_encode(rt),
+                        url_encode(cid),
+                        url_encode(csec)
+                    );
+                    if let Ok(resp) = client
+                        .post("https://oauth2.googleapis.com/token")
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .header("Accept", "application/json")
+                        .body(form_body)
+                        .send()
+                        .await
+                    {
+                        if resp.status().is_success() {
+                            if let Ok(data) = resp.json::<Value>().await {
+                                if let Some(new_at) = data.get("access_token").and_then(|v| v.as_str()) {
+                                    let new_rt = data
+                                        .get("refresh_token")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string())
+                                        .or_else(|| entry.refresh_token.clone());
+                                    let expires_in = data
+                                        .get("expires_in")
+                                        .and_then(|v| v.as_u64())
+                                        .unwrap_or(3600);
+                                    let updated = CredentialEntry {
+                                        source: "antigravity".to_string(),
+                                        access_token: new_at.to_string(),
+                                        refresh_token: new_rt,
+                                        id_token: data
+                                            .get("id_token")
+                                            .and_then(|v| v.as_str())
+                                            .map(|s| s.to_string())
+                                            .or_else(|| entry.id_token.clone()),
+                                        expires_at: Some(now_ms() + expires_in * 1000),
+                                        client_id: Some(cid.to_string()),
+                                        client_secret: Some(csec.to_string()),
+                                        region: None,
+                                        profile_arn: None,
+                                        project_id: entry.project_id.clone(),
+                                        account_id: entry.account_id.clone(),
+                                        account_email: entry.account_email.clone(),
+                                        account_info: entry.account_info.clone(),
+                                        updated_at: now_iso(),
+                                        auto_harvested: entry.auto_harvested,
+                                    };
+                                    set_credential(updated.clone());
+                                    return Some(updated);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(fresh) = harvest_antigravity() {
                 if !is_expired(&fresh, 60_000) {
                     set_credential(fresh.clone());
@@ -757,6 +1123,9 @@ pub async fn refresh_credential_source(
             let csec_opt = cur.client_secret.as_ref();
             let rt_opt = cur.refresh_token.as_ref();
             let region = cur.region.as_deref().unwrap_or("us-east-1");
+            if !is_valid_aws_region(region) {
+                return None;
+            }
             let url = format!("https://oidc.{}.amazonaws.com/token", region);
 
             if let (Some(cid), Some(csec), Some(rt)) = (cid_opt, csec_opt, rt_opt) {
@@ -788,11 +1157,13 @@ pub async fn refresh_credential_source(
                                     source: "kiro".to_string(),
                                     access_token: new_at.to_string(),
                                     refresh_token: new_rt,
+                                    id_token: cur.id_token.clone(),
                                     expires_at: Some(now_ms() + expires_in * 1000),
                                     client_id: Some(cid.clone()),
                                     client_secret: Some(csec.clone()),
                                     region: Some(region.to_string()),
                                     profile_arn: cur.profile_arn.clone(),
+                                    project_id: None,
                                     account_id: cur.account_id.clone(),
                                     account_email: cur.account_email.clone(),
                                     account_info: cur.account_info.clone(),
@@ -818,13 +1189,17 @@ pub async fn refresh_credential_source(
         }
         "codex" => {
             let rt = entry.refresh_token.as_ref()?;
+            let form_body = format!(
+                "grant_type=refresh_token&refresh_token={}&client_id={}&scope={}",
+                url_encode(rt),
+                url_encode(CODEX_CLIENT_ID),
+                url_encode("openid profile email offline_access")
+            );
             let resp = client
                 .post("https://auth.openai.com/oauth/token")
-                .json(&json!({
-                    "grant_type": "refresh_token",
-                    "refresh_token": rt,
-                    "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
-                }))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Accept", "application/json")
+                .body(form_body)
                 .send()
                 .await
                 .ok()?;
@@ -841,6 +1216,12 @@ pub async fn refresh_credential_source(
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
                 .or_else(|| entry.refresh_token.clone());
+            let new_id_token = data
+                .get("id_token")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| entry.id_token.clone());
+            let (email, account_id, plan) = extract_codex_claims(new_id_token.as_deref(), &new_at);
             let expires_at = decode_jwt_payload(&new_at)
                 .and_then(|p| p.get("exp").and_then(|v| v.as_u64()))
                 .map(|exp| exp * 1000)
@@ -853,14 +1234,18 @@ pub async fn refresh_credential_source(
                 source: "codex".to_string(),
                 access_token: new_at,
                 refresh_token: new_rt,
+                id_token: new_id_token,
                 expires_at,
                 client_id: None,
                 client_secret: None,
                 region: None,
                 profile_arn: entry.profile_arn.clone(),
-                account_id: entry.account_id.clone(),
-                account_email: entry.account_email.clone(),
-                account_info: entry.account_info.clone(),
+                project_id: None,
+                account_id: account_id.or_else(|| entry.account_id.clone()),
+                account_email: email.or_else(|| entry.account_email.clone()),
+                account_info: plan
+                    .map(|p| format!("ChatGPT {}", p))
+                    .or_else(|| entry.account_info.clone()),
                 updated_at: now_iso(),
                 auto_harvested: entry.auto_harvested,
             };
@@ -870,11 +1255,12 @@ pub async fn refresh_credential_source(
         "claude" => {
             let rt = entry.refresh_token.as_ref()?;
             let resp = client
-                .post("https://console.anthropic.com/v1/oauth/token")
+                .post(CLAUDE_TOKEN_URL)
+                .header("Accept", "application/json")
                 .json(&json!({
                     "grant_type": "refresh_token",
                     "refresh_token": rt,
-                    "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+                    "client_id": CLAUDE_CLIENT_ID,
                 }))
                 .send()
                 .await
@@ -900,11 +1286,65 @@ pub async fn refresh_credential_source(
                 source: "claude".to_string(),
                 access_token: new_at,
                 refresh_token: new_rt,
+                id_token: entry.id_token.clone(),
                 expires_at: Some(now_ms() + expires_in * 1000),
                 client_id: None,
                 client_secret: None,
                 region: None,
                 profile_arn: entry.profile_arn.clone(),
+                project_id: None,
+                account_id: entry.account_id.clone(),
+                account_email: entry.account_email.clone(),
+                account_info: entry.account_info.clone(),
+                updated_at: now_iso(),
+                auto_harvested: entry.auto_harvested,
+            };
+            set_credential(updated.clone());
+            Some(updated)
+        }
+        "opencode" => {
+            let rt = entry.refresh_token.as_ref()?;
+            let resp = client
+                .post(format!("{}/auth/device/token", OPENCODE_CONSOLE_SERVER))
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("User-Agent", OPENCODE_USER_AGENT)
+                .json(&json!({
+                    "grant_type": "refresh_token",
+                    "refresh_token": rt,
+                    "client_id": OPENCODE_CLIENT_ID
+                }))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let data: Value = resp.json().await.ok()?;
+            let new_at = data
+                .get("access_token")
+                .and_then(|v| v.as_str())?
+                .to_string();
+            let new_rt = data
+                .get("refresh_token")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+                .or_else(|| entry.refresh_token.clone());
+            let expires_in = data
+                .get("expires_in")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(3600);
+            let updated = CredentialEntry {
+                source: "opencode".to_string(),
+                access_token: new_at,
+                refresh_token: new_rt,
+                id_token: entry.id_token.clone(),
+                expires_at: Some(now_ms() + expires_in * 1000),
+                client_id: None,
+                client_secret: None,
+                region: None,
+                profile_arn: None,
+                project_id: None,
                 account_id: entry.account_id.clone(),
                 account_email: entry.account_email.clone(),
                 account_info: entry.account_info.clone(),
@@ -1196,9 +1636,380 @@ fn url_encode(s: &str) -> String {
 pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Value, String> {
     let request_id = gen_id("oauth");
     let target_str = target.to_string();
+    clear_signed_out(target);
+
+    if target == "antigravity" {
+        let (client_id, client_secret) = antigravity_oauth_client();
+        if client_id.is_empty() || client_secret.is_empty() {
+            return Err(
+                "ANTIGRAVITY_OAUTH_CLIENT_ID and ANTIGRAVITY_OAUTH_CLIENT_SECRET are not configured. Set them in the environment or sign in via 'agy login'."
+                    .to_string(),
+            );
+        }
+        let state = gen_id("st");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| format!("Failed to bind local OAuth callback port: {}", e))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let redirect_uri = format!("http://localhost:{}/callback", port);
+        let scopes = [
+            "https://www.googleapis.com/auth/cloud-platform",
+            "https://www.googleapis.com/auth/userinfo.email",
+            "https://www.googleapis.com/auth/userinfo.profile",
+            "https://www.googleapis.com/auth/cclog",
+            "https://www.googleapis.com/auth/experimentsandconfigs",
+        ]
+        .join(" ");
+        let auth_url = format!(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&response_type=code&redirect_uri={}&scope={}&state={}&access_type=offline&prompt=consent",
+            url_encode(&client_id),
+            url_encode(&redirect_uri),
+            url_encode(&scopes),
+            url_encode(&state)
+        );
+
+        update_oauth_result(OauthResult {
+            request_id: request_id.clone(),
+            target: target_str.clone(),
+            status: "pending".to_string(),
+            message: "Waiting for Google OAuth login in browser...".to_string(),
+            auth_url: Some(auth_url.clone()),
+            updated_at: now_ms(),
+        });
+
+        if open_browser {
+            open_browser_url(&auth_url);
+        }
+
+        let req_id_clone = request_id.clone();
+        let redirect_clone = redirect_uri.clone();
+        tokio::spawn(async move {
+            let accept_res = tokio::time::timeout(
+                std::time::Duration::from_secs(300),
+                listener.accept(),
+            )
+            .await;
+
+            if let Ok(Ok((mut stream, _))) = accept_res {
+                let mut buf = vec![0u8; 4096];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let (code_opt, state_opt, origin_ok) = parse_callback_request(&req_str);
+                let state_ok = state_opt.as_deref() == Some(state.as_str());
+
+                if !origin_ok || !state_ok || code_opt.is_none() {
+                    let html = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><body style=\"background:#0c0c0e;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"text-align:center;padding:32px;border:1px solid #27272a;border-radius:16px\"><h2>OAuth Failed</h2><p style=\"color:#a1a1aa\">Invalid callback state or origin.</p></div></body></html>";
+                    let _ = stream.write_all(html.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                    update_oauth_result(OauthResult {
+                        request_id: req_id_clone,
+                        target: "antigravity".to_string(),
+                        status: "error".to_string(),
+                        message: "OAuth callback validation failed.".to_string(),
+                        auth_url: None,
+                        updated_at: now_ms(),
+                    });
+                    return;
+                }
+
+                let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><body style=\"background:#0c0c0e;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"text-align:center;padding:32px;border:1px solid #27272a;border-radius:16px\"><h2>Signed in to Arunika</h2><p style=\"color:#a1a1aa\">You can close this tab and return to Arunika.</p><script>setTimeout(()=>window.close(),1200)</script></div></body></html>";
+                let _ = stream.write_all(html.as_bytes()).await;
+                let _ = stream.shutdown().await;
+
+                let code = code_opt.unwrap_or_default();
+                let http = reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(20))
+                    .build()
+                    .unwrap_or_default();
+                let form_body = format!(
+                    "grant_type=authorization_code&client_id={}&client_secret={}&code={}&redirect_uri={}",
+                    url_encode(&client_id),
+                    url_encode(&client_secret),
+                    url_encode(&code),
+                    url_encode(&redirect_clone)
+                );
+                if let Ok(resp) = http
+                    .post("https://oauth2.googleapis.com/token")
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .header("Accept", "application/json")
+                    .body(form_body)
+                    .send()
+                    .await
+                {
+                    if resp.status().is_success() {
+                        if let Ok(tok_json) = resp.json::<Value>().await {
+                            if let Some(at) = tok_json.get("access_token").and_then(|v| v.as_str()) {
+                                let rt = tok_json
+                                    .get("refresh_token")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
+                                let exp_in = tok_json
+                                    .get("expires_in")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(3600);
+                                let email = match http
+                                    .get("https://www.googleapis.com/oauth2/v1/userinfo?alt=json")
+                                    .header("Authorization", format!("Bearer {}", at))
+                                    .header("x-request-source", "local")
+                                    .send()
+                                    .await
+                                {
+                                    Ok(ur) if ur.status().is_success() => ur
+                                        .json::<Value>()
+                                        .await
+                                        .ok()
+                                        .and_then(|u| {
+                                            u.get("email")
+                                                .and_then(|v| v.as_str())
+                                                .map(|s| s.to_string())
+                                        }),
+                                    _ => None,
+                                };
+
+                                let mut project_id = None;
+                                let mut tier_id = "legacy-tier".to_string();
+                                if let Some(load_data) = load_antigravity_code_assist(&http, at).await {
+                                    project_id = extract_cloudcode_project_id(
+                                        load_data.get("cloudaicompanionProject"),
+                                    );
+                                    if let Some(tiers) = load_data
+                                        .get("allowedTiers")
+                                        .and_then(|v| v.as_array())
+                                    {
+                                        for tier in tiers {
+                                            if tier.get("isDefault").and_then(|v| v.as_bool())
+                                                == Some(true)
+                                            {
+                                                if let Some(tid) =
+                                                    tier.get("id").and_then(|v| v.as_str())
+                                                {
+                                                    tier_id = tid.trim().to_string();
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if project_id.is_none() {
+                                    project_id = onboard_antigravity_user(&http, at, &tier_id).await;
+                                }
+
+                                let info = email
+                                    .clone()
+                                    .or_else(|| Some("Google Antigravity".to_string()));
+                                set_credential(CredentialEntry {
+                                    source: "antigravity".to_string(),
+                                    access_token: at.to_string(),
+                                    refresh_token: rt,
+                                    id_token: tok_json
+                                        .get("id_token")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string()),
+                                    expires_at: Some(now_ms() + exp_in * 1000),
+                                    client_id: Some(client_id.clone()),
+                                    client_secret: Some(client_secret.clone()),
+                                    project_id,
+                                    account_email: email,
+                                    account_info: info,
+                                    updated_at: now_iso(),
+                                    auto_harvested: false,
+                                    ..Default::default()
+                                });
+                                register_local_cli_to_config(20188);
+                                update_oauth_result(OauthResult {
+                                    request_id: req_id_clone,
+                                    target: "antigravity".to_string(),
+                                    status: "success".to_string(),
+                                    message: "Signed in to Google Antigravity via browser OAuth!"
+                                        .to_string(),
+                                    auth_url: None,
+                                    updated_at: now_ms(),
+                                });
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            update_oauth_result(OauthResult {
+                request_id: req_id_clone,
+                target: "antigravity".to_string(),
+                status: "error".to_string(),
+                message: "Google OAuth callback failed or timed out.".to_string(),
+                auth_url: None,
+                updated_at: now_ms(),
+            });
+        });
+
+        return Ok(json!({
+            "requestId": request_id,
+            "target": target_str,
+            "authUrl": auth_url
+        }));
+    }
+
+    if target == "opencode" {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let dev_resp = client
+            .post(format!("{}/auth/device/code", OPENCODE_CONSOLE_SERVER))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .header("User-Agent", OPENCODE_USER_AGENT)
+            .json(&json!({
+                "client_id": OPENCODE_CLIENT_ID,
+                "supports_org_scope": true
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("OpenCode device sign-in failed: {}", e))?;
+        if !dev_resp.status().is_success() {
+            return Err(format!(
+                "OpenCode device sign-in returned HTTP {}",
+                dev_resp.status()
+            ));
+        }
+        let dev_json: Value = dev_resp.json().await.map_err(|e| e.to_string())?;
+        let device_code = dev_json
+            .get("device_code")
+            .and_then(|v| v.as_str())
+            .ok_or("Missing device_code")?
+            .to_string();
+        let raw_url = dev_json
+            .get("verification_uri_complete")
+            .or_else(|| dev_json.get("verification_uri"))
+            .and_then(|v| v.as_str())
+            .ok_or("Missing verification_uri")?;
+        let auth_url = if raw_url.starts_with("http") {
+            raw_url.to_string()
+        } else {
+            format!(
+                "https://opencode.ai/{}",
+                raw_url.trim_start_matches('/')
+            )
+        };
+        let interval_secs = dev_json
+            .get("interval")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(5)
+            .max(2);
+
+        update_oauth_result(OauthResult {
+            request_id: request_id.clone(),
+            target: target_str.clone(),
+            status: "pending".to_string(),
+            message: "Waiting for OpenCode confirmation in browser...".to_string(),
+            auth_url: Some(auth_url.clone()),
+            updated_at: now_ms(),
+        });
+
+        if open_browser {
+            open_browser_url(&auth_url);
+        }
+
+        let req_id_clone = request_id.clone();
+        tokio::spawn(async move {
+            let deadline = now_ms() + 5 * 60 * 1000;
+            while now_ms() < deadline {
+                tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+                let poll = client
+                    .post(format!("{}/auth/device/token", OPENCODE_CONSOLE_SERVER))
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header("User-Agent", OPENCODE_USER_AGENT)
+                    .json(&json!({
+                        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                        "device_code": device_code,
+                        "client_id": OPENCODE_CLIENT_ID
+                    }))
+                    .send()
+                    .await;
+                if let Ok(resp) = poll {
+                    if resp.status().is_success() {
+                        if let Ok(tok_data) = resp.json::<Value>().await {
+                            if let Some(at) = tok_data.get("access_token").and_then(|v| v.as_str()) {
+                                let rt = tok_data
+                                    .get("refresh_token")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
+                                let exp_in = tok_data
+                                    .get("expires_in")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(3600);
+                                let user_json = match client
+                                    .get(format!("{}/api/user", OPENCODE_CONSOLE_SERVER))
+                                    .header("Authorization", format!("Bearer {}", at))
+                                    .header("Accept", "application/json")
+                                    .header("User-Agent", OPENCODE_USER_AGENT)
+                                    .send()
+                                    .await
+                                {
+                                    Ok(ur) if ur.status().is_success() => {
+                                        ur.json::<Value>().await.ok()
+                                    }
+                                    _ => None,
+                                };
+                                let email = user_json
+                                    .as_ref()
+                                    .and_then(|u| u.get("email").and_then(|v| v.as_str()))
+                                    .map(|s| s.to_string());
+                                let account_id = user_json
+                                    .as_ref()
+                                    .and_then(|u| u.get("id").and_then(|v| v.as_str()))
+                                    .map(|s| s.to_string());
+                                set_credential(CredentialEntry {
+                                    source: "opencode".to_string(),
+                                    access_token: at.to_string(),
+                                    refresh_token: rt,
+                                    expires_at: Some(now_ms() + exp_in * 1000),
+                                    account_id,
+                                    account_email: email.clone(),
+                                    account_info: email
+                                        .or_else(|| Some("OpenCode Console".to_string())),
+                                    updated_at: now_iso(),
+                                    auto_harvested: false,
+                                    ..Default::default()
+                                });
+                                register_local_cli_to_config(20188);
+                                update_oauth_result(OauthResult {
+                                    request_id: req_id_clone,
+                                    target: "opencode".to_string(),
+                                    status: "success".to_string(),
+                                    message: "Signed in to OpenCode via browser OAuth!".to_string(),
+                                    auth_url: None,
+                                    updated_at: now_ms(),
+                                });
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            update_oauth_result(OauthResult {
+                request_id: req_id_clone,
+                target: "opencode".to_string(),
+                status: "error".to_string(),
+                message: "OpenCode OAuth timed out.".to_string(),
+                auth_url: None,
+                updated_at: now_ms(),
+            });
+        });
+
+        return Ok(json!({
+            "requestId": request_id,
+            "target": target_str,
+            "authUrl": auth_url
+        }));
+    }
 
     if target == "kiro" {
         let region = "us-east-1";
+        if !is_valid_aws_region(region) {
+            return Err("Invalid AWS region".to_string());
+        }
         let oidc_base = format!("https://oidc.{}.amazonaws.com", region);
         let start_url = "https://view.awsapps.com/start";
         let scopes = vec![
@@ -1217,10 +2028,11 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
         let reg_resp = client
             .post(format!("{}/client/register", oidc_base))
             .json(&json!({
-                "clientName": "Kiro IDE",
+                "clientName": "kiro-oauth-client",
                 "clientType": "public",
                 "scopes": scopes,
-                "grantTypes": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"]
+                "grantTypes": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
+                "issuerUrl": KIRO_ISSUER_URL
             }))
             .send()
             .await
@@ -1324,6 +2136,10 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
                                     client_id: Some(client_id.clone()),
                                     client_secret: Some(client_secret.clone()),
                                     region: Some(region.to_string()),
+                                    profile_arn: tok_data
+                                        .get("profileArn")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string()),
                                     account_info: Some("AWS Builder ID".to_string()),
                                     updated_at: now_iso(),
                                     auto_harvested: false,
@@ -1387,14 +2203,14 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
             (
                 "https://auth.openai.com/oauth/authorize",
                 "https://auth.openai.com/oauth/token",
-                "app_EMoamEEZ73f0CkXaXp7hrann",
-                "openid profile email offline_access api.connectors.read api.connectors.invoke",
+                CODEX_CLIENT_ID,
+                "openid profile email offline_access",
             )
         } else {
             (
                 "https://claude.ai/oauth/authorize",
-                "https://console.anthropic.com/v1/oauth/token",
-                "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+                CLAUDE_TOKEN_URL,
+                CLAUDE_CLIENT_ID,
                 "org:create_api_key user:profile user:inference",
             )
         };
@@ -1409,7 +2225,7 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
             url_encode(&challenge)
         );
         if target == "codex" {
-            auth_url.push_str("&id_token_add_organizations=true&codex_cli_simplified_flow=true");
+            auth_url.push_str("&id_token_add_organizations=true&codex_cli_simplified_flow=true&originator=codex_cli_rs");
         } else {
             auth_url.push_str("&code=true");
         }
@@ -1444,17 +2260,25 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
                 let mut buf = vec![0u8; 4096];
                 let n = stream.read(&mut buf).await.unwrap_or(0);
                 let req_str = String::from_utf8_lossy(&buf[..n]);
-                let first_line = req_str.lines().next().unwrap_or("");
-                let path_part = first_line.split_whitespace().nth(1).unwrap_or("");
-                let mut code_opt = None;
-                if let Some((_, query)) = path_part.split_once('?') {
-                    for pair in query.split('&') {
-                        if let Some((k, v)) = pair.split_once('=') {
-                            if k == "code" {
-                                code_opt = Some(v.to_string());
-                            }
-                        }
-                    }
+                let (code_opt, state_opt, origin_ok) = parse_callback_request(&req_str);
+                let state_ok = state_opt
+                    .as_deref()
+                    .map(|s| s == state.as_str())
+                    .unwrap_or(target_clone == "claude");
+
+                if !origin_ok || !state_ok || code_opt.is_none() {
+                    let html = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><body style=\"background:#0c0c0e;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"text-align:center;padding:32px;border:1px solid #27272a;border-radius:16px\"><h2>OAuth Failed</h2><p style=\"color:#a1a1aa\">Invalid callback state or origin.</p></div></body></html>";
+                    let _ = stream.write_all(html.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                    update_oauth_result(OauthResult {
+                        request_id: req_id_clone,
+                        target: target_clone,
+                        status: "error".to_string(),
+                        message: "OAuth callback validation failed.".to_string(),
+                        auth_url: None,
+                        updated_at: now_ms(),
+                    });
+                    return;
                 }
 
                 let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<!DOCTYPE html><html><body style=\"background:#0c0c0e;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"text-align:center;padding:32px;border:1px solid #27272a;border-radius:16px\"><h2>Signed in to Arunika</h2><p style=\"color:#a1a1aa\">You can close this tab and return to Arunika.</p><script>setTimeout(()=>window.close(),1200)</script></div></body></html>";
@@ -1464,14 +2288,16 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
                 if let Some(code) = code_opt {
                     let http = reqwest::Client::new();
                     let tok_res = if target_clone == "claude" {
+                        let (auth_code, resolved_state) = split_claude_code_state(&code, &state);
                         http.post(&token_ep_str)
+                            .header("Accept", "application/json")
                             .json(&json!({
                                 "grant_type": "authorization_code",
                                 "client_id": client_id_str,
-                                "code": code,
+                                "code": auth_code,
                                 "redirect_uri": redirect_clone,
                                 "code_verifier": verifier,
-                                "state": state
+                                "state": resolved_state
                             }))
                             .send()
                             .await
@@ -1485,6 +2311,7 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
                         );
                         http.post(&token_ep_str)
                             .header("Content-Type", "application/x-www-form-urlencoded")
+                            .header("Accept", "application/json")
                             .body(form_body)
                             .send()
                             .await
@@ -1500,24 +2327,36 @@ pub async fn start_oauth_session(target: &str, open_browser: bool) -> Result<Val
                                         .get("refresh_token")
                                         .and_then(|v| v.as_str())
                                         .map(|s| s.to_string());
+                                    let id_token = tok_json
+                                        .get("id_token")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string());
                                     let exp_in = tok_json
                                         .get("expires_in")
                                         .and_then(|v| v.as_u64())
                                         .unwrap_or(3600);
-                                    let email = decode_jwt_payload(at).and_then(|p| {
-                                        p.get("email")
-                                            .or_else(|| {
-                                                p.pointer("/https:~1~1api.openai.com~1profile/email")
-                                            })
-                                            .and_then(|v| v.as_str())
-                                            .map(|s| s.to_string())
-                                    });
+                                    let (email, account_id, plan) = if target_clone == "codex" {
+                                        extract_codex_claims(id_token.as_deref(), at)
+                                    } else {
+                                        (
+                                            decode_jwt_payload(at).and_then(|p| {
+                                                p.get("email")
+                                                    .and_then(|v| v.as_str())
+                                                    .map(|s| s.to_string())
+                                            }),
+                                            None,
+                                            None,
+                                        )
+                                    };
                                     set_credential(CredentialEntry {
                                         source: target_clone.clone(),
                                         access_token: at.to_string(),
                                         refresh_token: rt,
+                                        id_token,
                                         expires_at: Some(now_ms() + exp_in * 1000),
+                                        account_id,
                                         account_email: email,
+                                        account_info: plan.map(|p| format!("ChatGPT {}", p)),
                                         updated_at: now_iso(),
                                         auto_harvested: false,
                                         ..Default::default()
@@ -1886,6 +2725,91 @@ mod tests {
         let reloaded = load_store_from_path(&path);
         assert!(!reloaded.entries.contains_key("antigravity"));
         assert!(reloaded.signed_out.contains("antigravity"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oauth_helpers_match_9router_contracts() {
+        let meta = antigravity_client_metadata();
+        assert_eq!(meta["ideType"], json!(9));
+        assert_eq!(meta["pluginType"], json!(2));
+        assert!(meta["platform"].as_u64().unwrap() <= 5);
+
+        assert!(is_valid_aws_region("us-east-1"));
+        assert!(is_valid_aws_region("eu-central-1"));
+        assert!(!is_valid_aws_region("us-east-1/evil"));
+        assert!(!is_valid_aws_region("invalid"));
+
+        assert!(is_loopback_origin(""));
+        assert!(is_loopback_origin("http://127.0.0.1:4096"));
+        assert!(is_loopback_origin("http://localhost:1455"));
+        assert!(!is_loopback_origin("https://evil.example"));
+        assert!(!is_loopback_origin("http://localhost.evil.com"));
+
+        assert_eq!(
+            split_claude_code_state("abc123#st_xyz", "fallback"),
+            ("abc123".to_string(), "st_xyz".to_string())
+        );
+        assert_eq!(
+            split_claude_code_state("abc123", "fallback"),
+            ("abc123".to_string(), "fallback".to_string())
+        );
+
+        let (code, state, origin_ok) = parse_callback_request(
+            "GET /callback?code=c%231&state=s_ok HTTP/1.1\r\nOrigin: http://localhost:1455\r\n\r\n",
+        );
+        assert_eq!(code.as_deref(), Some("c#1"));
+        assert_eq!(state.as_deref(), Some("s_ok"));
+        assert!(origin_ok);
+
+        let (_, _, bad_origin) = parse_callback_request(
+            "GET /callback?code=x&state=y HTTP/1.1\r\nOrigin: https://attacker.test\r\n\r\n",
+        );
+        assert!(!bad_origin);
+
+        assert_eq!(
+            extract_cloudcode_project_id(Some(&json!({ "id": "proj-1" }))).as_deref(),
+            Some("proj-1")
+        );
+        assert_eq!(
+            extract_cloudcode_project_id(Some(&json!("  proj-2  "))).as_deref(),
+            Some("proj-2")
+        );
+        assert_eq!(extract_cloudcode_project_id(Some(&json!(""))), None);
+
+        assert_eq!(refresh_lead_ms("claude"), 14_400_000);
+        assert_eq!(refresh_lead_ms("codex"), 600_000);
+        assert_eq!(refresh_lead_ms("antigravity"), 300_000);
+    }
+
+    #[test]
+    fn save_store_persists_project_id_and_id_token() {
+        let dir = std::env::temp_dir().join(format!(
+            "arunika_cred_meta_{}",
+            arunika_contracts::paths::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("local-cli-credentials.json");
+
+        let mut store = CredentialStore::default();
+        store.entries.insert(
+            "antigravity".to_string(),
+            CredentialEntry {
+                source: "antigravity".to_string(),
+                access_token: "tok_test_2".to_string(),
+                project_id: Some("gold-thunder-77".to_string()),
+                id_token: Some("id_tok_sample".to_string()),
+                ..Default::default()
+            },
+        );
+        save_store_to_path(&path, &store);
+
+        let reloaded = load_store_from_path(&path);
+        let entry = reloaded.entries.get("antigravity").unwrap();
+        assert_eq!(entry.project_id.as_deref(), Some("gold-thunder-77"));
+        assert_eq!(entry.id_token.as_deref(), Some("id_tok_sample"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

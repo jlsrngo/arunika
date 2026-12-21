@@ -4,7 +4,8 @@ use crate::cred_store::{
     clear_signed_out, decode_jwt_payload, ensure_fresh_credential, fetch_all_quotas,
     fetch_live_quotas_list, get_all_credentials, get_credential, get_oauth_status, harvest_all,
     refresh_credential_source, register_local_cli_to_config, remove_credential, set_credential,
-    start_oauth_session, CredentialEntry,
+    start_oauth_session, CredentialEntry, ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION,
+    ANTIGRAVITY_QUOTA_MODELS_URL,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -130,6 +131,7 @@ pub fn build_discovered_list() -> Vec<Value> {
             "hasRefreshToken": entry.and_then(|e| e.refresh_token.as_ref()).is_some(),
             "isExpired": expired,
             "expiresAt": entry.and_then(|e| e.expires_at),
+            "projectId": entry.and_then(|e| e.project_id.clone()),
             "accountEmail": entry.and_then(|e| e.account_email.clone()).or_else(|| entry.and_then(|e| e.account_info.clone()).filter(|s| s.contains('@'))),
             "region": entry.and_then(|e| e.region.clone()),
             "defaultModel": def_mod,
@@ -207,10 +209,10 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
                 "9router/ComboMaut",
                 "opencode/nemotron-3.5-lightning-free"
             ],
-            "requiresCli": true,
-            "loginMode": "terminal",
+            "requiresCli": false,
+            "loginMode": "browser",
             "supportsAutoConfigure": false,
-            "supportsBrowserLogin": false,
+            "supportsBrowserLogin": true,
             "note": {
                 "text": "Native requests route through OpenCode Zen and can take up to a minute on a cold model. Slow, not stuck.",
                 "textId": "Permintaan native lewat OpenCode Zen bisa sampai semenit saat model baru dipakai. Lambat, bukan macet."
@@ -235,10 +237,10 @@ pub fn build_cli_provider_registry() -> Vec<Value> {
                 "gemini-2.5-flash",
                 "claude-sonnet-4-6"
             ],
-            "requiresCli": true,
-            "loginMode": "terminal",
+            "requiresCli": false,
+            "loginMode": "browser",
             "supportsAutoConfigure": false,
-            "supportsBrowserLogin": false
+            "supportsBrowserLogin": true
         }),
         json!({
             "id": "kiro",
@@ -324,6 +326,7 @@ async fn handle_local_cli_status_inner() -> Response {
                     "autoHarvested": c.auto_harvested,
                     "accountInfo": c.account_info,
                     "accountEmail": c.account_email.clone().or_else(|| c.account_info.clone().filter(|s| s.contains('@'))),
+                    "projectId": c.project_id.clone(),
                     "hasRefreshToken": c.refresh_token.is_some(),
                     "models": cached_models,
                     "quota": quotas.get(s).cloned()
@@ -592,10 +595,12 @@ pub async fn fetch_live_models_for_target(target: &str, force_refresh: bool) -> 
         }
         "antigravity" => {
             match client
-                .post("https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels")
+                .post(ANTIGRAVITY_QUOTA_MODELS_URL)
                 .header("Authorization", format!("Bearer {}", cred.access_token))
                 .header("Content-Type", "application/json")
-                .header("User-Agent", "antigravity/2.0.7 windows/amd64")
+                .header("User-Agent", ANTIGRAVITY_IDE_USER_AGENT)
+                .header("X-Client-Name", "antigravity")
+                .header("X-Client-Version", ANTIGRAVITY_IDE_VERSION)
                 .json(&json!({}))
                 .send()
                 .await
@@ -1154,6 +1159,14 @@ pub async fn handle_local_cli_token(Json(body): Json<Value>) -> Response {
         client_secret: None,
         region: body
             .get("region")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        project_id: body
+            .get("projectId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        id_token: body
+            .get("idToken")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string()),
         account_info: Some("Manual token".to_string()),

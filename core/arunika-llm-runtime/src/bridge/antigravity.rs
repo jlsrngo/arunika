@@ -12,7 +12,10 @@ use super::{
     extract_content_text, make_completion_response_with_reasoning,
     make_sse_response_with_reasoning,
 };
-use crate::cred_store::{ensure_fresh_credential, refresh_credential_source};
+use crate::cred_store::{
+    ensure_fresh_credential, extract_cloudcode_project_id, load_antigravity_code_assist,
+    refresh_credential_source, ANTIGRAVITY_IDE_USER_AGENT,
+};
 use arunika_contracts::paths::gen_id;
 
 static AGY_PROJECT_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -48,51 +51,31 @@ fn map_antigravity_model(model: &str) -> (&str, Option<&'static str>) {
     }
 }
 
-async fn get_antigravity_project_id(access_token: &str) -> String {
+async fn get_antigravity_project_id(access_token: &str, stored_project_id: Option<&str>) -> Option<String> {
+    if let Some(pid) = stored_project_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(pid.to_string());
+    }
     {
         let m = AGY_PROJECT_ID.get_or_init(|| Mutex::new(None));
         if let Ok(guard) = m.lock() {
             if let Some(ref pid) = *guard {
-                return pid.clone();
+                return Some(pid.clone());
             }
         }
     }
 
     let client = super::shared_http_client();
-
-    if let Ok(resp) = client
-        .post("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
-        .header("Authorization", format!("Bearer {}", access_token))
-        .header("Content-Type", "application/json")
-        .header("User-Agent", "antigravity/2.0.7 windows/amd64")
-        .json(&json!({
-            "metadata": {
-                "ideType": "ANTIGRAVITY",
-                "platform": "WINDOWS",
-                "pluginType": "GEMINI"
-            }
-        }))
-        .send()
-        .await
-    {
-        if let Ok(data) = resp.json::<Value>().await {
-            let pid = data
-                .get("cloudaicompanionProject")
-                .and_then(|v| {
-                    v.as_str()
-                        .map(|s| s.to_string())
-                        .or_else(|| v.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()))
-                })
-                .unwrap_or_else(|| "rising-fact-p41fc".to_string());
+    if let Some(data) = load_antigravity_code_assist(&client, access_token).await {
+        if let Some(pid) = extract_cloudcode_project_id(data.get("cloudaicompanionProject")) {
             let m = AGY_PROJECT_ID.get_or_init(|| Mutex::new(None));
             if let Ok(mut guard) = m.lock() {
                 *guard = Some(pid.clone());
             }
-            return pid;
+            return Some(pid);
         }
     }
 
-    "rising-fact-p41fc".to_string()
+    None
 }
 
 pub(crate) async fn handle_antigravity_request(body: Value, model: &str, is_stream: bool) -> Response {
@@ -322,7 +305,15 @@ pub(crate) async fn handle_antigravity_request(body: Value, model: &str, is_stre
         inner_req["tools"] = json!([{ "functionDeclarations": fn_decls }]);
     }
 
-    let project_id = get_antigravity_project_id(&cred.access_token).await;
+    let Some(project_id) =
+        get_antigravity_project_id(&cred.access_token, cred.project_id.as_deref()).await
+    else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": { "message": "Antigravity Cloud Code project ID not available. Reconnect via Google OAuth." } })),
+        )
+            .into_response();
+    };
     let agy_payload = json!({
         "project": project_id,
         "model": upstream_model,
@@ -340,7 +331,7 @@ pub(crate) async fn handle_antigravity_request(body: Value, model: &str, is_stre
         .header("Authorization", format!("Bearer {}", cred.access_token))
         .header("Content-Type", "application/json")
         .header("Accept", "text/event-stream")
-        .header("User-Agent", "antigravity/2.0.7 windows/amd64")
+        .header("User-Agent", ANTIGRAVITY_IDE_USER_AGENT)
         .json(&agy_payload)
         .send()
         .await
@@ -363,7 +354,7 @@ pub(crate) async fn handle_antigravity_request(body: Value, model: &str, is_stre
                 .header("Authorization", format!("Bearer {}", cred.access_token))
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
-                .header("User-Agent", "antigravity/2.0.7 windows/amd64")
+                .header("User-Agent", ANTIGRAVITY_IDE_USER_AGENT)
                 .json(&agy_payload)
                 .send()
                 .await
