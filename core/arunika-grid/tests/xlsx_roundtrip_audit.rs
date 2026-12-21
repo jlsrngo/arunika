@@ -172,3 +172,66 @@ fn detects_warnings_for_unpreserved_ooxml_parts() {
     assert!(warnings.iter().any(|w| w.contains("Pivot tables")));
     assert!(warnings.iter().any(|w| w.contains("VBA macros")));
 }
+
+#[test]
+fn indexed_colors_resolve_standard_and_custom_palette() {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><sheets><sheet name=\"S1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>").unwrap();
+        z.start_file("xl/styles.xml", opts).unwrap();
+        z.write_all(
+            br#"<styleSheet>
+<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><sz val="11"/><name val="Calibri"/><color indexed="10"/></font></fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor indexed="12"/></patternFill></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/></border></borders>
+<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0"/></cellXfs>
+<colors><indexedColors>
+<rgbColor rgb="00000000"/><rgbColor rgb="00FFFFFF"/><rgbColor rgb="00FF0000"/><rgbColor rgb="0000FF00"/>
+<rgbColor rgb="000000FF"/><rgbColor rgb="00FFFF00"/><rgbColor rgb="00FF00FF"/><rgbColor rgb="0000FFFF"/>
+<rgbColor rgb="00000000"/><rgbColor rgb="00FFFFFF"/><rgbColor rgb="00AA1122"/><rgbColor rgb="0000FF00"/>
+<rgbColor rgb="001122CC"/>
+</indexedColors></colors>
+</styleSheet>"#,
+        )
+        .unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        z.write_all(br#"<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>42</v></c></row></sheetData></worksheet>"#)
+            .unwrap();
+        z.finish().unwrap();
+    }
+    let (eng, warnings) = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap();
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    let st = eng.model.get_style(CellRef::new(0, 0)).unwrap();
+    assert_eq!(st.font_color_hex.as_deref(), Some("AA1122"));
+    assert_eq!(st.fill_hex.as_deref(), Some("1122CC"));
+
+    let mut buf2 = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf2);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><sheets><sheet name=\"S1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>").unwrap();
+        z.start_file("xl/styles.xml", opts).unwrap();
+        z.write_all(
+            br#"<styleSheet>
+<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><sz val="11"/><name val="Calibri"/><color indexed="10"/></font></fonts>
+<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+<borders count="1"><border><left/><right/><top/><bottom/></border></borders>
+<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0"/></cellXfs>
+</styleSheet>"#,
+        )
+        .unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        z.write_all(br#"<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>7</v></c></row></sheetData></worksheet>"#)
+            .unwrap();
+        z.finish().unwrap();
+    }
+    let (eng2, w2) = import_xlsx_bytes_with_warnings(&buf2.into_inner()).unwrap();
+    assert!(w2.is_empty());
+    let st2 = eng2.model.get_style(CellRef::new(0, 0)).unwrap();
+    assert_eq!(st2.font_color_hex.as_deref(), Some("FF0000"));
+}

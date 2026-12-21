@@ -2029,9 +2029,48 @@ fn apply_ooxml_tint(hex: &str, tint: f64) -> String {
     format!("{rb:02X}{gb:02X}{bb:02X}")
 }
 
+fn default_indexed_palette() -> Vec<String> {
+    [
+        "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+        "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+        "800000", "008000", "000080", "808000", "800080", "008080", "C0C0C0", "808080",
+        "9999FF", "993366", "FFFFCC", "CCFFFF", "660066", "FF8080", "0066CC", "CCCCFF",
+        "000080", "FF00FF", "FFFF00", "00FFFF", "800080", "800000", "008080", "0000FF",
+        "00CCFF", "CCFFFF", "CCFFCC", "FFFF99", "99CCFF", "FF99CC", "CC99FF", "FFCC99",
+        "3366FF", "33CCCC", "99CC00", "FFCC00", "FF9900", "FF6600", "666699", "969696",
+        "003366", "339966", "003300", "333300", "993300", "993366", "333399", "333333",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
+fn parse_indexed_palette(styles_xml: &str) -> Vec<String> {
+    let mut palette = default_indexed_palette();
+    if let Some(sec) = extract_tag_inner(styles_xml, "indexedColors") {
+        let mut custom = Vec::new();
+        for block in split_top_blocks(sec, "rgbColor") {
+            if let Some(hex) = extract_attr(block, "rgb").and_then(parse_argb_hex) {
+                custom.push(hex);
+            }
+        }
+        if !custom.is_empty() {
+            for (i, hex) in custom.into_iter().enumerate() {
+                if i < palette.len() {
+                    palette[i] = hex;
+                } else {
+                    palette.push(hex);
+                }
+            }
+        }
+    }
+    palette
+}
+
 fn resolve_ooxml_color_full(
     attrs: &str,
     theme_palette: &[String; 12],
+    indexed_palette: &[String],
 ) -> (Option<String>, Option<ThemeColorRef>) {
     if let Some(rgb) = extract_attr(attrs, "rgb").and_then(parse_argb_hex) {
         return (Some(rgb), None);
@@ -2053,10 +2092,24 @@ fn resolve_ooxml_color_full(
             }),
         );
     }
+    if let Some(idx) = extract_attr(attrs, "indexed").and_then(|s| s.parse::<usize>().ok()) {
+        let tint_f = extract_attr(attrs, "tint")
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let base = indexed_palette.get(idx).map(String::as_str).or(match idx {
+            64 => Some("000000"),
+            65 => Some("FFFFFF"),
+            _ => None,
+        });
+        if let Some(b) = base {
+            return (Some(apply_ooxml_tint(b, tint_f)), None);
+        }
+    }
     (None, None)
 }
 
 fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
+    let indexed_palette = parse_indexed_palette(xml);
     let mut custom_num_fmts: BTreeMap<u32, String> = BTreeMap::new();
     if let Some(sec) = extract_tag_inner(xml, "numFmts") {
         for block in split_top_blocks(sec, "numFmt") {
@@ -2093,7 +2146,7 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                 .and_then(|pos| {
                     let tail = &block[pos..];
                     let end = tail.find('>')?;
-                    Some(resolve_ooxml_color_full(&tail[..end], theme_palette))
+                    Some(resolve_ooxml_color_full(&tail[..end], theme_palette, &indexed_palette))
                 })
                 .unwrap_or((None, None));
             fonts.push(ParsedFont {
@@ -2117,7 +2170,7 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                     .and_then(|pos| {
                         let tail = &block[pos..];
                         let end = tail.find('>')?;
-                        Some(resolve_ooxml_color_full(&tail[..end], theme_palette))
+                        Some(resolve_ooxml_color_full(&tail[..end], theme_palette, &indexed_palette))
                     })
                     .unwrap_or((None, None))
             } else {
@@ -2149,7 +2202,7 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                                 let ctail = &tail[cpos..];
                                 if let Some(cend) = ctail.find('>') {
                                     let (h, t) =
-                                        resolve_ooxml_color_full(&ctail[..cend], theme_palette);
+                                        resolve_ooxml_color_full(&ctail[..cend], theme_palette, &indexed_palette);
                                     bcolor = h;
                                     btheme = t;
                                 }
@@ -2487,7 +2540,6 @@ fn populate_sheet_from_xml(
 
 fn detect_xlsx_loss_warnings(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
-    styles_xml: Option<&str>,
     sheet_xmls: &[String],
 ) -> Vec<String> {
     let mut warnings = Vec::new();
@@ -2510,16 +2562,6 @@ fn detect_xlsx_loss_warnings(
     }
     if sheet_xmls.iter().any(|s| s.contains("t=\"dataTable\"")) {
         warnings.push("Data table formulas are not preserved on export.".to_string());
-    }
-    if let Some(sxml) = styles_xml {
-        let has_indexed = ["fonts", "fills", "borders"].into_iter().any(|sec| {
-            extract_tag_inner(sxml, sec)
-                .map(|b| b.contains("indexed="))
-                .unwrap_or(false)
-        });
-        if has_indexed {
-            warnings.push("Indexed palette colors are not preserved on export.".to_string());
-        }
     }
     warnings
 }
@@ -2568,7 +2610,7 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         sheet_rels_list.push(rels);
     }
 
-    let warnings = detect_xlsx_loss_warnings(&mut archive, styles_xml.as_deref(), &sheet_xmls);
+    let warnings = detect_xlsx_loss_warnings(&mut archive, &sheet_xmls);
 
     let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
     eng.model.hidden = sheet_entries[0].1;
