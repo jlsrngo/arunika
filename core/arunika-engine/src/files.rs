@@ -2790,6 +2790,7 @@ mod tests {
         run_git(&["add", "."]);
         run_git(&["commit", "-m", "init"]);
 
+        ensure_workspace_baseline(&temp_dir);
         std::fs::write(temp_dir.join("untracked.md"), "new untracked\n").unwrap();
         std::fs::write(temp_dir.join("edit.md"), "v2\n").unwrap();
         std::fs::remove_file(temp_dir.join("remove.md")).unwrap();
@@ -2810,7 +2811,7 @@ mod tests {
         assert_eq!(status_of("keep.md"), None);
         assert_eq!(diffs.len(), 3);
         assert!(!report.truncated);
-        assert!(!temp_dir.join(".arunika").join("baseline").exists());
+        assert!(temp_dir.join(".arunika").join("baseline").exists());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
@@ -3060,9 +3061,9 @@ mod tests {
         ensure_workspace_baseline(&temp_dir);
         let baseline_existed = temp_dir.join(".arunika").join("baseline").join("a.md").exists();
 
-        write_file_payload(&temp_dir, "a.md", b"v2\n").unwrap();
-        write_file_payload(&temp_dir, "a.md", b"v3\n").unwrap();
-        write_file_payload(&temp_dir, "b.xlsx", b"PK\x03\x04xlsx_v2").unwrap();
+        write_file_payload_with_origin(&temp_dir, "a.md", b"v2\n", WriteOrigin::User).unwrap();
+        write_file_payload_with_origin(&temp_dir, "a.md", b"v3\n", WriteOrigin::User).unwrap();
+        write_file_payload_with_origin(&temp_dir, "b.xlsx", b"PK\x03\x04xlsx_v2", WriteOrigin::User).unwrap();
 
         crate::desktop::set_active_workspace_root(&temp_dir.to_string_lossy());
         let rt = crate::EngineRuntime::in_memory();
@@ -3074,7 +3075,8 @@ mod tests {
                 Some(
                     serde_json::to_vec(&json!({
                         "filePath": md_path.to_string_lossy(),
-                        "content": "v4\n"
+                        "content": "v4\n",
+                        "origin": "user"
                     }))
                     .unwrap(),
                 ),
@@ -3209,5 +3211,447 @@ mod tests {
             after_accept_paths,
             c_restored
         );
+    }
+
+    fn init_checkpoint_workspace(tag: &str, with_git: bool) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "arunika_ckpt_{}_{}_{}",
+            tag,
+            if with_git { "git" } else { "nongit" },
+            crate::paths::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if with_git {
+            let run_git = |args: &[&str]| {
+                let out = run_command_with_timeout(
+                    "git",
+                    &dir,
+                    args,
+                    std::time::Duration::from_secs(5),
+                )
+                .expect("git command failed");
+                assert!(out.status.success(), "git {:?} failed", args);
+            };
+            run_git(&["init"]);
+            run_git(&["config", "user.email", "test@arunika.local"]);
+            run_git(&["config", "user.name", "Arunika Test"]);
+        }
+        dir
+    }
+
+    fn make_synthetic_xlsx(cell_a1: &str) -> Vec<u8> {
+        let sheet = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row></sheetData></worksheet>"#,
+            cell_a1
+        );
+        let entries: Vec<(&str, &[u8])> = vec![
+            (
+                "[Content_Types].xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                br#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ];
+
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for (name, data) in &entries {
+            let offset = out.len() as u32;
+            let crc = crc32fast::hash(data);
+            let len = data.len() as u32;
+            let nbytes = name.as_bytes();
+            let nlen = nbytes.len() as u16;
+            out.extend_from_slice(&0x04034b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&nlen.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(nbytes);
+            out.extend_from_slice(data);
+
+            cd.extend_from_slice(&0x02014b50u32.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&crc.to_le_bytes());
+            cd.extend_from_slice(&len.to_le_bytes());
+            cd.extend_from_slice(&len.to_le_bytes());
+            cd.extend_from_slice(&nlen.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(nbytes);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = cd.len() as u32;
+        let count = entries.len() as u16;
+        out.extend_from_slice(&cd);
+        out.extend_from_slice(&0x06054b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    fn read_history_log(base_dir: &Path) -> Vec<Value> {
+        let log_path = base_dir.join(".arunika").join("history").join("log.jsonl");
+        let Ok(raw) = std::fs::read_to_string(log_path) else {
+            return Vec::new();
+        };
+        raw.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect()
+    }
+
+    fn run_s1_agent_write_then_user_save(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s1", with_git);
+        std::fs::write(dir.join("note.md"), "v1\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        let dir_s = dir.to_string_lossy().to_string();
+        record_document_change(&dir_s, "note.md", "v1\n", "v2-agent\n");
+        std::fs::write(dir.join("note.md"), "v2-agent\n").unwrap();
+        let before_save = compute_workspace_diffs(&dir);
+        assert_eq!(before_save.items.len(), 1);
+        assert_eq!(before_save.items[0]["path"], "note.md");
+
+        let outcome =
+            write_file_payload_with_origin(&dir, "note.md", b"v2-agent\n", WriteOrigin::User)
+                .unwrap();
+        assert!(outcome.checkpointed);
+        assert!(outcome.had_pending_agent_change);
+        assert!(outcome.undo_snapshot.is_some());
+
+        let after_save = compute_workspace_diffs(&dir);
+        assert!(after_save.items.is_empty());
+        let log = read_history_log(&dir);
+        assert!(log.iter().any(|e| {
+            e["v"] == 1
+                && e["origin"] == "user_save"
+                && e["path"] == "note.md"
+                && e["had_pending_agent_change"] == true
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_s2_user_saves_three_times_clean(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s2", with_git);
+        std::fs::write(dir.join("note.md"), "v1\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        for content in [b"v2\n".as_slice(), b"v3\n".as_slice(), b"v4\n".as_slice()] {
+            let outcome =
+                write_file_payload_with_origin(&dir, "note.md", content, WriteOrigin::User)
+                    .unwrap();
+            assert!(!outcome.had_pending_agent_change);
+            assert!(compute_workspace_diffs(&dir).items.is_empty());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_s3_agent_write_after_save_diffs_from_checkpoint(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s3", with_git);
+        std::fs::write(dir.join("note.md"), "v1\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        write_file_payload_with_origin(&dir, "note.md", b"v2-saved\n", WriteOrigin::User).unwrap();
+        assert!(compute_workspace_diffs(&dir).items.is_empty());
+
+        let dir_s = dir.to_string_lossy().to_string();
+        record_document_change(&dir_s, "note.md", "v2-saved\n", "v3-agent\n");
+        std::fs::write(dir.join("note.md"), "v3-agent\n").unwrap();
+
+        let report = compute_workspace_diffs(&dir);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0]["before"], "v2-saved\n");
+        assert_eq!(report.items[0]["after"], "v3-agent\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_s4_revert_after_save_restores_saved_content(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s4", with_git);
+        std::fs::write(dir.join("note.md"), "v1\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        write_file_payload_with_origin(&dir, "note.md", b"v2-checkpoint\n", WriteOrigin::User)
+            .unwrap();
+        let dir_s = dir.to_string_lossy().to_string();
+        record_document_change(&dir_s, "note.md", "v2-checkpoint\n", "v3-agent\n");
+        std::fs::write(dir.join("note.md"), "v3-agent\n").unwrap();
+
+        revert_file_at(&dir, "note.md", None);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("note.md")).unwrap(),
+            "v2-checkpoint\n"
+        );
+        assert!(compute_workspace_diffs(&dir).items.is_empty());
+        let log = read_history_log(&dir);
+        assert!(log.iter().any(|e| e["origin"] == "revert" && e["path"] == "note.md"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_s5_restart_simulation_preserves_state(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s5", with_git);
+        std::fs::write(dir.join("clean.md"), "v1\n").unwrap();
+        std::fs::write(dir.join("dirty.md"), "v1\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        write_file_payload_with_origin(&dir, "clean.md", b"v2-saved\n", WriteOrigin::User).unwrap();
+        write_file_payload_with_origin(&dir, "dirty.md", b"v2-agent\n", WriteOrigin::Agent)
+            .unwrap();
+        let before_restart: Vec<String> = compute_workspace_diffs(&dir)
+            .items
+            .iter()
+            .filter_map(|v| v["path"].as_str().map(|s| s.to_string()))
+            .collect();
+
+        if let Some(store) = DOCUMENT_CHANGES.get() {
+            if let Ok(mut lock) = store.lock() {
+                lock.clear();
+            }
+        }
+        let after_restart: Vec<String> = compute_workspace_diffs(&dir)
+            .items
+            .iter()
+            .filter_map(|v| v["path"].as_str().map(|s| s.to_string()))
+            .collect();
+        assert_eq!(before_restart, vec!["dirty.md".to_string()]);
+        assert_eq!(after_restart, before_restart);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_s6_binary_xlsx_and_docx_lifecycle(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s6", with_git);
+        let xlsx_v1 = make_synthetic_xlsx("100");
+        let xlsx_v2 = make_synthetic_xlsx("200");
+        let xlsx_v3 = make_synthetic_xlsx("300");
+        let docx_v1 = arunika_docs::create_docx_from_markdown("# Memo v1\n\nAlpha").unwrap();
+        let docx_v2 = arunika_docs::create_docx_from_markdown("# Memo v2\n\nBeta").unwrap();
+        let docx_v3 = arunika_docs::create_docx_from_markdown("# Memo v3\n\nGamma").unwrap();
+
+        std::fs::write(dir.join("sheet.xlsx"), &xlsx_v1).unwrap();
+        std::fs::write(dir.join("memo.docx"), &docx_v1).unwrap();
+        ensure_workspace_baseline(&dir);
+
+        write_file_payload_with_origin(&dir, "sheet.xlsx", &xlsx_v2, WriteOrigin::Agent).unwrap();
+        write_file_payload_with_origin(&dir, "memo.docx", &docx_v2, WriteOrigin::Agent).unwrap();
+        assert_eq!(compute_workspace_diffs(&dir).items.len(), 2);
+
+        write_file_payload_with_origin(&dir, "sheet.xlsx", &xlsx_v2, WriteOrigin::User).unwrap();
+        write_file_payload_with_origin(&dir, "memo.docx", &docx_v2, WriteOrigin::User).unwrap();
+        assert!(compute_workspace_diffs(&dir).items.is_empty());
+
+        std::fs::write(dir.join("sheet.xlsx"), &xlsx_v3).unwrap();
+        std::fs::write(dir.join("memo.docx"), &docx_v3).unwrap();
+        assert_eq!(compute_workspace_diffs(&dir).items.len(), 2);
+
+        revert_file_at(&dir, "sheet.xlsx", None);
+        revert_file_at(&dir, "memo.docx", None);
+        assert_eq!(std::fs::read(dir.join("sheet.xlsx")).unwrap(), xlsx_v2);
+        assert_eq!(std::fs::read(dir.join("memo.docx")).unwrap(), docx_v2);
+        assert!(compute_workspace_diffs(&dir).items.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_s7_new_and_deleted_files_lifecycle(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s7", with_git);
+        std::fs::write(dir.join("old.md"), "bye\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        write_file_payload_with_origin(&dir, "fresh.md", b"hello\n", WriteOrigin::Agent).unwrap();
+        std::fs::remove_file(dir.join("old.md")).unwrap();
+
+        let report = compute_workspace_diffs(&dir);
+        let status_of = |name: &str| {
+            report
+                .items
+                .iter()
+                .find(|v| v["path"] == name)
+                .and_then(|v| v["status"].as_str())
+                .map(|s| s.to_string())
+        };
+        assert_eq!(status_of("fresh.md").as_deref(), Some("new"));
+        assert_eq!(status_of("old.md").as_deref(), Some("deleted"));
+
+        write_file_payload_with_origin(&dir, "fresh.md", b"hello\n", WriteOrigin::User).unwrap();
+        accept_file_at(&dir, "old.md", None);
+        assert!(compute_workspace_diffs(&dir).items.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn run_s8_undo_checkpoint_restores_diff_and_logs_undo(with_git: bool) {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s8", with_git);
+        std::fs::write(dir.join("note.md"), "v1\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        write_file_payload_with_origin(&dir, "note.md", b"v2-agent\n", WriteOrigin::Agent).unwrap();
+        let outcome =
+            write_file_payload_with_origin(&dir, "note.md", b"v2-agent\n", WriteOrigin::User)
+                .unwrap();
+        assert!(outcome.had_pending_agent_change);
+        assert!(compute_workspace_diffs(&dir).items.is_empty());
+
+        undo_checkpoint_at(&dir, "note.md", outcome.undo_snapshot.as_deref()).unwrap();
+        let report = compute_workspace_diffs(&dir);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0]["before"], "v1\n");
+        assert_eq!(report.items[0]["after"], "v2-agent\n");
+
+        let log = read_history_log(&dir);
+        assert!(log.iter().any(|e| e["origin"] == "user_save"));
+        assert!(log.iter().any(|e| e["origin"] == "undo"));
+        assert!(!log.iter().any(|e| e["origin"] == "revert"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checkpoint_s1_agent_write_then_user_save_clears_diff_nongit() {
+        run_s1_agent_write_then_user_save(false);
+    }
+
+    #[test]
+    fn checkpoint_s1_agent_write_then_user_save_clears_diff_git() {
+        run_s1_agent_write_then_user_save(true);
+    }
+
+    #[test]
+    fn checkpoint_s2_user_saves_three_times_clean_nongit() {
+        run_s2_user_saves_three_times_clean(false);
+    }
+
+    #[test]
+    fn checkpoint_s2_user_saves_three_times_clean_git() {
+        run_s2_user_saves_three_times_clean(true);
+    }
+
+    #[test]
+    fn checkpoint_s3_agent_write_after_save_diffs_from_checkpoint_nongit() {
+        run_s3_agent_write_after_save_diffs_from_checkpoint(false);
+    }
+
+    #[test]
+    fn checkpoint_s3_agent_write_after_save_diffs_from_checkpoint_git() {
+        run_s3_agent_write_after_save_diffs_from_checkpoint(true);
+    }
+
+    #[test]
+    fn checkpoint_s4_revert_after_save_restores_saved_content_nongit() {
+        run_s4_revert_after_save_restores_saved_content(false);
+    }
+
+    #[test]
+    fn checkpoint_s4_revert_after_save_restores_saved_content_git() {
+        run_s4_revert_after_save_restores_saved_content(true);
+    }
+
+    #[test]
+    fn checkpoint_s5_restart_simulation_preserves_state_nongit() {
+        run_s5_restart_simulation_preserves_state(false);
+    }
+
+    #[test]
+    fn checkpoint_s5_restart_simulation_preserves_state_git() {
+        run_s5_restart_simulation_preserves_state(true);
+    }
+
+    #[test]
+    fn checkpoint_s6_binary_xlsx_and_docx_lifecycle_nongit() {
+        run_s6_binary_xlsx_and_docx_lifecycle(false);
+    }
+
+    #[test]
+    fn checkpoint_s6_binary_xlsx_and_docx_lifecycle_git() {
+        run_s6_binary_xlsx_and_docx_lifecycle(true);
+    }
+
+    #[test]
+    fn checkpoint_s7_new_and_deleted_files_lifecycle_nongit() {
+        run_s7_new_and_deleted_files_lifecycle(false);
+    }
+
+    #[test]
+    fn checkpoint_s7_new_and_deleted_files_lifecycle_git() {
+        run_s7_new_and_deleted_files_lifecycle(true);
+    }
+
+    #[test]
+    fn checkpoint_s8_undo_checkpoint_restores_diff_and_logs_undo_nongit() {
+        run_s8_undo_checkpoint_restores_diff_and_logs_undo(false);
+    }
+
+    #[test]
+    fn checkpoint_s8_undo_checkpoint_restores_diff_and_logs_undo_git() {
+        run_s8_undo_checkpoint_restores_diff_and_logs_undo(true);
+    }
+
+    #[test]
+    fn checkpoint_s9_history_retention_cap_and_large_file_skipped() {
+        let _guard = baseline_test_guard();
+        let dir = init_checkpoint_workspace("s9", false);
+        std::fs::write(dir.join("note.md"), "v0\n").unwrap();
+        ensure_workspace_baseline(&dir);
+
+        for i in 1..=26usize {
+            let content = format!("version {}\n", i);
+            write_file_payload_with_origin(&dir, "note.md", content.as_bytes(), WriteOrigin::User)
+                .unwrap();
+        }
+        let file_hist = dir.join(".arunika").join("history").join("note.md");
+        let mut snaps = Vec::new();
+        collect_history_snapshots(&file_hist, &history_root(&dir), &mut snaps);
+        assert!(
+            snaps.len() <= MAX_HISTORY_VERSIONS_PER_FILE,
+            "expected <= {} snapshots, got {}",
+            MAX_HISTORY_VERSIONS_PER_FILE,
+            snaps.len()
+        );
+
+        let big = vec![b'X'; (MAX_DIFF_FILE_BYTES as usize) + 512];
+        let big_outcome =
+            write_file_payload_with_origin(&dir, "big.bin", &big, WriteOrigin::User).unwrap();
+        assert!(big_outcome.skipped_large);
+        let log = read_history_log(&dir);
+        assert!(log.iter().any(|e| {
+            e["path"] == "big.bin"
+                && e["skipped_large"] == true
+                && e["snapshot"].is_null()
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
