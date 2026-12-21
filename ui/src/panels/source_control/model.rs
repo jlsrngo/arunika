@@ -81,6 +81,39 @@ pub struct DocumentChangeItem {
     pub deleted_count: usize,
     pub status: ChangeStatus,
     pub grid_diff: Option<Value>,
+    pub is_unsaved: bool,
+}
+
+pub fn normalize_diff_path(path: &str) -> String {
+    path.replace('\\', "/")
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .to_lowercase()
+}
+
+pub fn merge_disk_and_unsaved_changes(
+    disk: &[DocumentChangeItem],
+    unsaved: &[DocumentChangeItem],
+) -> Vec<DocumentChangeItem> {
+    let mut out = disk.to_vec();
+    for draft in unsaved {
+        let key = normalize_diff_path(&draft.file_path);
+        if let Some(existing) = out
+            .iter_mut()
+            .find(|item| normalize_diff_path(&item.file_path) == key)
+        {
+            existing.after_content = draft.after_content.clone();
+            let (added, deleted) = count_line_delta(&existing.before_content, &existing.after_content);
+            existing.added_count = added;
+            existing.deleted_count = deleted;
+            existing.is_unsaved = true;
+        } else {
+            let mut item = draft.clone();
+            item.is_unsaved = true;
+            out.push(item);
+        }
+    }
+    out
 }
 
 pub fn count_line_delta(before: &str, after: &str) -> (usize, usize) {
@@ -181,6 +214,7 @@ pub fn parse_workspace_diffs(raw: &[Value]) -> Vec<DocumentChangeItem> {
                 deleted_count,
                 status,
                 grid_diff,
+                is_unsaved: false,
             })
         })
         .collect()

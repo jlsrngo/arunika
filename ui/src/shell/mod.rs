@@ -270,6 +270,16 @@ impl WorkstationShell {
                 shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
                 shell.refresh_metrics_async("source_control.reverted_or_accepted", cx);
             }
+            SourceControlEvent::DiscardUnsaved { path } => {
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.discard_unsaved_for_path(&path, window, cx);
+                });
+            }
+            SourceControlEvent::AcceptUnsaved { path } => {
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.save_tab_by_path(&path, cx);
+                });
+            }
             SourceControlEvent::RequestOpenFolder => {
                 shell.explorer.update(cx, |exp, cx| exp.pick_folder_native(cx));
             }
@@ -316,30 +326,49 @@ impl WorkstationShell {
                 }
             }
             CenterPanelEvent::RevertDiff(path) => {
-                let ws = shell.workspace_path.to_string();
-                let eng = shell.engine.clone();
-                let p = path.clone();
-                let _ = shell.engine.spawn_blocking(move || {
-                    eng.engine().revert_workspace_file(std::path::Path::new(&ws), &p, None)
+                shell.center_panel.update(cx, |cp, cx| {
+                    cp.discard_unsaved_for_path(&path, window, cx);
                 });
-                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
-                shell.explorer.update(cx, |e, cx| e.refresh(cx));
+                if shell.source_control.read(cx).has_disk_change(&path) {
+                    let ws = shell.workspace_path.to_string();
+                    let eng = shell.engine.clone();
+                    let p = path.clone();
+                    let _ = shell.engine.spawn_blocking(move || {
+                        eng.engine().revert_workspace_file(std::path::Path::new(&ws), &p, None)
+                    });
+                    shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                    shell.explorer.update(cx, |e, cx| e.refresh(cx));
+                }
             }
             CenterPanelEvent::AcceptDiff(path) => {
-                let ws = shell.workspace_path.to_string();
-                let eng = shell.engine.clone();
-                let p = path.clone();
-                let _ = shell.engine.spawn_blocking(move || {
-                    eng.engine().accept_workspace_file(std::path::Path::new(&ws), &p, None)
-                });
-                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                if shell.center_panel.read(cx).has_unsaved_path(&path) {
+                    shell.center_panel.update(cx, |cp, cx| {
+                        cp.save_tab_by_path(&path, cx);
+                    });
+                } else {
+                    let ws = shell.workspace_path.to_string();
+                    let eng = shell.engine.clone();
+                    let p = path.clone();
+                    let _ = shell.engine.spawn_blocking(move || {
+                        eng.engine().accept_workspace_file(std::path::Path::new(&ws), &p, None)
+                    });
+                    shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                }
+            }
+            CenterPanelEvent::UnsavedChanged => {
+                let drafts = shell.center_panel.read(cx).unsaved_drafts();
+                shell.source_control.update(cx, |sc, cx| sc.set_unsaved_drafts(drafts, cx));
             }
             CenterPanelEvent::FileSaved {
                 path,
                 had_pending_agent_change,
                 undo_snapshot,
             } => {
-                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                let drafts = shell.center_panel.read(cx).unsaved_drafts();
+                shell.source_control.update(cx, |sc, cx| {
+                    sc.set_unsaved_drafts(drafts, cx);
+                    sc.refresh(cx);
+                });
                 if *had_pending_agent_change {
                     shell.checkpoint_toast = Some((path.clone(), undo_snapshot.clone()));
                     cx.notify();

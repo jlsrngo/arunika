@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use model::{
     ChangeStatus, DiffTruncationMeta, DocumentChangeItem, format_truncation_banner,
-    parse_workspace_diffs,
+    merge_disk_and_unsaved_changes, normalize_diff_path, parse_workspace_diffs,
 };
 use std::path::PathBuf;
 
@@ -22,6 +22,8 @@ pub enum SourceControlEvent {
     CountChanged(usize),
     Reverted { path: String },
     Accepted { path: String },
+    DiscardUnsaved { path: String },
+    AcceptUnsaved { path: String },
     RequestOpenFolder,
     RequestClosePanel,
 }
@@ -29,6 +31,8 @@ pub enum SourceControlEvent {
 pub struct SourceControlPanel {
     engine: EngineBridge,
     workspace_root: Option<String>,
+    disk_changes: Vec<DocumentChangeItem>,
+    unsaved_drafts: Vec<DocumentChangeItem>,
     changes: Vec<DocumentChangeItem>,
     truncation: DiffTruncationMeta,
     is_loading: bool,
@@ -46,6 +50,8 @@ impl SourceControlPanel {
         let mut panel = Self {
             engine,
             workspace_root: workspace_root.clone(),
+            disk_changes: Vec::new(),
+            unsaved_drafts: Vec::new(),
             changes: Vec::new(),
             truncation: DiffTruncationMeta::default(),
             is_loading: false,
@@ -66,11 +72,36 @@ impl SourceControlPanel {
         if root.is_some() {
             self.refresh(cx);
         } else {
-            self.changes.clear();
+            self.disk_changes.clear();
             self.truncation = DiffTruncationMeta::default();
-            cx.emit(SourceControlEvent::CountChanged(0));
-            cx.notify();
+            self.rebuild_changes(cx);
         }
+    }
+
+    pub fn set_unsaved_drafts(
+        &mut self,
+        drafts: Vec<DocumentChangeItem>,
+        cx: &mut Context<Self>,
+    ) {
+        self.unsaved_drafts = drafts;
+        self.rebuild_changes(cx);
+    }
+
+    pub fn has_disk_change(&self, path: &str) -> bool {
+        let key = normalize_diff_path(path);
+        self.disk_changes
+            .iter()
+            .any(|item| normalize_diff_path(&item.file_path) == key)
+    }
+
+    fn rebuild_changes(&mut self, cx: &mut Context<Self>) {
+        let prev_count = self.changes.len();
+        self.changes = merge_disk_and_unsaved_changes(&self.disk_changes, &self.unsaved_drafts);
+        let next_count = self.changes.len();
+        if prev_count != next_count {
+            cx.emit(SourceControlEvent::CountChanged(next_count));
+        }
+        cx.notify();
     }
 
     pub fn truncation(&self) -> &DiffTruncationMeta {
@@ -87,15 +118,17 @@ impl SourceControlPanel {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.workspace_root.clone() else {
-            self.changes.clear();
+            self.disk_changes.clear();
             self.truncation = DiffTruncationMeta::default();
             self.is_loading = false;
+            self.rebuild_changes(cx);
             return;
         };
         if root.trim().is_empty() {
-            self.changes.clear();
+            self.disk_changes.clear();
             self.truncation = DiffTruncationMeta::default();
             self.is_loading = false;
+            self.rebuild_changes(cx);
             return;
         }
         self.is_loading = true;
@@ -122,12 +155,10 @@ impl SourceControlPanel {
         cx.spawn(async move |this, cx| {
             if let Ok((items, meta)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
-                    let count = items.len();
-                    panel.changes = items;
+                    panel.disk_changes = items;
                     panel.truncation = meta;
                     panel.is_loading = false;
-                    cx.emit(SourceControlEvent::CountChanged(count));
-                    cx.notify();
+                    panel.rebuild_changes(cx);
                 });
             }
         })
@@ -135,6 +166,14 @@ impl SourceControlPanel {
     }
 
     pub fn revert_item(&mut self, item: DocumentChangeItem, cx: &mut Context<Self>) {
+        if item.is_unsaved {
+            cx.emit(SourceControlEvent::DiscardUnsaved {
+                path: item.file_path.clone(),
+            });
+            if !self.has_disk_change(&item.file_path) {
+                return;
+            }
+        }
         let Some(root) = self.workspace_root.clone() else {
             return;
         };
@@ -158,6 +197,12 @@ impl SourceControlPanel {
     }
 
     pub fn accept_item(&mut self, item: DocumentChangeItem, cx: &mut Context<Self>) {
+        if item.is_unsaved {
+            cx.emit(SourceControlEvent::AcceptUnsaved {
+                path: item.file_path.clone(),
+            });
+            return;
+        }
         let Some(root) = self.workspace_root.clone() else {
             return;
         };
@@ -546,7 +591,16 @@ impl Render for SourceControlPanel {
                                                                     .bg(badge_bg)
                                                                     .text_color(badge_fg)
                                                                     .child(badge_label),
-                                                            ),
+                                                            )
+                                                            .when(item.is_unsaved, |row| {
+                                                                row.child(
+                                                                    div()
+                                                                        .text_size(px(11.))
+                                                                        .font_semibold()
+                                                                        .text_color(cx.theme().warning)
+                                                                        .child("•"),
+                                                                )
+                                                            }),
                                                     )
                                                     .child(
                                                         div()
@@ -672,5 +726,52 @@ mod tests {
         assert!(headline.contains("≥700"));
         assert!(headline.contains("2 files > 10 MB skipped"));
         assert!(suggestion.contains("git repository"));
+    }
+
+    #[test]
+    fn merge_disk_and_unsaved_changes_surfaces_unsaved_and_overrides_disk() {
+        let disk = vec![DocumentChangeItem {
+            file_path: "docs/agent.txt".to_string(),
+            file_name: "agent.txt".into(),
+            before_content: "base".to_string(),
+            after_content: "agent edit".to_string(),
+            added_count: 1,
+            deleted_count: 1,
+            status: ChangeStatus::Modified,
+            grid_diff: None,
+            is_unsaved: false,
+        }];
+        let unsaved = vec![
+            DocumentChangeItem {
+                file_path: "docs\\agent.txt".to_string(),
+                file_name: "agent.txt".into(),
+                before_content: "agent edit".to_string(),
+                after_content: "user draft\nline 2".to_string(),
+                added_count: 2,
+                deleted_count: 1,
+                status: ChangeStatus::Modified,
+                grid_diff: None,
+                is_unsaved: true,
+            },
+            DocumentChangeItem {
+                file_path: "LAPORAN-HARIAN.txt".to_string(),
+                file_name: "LAPORAN-HARIAN.txt".into(),
+                before_content: "line 1".to_string(),
+                after_content: "line 1\nline 2".to_string(),
+                added_count: 1,
+                deleted_count: 0,
+                status: ChangeStatus::Modified,
+                grid_diff: None,
+                is_unsaved: true,
+            },
+        ];
+        let merged = merge_disk_and_unsaved_changes(&disk, &unsaved);
+        assert_eq!(merged.len(), 2);
+        assert!(merged[0].is_unsaved);
+        assert_eq!(merged[0].before_content, "base");
+        assert_eq!(merged[0].after_content, "user draft\nline 2");
+        assert_eq!(merged[1].file_path, "LAPORAN-HARIAN.txt");
+        assert!(merged[1].is_unsaved);
+        assert_eq!(merged[1].added_count, 1);
     }
 }

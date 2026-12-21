@@ -3,7 +3,9 @@ pub mod model;
 use crate::assets::arunika_logo;
 use crate::engine_bridge::EngineBridge;
 use crate::panels::explorer::model::RecentCanvasItem;
-use crate::panels::source_control::model::DocumentChangeItem;
+use crate::panels::source_control::model::{
+    ChangeStatus, DocumentChangeItem, count_line_delta, normalize_diff_path,
+};
 use crate::theme::tabular_nums;
 use crate::viewers::deck::DeckViewer;
 use crate::viewers::grid::GridViewer;
@@ -43,6 +45,7 @@ pub enum CenterPanelEvent {
     RequestToggleMaximize,
     RevertDiff(String),
     AcceptDiff(String),
+    UnsavedChanged,
     FileSaved {
         path: String,
         had_pending_agent_change: bool,
@@ -412,6 +415,7 @@ impl CenterPanel {
         let Some(pos) = self.tabs.iter().position(|t| t.id == tab_id) else {
             return;
         };
+        let removed_dirty = self.tabs[pos].kind == TabKind::File && self.tabs[pos].dirty;
         self.tabs.remove(pos);
         self.editor_states.remove(tab_id);
         self.editor_subs.remove(tab_id);
@@ -425,14 +429,118 @@ impl CenterPanel {
                 .get(pos.min(self.tabs.len().saturating_sub(1)))
                 .map(|t| t.id.clone());
         }
+        if removed_dirty {
+            cx.emit(CenterPanelEvent::UnsavedChanged);
+        }
         self.emit_active_changed(cx);
         cx.notify();
+    }
+
+    pub fn relative_workspace_path(&self, path: &str) -> String {
+        let norm_target = path.replace('\\', "/");
+        if let Some(ws) = self.workspace_root.as_deref() {
+            let norm_ws = ws.replace('\\', "/").trim_end_matches('/').to_string();
+            let lower_ws = norm_ws.to_lowercase();
+            let lower_t = norm_target.to_lowercase();
+            if !norm_ws.is_empty() && lower_t.starts_with(&format!("{}/", lower_ws)) {
+                return norm_target[norm_ws.len() + 1..].to_string();
+            }
+        }
+        norm_target.trim_start_matches("./").to_string()
+    }
+
+    pub fn unsaved_drafts(&self) -> Vec<DocumentChangeItem> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.kind == TabKind::File && tab.dirty)
+            .filter_map(|tab| {
+                let raw_path = tab.path.as_deref()?;
+                let rel_path = self.relative_workspace_path(raw_path);
+                let (added_count, deleted_count) =
+                    count_line_delta(&tab.original_content, &tab.content);
+                Some(DocumentChangeItem {
+                    file_path: rel_path,
+                    file_name: tab.title.clone(),
+                    before_content: tab.original_content.clone(),
+                    after_content: tab.content.clone(),
+                    added_count,
+                    deleted_count,
+                    status: ChangeStatus::Modified,
+                    grid_diff: None,
+                    is_unsaved: true,
+                })
+            })
+            .collect()
+    }
+
+    pub fn has_unsaved_path(&self, path: &str) -> bool {
+        let key = normalize_diff_path(&self.relative_workspace_path(path));
+        self.tabs.iter().any(|tab| {
+            tab.kind == TabKind::File
+                && tab.dirty
+                && tab
+                    .path
+                    .as_deref()
+                    .map(|p| normalize_diff_path(&self.relative_workspace_path(p)) == key)
+                    .unwrap_or(false)
+        })
+    }
+
+    pub fn discard_unsaved_for_path(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = normalize_diff_path(&self.relative_workspace_path(path));
+        let Some((tab_id, original)) = self.tabs.iter_mut().find_map(|tab| {
+            if tab.kind != TabKind::File || !tab.dirty {
+                return None;
+            }
+            let p = tab.path.as_deref()?;
+            if normalize_diff_path(&self.relative_workspace_path(p)) == key {
+                tab.content = tab.original_content.clone();
+                tab.dirty = false;
+                Some((tab.id.clone(), tab.original_content.clone()))
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        if let Some(ed) = self.editor_states.get(&tab_id).cloned() {
+            ed.update(cx, |st, cx| {
+                st.set_value(original, window, cx);
+            });
+        }
+        cx.emit(CenterPanelEvent::UnsavedChanged);
+        cx.notify();
+        true
+    }
+
+    pub fn save_tab_by_path(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
+        let key = normalize_diff_path(&self.relative_workspace_path(path));
+        let Some(tab_id) = self.tabs.iter().find_map(|tab| {
+            if tab.kind != TabKind::File {
+                return None;
+            }
+            let p = tab.path.as_deref()?;
+            (normalize_diff_path(&self.relative_workspace_path(p)) == key).then(|| tab.id.clone())
+        }) else {
+            return false;
+        };
+        self.save_tab_by_id(tab_id, cx);
+        true
     }
 
     pub fn save_active_tab(&mut self, cx: &mut Context<Self>) {
         let Some(tab_id) = self.active_tab_id.clone() else {
             return;
         };
+        self.save_tab_by_id(tab_id, cx);
+    }
+
+    fn save_tab_by_id(&mut self, tab_id: String, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
             return;
         };
@@ -472,6 +580,7 @@ impl CenterPanel {
                         t.content = save_content;
                         t.dirty = false;
                     }
+                    cx.emit(CenterPanelEvent::UnsavedChanged);
                     cx.emit(CenterPanelEvent::FileSaved {
                         path: outcome.path,
                         had_pending_agent_change: outcome.had_pending_agent_change,
@@ -524,12 +633,19 @@ impl CenterPanel {
             if let InputEvent::Change = event {
                 let st = state.read(cx);
                 let pos = st.cursor_position();
+                let mut emit_unsaved = false;
                 if !read_only {
                     let val = st.value().to_string();
                     if let Some(tab) = panel.tabs.iter_mut().find(|t| t.id == tid) {
-                        tab.dirty = val != tab.original_content;
+                        let was_dirty = tab.dirty;
+                        let is_now_dirty = val != tab.original_content;
+                        tab.dirty = is_now_dirty;
                         tab.content = val;
+                        emit_unsaved = was_dirty || is_now_dirty;
                     }
+                }
+                if emit_unsaved {
+                    cx.emit(CenterPanelEvent::UnsavedChanged);
                 }
                 cx.emit(CenterPanelEvent::CursorMoved {
                     line: (pos.line as usize) + 1,
