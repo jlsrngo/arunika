@@ -509,7 +509,7 @@ impl ChatPanel {
     ) -> Self {
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Ask anything, @ for files, / for commands...")
+                .placeholder(rust_i18n::t!("chat.placeholder").to_string())
                 .submit_on_enter(true)
                 .auto_grow(1, 6)
         });
@@ -536,7 +536,7 @@ impl ChatPanel {
             engine,
             workspace_root: workspace_root.clone(),
             active_session_id: None,
-            active_title: "New Chat".into(),
+            active_title: rust_i18n::t!("chat.new_chat").to_string().into(),
             messages: Vec::new(),
             questions: Vec::new(),
             permissions: Vec::new(),
@@ -552,7 +552,7 @@ impl ChatPanel {
             is_streaming: false,
             stream_started_at: None,
             stream_elapsed_secs: 0,
-            stream_status_label: "Thinking...".into(),
+            stream_status_label: rust_i18n::t!("chat.thinking_ellipsis").to_string().into(),
             stream_ticker_gen: 0,
             is_compacting: false,
             context_tokens: 0,
@@ -721,7 +721,7 @@ impl ChatPanel {
                 _ = this.update(cx, |panel, cx| {
                     let sid = sess.get("id").and_then(|v| v.as_str()).map(|s| s.to_string());
                     panel.active_session_id = sid.clone();
-                    panel.active_title = "New Chat".into();
+                    panel.active_title = rust_i18n::t!("chat.new_chat").to_string().into();
                     panel.messages.clear();
                     panel.refresh_session_view(cx);
                     cx.emit(ChatPanelEvent::ActiveSessionChanged(sid));
@@ -731,8 +731,8 @@ impl ChatPanel {
         .detach();
     }
 
-    fn start_stream_timer(&mut self, label: &'static str, cx: &mut Context<Self>) {
-        self.stream_status_label = label.into();
+    fn start_stream_timer(&mut self, label: SharedString, cx: &mut Context<Self>) {
+        self.stream_status_label = label;
         if self.stream_started_at.is_some() {
             return;
         }
@@ -772,9 +772,9 @@ impl ChatPanel {
 
     fn sync_thinking_slash_label(&mut self) {
         let desc: SharedString = if self.show_thinking {
-            "Collapse thinking".into()
+            rust_i18n::t!("chat.collapse_thinking").to_string().into()
         } else {
-            "Expand thinking".into()
+            rust_i18n::t!("chat.expand_thinking").to_string().into()
         };
         if let Some(cmd) = self
             .slash_commands
@@ -883,7 +883,7 @@ impl ChatPanel {
                 if let Some(delta) = props.get("delta").and_then(|v| v.as_str()) {
                     if !delta.is_empty() {
                         self.is_streaming = true;
-                        self.start_stream_timer("Thinking...", cx);
+                        self.start_stream_timer(rust_i18n::t!("chat.thinking_ellipsis").to_string().into(), cx);
                         apply_streaming_delta(&mut self.messages, delta, false);
                         cx.notify();
                     }
@@ -893,7 +893,7 @@ impl ChatPanel {
                 if let Some(delta) = props.get("delta").and_then(|v| v.as_str()) {
                     if !delta.is_empty() {
                         self.is_streaming = true;
-                        self.start_stream_timer("Thinking...", cx);
+                        self.start_stream_timer(rust_i18n::t!("chat.thinking_ellipsis").to_string().into(), cx);
                         apply_streaming_delta(&mut self.messages, delta, true);
                         cx.notify();
                     }
@@ -901,12 +901,12 @@ impl ChatPanel {
             }
             "session.next.step.started" => {
                 self.is_streaming = true;
-                self.start_stream_timer("Working...", cx);
+                self.start_stream_timer(rust_i18n::t!("chat.working_ellipsis").to_string().into(), cx);
                 cx.notify();
             }
             "session.next.text.started" | "session.next.reasoning.started" => {
                 self.is_streaming = true;
-                self.start_stream_timer("Thinking...", cx);
+                self.start_stream_timer(rust_i18n::t!("chat.thinking_ellipsis").to_string().into(), cx);
                 cx.notify();
             }
             "session.next.text.ended"
@@ -1015,11 +1015,10 @@ impl ChatPanel {
                             t.get("status").and_then(|s| s.as_str()) == Some("completed")
                         })
                         .count();
-                    Some(SharedString::from(format!(
-                        "Tasks: {}/{} completed",
-                        done,
-                        todos.len()
-                    )))
+                    Some(SharedString::from(
+                        rust_i18n::t!("chat.tasks_summary", done = done, total = todos.len())
+                            .to_string(),
+                    ))
                 };
                 _ = this.update(cx, |panel, cx| {
                     if let Some(s) = session {
@@ -1027,8 +1026,8 @@ impl ChatPanel {
                             .get("title")
                             .and_then(|v| v.as_str())
                             .filter(|t| !t.trim().is_empty())
-                            .unwrap_or("New Chat")
-                            .to_string()
+                            .map(|t| t.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("chat.new_chat").to_string())
                             .into();
                         let inbox_texts = s
                             .get("inbox")
@@ -1048,7 +1047,7 @@ impl ChatPanel {
                     panel.messages = msgs;
                     panel.is_streaming = streaming;
                     if streaming {
-                        panel.start_stream_timer("Thinking...", cx);
+                        panel.start_stream_timer(rust_i18n::t!("chat.thinking_ellipsis").to_string().into(), cx);
                     } else {
                         panel.stop_stream_timer();
                     }
@@ -1112,7 +1111,7 @@ impl ChatPanel {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Attach file to prompt".into()),
+            prompt: Some(rust_i18n::t!("chat.attach_file_prompt").to_string().into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
@@ -1281,7 +1280,7 @@ impl ChatPanel {
         };
 
         self.is_streaming = true;
-        self.start_stream_timer("Thinking...", cx);
+        self.start_stream_timer(rust_i18n::t!("chat.thinking_ellipsis").to_string().into(), cx);
         self.messages.push(ChatMessageView {
             id: "optimistic-user".to_string(),
             role: ChatRole::User,
@@ -1478,7 +1477,7 @@ impl Render for ChatPanel {
                                     .icon(IconName::PanelRightClose)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Hide Chat Panel (Ctrl+J)")
+                                    .tooltip(rust_i18n::t!("chat.hide_panel").to_string())
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ChatPanelEvent::RequestClosePanel);
                                     })),
@@ -1508,7 +1507,7 @@ impl Render for ChatPanel {
                                     })
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Toggle Thinking")
+                                    .tooltip(rust_i18n::t!("chat.toggle_thinking").to_string())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.show_thinking = !panel.show_thinking;
                                         panel.sync_thinking_slash_label();
@@ -1520,7 +1519,7 @@ impl Render for ChatPanel {
                                     .icon(AssetIcon::Minimize2)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Compact Session")
+                                    .tooltip(rust_i18n::t!("chat.compact_session").to_string())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.compact_session(cx);
                                     })),
@@ -1530,7 +1529,7 @@ impl Render for ChatPanel {
                                     .icon(IconName::Search)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Search Sessions (Ctrl+K)")
+                                    .tooltip(rust_i18n::t!("chat.search_sessions").to_string())
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ChatPanelEvent::OpenSearchSessions);
                                     })),
@@ -1540,7 +1539,7 @@ impl Render for ChatPanel {
                                     .icon(AssetIcon::MessageSquarePlus)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("New Chat")
+                                    .tooltip(rust_i18n::t!("chat.new_chat").to_string())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.create_new_chat(cx);
                                     })),
@@ -1551,12 +1550,12 @@ impl Render for ChatPanel {
                                     .icon(IconName::Ellipsis)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Session Options")
+                                    .tooltip(rust_i18n::t!("chat.session_options").to_string())
                                     .dropdown_menu(move |menu, _, _| {
                                         let e_del = entity.clone();
                                         let e_hist = entity.clone();
                                         menu.item(
-                                            PopupMenuItem::new("Rename Session").on_click(
+                                            PopupMenuItem::new(rust_i18n::t!("chat.rename_session").to_string()).on_click(
                                                 move |_, _, cx| {
                                                     e_hist.update(cx, |_, cx| {
                                                         cx.emit(ChatPanelEvent::OpenSearchSessions);
@@ -1565,7 +1564,7 @@ impl Render for ChatPanel {
                                             ),
                                         )
                                         .item(
-                                            PopupMenuItem::new("Delete Session").on_click(
+                                            PopupMenuItem::new(rust_i18n::t!("chat.delete_session").to_string()).on_click(
                                                 move |_, _, cx| {
                                                     e_del.update(cx, |panel, cx| {
                                                         if let Some(sid) =
@@ -1583,7 +1582,7 @@ impl Render for ChatPanel {
                                                             });
                                                         }
                                                         panel.messages.clear();
-                                                        panel.active_title = "New Session".into();
+                                                        panel.active_title = rust_i18n::t!("chat.new_session").to_string().into();
                                                         cx.notify();
                                                     });
                                                 },
@@ -1649,14 +1648,14 @@ impl Render for ChatPanel {
                                         .text_sm()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Workspace Agent"),
+                                        .child(rust_i18n::t!("chat.empty_title").to_string()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .text_center()
-                                        .child("Ask anything or provide document instructions."),
+                                        .child(rust_i18n::t!("chat.empty_desc").to_string()),
                                 ),
                         )
                     })
@@ -1712,7 +1711,7 @@ impl Render for ChatPanel {
                                                             .flex_shrink_0()
                                                             .text_color(cx.theme().muted_foreground),
                                                     )
-                                                    .child("Thinking"),
+                                                    .child(rust_i18n::t!("chat.thinking").to_string()),
                                             )
                                             .child(
                                                 TextView::markdown(("chat-rsn", ix), r)
@@ -1727,9 +1726,9 @@ impl Render for ChatPanel {
                                 let msg_id = msg.id.clone();
                                 let group_open = self.expanded_work_groups.contains(&msg_id);
                                 let header_label: SharedString = match msg.duration_ms {
-                                    Some(ms) => format!("Worked for {}", format_duration_label(ms)).into(),
-                                    None if msg.steps.len() == 1 => "Worked (1 step)".into(),
-                                    None => format!("Worked ({} steps)", msg.steps.len()).into(),
+                                    Some(ms) => rust_i18n::t!("chat.worked_for", duration = format_duration_label(ms)).to_string().into(),
+                                    None if msg.steps.len() == 1 => rust_i18n::t!("chat.worked_one_step").to_string().into(),
+                                    None => rust_i18n::t!("chat.worked_steps", count = msg.steps.len()).to_string().into(),
                                 };
                                 let chevron = if group_open {
                                     IconName::ChevronDown
@@ -1920,7 +1919,7 @@ impl Render for ChatPanel {
                                                     .icon(IconName::Copy)
                                                     .ghost()
                                                     .xsmall()
-                                                    .tooltip("Copy")
+                                                    .tooltip(rust_i18n::t!("chat.copy").to_string())
                                                     .on_click(move |_, _, cx| {
                                                         cx.write_to_clipboard(
                                                             ClipboardItem::new_string(
@@ -1943,7 +1942,7 @@ impl Render for ChatPanel {
                             Some(format!("({}m {}s)", elapsed / 60, elapsed % 60))
                         };
                         let status_label: SharedString = if self.is_compacting {
-                            "Compacting...".into()
+                            rust_i18n::t!("chat.compacting_ellipsis").to_string().into()
                         } else {
                             self.stream_status_label.clone()
                         };
@@ -2023,7 +2022,7 @@ impl Render for ChatPanel {
                                     }))
                                     .child(
                                         Button::new(("qrej", ix))
-                                            .label("Dismiss")
+                                            .label(rust_i18n::t!("chat.dismiss").to_string())
                                             .ghost()
                                             .xsmall()
                                             .on_click(cx.listener(move |p, _, _, cx| {
@@ -2051,7 +2050,7 @@ impl Render for ChatPanel {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child(format!("Permission: {}", perm.permission)),
+                                    .child(rust_i18n::t!("chat.permission_prefix", name = perm.permission).to_string()),
                             )
                             .child(
                                 div()
@@ -2065,7 +2064,7 @@ impl Render for ChatPanel {
                                     .gap_1()
                                     .child(
                                         Button::new(("ponce", ix))
-                                            .label("Allow Once")
+                                            .label(rust_i18n::t!("chat.allow_once").to_string())
                                             .secondary()
                                             .xsmall()
                                             .on_click(cx.listener(move |p, _, _, cx| {
@@ -2077,7 +2076,7 @@ impl Render for ChatPanel {
                                     )
                                     .child(
                                         Button::new(("palways", ix))
-                                            .label("Always")
+                                            .label(rust_i18n::t!("chat.always").to_string())
                                             .secondary()
                                             .xsmall()
                                             .on_click(cx.listener(move |p, _, _, cx| {
@@ -2091,7 +2090,7 @@ impl Render for ChatPanel {
                                     )
                                     .child(
                                         Button::new(("prej", ix))
-                                            .label("Deny")
+                                            .label(rust_i18n::t!("chat.deny").to_string())
                                             .danger()
                                             .xsmall()
                                             .on_click(cx.listener(move |p, _, _, cx| {
@@ -2114,7 +2113,7 @@ impl Render for ChatPanel {
                         .text_size(px(11.))
                         .text_color(cx.theme().muted_foreground)
                         .font_features(tabular_nums())
-                        .child(format!("Queued prompts: {}", self.queued_prompts.len())),
+                        .child(rust_i18n::t!("chat.queued_prompts", count = self.queued_prompts.len()).to_string()),
                 )
             })
             .when(!mention_matches.is_empty() || !slash_matches.is_empty(), |this| {
@@ -2273,7 +2272,7 @@ impl Render for ChatPanel {
                                         .text_size(px(11.))
                                         .font_semibold()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Slash Commands"),
+                                        .child(rust_i18n::t!("chat.slash_commands").to_string()),
                                 )
                             })
                             .child(list),
@@ -2384,7 +2383,7 @@ impl Render for ChatPanel {
                                                     .ghost()
                                                     .xsmall()
                                                     .rounded(ButtonRounded::Size(px(999.)))
-                                                    .tooltip("Attach File")
+                                                    .tooltip(rust_i18n::t!("chat.attach_file").to_string())
                                                     .on_click(cx.listener(|p, _, _, cx| {
                                                         p.attach_file_native(cx);
                                                     })),
@@ -2444,7 +2443,7 @@ impl Render for ChatPanel {
                                                                     .py_2()
                                                                     .text_xs()
                                                                     .text_color(cx.theme().muted_foreground)
-                                                                    .child("No models available"),
+                                                                    .child(rust_i18n::t!("chat.no_models").to_string()),
                                                             );
                                                         } else {
                                                             for (g_ix, (provider, items)) in grouped.iter().enumerate() {
@@ -2548,7 +2547,7 @@ impl Render for ChatPanel {
                                                                             .text_xs()
                                                                             .font_semibold()
                                                                             .text_color(cx.theme().secondary_foreground)
-                                                                            .child("Model"),
+                                                                            .child(rust_i18n::t!("chat.model").to_string()),
                                                                     )
                                                                     .child(
                                                                         div()
@@ -2582,7 +2581,7 @@ impl Render for ChatPanel {
                                                             .xsmall()
                                                             .px_2p5()
                                                             .rounded(ButtonRounded::Size(px(999.)))
-                                                            .tooltip("Select Reasoning Effort")
+                                                            .tooltip(rust_i18n::t!("chat.select_effort").to_string())
                                                             .dropdown_menu_with_anchor(
                                                                 Anchor::BottomLeft,
                                                                 move |mut menu, _, _| {
@@ -2690,7 +2689,7 @@ impl Render for ChatPanel {
                                                                     .text_xs()
                                                                     .font_semibold()
                                                                     .text_color(cx.theme().muted_foreground)
-                                                                    .child("Context Window"),
+                                                                    .child(rust_i18n::t!("chat.context_window").to_string()),
                                                             )
                                                             .child(
                                                                 div()
@@ -2703,15 +2702,19 @@ impl Render for ChatPanel {
                                                                         div()
                                                                             .font_semibold()
                                                                             .text_color(cx.theme().foreground)
-                                                                            .child(format!("{}% used", pct)),
+                                                                            .child(rust_i18n::t!("chat.pct_used", pct = pct).to_string()),
                                                                     )
                                                                     .child(
                                                                         div()
                                                                             .text_color(cx.theme().muted_foreground)
-                                                                            .child(format!(
-                                                                                "{} of {} tokens",
-                                                                                used_label, limit_label
-                                                                            )),
+                                                                            .child(
+                                                                                rust_i18n::t!(
+                                                                                    "chat.tokens_of",
+                                                                                    used = used_label,
+                                                                                    limit = limit_label
+                                                                                )
+                                                                                .to_string(),
+                                                                            ),
                                                                     ),
                                                             )
                                                             .child(
@@ -2767,7 +2770,7 @@ impl Render for ChatPanel {
                                                                                     .child(
                                                                                         div()
                                                                                             .text_color(cx.theme().secondary_foreground)
-                                                                                            .child("Instructions and tools"),
+                                                                                            .child(rust_i18n::t!("chat.instructions_and_tools").to_string()),
                                                                                     ),
                                                                             )
                                                                             .child(
@@ -2796,7 +2799,7 @@ impl Render for ChatPanel {
                                                                                     .child(
                                                                                         div()
                                                                                             .text_color(cx.theme().secondary_foreground)
-                                                                                            .child("Conversation"),
+                                                                                            .child(rust_i18n::t!("chat.conversation").to_string()),
                                                                                     ),
                                                                             )
                                                                             .child(
@@ -2826,7 +2829,7 @@ impl Render for ChatPanel {
                                                                                     .child(
                                                                                         div()
                                                                                             .text_color(cx.theme().secondary_foreground)
-                                                                                            .child("Free"),
+                                                                                            .child(rust_i18n::t!("chat.free").to_string()),
                                                                                     ),
                                                                             )
                                                                             .child(
@@ -2855,9 +2858,9 @@ impl Render for ChatPanel {
                                                             .h(px(28.))
                                                             .rounded(ButtonRounded::Size(px(999.)))
                                                             .tooltip(if streaming {
-                                                                "Stop Generation"
+                                                                rust_i18n::t!("chat.stop_generation").to_string()
                                                             } else {
-                                                                "Send Message"
+                                                                rust_i18n::t!("chat.send_message").to_string()
                                                             })
                                                             .on_click(cx.listener(move |p, _, window, cx| {
                                                                 if p.is_streaming {

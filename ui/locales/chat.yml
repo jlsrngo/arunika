@@ -1,0 +1,208 @@
+_version: 2
+chat:
+  placeholder:
+    en: "Ask anything, @ for files, / for commands..."
+    id: "Tanya apa saja, @ untuk berkas, / untuk perintah..."
+  new_chat:
+    en: New Chat
+    id: Obrolan Baru
+  new_session:
+    en: New Session
+    id: Sesi Baru
+  thinking_ellipsis:
+    en: Thinking...
+    id: Berpikir...
+  working_ellipsis:
+    en: Working...
+    id: Bekerja...
+  compacting_ellipsis:
+    en: Compacting...
+    id: Meringkas...
+  thinking:
+    en: Thinking
+    id: Pemikiran
+  collapse_thinking:
+    en: Collapse thinking
+    id: Sembunyikan pemikiran
+  expand_thinking:
+    en: Expand thinking
+    id: Tampilkan pemikiran
+  worked_for:
+    en: "Worked for %{duration}"
+    id: "Bekerja selama %{duration}"
+  worked_one_step:
+    en: Worked (1 step)
+    id: Bekerja (1 langkah)
+  worked_steps:
+    en: "Worked (%{count} steps)"
+    id: "Bekerja (%{count} langkah)"
+  hide_panel:
+    en: Hide Chat Panel (Ctrl+J)
+    id: Sembunyikan Panel Obrolan (Ctrl+J)
+  toggle_thinking:
+    en: Toggle Thinking
+    id: Tampilkan/Sembunyikan Pemikiran
+  compact_session:
+    en: Compact Session
+    id: Ringkas Sesi
+  search_sessions:
+    en: Search Sessions (Ctrl+K)
+    id: Cari Sesi (Ctrl+K)
+  session_options:
+    en: Session Options
+    id: Opsi Sesi
+  rename_session:
+    en: Rename Session
+    id: Ubah Nama Sesi
+  delete_session:
+    en: Delete Session
+    id: Hapus Sesi
+  tasks_summary:
+    en: "Tasks: %{done}/%{total} completed"
+    id: "Tugas: %{done}/%{total} selesai"
+  attach_file_prompt:
+    en: Attach file to prompt
+    id: Lampirkan berkas ke pesan
+  attach_file:
+    en: Attach File
+    id: Lampirkan Berkas
+  empty_title:
+    en: Workspace Agent
+    id: Agent Ruang Kerja
+  empty_desc:
+    en: Ask anything or provide document instructions.
+    id: Tanyakan apa saja atau berikan instruksi dokumen.
+  copy:
+    en: Copy
+    id: Salin
+  dismiss:
+    en: Dismiss
+    id: Abaikan
+  permission_prefix:
+    en: "Permission: %{name}"
+    id: "Izin: %{name}"
+  allow_once:
+    en: Allow Once
+    id: Izinkan Sekali
+  always:
+    en: Always
+    id: Selalu
+  deny:
+    en: Deny
+    id: Tolak
+  queued_prompts:
+    en: "Queued prompts: %{count}"
+    id: "Antrean pesan: %{count}"
+  slash_commands:
+    en: Slash Commands
+    id: Perintah Cepat
+  no_models:
+    en: No models available
+    id: Tidak ada model tersedia
+  model:
+    en: Model
+    id: Model
+  select_effort:
+    en: Select Reasoning Effort
+    id: Pilih Tingkat Penalaran
+  context_window:
+    en: Context Window
+    id: Jendela Konteks
+  pct_used:
+    en: "%{pct}% used"
+    id: "%{pct}% terpakai"
+  tokens_of:
+    en: "%{used} of %{limit} tokens"
+    id: "%{used} dari %{limit} token"
+  instructions_and_tools:
+    en: Instructions and tools
+    id: Instruksi dan alat
+  conversation:
+    en: Conversation
+    id: Percakapan
+  free:
+    en: Free
+    id: Tersedia
+  stop_generation:
+    en: Stop Generation
+    id: Hentikan
+  send_message:
+    en: Send Message
+    id: Kirim Pesan
+  slash:
+    compact:
+      en: "Smart compaction: summarize history & free context"
+      id: "Ringkas pintar: rangkum riwayat & hemat konteks"
+    grill_me:
+      en: Interview requirements deeply before executing
+      id: Wawancara kebutuhan secara mendalam sebelum eksekusi
+    new:
+      en: Start a new conversation session
+      id: Mulai sesi percakapan baru
+    search_section:
+      en: Search topics across sessions
+      id: Cari topik di seluruh sesi
+    clear:
+      en: Clear current conversation
+      id: Bersihkan percakapan saat ini
+onboarding:
+  title:
+    en: Meet Arunika (SOUL & USER)
+    id: Kenalan dengan Arunika (SOUL & USER)
+  subtitle:
+    en: Quick one-time intro — closes automatically once saved
+    id: Perkenalan singkat satu kali — tertutup otomatis setelah disimpan
+  later:
+    en: Later
+    id: Nanti
+  later_full:
+    en: Later (shows again next launch)
+    id: Nanti (tampil lagi saat aplikasi dibuka)
+  placeholder:
+    en: Reply here or click a quick choice above...
+    id: Balas di sini atau klik pilihan cepat di atas...
+  typing:
+    en: Arunika is typing...
+    id: Arunika sedang mengetik...
+  send:
+    en: Send
+    id: Kirim
+  empty_reply_err:
+    en: Type a short reply or click a quick choice above.
+    id: Ketik balasan singkat atau klik pilihan cepat di atas.
+  greeting_both:
+    en: "Hi! Before we start, I'd like to get to know you briefly so I can match your style. **What tone and personality would you like Arunika to have?** (e.g. concise & direct, warm & educational, or technical & thorough.)"
+    id: "Halo! Sebelum mulai, saya ingin mengenal preferensimu sebentar agar gaya bicara sesuai. **Gaya dan kepribadian seperti apa yang kamu inginkan untuk Arunika?** (mis. ringkas & tegas, hangat & edukatif, atau teknis & teliti.)"
+  greeting_soul:
+    en: "Hi! `USER.md` is already set — only `SOUL.md` is left. **What tone and personality would you like Arunika to have?**"
+    id: "Halo! `USER.md` sudah terisi — tinggal `SOUL.md`. **Gaya dan kepribadian seperti apa yang kamu inginkan untuk Arunika?**"
+  greeting_user:
+    en: "Hi! `SOUL.md` is already set — only `USER.md` is left. **Tell me a little about yourself and how you work** so I can help you better!"
+    id: "Halo! `SOUL.md` sudah terisi — tinggal `USER.md`. **Ceritakan sedikit tentang dirimu dan kebiasaan kerjamu** agar saya bisa membantu lebih baik!"
+  preset_soul_1:
+    en: "Concise, direct, and straight to the point."
+    id: "Ringkas, tegas, dan langsung ke inti."
+  preset_soul_2:
+    en: "Warm, patient, and explain step by step."
+    id: "Hangat, sabar, dan jelaskan langkah demi langkah."
+  preset_soul_3:
+    en: "Technical, thorough, always include verification."
+    id: "Teknis, teliti, selalu sertakan verifikasi."
+  preset_user_1:
+    en: Prefer bullet summaries and comparison tables.
+    id: Lebih suka ringkasan poin dan tabel perbandingan.
+  preset_user_2:
+    en: Document & spreadsheet work on Windows.
+    id: Pekerjaan dokumen & lembar kerja di Windows.
+  preset_user_3:
+    en: Developer & technical researcher.
+    id: Pengembang & peneliti teknis.
+  saved_thanks:
+    en: "Thank you, your preferences have been saved!"
+    id: "Terima kasih, preferensimu sudah dicatat!"
+  session_err:
+    en: Failed to create onboarding session.
+    id: Gagal membuat sesi onboarding.
+  timeout_err:
+    en: LLM did not respond. Make sure a provider is active or click Later.
+    id: LLM tidak merespons. Pastikan penyedia aktif atau klik Nanti.

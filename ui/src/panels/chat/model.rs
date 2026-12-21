@@ -83,30 +83,30 @@ pub fn builtin_slash_commands(show_thinking: bool) -> Vec<SlashSuggestion> {
         SlashSuggestion {
             name: "thinking".to_string(),
             description: if show_thinking {
-                "Collapse thinking".into()
+                rust_i18n::t!("chat.collapse_thinking").to_string().into()
             } else {
-                "Expand thinking".into()
+                rust_i18n::t!("chat.expand_thinking").to_string().into()
             },
         },
         SlashSuggestion {
             name: "compact".to_string(),
-            description: "Smart compaction: summarize history & free context".into(),
+            description: rust_i18n::t!("chat.slash.compact").to_string().into(),
         },
         SlashSuggestion {
             name: "grill-me".to_string(),
-            description: "Interview requirements deeply before executing".into(),
+            description: rust_i18n::t!("chat.slash.grill_me").to_string().into(),
         },
         SlashSuggestion {
             name: "new".to_string(),
-            description: "Start a new conversation session".into(),
+            description: rust_i18n::t!("chat.slash.new").to_string().into(),
         },
         SlashSuggestion {
             name: "search-section".to_string(),
-            description: "Search topics across sessions".into(),
+            description: rust_i18n::t!("chat.slash.search_section").to_string().into(),
         },
         SlashSuggestion {
             name: "clear".to_string(),
-            description: "Clear current conversation".into(),
+            description: rust_i18n::t!("chat.slash.clear").to_string().into(),
         },
     ]
 }

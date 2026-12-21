@@ -114,31 +114,31 @@ Jawaban user:\n{}",
     )
 }
 
-fn initial_greeting(soul_filled: bool, user_filled: bool) -> &'static str {
+fn initial_greeting(soul_filled: bool, user_filled: bool) -> String {
     if !soul_filled && !user_filled {
-        "Hi! Before we start, I'd like to get to know you briefly so I can match your style. **What tone and personality would you like Arunika to have?** (e.g. concise & direct, warm & educational, or technical & thorough.)"
+        rust_i18n::t!("onboarding.greeting_both").to_string()
     } else if !soul_filled {
-        "Hi! `USER.md` is already set — only `SOUL.md` is left. **What tone and personality would you like Arunika to have?**"
+        rust_i18n::t!("onboarding.greeting_soul").to_string()
     } else {
-        "Hi! `SOUL.md` is already set — only `USER.md` is left. **Tell me a little about yourself and how you work** so I can help you better!"
+        rust_i18n::t!("onboarding.greeting_user").to_string()
     }
 }
 
-fn quick_replies(soul_filled: bool, user_filled: bool) -> &'static [&'static str] {
+fn quick_replies(soul_filled: bool, user_filled: bool) -> Vec<String> {
     if !soul_filled {
-        &[
-            "Concise, direct, and straight to the point.",
-            "Warm, patient, and explain step by step.",
-            "Technical, thorough, always include verification.",
+        vec![
+            rust_i18n::t!("onboarding.preset_soul_1").to_string(),
+            rust_i18n::t!("onboarding.preset_soul_2").to_string(),
+            rust_i18n::t!("onboarding.preset_soul_3").to_string(),
         ]
     } else if !user_filled {
-        &[
-            "Prefer bullet summaries and comparison tables.",
-            "Document & spreadsheet work on Windows.",
-            "Developer & technical researcher.",
+        vec![
+            rust_i18n::t!("onboarding.preset_user_1").to_string(),
+            rust_i18n::t!("onboarding.preset_user_2").to_string(),
+            rust_i18n::t!("onboarding.preset_user_3").to_string(),
         ]
     } else {
-        &[]
+        Vec::new()
     }
 }
 
@@ -164,7 +164,8 @@ impl MemoryOnboardingModal {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Reply here or click a quick choice above...")
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("onboarding.placeholder").to_string())
         });
         let sub = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -196,7 +197,7 @@ impl MemoryOnboardingModal {
         cx.notify();
     }
 
-    fn apply_preset(&mut self, preset: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_preset(&mut self, preset: String, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |s, cx| {
             s.set_value(preset, window, cx);
             s.focus(window, cx);
@@ -211,7 +212,7 @@ impl MemoryOnboardingModal {
         }
         let reply = self.input.read(cx).value().trim().to_string();
         if reply.is_empty() {
-            self.error_text = Some("Type a short reply or click a quick choice above.".into());
+            self.error_text = Some(rust_i18n::t!("onboarding.empty_reply_err").to_string().into());
             cx.notify();
             return;
         }
@@ -246,7 +247,7 @@ impl MemoryOnboardingModal {
                         }
                     };
                     if sid.is_empty() {
-                        return Err("Failed to create onboarding session.".to_string());
+                        return Err(rust_i18n::t!("onboarding.session_err").to_string());
                     }
                     let prev_assistant_count = eng_bg
                         .engine()
@@ -305,7 +306,7 @@ impl MemoryOnboardingModal {
                         break;
                     }
                     if assistant_text.is_empty() {
-                        return Err("LLM did not respond. Make sure a provider is active or click Later.".to_string());
+                        return Err(rust_i18n::t!("onboarding.timeout_err").to_string());
                     }
                     Ok((sid, assistant_text))
                 })
@@ -369,7 +370,7 @@ impl MemoryOnboardingModal {
                                 modal.user_filled = true;
                             }
                             let display = if clean_text.is_empty() {
-                                "Terima kasih, preferensimu sudah dicatat!".to_string()
+                                rust_i18n::t!("onboarding.saved_thanks").to_string()
                             } else {
                                 clean_text
                             };
@@ -497,13 +498,13 @@ impl Render for MemoryOnboardingModal {
                                                     .text_sm()
                                                     .font_semibold()
                                                     .text_color(cx.theme().foreground)
-                                                    .child("Meet Arunika (SOUL & USER)"),
+                                                    .child(rust_i18n::t!("onboarding.title").to_string()),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(11.))
                                                     .text_color(cx.theme().muted_foreground)
-                                                    .child("Quick one-time intro — closes automatically once saved"),
+                                                    .child(rust_i18n::t!("onboarding.subtitle").to_string()),
                                             ),
                                     ),
                             )
@@ -514,7 +515,7 @@ impl Render for MemoryOnboardingModal {
                                     .w(px(28.))
                                     .h(px(28.))
                                     .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip("Later")
+                                    .tooltip(rust_i18n::t!("onboarding.later").to_string())
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(MemoryOnboardingEvent::Dismissed);
                                     })),
@@ -579,7 +580,7 @@ impl Render for MemoryOnboardingModal {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Arunika is typing..."),
+                                        .child(rust_i18n::t!("onboarding.typing").to_string()),
                                 )
                             }),
                     )
@@ -589,14 +590,15 @@ impl Render for MemoryOnboardingModal {
                                 .h_flex()
                                 .flex_wrap()
                                 .gap_1p5()
-                                .children(presets.iter().enumerate().map(|(ix, &preset)| {
+                                .children(presets.into_iter().enumerate().map(|(ix, preset)| {
+                                    let preset_click = preset.clone();
                                     Button::new(("onb-preset", ix))
                                         .label(preset)
                                         .secondary()
                                         .xsmall()
                                         .rounded(ButtonRounded::Size(px(999.)))
                                         .on_click(cx.listener(move |modal, _, window, cx| {
-                                            modal.apply_preset(preset, window, cx);
+                                            modal.apply_preset(preset_click.clone(), window, cx);
                                         }))
                                 })),
                         )
@@ -630,7 +632,7 @@ impl Render for MemoryOnboardingModal {
                                     .w(px(32.))
                                     .h(px(32.))
                                     .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip("Send")
+                                    .tooltip(rust_i18n::t!("onboarding.send").to_string())
                                     .disabled(self.busy)
                                     .on_click(cx.listener(|modal, _, window, cx| {
                                         modal.send_reply(window, cx);
@@ -643,7 +645,7 @@ impl Render for MemoryOnboardingModal {
                             .justify_end()
                             .child(
                                 Button::new("onb-skip-btn")
-                                    .label("Later (shows again next launch)")
+                                    .label(rust_i18n::t!("onboarding.later_full").to_string())
                                     .ghost()
                                     .xsmall()
                                     .rounded(ButtonRounded::Size(px(999.)))
