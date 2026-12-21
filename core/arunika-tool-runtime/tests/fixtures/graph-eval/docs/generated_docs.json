@@ -1,0 +1,34 @@
+{
+  "docx": [
+    {
+      "name": "docs/invoice_001.docx",
+      "markdown": "# Faktur INV-2026-101\n\nPemasok: Maju Jaya, PT (V-001)\nAkun: 5101-PRINT\nPeriode: 2026-01\nTotal: 15000000\n"
+    },
+    {
+      "name": "docs/invoice_002.docx",
+      "markdown": "# Faktur INV-2026-102\n\nPemasok: Sumber Makmur CV (V-002)\nAkun: 5102-LOG\nPeriode: 2026-02\nTotal: 4200000\n"
+    },
+    {
+      "name": "docs/invoice_003.docx",
+      "markdown": "# Faktur INV-2026-103\n\nPemasok: Nusantara Karya, PT (V-003)\nAkun: 5103-MAINT\nPeriode: 2026-02\nTotal: 8750000\n"
+    }
+  ],
+  "xlsx": [
+    {
+      "name": "docs/ledger_2026_01.xlsx",
+      "rows": [
+        ["Periode", "Ref", "Pemasok", "Akun", "Nominal"],
+        ["2026-01", "INV-2026-101", "PT Maju Jaya", "5101-PRINT", "15000000"],
+        ["2026-01", "INV-2026-102", "CV Sumber Makmur", "5102-LOG", "4200000"]
+      ]
+    },
+    {
+      "name": "docs/ledger_2026_02.xlsx",
+      "rows": [
+        ["Periode", "Ref", "Pemasok", "Akun", "Nominal"],
+        ["2026-02", "INV-2026-103", "PT Nusantara Karya", "5103-MAINT", "8750000"],
+        ["2026-02", "INV-2026-101", "Maju Jaya, PT", "5101-PRINT", "15000000"]
+      ]
+    }
+  ]
+}

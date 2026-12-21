@@ -1,0 +1,31 @@
+{
+  "edges": [
+    { "kind": "imports", "source": "file:code/rust_app/src/lib.rs", "target": "file:code/rust_app/src/pricing.rs" },
+    { "kind": "imports", "source": "file:code/rust_app/src/lib.rs", "target": "file:code/rust_app/src/invoice.rs" },
+    { "kind": "imports", "source": "file:code/rust_app/src/invoice.rs", "target": "file:code/rust_app/src/pricing.rs" },
+    { "kind": "imports", "source": "file:code/rust_app/tests/invoice_test.rs", "target": "file:code/rust_app/src/invoice.rs" },
+    { "kind": "imports", "source": "file:code/py_app/service.py", "target": "file:code/py_app/models.py" },
+    { "kind": "imports", "source": "file:code/py_app/test_service.py", "target": "file:code/py_app/service.py" },
+    { "kind": "imports", "source": "file:code/ts_app/ledger.ts", "target": "file:code/ts_app/types.ts" },
+    { "kind": "imports", "source": "file:code/ts_app/ledger.test.ts", "target": "file:code/ts_app/ledger.ts" },
+    { "kind": "imports", "source": "file:code/js_app/report.js", "target": "file:code/js_app/utils.js" },
+
+    { "kind": "calls", "source": "sym:code/rust_app/src/invoice.rs::calculate_total", "target": "sym:code/rust_app/src/pricing.rs::round_currency" },
+    { "kind": "calls", "source": "sym:code/rust_app/src/invoice.rs::format_summary", "target": "sym:code/rust_app/src/invoice.rs::calculate_total" },
+    { "kind": "calls", "source": "sym:code/rust_app/tests/invoice_test.rs::invoice_total_adds_tax", "target": "sym:code/rust_app/src/invoice.rs::calculate_total" },
+    { "kind": "calls", "source": "sym:code/py_app/service.py::post_entry", "target": "sym:code/py_app/models.py::validate_amount" },
+    { "kind": "calls", "source": "sym:code/py_app/service.py::post_entry", "target": "sym:code/py_app/models.py::LedgerEntry" },
+    { "kind": "calls", "source": "sym:code/py_app/test_service.py::test_post_and_summarize", "target": "sym:code/py_app/service.py::post_entry" },
+    { "kind": "calls", "source": "sym:code/py_app/test_service.py::test_post_and_summarize", "target": "sym:code/py_app/service.py::summarize_entries" },
+    { "kind": "calls", "source": "sym:code/ts_app/ledger.ts::toSummary", "target": "sym:code/ts_app/ledger.ts::formatLedgerLabel" },
+    { "kind": "calls", "source": "sym:code/ts_app/ledger.test.ts::verifyLedgerSheet", "target": "sym:code/ts_app/ledger.ts::formatLedgerLabel" },
+    { "kind": "calls", "source": "sym:code/js_app/report.js::render", "target": "sym:code/js_app/utils.js::cleanLabel" },
+    { "kind": "calls", "source": "sym:code/js_app/report.js::buildReportTitle", "target": "sym:code/js_app/utils.js::cleanLabel" },
+
+    { "kind": "inherits", "source": "sym:code/rust_app/src/pricing.rs::StandardPricing", "target": "sym:code/rust_app/src/pricing.rs::PriceRule" },
+    { "kind": "inherits", "source": "sym:code/py_app/models.py::LedgerEntry", "target": "sym:code/py_app/models.py::BaseRecord" },
+    { "kind": "inherits", "source": "sym:code/ts_app/ledger.ts::LedgerSheet", "target": "sym:code/ts_app/types.ts::BaseDocument" },
+    { "kind": "inherits", "source": "sym:code/ts_app/ledger.ts::LedgerSheet", "target": "sym:code/ts_app/types.ts::Serializable" },
+    { "kind": "inherits", "source": "sym:code/js_app/report.js::MonthlyReport", "target": "sym:code/js_app/utils.js::BaseFormatter" }
+  ]
+}
