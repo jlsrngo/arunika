@@ -1665,6 +1665,51 @@ pub fn parse_claude_quotas(data: &Value) -> Vec<Value> {
     out
 }
 
+fn format_codex_window_duration(secs: u64) -> String {
+    if secs >= 86_400 {
+        format!("{}d", ((secs as f64) / 86_400.0).round() as u64)
+    } else if secs >= 3_600 {
+        format!("{}h", ((secs as f64) / 3_600.0).round() as u64)
+    } else if secs >= 60 {
+        format!("{}m", ((secs as f64) / 60.0).round() as u64)
+    } else {
+        format!("{}s", secs)
+    }
+}
+
+fn format_codex_window_label(prefix: &str, kind: &str, window: &Value) -> String {
+    let win_secs = window
+        .get("limit_window_seconds")
+        .or_else(|| window.get("window_seconds"))
+        .and_then(|v| v.as_u64())
+        .filter(|&s| s > 0);
+    if prefix.is_empty() {
+        match win_secs {
+            Some(secs) if secs >= 25 * 86_400 => {
+                format!("monthly ({})", format_codex_window_duration(secs))
+            }
+            Some(secs) if secs >= 6 * 86_400 => {
+                format!("weekly ({})", format_codex_window_duration(secs))
+            }
+            Some(secs) => {
+                format!("session ({})", format_codex_window_duration(secs))
+            }
+            None => {
+                if kind == "session" {
+                    "primary".to_string()
+                } else {
+                    "secondary".to_string()
+                }
+            }
+        }
+    } else {
+        match win_secs {
+            Some(secs) => format!("{} ({})", prefix, format_codex_window_duration(secs)),
+            None => format!("{} ({})", prefix, kind),
+        }
+    }
+}
+
 fn append_codex_windows(out: &mut Vec<Value>, prefix: &str, snapshot: Option<&Value>) {
     let Some(snap) = snapshot else {
         return;
@@ -1673,15 +1718,16 @@ fn append_codex_windows(out: &mut Vec<Value>, prefix: &str, snapshot: Option<&Va
         .get("rate_limit")
         .filter(|v| v.is_object())
         .unwrap_or(snap);
-    for (kind, keys, label_suffix) in [
-        ("session", ["primary_window", "primary"], "5h"),
-        ("weekly", ["secondary_window", "secondary"], "Weekly"),
+    for (kind, keys) in [
+        ("session", ["primary_window", "primary"]),
+        ("weekly", ["secondary_window", "secondary"]),
     ] {
         let win = rl
             .get(keys[0])
             .or_else(|| rl.get(keys[1]))
             .or_else(|| snap.get(keys[0]))
-            .or_else(|| snap.get(keys[1]));
+            .or_else(|| snap.get(keys[1]))
+            .filter(|v| v.is_object());
         if let Some(w) = win {
             let used = w
                 .get("used_percent")
@@ -1700,15 +1746,7 @@ fn append_codex_windows(out: &mut Vec<Value>, prefix: &str, snapshot: Option<&Va
             } else {
                 format!("{}_{}", prefix, kind)
             };
-            let label = if prefix.is_empty() {
-                if kind == "session" {
-                    "session (5h)".to_string()
-                } else {
-                    "weekly (7d)".to_string()
-                }
-            } else {
-                format!("{} ({})", prefix, label_suffix)
-            };
+            let label = format_codex_window_label(prefix, kind, w);
             out.push(make_quota_bucket(&id, &label, used, 100.0, rem_pct, "%", reset_at));
         }
     }
@@ -3527,17 +3565,41 @@ mod tests {
             "plan_type": "plus",
             "rate_limit": {
                 "limit_reached": false,
-                "primary_window": { "used_percent": 20.0, "reset_at": 1_700_000_000 },
-                "secondary_window": { "used_percent": 55.0 }
+                "primary_window": { "used_percent": 20.0, "limit_window_seconds": 18000, "reset_at": 1_700_000_000 },
+                "secondary_window": { "used_percent": 55.0, "limit_window_seconds": 604800 }
             },
-            "code_review_rate_limit": { "primary_window": { "used_percent": 10.0 } },
+            "code_review_rate_limit": { "primary_window": { "used_percent": 10.0, "limit_window_seconds": 86400 } },
             "rate_limit_reset_credits": { "available_count": 2 }
         }));
         assert_eq!(cplan, "plus");
         assert!(!climit);
         assert_eq!(ccredits, 2);
         assert_eq!(cbuckets.len(), 3);
+        assert_eq!(cbuckets[0]["label"], "session (5h)");
         assert_eq!(cbuckets[0]["remaining"], 80);
+        assert_eq!(cbuckets[1]["label"], "weekly (7d)");
+        assert_eq!(cbuckets[2]["label"], "review (1d)");
+
+        let (_, cfree_buckets, _, _) = parse_codex_quotas(&json!({
+            "plan_type": "free",
+            "rate_limit": {
+                "primary_window": { "used_percent": 51.0, "limit_window_seconds": 2592000 },
+                "secondary_window": null
+            }
+        }));
+        assert_eq!(cfree_buckets.len(), 1);
+        assert_eq!(cfree_buckets[0]["label"], "monthly (30d)");
+        assert_eq!(cfree_buckets[0]["remaining"], 49);
+
+        let (_, cfallback_buckets, _, _) = parse_codex_quotas(&json!({
+            "plan_type": "unknown",
+            "rate_limit": {
+                "primary_window": { "used_percent": 10.0 },
+                "secondary_window": { "used_percent": 0.0 }
+            }
+        }));
+        assert_eq!(cfallback_buckets[0]["label"], "primary");
+        assert_eq!(cfallback_buckets[1]["label"], "secondary");
 
         let (kplan, kbuckets) = parse_kiro_quotas(&json!({
             "subscriptionInfo": { "subscriptionTitle": "Kiro Free" },

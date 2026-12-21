@@ -1073,7 +1073,7 @@ impl SettingsPage {
         cx.notify();
         let engine = self.engine.clone();
         cx.spawn(async move |this, cx| {
-            let connect_after = if already_connected || target == "9router" || target == "opencode" {
+            let connect_after = if already_connected || target == "9router" {
                 true
             } else {
                 let harvest_res = engine
@@ -2857,6 +2857,7 @@ impl SettingsPage {
             let sid = cli.id.clone();
             let sid_refresh_drawer = cli.id.clone();
             let sid_connect = cli.id.clone();
+            let sid_login = cli.id.clone();
             let sid_radio = cli.id.clone();
             let sid_toggle = cli.id.clone();
             let sid_signout = cli.id.clone();
@@ -2881,6 +2882,7 @@ impl SettingsPage {
                 .or_else(|| models.first().cloned())
                 .unwrap_or_else(|| cli.default_model.clone());
             let selected_model_for_connect = selected_model.clone();
+            let selected_model_for_login = selected_model.clone();
             let selected_model_for_radio = selected_model.clone();
             let selected_model_for_ping = selected_model.clone();
             let model_menu_open = self
@@ -3549,19 +3551,33 @@ impl SettingsPage {
                                     );
                                 })),
                         )
-                        .when(cli.connected, |d| {
-                            d.child(
-                                Button::new(SharedString::from(format!("cli-signout-{}", cli.id)))
-                                    .icon(Icon::new(AssetIcon::LogOut).size_3p5())
-                                    .label("Sign out")
-                                    .ghost()
-                                    .h(px(34.))
-                                    .px_4()
-                                    .rounded_full()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.sign_out_cli(sid_signout.clone(), cx);
-                                    })),
-                            )
+                        .child(if is_ok {
+                            Button::new(SharedString::from(format!("cli-signout-{}", cli.id)))
+                                .icon(Icon::new(AssetIcon::LogOut).size_3p5())
+                                .label("Sign out")
+                                .ghost()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.sign_out_cli(sid_signout.clone(), cx);
+                                }))
+                        } else {
+                            Button::new(SharedString::from(format!("cli-login-{}", cli.id)))
+                                .icon(Icon::new(AssetIcon::ExternalLink).size_3p5())
+                                .label("Sign in")
+                                .ghost()
+                                .h(px(34.))
+                                .px_4()
+                                .rounded_full()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.activate_cli_source(
+                                        sid_login.clone(),
+                                        selected_model_for_login.clone(),
+                                        false,
+                                        cx,
+                                    );
+                                }))
                         }),
                 );
 

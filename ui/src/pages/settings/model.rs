@@ -163,7 +163,7 @@ pub fn cli_catalog_descriptors() -> &'static [(&'static str, &'static str, &'sta
         ("antigravity", "Antigravity CLI", "Google DeepMind", "agy", "https://antigravity.google.com"),
         ("opencode", "OpenCode CLI", "OpenCode", "opencode auth login", "https://opencode.ai"),
         ("kiro", "Kiro CLI", "AWS", "kiro login", "https://kiro.dev"),
-        ("groq", "Groq", "Groq", "groq auth", "https://console.groq.com/docs"),
+        ("9router", "9Router", "9Router", "9router", "https://github.com/decolua/9router"),
     ]
 }
 
@@ -209,6 +209,11 @@ pub fn default_cli_models(id: &str) -> Vec<String> {
             "kiro/minimax-m2.5",
             "kiro/glm-5",
             "kiro/qwen3-coder-next",
+        ],
+        "9router" => &[
+            "claude-sonnet-4-6",
+            "gpt-5.4",
+            "gemini-3.8-pro-high",
         ],
         _ => &[],
     };
@@ -322,14 +327,31 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
         .iter()
         .map(|(id, name, vendor, cmd, default_docs)| {
             let entry = sources.and_then(|m| m.get(*id));
-            let slot = data.and_then(|d| d.get(*id));
+            let slot = data.and_then(|d| {
+                d.get(*id).or_else(|| {
+                    if *id == "9router" {
+                        d.get("nineRouter")
+                    } else {
+                        None
+                    }
+                })
+            });
             let reg_entry = registry.and_then(|arr| {
-                arr.iter()
-                    .find(|item| item.get("id").and_then(|v| v.as_str()) == Some(*id))
+                arr.iter().find(|item| {
+                    let rid = item.get("id").and_then(|v| v.as_str());
+                    rid == Some(*id) || (*id == "9router" && rid == Some("nineRouter"))
+                })
             });
             let connected = entry
                 .and_then(|e| e.get("connected"))
                 .and_then(|v| v.as_bool())
+                .or_else(|| {
+                    if *id == "9router" {
+                        slot.and_then(|s| s.get("running").and_then(|v| v.as_bool()))
+                    } else {
+                        None
+                    }
+                })
                 .unwrap_or(false);
             let expired = entry
                 .and_then(|e| e.get("expired"))
@@ -1273,6 +1295,8 @@ mod tests {
         let kiro_after = mutable_clis.iter().find(|c| c.id == "kiro").unwrap();
         assert_eq!(kiro_after.plan, "Kiro Pro");
         assert_eq!(kiro_after.quota_message, "Usage API unavailable");
+        assert!(clis.iter().any(|c| c.id == "9router"));
+        assert!(!clis.iter().any(|c| c.id == "groq"));
         assert_eq!(format_expiry_date(1_797_638_400_000), "19/12/2026");
     }
 
