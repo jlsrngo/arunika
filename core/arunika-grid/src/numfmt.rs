@@ -206,7 +206,66 @@ fn insert_thousands_commas(s: &str) -> String {
     out.chars().rev().collect()
 }
 
-fn serial_to_ymd(serial: i64) -> (i32, u32, u32) {
+pub(crate) fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+pub(crate) fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+pub(crate) fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let y = year as i64 - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe as i64 - 719468
+}
+
+pub(crate) fn ymd_to_excel_serial(year: i32, month: i64, day: i64) -> Option<i64> {
+    let adjusted_year = if (0..=1899).contains(&year) {
+        year + 1900
+    } else {
+        year
+    };
+    if !(0..=9999).contains(&adjusted_year) {
+        return None;
+    }
+    let total_months = (adjusted_year as i64) * 12 + (month - 1);
+    let ny = total_months.div_euclid(12) as i32;
+    let nm = (total_months.rem_euclid(12) + 1) as u32;
+    let month_start = days_from_civil(ny, nm, 1);
+    let mar_1_1900 = days_from_civil(1900, 3, 1);
+    let month_base = if month_start >= mar_1_1900 {
+        month_start + 25569
+    } else {
+        month_start + 25568
+    };
+    let serial = month_base + (day - 1);
+    if !(0..=2958465).contains(&serial) {
+        return None;
+    }
+    Some(serial)
+}
+
+pub(crate) fn serial_to_ymd(serial: i64) -> (i32, u32, u32) {
+    if serial == 0 {
+        return (1900, 1, 0);
+    }
     if serial == 60 {
         return (1900, 2, 29);
     }

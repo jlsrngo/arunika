@@ -1030,6 +1030,64 @@ impl<'a> Parser<'a> {
                     .unwrap_or_default();
                 Ok(ArgVal::Scalar(GridValue::Text(Arc::from(s))))
             }
+            "TODAY" => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                let serial = secs.div_euclid(86_400) + 25_569;
+                Ok(ArgVal::Scalar(GridValue::Number(serial as f64)))
+            }
+            "DATE" => {
+                if args.len() != 3 {
+                    return Err("#VALUE!".to_string());
+                }
+                let y = to_num_strict(&args[0].clone().into_scalar())?.trunc() as i32;
+                let m = to_num_strict(&args[1].clone().into_scalar())?.trunc() as i64;
+                let d = to_num_strict(&args[2].clone().into_scalar())?.trunc() as i64;
+                let serial = crate::numfmt::ymd_to_excel_serial(y, m, d)
+                    .ok_or_else(|| "#NUM!".to_string())?;
+                Ok(ArgVal::Scalar(GridValue::Number(serial as f64)))
+            }
+            "YEAR" | "MONTH" | "DAY" => {
+                if args.len() != 1 {
+                    return Err("#VALUE!".to_string());
+                }
+                let serial = to_num_strict(&args[0].clone().into_scalar())?.floor();
+                if serial < 0.0 {
+                    return Err("#NUM!".to_string());
+                }
+                let (y, m, d) = crate::numfmt::serial_to_ymd(serial as i64);
+                let out = match upper.as_str() {
+                    "YEAR" => y as f64,
+                    "MONTH" => m as f64,
+                    _ => d as f64,
+                };
+                Ok(ArgVal::Scalar(GridValue::Number(out)))
+            }
+            "EOMONTH" | "EDATE" => {
+                if args.len() != 2 {
+                    return Err("#VALUE!".to_string());
+                }
+                let start = to_num_strict(&args[0].clone().into_scalar())?.floor();
+                let months = to_num_strict(&args[1].clone().into_scalar())?.trunc() as i64;
+                if start < 0.0 {
+                    return Err("#NUM!".to_string());
+                }
+                let (y, m, d) = crate::numfmt::serial_to_ymd(start as i64);
+                let total_months = (y as i64) * 12 + (m as i64 - 1) + months;
+                let ny = total_months.div_euclid(12) as i32;
+                let nm = (total_months.rem_euclid(12) + 1) as u32;
+                let max_d = crate::numfmt::days_in_month(ny, nm);
+                let nd = if upper == "EOMONTH" {
+                    max_d
+                } else {
+                    d.min(max_d)
+                };
+                let serial = crate::numfmt::ymd_to_excel_serial(ny, nm as i64, nd as i64)
+                    .ok_or_else(|| "#NUM!".to_string())?;
+                Ok(ArgVal::Scalar(GridValue::Number(serial as f64)))
+            }
             "TEXT" => {
                 let val = args
                     .first()
