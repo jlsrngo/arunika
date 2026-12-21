@@ -477,6 +477,70 @@ impl<'a> Parser<'a> {
         self.eval_cell_on(self.model, addr)
     }
 
+    fn parse_reference_arg(&mut self) -> Result<(&'a GridModel, RangeRef), String> {
+        let (target, first_tok) = match self.next() {
+            Some(Tok::QuotedIdent(sheet_name)) => {
+                if !matches!(self.peek(), Some(Tok::Bang)) {
+                    return Err("#REF!".to_string());
+                }
+                self.next();
+                let target = self.find_sheet(&sheet_name)?;
+                let Some(Tok::Ident(addr_tok)) = self.next() else {
+                    return Err("#REF!".to_string());
+                };
+                (target, addr_tok)
+            }
+            Some(Tok::Ident(ident)) => {
+                if matches!(self.peek(), Some(Tok::Bang)) {
+                    self.next();
+                    let target = self.find_sheet(&ident)?;
+                    let Some(Tok::Ident(addr_tok)) = self.next() else {
+                        return Err("#REF!".to_string());
+                    };
+                    (target, addr_tok)
+                } else {
+                    (self.model, ident)
+                }
+            }
+            _ => return Err("#VALUE!".to_string()),
+        };
+        let a = CellRef::parse(&first_tok).ok_or_else(|| "#REF!".to_string())?;
+        if matches!(self.peek(), Some(Tok::Colon)) {
+            self.next();
+            let Some(Tok::Ident(end_tok)) = self.next() else {
+                return Err("#REF!".to_string());
+            };
+            let b = CellRef::parse(&end_tok).ok_or_else(|| "#REF!".to_string())?;
+            Ok((target, RangeRef::new(a, b)))
+        } else {
+            Ok((target, RangeRef::new(a, a)))
+        }
+    }
+
+    fn eval_ref_string(&mut self, raw: &str) -> Result<ArgVal, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("#REF!".to_string());
+        }
+        let (target, addr_part) = if let Some((sheet_raw, rest)) = trimmed.rsplit_once('!') {
+            let sheet_clean = sheet_raw
+                .trim()
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+                .unwrap_or(sheet_raw.trim());
+            (self.find_sheet(sheet_clean)?, rest.trim())
+        } else {
+            (self.model, trimmed)
+        };
+        if let Some((a_raw, b_raw)) = addr_part.split_once(':') {
+            let a = CellRef::parse(a_raw.trim()).ok_or_else(|| "#REF!".to_string())?;
+            let b = CellRef::parse(b_raw.trim()).ok_or_else(|| "#REF!".to_string())?;
+            return self.eval_range_on(target, RangeRef::new(a, b));
+        }
+        let addr = CellRef::parse(addr_part).ok_or_else(|| "#REF!".to_string())?;
+        Ok(ArgVal::Scalar(self.eval_cell_on(target, addr)?))
+    }
+
     fn eval_range_on(&mut self, target: &'a GridModel, range: RangeRef) -> Result<ArgVal, String> {
         let mut vals = Vec::new();
         for r in range.start.row..=range.end.row {
@@ -708,6 +772,70 @@ impl<'a> Parser<'a> {
                             Some(Ok(ArgVal::Scalar(GridValue::Number(_))))
                         );
                         return Ok(ArgVal::Scalar(GridValue::Bool(is_num)));
+                    }
+                    if name.eq_ignore_ascii_case("INDIRECT") {
+                        let ref_arg = if !matches!(self.peek(), Some(Tok::RParen)) {
+                            self.parse_cmp()?
+                        } else {
+                            return Err("#VALUE!".to_string());
+                        };
+                        while matches!(self.peek(), Some(Tok::Comma)) {
+                            self.next();
+                            let _ = self.parse_cmp();
+                        }
+                        if matches!(self.peek(), Some(Tok::RParen)) {
+                            self.next();
+                        }
+                        let raw_ref = ref_arg.into_scalar().as_display_string();
+                        return self.eval_ref_string(&raw_ref);
+                    }
+                    if name.eq_ignore_ascii_case("OFFSET") {
+                        let (target_sheet, base_range) = self.parse_reference_arg()?;
+                        let mut rest = Vec::new();
+                        while matches!(self.peek(), Some(Tok::Comma)) {
+                            self.next();
+                            rest.push(self.parse_cmp()?);
+                        }
+                        if matches!(self.peek(), Some(Tok::RParen)) {
+                            self.next();
+                        }
+                        if rest.len() < 2 || rest.len() > 4 {
+                            return Err("#VALUE!".to_string());
+                        }
+                        let row_off = to_num_strict(&rest[0].clone().into_scalar())?.trunc() as i64;
+                        let col_off = to_num_strict(&rest[1].clone().into_scalar())?.trunc() as i64;
+                        let height = rest
+                            .get(2)
+                            .map(|a| to_num_strict(&a.clone().into_scalar()).map(|n| n.trunc() as i64))
+                            .transpose()?
+                            .unwrap_or(base_range.height() as i64);
+                        let width = rest
+                            .get(3)
+                            .map(|a| to_num_strict(&a.clone().into_scalar()).map(|n| n.trunc() as i64))
+                            .transpose()?
+                            .unwrap_or(base_range.width() as i64);
+                        if height < 1 || width < 1 {
+                            return Err("#REF!".to_string());
+                        }
+                        let sr = base_range.start.row as i64 + row_off;
+                        let sc = base_range.start.col as i64 + col_off;
+                        let er = sr + height - 1;
+                        let ec = sc + width - 1;
+                        if sr < 0
+                            || sc < 0
+                            || er >= crate::addr::MAX_ROWS as i64
+                            || ec >= crate::addr::MAX_COLS as i64
+                        {
+                            return Err("#REF!".to_string());
+                        }
+                        let range = RangeRef::new(
+                            CellRef::new(sr as u32, sc as u32),
+                            CellRef::new(er as u32, ec as u32),
+                        );
+                        if height == 1 && width == 1 {
+                            return Ok(ArgVal::Scalar(self.eval_cell_on(target_sheet, range.start)?));
+                        }
+                        return self.eval_range_on(target_sheet, range);
                     }
                     let mut args = Vec::new();
                     if !matches!(self.peek(), Some(Tok::RParen)) {
