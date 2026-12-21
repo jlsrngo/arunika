@@ -1,5 +1,6 @@
 pub mod model;
 
+use crate::components::search_input_box;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -301,7 +302,7 @@ impl Render for WorkspaceSearchPanel {
                     .gap_1()
                     .border_b_1()
                     .border_color(cx.theme().sidebar_border)
-                    .child(Input::new(&self.query_input).small().cleanable(true))
+                    .child(search_input_box(&self.query_input, cx))
                     .child(
                         div()
                             .text_size(px(11.))

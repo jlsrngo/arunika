@@ -57,6 +57,24 @@ pub fn icon_pill_button(
 }
 
 pub fn rounded_input_box(state: &Entity<InputState>, cx: &App) -> Div {
+    input_box_shell(
+        Input::new(state).appearance(false).bordered(false).small(),
+        cx,
+    )
+}
+
+pub fn search_input_box(state: &Entity<InputState>, cx: &App) -> Div {
+    input_box_shell(
+        Input::new(state)
+            .appearance(false)
+            .bordered(false)
+            .small()
+            .cleanable(true),
+        cx,
+    )
+}
+
+fn input_box_shell(input: Input, cx: &App) -> Div {
     div()
         .h_flex()
         .w_full()
@@ -67,12 +85,7 @@ pub fn rounded_input_box(state: &Entity<InputState>, cx: &App) -> Div {
         .bg(cx.theme().background)
         .border_1()
         .border_color(cx.theme().border)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(state).appearance(false).bordered(false).small()),
-        )
+        .child(div().flex_1().min_w_0().child(input))
 }
 
 pub fn dropdown_pill_button(
