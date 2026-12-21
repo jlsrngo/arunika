@@ -1,0 +1,406 @@
+_version: 2
+settings:
+  title:
+    en: Workstation System Settings
+    id: Pengaturan Sistem Ruang Kerja
+  subtitle:
+    en: Configure model routing, desktop office automation behavior, and user account licensing.
+    id: Atur perutean model, perilaku otomasi aplikasi kantor, dan lisensi akun pengguna.
+  loading_section:
+    en: Loading section data...
+    id: Memuat data bagian...
+  section_failed:
+    en: "Section failed to load: %{err}"
+    id: "Gagal memuat bagian: %{err}"
+  tabs:
+    models:
+      en: Model Providers
+      id: Penyedia Model
+    cli:
+      en: Connection CLI
+      id: Koneksi CLI
+    apps:
+      en: Connection Apps
+      id: Koneksi Aplikasi
+    automation:
+      en: Office Automation
+      id: Otomasi Kantor
+    messaging:
+      en: Messaging Apps
+      id: Aplikasi Pesan
+    account:
+      en: Account & License
+      id: Akun & Lisensi
+  models:
+    title:
+      en: Language Model Routing & Provider Catalogs
+      id: Perutean Model Bahasa & Katalog Penyedia
+    subtitle:
+      en: Manage provider credentials, API endpoints, and fallback model priority order.
+      id: Kelola kredensial penyedia, endpoint API, dan urutan prioritas model cadangan.
+    refresh:
+      en: Refresh Providers
+      id: Segarkan Penyedia
+    add_provider:
+      en: Add Provider
+      id: Tambah Penyedia
+    configure_provider:
+      en: "Configure Provider: %{name}"
+      id: "Konfigurasi Penyedia: %{name}"
+    add_model_provider:
+      en: Add Model Provider
+      id: Tambah Penyedia Model
+    select_active_hint:
+      en: Select Active Models & Routing
+      id: Pilih Model Aktif & Perutean
+    display_name:
+      en: Display Name
+      id: Nama Tampilan
+    base_url:
+      en: Base URL
+      id: URL Dasar
+    api_key:
+      en: API Key
+      id: Kunci API
+    primary_override:
+      en: Primary Model Override
+      id: Model Utama (Override)
+    no_models_selected:
+      en: No models selected yet. Click models below to build your routing pool.
+      id: Belum ada model dipilih. Klik model di bawah untuk menyusun daftar perutean.
+    primary:
+      en: Primary
+      id: Utama
+    fallback_n:
+      en: "Fallback %{num}"
+      id: "Cadangan %{num}"
+    routing_priority:
+      en: "Active Model Routing Priority (%{count} selected)"
+      id: "Prioritas Perutean Model Aktif (%{count} dipilih)"
+    use_arrows_hint:
+      en: Use arrows to adjust priority order
+      id: Gunakan panah untuk mengatur urutan prioritas
+    available_models:
+      en: "Available Models (%{shown} of %{total})"
+      id: "Model Tersedia (%{shown} dari %{total})"
+    free_only:
+      en: Free Only
+      id: Gratis Saja
+    all_models:
+      en: All Models
+      id: Semua Model
+    select_all_free:
+      en: Select All Free
+      id: Pilih Semua Gratis
+    sync_from_api:
+      en: Sync from API
+      id: Sinkronkan dari API
+    primary_active:
+      en: • Primary Active
+      id: • Utama Aktif
+    fallback_hash:
+      en: "✓ Fallback #%{num}"
+      id: "✓ Cadangan #%{num}"
+    click_to_select:
+      en: Click to select
+      id: Klik untuk memilih
+    free_badge:
+      en: FREE
+      id: GRATIS
+    test_connection:
+      en: Test Connection
+      id: Uji Koneksi
+    cancel:
+      en: Cancel
+      id: Batal
+    save_provider:
+      en: Save Provider
+      id: Simpan Penyedia
+    no_providers:
+      en: No API-key providers configured yet. Add an API provider above, or use Connection CLI for subscription accounts.
+      id: Belum ada penyedia API-key. Tambahkan penyedia di atas, atau gunakan Koneksi CLI untuk akun langganan.
+    model_pool:
+      en: "Model Pool (%{count}): %{list}"
+      id: "Daftar Model (%{count}): %{list}"
+    local_cli_bridge:
+      en: Local-CLI Bridge
+      id: Jembatan Local-CLI
+    pinging:
+      en: Pinging...
+      id: Menguji...
+    test_ping:
+      en: Test Ping
+      id: Uji Ping
+    configure:
+      en: Configure
+      id: Atur
+    delete_provider:
+      en: Delete Provider
+      id: Hapus Penyedia
+    fallback_info_title:
+      en: Automatic Fallback Routing
+      id: Perutean Cadangan Otomatis
+    fallback_info_desc:
+      en: When executing document tasks, Arunika routes to the primary active model. If an endpoint encounters rate limits or errors, it falls back sequentially to subsequent active providers without interrupting your workflow.
+      id: Saat menjalankan tugas dokumen, Arunika memakai model utama yang aktif. Jika terjadi batas laju atau galat, sistem otomatis beralih ke penyedia aktif berikutnya tanpa mengganggu alur kerja Anda.
+  cli:
+    title:
+      en: Connection CLI & Agent Subscriptions
+      id: Koneksi CLI & Langganan Agent
+    subtitle:
+      en: Harness your flat subscription accounts directly with zero per-token fees.
+      id: Gunakan akun langganan Anda secara langsung tanpa biaya per token.
+    ping_bridge:
+      en: Ping Bridge
+      id: Ping Jembatan
+    scanning:
+      en: Scanning...
+      id: Memindai...
+    scan_all:
+      en: Scan All Agents
+      id: Pindai Semua Agent
+    expired:
+      en: Expired
+      id: Kedaluwarsa
+    connected:
+      en: Connected
+      id: Terhubung
+    sign_in_needed:
+      en: Sign-in needed
+      id: Perlu masuk
+    docs:
+      en: Docs
+      id: Dokumentasi
+    collapse_details:
+      en: Collapse Details
+      id: Tutup Detail
+    expand_details:
+      en: Expand Details
+      id: Buka Detail
+    active:
+      en: Active
+      id: Aktif
+    use_cli:
+      en: Use CLI
+      id: Pakai CLI
+    connect:
+      en: Connect
+      id: Hubungkan
+    token_expires:
+      en: "Token expires: %{date}"
+      id: "Token kedaluwarsa: %{date}"
+    rate_limit_windows:
+      en: Rate Limit Windows
+      id: Batas Kuota
+    refresh_quotas:
+      en: Refresh Rate Limit Windows
+      id: Segarkan Batas Kuota
+    no_quota_yet:
+      en: No quota windows reported yet. Click refresh to check.
+      id: Belum ada data kuota. Klik segarkan untuk memeriksa.
+    sign_in_to_view_quota:
+      en: Sign in to view live rate limit windows.
+      id: Masuk untuk melihat batas kuota langsung.
+    unlimited:
+      en: Unlimited
+      id: Tak Terbatas
+    refresh_token:
+      en: Refresh token
+      id: Segarkan token
+    sign_out:
+      en: Sign out
+      id: Keluar
+    sign_in:
+      en: Sign in
+      id: Masuk
+  apps:
+    title:
+      en: ArunikaZen Business & ERP Integration
+      id: Integrasi Bisnis & ERP ArunikaZen
+    active_linked:
+      en: Active & Linked
+      id: Aktif & Terhubung
+    standby_unlinked:
+      en: Standby / Unlinked
+      id: Siaga / Belum Terhubung
+    linked_desc:
+      en: "Linked to %{store} · Operator: %{operator}"
+      id: "Terhubung ke %{store} · Operator: %{operator}"
+    unlinked_desc:
+      en: Allow Arunika to query inventory, reconcile invoices, and sync business tables directly with ArunikaZen ERP.
+      id: Izinkan Arunika memeriksa stok, merekonsiliasi faktur, dan menyinkronkan tabel bisnis langsung dengan ArunikaZen ERP.
+    setup_guide:
+      en: Setup Guide
+      id: Panduan Pengaturan
+    conn_title:
+      en: API Connection & Credentials
+      id: Koneksi API & Kredensial
+    conn_subtitle:
+      en: Enter the local IP/port or domain of your ArunikaZen desktop/server instance.
+      id: Masukkan IP/port lokal atau domain instansi desktop/server ArunikaZen Anda.
+    auto_detect:
+      en: Auto-Detect Port
+      id: Deteksi Port Otomatis
+    host_url:
+      en: Host URL / Server Endpoint
+      id: URL Host / Endpoint Server
+    usually:
+      en: Usually
+      id: Biasanya
+    or_lan_ip:
+      en: or your store's LAN IP.
+      id: atau IP LAN toko Anda.
+    api_key:
+      en: API Key / Access Token
+      id: Kunci API / Token Akses
+    operator_user:
+      en: Operator Username
+      id: Nama Pengguna Operator
+    operator_pass:
+      en: Operator Password / PIN
+      id: Kata Sandi / PIN Operator
+    test_connection:
+      en: Test Connection
+      id: Uji Koneksi
+    save_config:
+      en: Save Configuration
+      id: Simpan Konfigurasi
+  automation:
+    title:
+      en: Desktop Automation & OS Behavior
+      id: Otomasi Desktop & Perilaku OS
+    subtitle:
+      en: Configure desktop Office automation (Word, Excel, PowerPoint), document application interaction, and operating system notifications.
+      id: Atur otomasi Office desktop (Word, Excel, PowerPoint), interaksi aplikasi dokumen, dan notifikasi sistem operasi.
+    office_title:
+      en: Launch Microsoft Office on Edit
+      id: Buka Microsoft Office saat Mengedit
+    office_desc:
+      en: Opens native desktop Office applications visibly on screen when executing document tasks. If disabled, modifications run silently in headless mode.
+      id: Membuka aplikasi Office bawaan di layar saat menjalankan tugas dokumen. Jika nonaktif, perubahan berjalan diam-diam di latar belakang.
+    backup_title:
+      en: Automatic Snapshot Backup Before Modifications
+      id: Cadangan Snapshot Otomatis Sebelum Perubahan
+    backup_desc:
+      en: Creates an immutable local snapshot in .arunika/baseline/ before mutating files for instant recovery.
+      id: Membuat snapshot lokal di .arunika/baseline/ sebelum mengubah berkas untuk pemulihan instan.
+    notify_title:
+      en: Desktop OS Notifications
+      id: Notifikasi Desktop OS
+    notify_desc:
+      en: Displays native desktop notifications when document and ledger tasks complete.
+      id: Menampilkan notifikasi desktop bawaan saat tugas dokumen dan buku besar selesai.
+    compact_title:
+      en: Smart Context Compaction & Token Pruning
+      id: Ringkas Konteks Pintar & Pemangkasan Token
+    compact_desc:
+      en: Automatically compacts conversation history and prunes old raw tool outputs to reduce token usage without losing working context.
+      id: Meringkas riwayat percakapan otomatis dan memangkas keluaran alat lama untuk menghemat token tanpa kehilangan konteks kerja.
+    test_notify:
+      en: Test Notification
+      id: Uji Notifikasi
+    backup_ws:
+      en: Backup Workspace
+      id: Cadangkan Ruang Kerja
+    check_updates:
+      en: Check Updates
+      id: Periksa Pembaruan
+  messaging:
+    tg_title:
+      en: Enable Telegram Bot Bridge
+      id: Aktifkan Jembatan Bot Telegram
+    tg_connected:
+      en: "Connected as @%{username}"
+      id: "Terhubung sebagai @%{username}"
+    tg_disconnected:
+      en: Turn on to let Arunika poll Telegram for incoming chat instructions and send progress updates.
+      id: Aktifkan agar Arunika menerima instruksi obrolan dari Telegram dan mengirim pembaruan progres.
+    tg_token:
+      en: Telegram Bot Token
+      id: Token Bot Telegram
+    test_token:
+      en: Test Bot Token
+      id: Uji Token Bot
+    tg_user_id:
+      en: Allowed Telegram User ID (Whitelist)
+      id: ID Pengguna Telegram Diizinkan (Daftar Putih)
+    tg_user_hint:
+      en: Only messages sent by this Telegram User ID will be executed. All other accounts are rejected.
+      id: Hanya pesan dari ID Pengguna Telegram ini yang dijalankan. Akun lain akan ditolak.
+    target_folder:
+      en: Target Workspace Folder
+      id: Folder Ruang Kerja Tujuan
+    use_active_folder:
+      en: Use Active Folder
+      id: Gunakan Folder Aktif
+    browse:
+      en: Browse...
+      id: Telusuri...
+    target_folder_hint:
+      en: All files, spreadsheets, and documents edited via Telegram will be bound strictly to this folder.
+      id: Semua berkas, lembar kerja, dan dokumen yang diubah lewat Telegram dibatasi pada folder ini.
+    wa_title:
+      en: WhatsApp Sidecar Bridge
+      id: Jembatan Sidecar WhatsApp
+    wa_connected:
+      en: "Linked number: %{phone}"
+      id: "Nomor terhubung: %{phone}"
+    wa_disconnected:
+      en: Disconnected. Enable sidecar pairing from Engine settings.
+      id: Terputus. Aktifkan penautan sidecar dari pengaturan Mesin.
+    check_qr:
+      en: Check QR Status
+      id: Periksa Status QR
+    disconnect:
+      en: Disconnect
+      id: Putuskan
+    wa_disconnected_msg:
+      en: WhatsApp disconnected.
+      id: WhatsApp terputus.
+  account:
+    title:
+      en: User Account & License
+      id: Akun Pengguna & Lisensi
+    subtitle:
+      en: Manage your workstation profile, local offline identity, and workstation license.
+      id: Kelola profil ruang kerja, identitas lokal luring, dan lisensi aplikasi Anda.
+    license_meta:
+      en: "License: %{plan} · Native GPUI Workstation (Windows)"
+      id: "Lisensi: %{plan} · Workstation GPUI Asli (Windows)"
+    sign_out:
+      en: Sign Out
+      id: Keluar
+    sign_in_title:
+      en: Sign In to Arunika
+      id: Masuk ke Arunika
+    sign_in_subtitle:
+      en: Configure your local workstation profile and license metadata.
+      id: Atur profil ruang kerja lokal dan metadata lisensi Anda.
+    display_name:
+      en: Display Name
+      id: Nama Tampilan
+    email:
+      en: Email Address
+      id: Alamat Email
+    license_plan:
+      en: License Plan
+      id: Paket Lisensi
+    sign_in:
+      en: Sign In
+      id: Masuk
+    offline_guarantee:
+      en: "Privacy & Offline Guarantee: Arunika operates fully offline in local mode without requiring an active account or internet login."
+      id: "Jaminan Privasi & Luring: Arunika berjalan penuh secara luring di mode lokal tanpa memerlukan akun aktif atau login internet."
+    synced_accounts:
+      en: Synced Engine Accounts
+      id: Akun Mesin Tersinkron
+  guide:
+    previous:
+      en: Previous
+      id: Sebelumnya
+    next:
+      en: Next
+      id: Berikutnya
+    done_close:
+      en: Done & Close Guide
+      id: Selesai & Tutup Panduan

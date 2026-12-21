@@ -1854,14 +1854,14 @@ impl SettingsPage {
                                         .text_sm()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Language Model Routing & Provider Catalogs"),
+                                        .child(rust_i18n::t!("settings.models.title").to_string()),
                                 ),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Manage provider credentials, API endpoints, and fallback model priority order."),
+                                .child(rust_i18n::t!("settings.models.subtitle").to_string()),
                         ),
                 )
                 .child(
@@ -1872,7 +1872,7 @@ impl SettingsPage {
                             icon_pill_button(
                                 "settings-refresh-providers",
                                 IconName::RefreshCw,
-                                "Refresh Providers",
+                                rust_i18n::t!("settings.models.refresh").to_string(),
                             )
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.refresh_all(window, cx);
@@ -1880,7 +1880,7 @@ impl SettingsPage {
                         )
                         .when(!self.show_provider_form, |this| {
                             this.child(
-                                primary_pill_button("settings-add-provider", "Add Provider")
+                                primary_pill_button("settings-add-provider", rust_i18n::t!("settings.models.add_provider").to_string())
                                     .icon(Icon::new(IconName::Plus).xsmall())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_new_provider_form(window, cx);
@@ -1948,9 +1948,9 @@ impl SettingsPage {
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
                                             .child(if self.editing_provider_id.is_some() {
-                                                format!("Configure Provider: {}", header_name)
+                                                rust_i18n::t!("settings.models.configure_provider", name = header_name).to_string()
                                             } else {
-                                                "Add Model Provider".to_string()
+                                                rust_i18n::t!("settings.models.add_model_provider").to_string()
                                             }),
                                     ),
                             )
@@ -1974,7 +1974,7 @@ impl SettingsPage {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Select Active Models & Routing"),
+                                    .child(rust_i18n::t!("settings.models.select_active_hint").to_string()),
                             )
                             .child(
                                 Button::new("prov-form-close")
@@ -2041,7 +2041,7 @@ impl SettingsPage {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Display Name"),
+                                            .child(rust_i18n::t!("settings.models.display_name").to_string()),
                                     )
                                     .child(Self::render_input_box(&self.prov_name_input, cx)),
                             )
@@ -2055,7 +2055,7 @@ impl SettingsPage {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Base URL"),
+                                            .child(rust_i18n::t!("settings.models.base_url").to_string()),
                                     )
                                     .child(Self::render_input_box(&self.prov_url_input, cx)),
                             ),
@@ -2074,7 +2074,7 @@ impl SettingsPage {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("API Key"),
+                                            .child(rust_i18n::t!("settings.models.api_key").to_string()),
                                     )
                                     .child(Self::render_secret_input_box(&self.prov_key_input, cx)),
                             )
@@ -2088,7 +2088,7 @@ impl SettingsPage {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Primary Model Override"),
+                                            .child(rust_i18n::t!("settings.models.primary_override").to_string()),
                                     )
                                     .child(Self::render_input_box(&self.prov_model_input, cx)),
                             ),
@@ -2101,15 +2101,15 @@ impl SettingsPage {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("No models selected yet. Click models below to build your routing pool."),
+                        .child(rust_i18n::t!("settings.models.no_models_selected").to_string()),
                 );
             } else {
                 for (r_ix, mid) in self.selected_models.iter().enumerate() {
                     let mid_rm = mid.clone();
                     let badge = if r_ix == 0 {
-                        "Primary".to_string()
+                        rust_i18n::t!("settings.models.primary").to_string()
                     } else {
-                        format!("Fallback {}", r_ix)
+                        rust_i18n::t!("settings.models.fallback_n", num = r_ix).to_string()
                     };
                     routing_chips = routing_chips.child(
                         div()
@@ -2222,17 +2222,20 @@ impl SettingsPage {
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
                                             .font_features(tabular_nums())
-                                            .child(format!(
-                                                "Active Model Routing Priority ({} selected)",
-                                                self.selected_models.len()
-                                            )),
+                                            .child(
+                                                rust_i18n::t!(
+                                                    "settings.models.routing_priority",
+                                                    count = self.selected_models.len()
+                                                )
+                                                .to_string(),
+                                            ),
                                     ),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.))
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Use arrows to adjust priority order"),
+                                    .child(rust_i18n::t!("settings.models.use_arrows_hint").to_string()),
                             ),
                     )
                     .child(routing_chips),
@@ -2261,11 +2264,14 @@ impl SettingsPage {
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!(
-                                        "Available Models ({} of {})",
-                                        filtered_catalog.len(),
-                                        total_catalog
-                                    )),
+                                    .child(
+                                        rust_i18n::t!(
+                                            "settings.models.available_models",
+                                            shown = filtered_catalog.len(),
+                                            total = total_catalog
+                                        )
+                                        .to_string(),
+                                    ),
                             ),
                     )
                     .child(
@@ -2277,9 +2283,9 @@ impl SettingsPage {
                             .child(
                                 Button::new("prov-filter-free")
                                     .label(if self.prov_free_only {
-                                        "Free Only"
+                                        rust_i18n::t!("settings.models.free_only").to_string()
                                     } else {
-                                        "All Models"
+                                        rust_i18n::t!("settings.models.all_models").to_string()
                                     })
                                     .secondary()
                                     .small()
@@ -2291,7 +2297,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("prov-select-free")
                                     .icon(Icon::new(IconName::Check).xsmall())
-                                    .label("Select All Free")
+                                    .label(rust_i18n::t!("settings.models.select_all_free").to_string())
                                     .secondary()
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2304,7 +2310,7 @@ impl SettingsPage {
                                     .child(Self::render_input_box(&self.prov_model_search_input, cx)),
                             )
                             .child(
-                                secondary_pill_button("prov-fetch-models", "Sync from API")
+                                secondary_pill_button("prov-fetch-models", rust_i18n::t!("settings.models.sync_from_api").to_string())
                                     .icon(Icon::new(IconName::RefreshCw).xsmall())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.fetch_models_for_form(cx);
@@ -2323,9 +2329,9 @@ impl SettingsPage {
                     let family = model_family_tag(mid);
                     let mid_click = mid.clone();
                     let sub_status = match sel_pos {
-                        Some(0) => "• Primary Active".to_string(),
-                        Some(n) => format!("✓ Fallback #{}", n),
-                        None => "Click to select".to_string(),
+                        Some(0) => rust_i18n::t!("settings.models.primary_active").to_string(),
+                        Some(n) => rust_i18n::t!("settings.models.fallback_hash", num = n).to_string(),
+                        None => rust_i18n::t!("settings.models.click_to_select").to_string(),
                     };
                     row_el = row_el.child(
                         div()
@@ -2385,7 +2391,7 @@ impl SettingsPage {
                                                         .text_size(px(9.))
                                                         .font_semibold()
                                                         .text_color(cx.theme().foreground)
-                                                        .child("FREE"),
+                                                        .child(rust_i18n::t!("settings.models.free_badge").to_string()),
                                                 )
                                             }),
                                     )
@@ -2473,7 +2479,7 @@ impl SettingsPage {
                     .child(
                         Button::new("prov-test-conn")
                             .icon(Icon::new(AssetIcon::Wifi).xsmall())
-                            .label("Test Connection")
+                            .label(rust_i18n::t!("settings.models.test_connection").to_string())
                             .secondary()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -2486,7 +2492,7 @@ impl SettingsPage {
                             .gap_2()
                             .child(
                                 Button::new("prov-cancel")
-                                    .label("Cancel")
+                                    .label(rust_i18n::t!("settings.models.cancel").to_string())
                                     .secondary()
                                     .small()
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2498,7 +2504,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("prov-save")
                                     .icon(Icon::new(IconName::Check).xsmall())
-                                    .label("Save Provider")
+                                    .label(rust_i18n::t!("settings.models.save_provider").to_string())
                                     .primary()
                                     .small()
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -2522,7 +2528,7 @@ impl SettingsPage {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("No API-key providers configured yet. Add an API provider above, or use Connection CLI for subscription accounts."),
+                        .child(rust_i18n::t!("settings.models.no_providers").to_string()),
                 ),
             );
         } else {
@@ -2541,13 +2547,14 @@ impl SettingsPage {
                 } else {
                     vec!["auto".to_string()]
                 };
-                let pool_label = format!(
-                    "Model Pool ({}): {}",
-                    pool_items.len(),
-                    pool_items.join(", ")
-                );
+                let pool_label = rust_i18n::t!(
+                    "settings.models.model_pool",
+                    count = pool_items.len(),
+                    list = pool_items.join(", ")
+                )
+                .to_string();
                 let url_text = if item.base_url.is_empty() {
-                    "Local-CLI Bridge".to_string()
+                    rust_i18n::t!("settings.models.local_cli_bridge").to_string()
                 } else {
                     item.base_url.clone()
                 };
@@ -2683,7 +2690,11 @@ impl SettingsPage {
                                 .child(
                                     Button::new(SharedString::from(format!("prov-ping-{}", item.id)))
                                         .icon(Icon::new(AssetIcon::Wifi).xsmall())
-                                        .label(if ping_busy { "Pinging..." } else { "Test Ping" })
+                                        .label(if ping_busy {
+                                            rust_i18n::t!("settings.models.pinging").to_string()
+                                        } else {
+                                            rust_i18n::t!("settings.models.test_ping").to_string()
+                                        })
                                         .secondary()
                                         .h(px(34.))
                                         .px_4()
@@ -2699,7 +2710,7 @@ impl SettingsPage {
                                     this.child(
                                         Button::new(SharedString::from(format!("prov-edit-{}", item.id)))
                                             .icon(Icon::new(AssetIcon::SlidersHorizontal).xsmall())
-                                            .label("Configure")
+                                            .label(rust_i18n::t!("settings.models.configure").to_string())
                                             .secondary()
                                             .h(px(34.))
                                             .px_4()
@@ -2722,7 +2733,7 @@ impl SettingsPage {
                                             .w(px(34.))
                                             .h(px(34.))
                                             .rounded_full()
-                                            .tooltip("Delete Provider")
+                                            .tooltip(rust_i18n::t!("settings.models.delete_provider").to_string())
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.delete_provider(id_del.clone(), cx);
                                             })),
@@ -2762,13 +2773,13 @@ impl SettingsPage {
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child("Automatic Fallback Routing"),
+                                .child(rust_i18n::t!("settings.models.fallback_info_title").to_string()),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("When executing document tasks, Arunika routes to the primary active model. If an endpoint encounters rate limits or errors, it falls back sequentially to subsequent active providers without interrupting your workflow."),
+                                .child(rust_i18n::t!("settings.models.fallback_info_desc").to_string()),
                         ),
                 ),
         );
@@ -2800,14 +2811,14 @@ impl SettingsPage {
                                         .text_sm()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Connection CLI & Agent Subscriptions"),
+                                        .child(rust_i18n::t!("settings.cli.title").to_string()),
                                 ),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Harness your flat subscription accounts directly with zero per-token fees."),
+                                .child(rust_i18n::t!("settings.cli.subtitle").to_string()),
                         ),
                 )
                 .child(
@@ -2817,7 +2828,7 @@ impl SettingsPage {
                         .gap_2()
                         .child(
                             Button::new("cli-ping-bridge")
-                                .label("Ping Bridge")
+                                .label(rust_i18n::t!("settings.cli.ping_bridge").to_string())
                                 .ghost()
                                 .h(px(34.))
                                 .px_4()
@@ -2833,7 +2844,11 @@ impl SettingsPage {
                         .child(
                             secondary_pill_button(
                                 "cli-harvest-all",
-                                if self.cli_busy { "Scanning..." } else { "Scan All Agents" },
+                                if self.cli_busy {
+                                    rust_i18n::t!("settings.cli.scanning").to_string()
+                                } else {
+                                    rust_i18n::t!("settings.cli.scan_all").to_string()
+                                },
                             )
                                 .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                 .rounded_full()
@@ -2902,12 +2917,12 @@ impl SettingsPage {
                 .unwrap_or_else(|| "—".to_string());
             let status_label = if cli.connected {
                 if cli.expired {
-                    "Expired"
+                    rust_i18n::t!("settings.cli.expired").to_string()
                 } else {
-                    "Connected"
+                    rust_i18n::t!("settings.cli.connected").to_string()
                 }
             } else {
-                "Sign-in needed"
+                rust_i18n::t!("settings.cli.sign_in_needed").to_string()
             };
             let mut subtitle_parts = Vec::new();
             subtitle_parts.push(cli.vendor.clone());
@@ -3043,7 +3058,11 @@ impl SettingsPage {
                 .child(
                     Button::new(SharedString::from(format!("cli-ping-{}", cli.id)))
                         .icon(Icon::new(AssetIcon::Wifi).size_3p5())
-                        .label(if ping_busy { "Pinging..." } else { "Test Ping" })
+                        .label(if ping_busy {
+                            rust_i18n::t!("settings.models.pinging").to_string()
+                        } else {
+                            rust_i18n::t!("settings.models.test_ping").to_string()
+                        })
                         .secondary()
                         .h(px(34.))
                         .px_4()
@@ -3063,7 +3082,7 @@ impl SettingsPage {
                 .child(
                     Button::new(SharedString::from(format!("cli-docs-{}", cli.id)))
                         .icon(Icon::new(AssetIcon::Globe).size_3p5())
-                        .label("Docs")
+                        .label(rust_i18n::t!("settings.cli.docs").to_string())
                         .secondary()
                         .h(px(34.))
                         .px_4()
@@ -3090,9 +3109,9 @@ impl SettingsPage {
                         .h(px(34.))
                         .rounded_full()
                         .tooltip(if is_expanded {
-                            "Collapse Details"
+                            rust_i18n::t!("settings.cli.collapse_details").to_string()
                         } else {
-                            "Expand Details"
+                            rust_i18n::t!("settings.cli.expand_details").to_string()
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.expanded_cli.contains(&sid_toggle) {
@@ -3138,7 +3157,7 @@ impl SettingsPage {
                             .font_semibold()
                             .line_height(gpui_kit::relative(1.0))
                             .whitespace_nowrap()
-                            .child("Active"),
+                            .child(rust_i18n::t!("settings.cli.active").to_string()),
                     )
             } else if is_ok {
                 div()
@@ -3179,7 +3198,7 @@ impl SettingsPage {
                             .font_semibold()
                             .line_height(gpui_kit::relative(1.0))
                             .whitespace_nowrap()
-                            .child("Use CLI"),
+                            .child(rust_i18n::t!("settings.cli.use_cli").to_string()),
                     )
             } else {
                 div()
@@ -3220,7 +3239,7 @@ impl SettingsPage {
                             .font_semibold()
                             .line_height(gpui_kit::relative(1.0))
                             .whitespace_nowrap()
-                            .child("Connect"),
+                            .child(rust_i18n::t!("settings.cli.connect").to_string()),
                     )
             };
 
@@ -3359,7 +3378,7 @@ impl SettingsPage {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .font_features(tabular_nums())
-                            .child(format!("Token expires: {}", expiry_label))
+                            .child(rust_i18n::t!("settings.cli.token_expires", date = expiry_label).to_string())
                             .when(!cli.login_command.is_empty(), |d| {
                                 d.child(
                                     div()
@@ -3384,7 +3403,7 @@ impl SettingsPage {
                                             .text_xs()
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
-                                            .child("Rate Limit Windows"),
+                                            .child(rust_i18n::t!("settings.cli.rate_limit_windows").to_string()),
                                     )
                                     .when(!cli.plan.is_empty(), |d| {
                                         d.child(
@@ -3411,7 +3430,7 @@ impl SettingsPage {
                                 .w(px(30.))
                                 .h(px(30.))
                                 .rounded_lg()
-                                .tooltip("Refresh Rate Limit Windows")
+                                .tooltip(rust_i18n::t!("settings.cli.refresh_quotas").to_string())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.refresh_cli_quotas(cx);
                                 })),
@@ -3422,9 +3441,9 @@ impl SettingsPage {
                     let empty_msg = if !cli.quota_message.is_empty() {
                         cli.quota_message.clone()
                     } else if cli.connected {
-                        "No quota windows reported yet. Click refresh to check.".to_string()
+                        rust_i18n::t!("settings.cli.no_quota_yet").to_string()
                     } else {
-                        "Sign in to view live rate limit windows.".to_string()
+                        rust_i18n::t!("settings.cli.sign_in_to_view_quota").to_string()
                     };
                     drawer = drawer.child(
                         div()
@@ -3453,7 +3472,7 @@ impl SettingsPage {
                         let usage_line = format_quota_usage_line(w);
                         let reset_label = format_quota_reset_label(w.reset_at.as_deref(), now_ms);
                         let right_pct = if w.unlimited {
-                            "Unlimited".to_string()
+                            rust_i18n::t!("settings.cli.unlimited").to_string()
                         } else {
                             format!("{:.0}%", pct)
                         };
@@ -3540,7 +3559,7 @@ impl SettingsPage {
                         .child(
                             secondary_pill_button(
                                 SharedString::from(format!("cli-rtok-{}", cli.id)),
-                                "Refresh token",
+                                rust_i18n::t!("settings.cli.refresh_token").to_string(),
                             )
                                 .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -3554,7 +3573,7 @@ impl SettingsPage {
                         .child(if is_ok {
                             Button::new(SharedString::from(format!("cli-signout-{}", cli.id)))
                                 .icon(Icon::new(AssetIcon::LogOut).size_3p5())
-                                .label("Sign out")
+                                .label(rust_i18n::t!("settings.cli.sign_out").to_string())
                                 .ghost()
                                 .h(px(34.))
                                 .px_4()
@@ -3565,7 +3584,7 @@ impl SettingsPage {
                         } else {
                             Button::new(SharedString::from(format!("cli-login-{}", cli.id)))
                                 .icon(Icon::new(AssetIcon::ExternalLink).size_3p5())
-                                .label("Sign in")
+                                .label(rust_i18n::t!("settings.cli.sign_in").to_string())
                                 .ghost()
                                 .h(px(34.))
                                 .px_4()
@@ -3640,7 +3659,7 @@ impl SettingsPage {
                                                         .text_sm()
                                                         .font_semibold()
                                                         .text_color(cx.theme().foreground)
-                                                        .child("ArunikaZen Business & ERP Integration"),
+                                                        .child(rust_i18n::t!("settings.apps.title").to_string()),
                                                 )
                                                 .child(
                                                     div()
@@ -3657,9 +3676,9 @@ impl SettingsPage {
                                                             cx.theme().muted_foreground
                                                         })
                                                         .child(if self.pos_status.connected {
-                                                            "Active & Linked"
+                                                            rust_i18n::t!("settings.apps.active_linked").to_string()
                                                         } else {
-                                                            "Standby / Unlinked"
+                                                            rust_i18n::t!("settings.apps.standby_unlinked").to_string()
                                                         }),
                                                 ),
                                         )
@@ -3668,17 +3687,18 @@ impl SettingsPage {
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
                                                 .child(if self.pos_status.connected {
-                                                    format!(
-                                                        "Linked to {} · Operator: {}",
-                                                        self.pos_status.store_name,
-                                                        if self.pos_status.operator_name.is_empty() {
+                                                    rust_i18n::t!(
+                                                        "settings.apps.linked_desc",
+                                                        store = self.pos_status.store_name,
+                                                        operator = if self.pos_status.operator_name.is_empty() {
                                                             "Admin"
                                                         } else {
                                                             &self.pos_status.operator_name
                                                         }
                                                     )
+                                                    .to_string()
                                                 } else {
-                                                    "Allow Arunika to query inventory, reconcile invoices, and sync business tables directly with ArunikaZen ERP.".to_string()
+                                                    rust_i18n::t!("settings.apps.unlinked_desc").to_string()
                                                 }),
                                         ),
                                 ),
@@ -3686,7 +3706,7 @@ impl SettingsPage {
                         .child(
                             Button::new("pos-setup-guide")
                                 .icon(Icon::new(IconName::BookOpen).size_3p5())
-                                .label("Setup Guide")
+                                .label(rust_i18n::t!("settings.apps.setup_guide").to_string())
                                 .secondary()
                                 .h(px(34.))
                                 .px_4()
@@ -3720,17 +3740,17 @@ impl SettingsPage {
                                             .text_sm()
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
-                                            .child("API Connection & Credentials"),
+                                            .child(rust_i18n::t!("settings.apps.conn_title").to_string()),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("Enter the local IP/port or domain of your ArunikaZen desktop/server instance."),
+                                            .child(rust_i18n::t!("settings.apps.conn_subtitle").to_string()),
                                     ),
                             )
                             .child(
-                                secondary_pill_button("pos-auto-detect", "Auto-Detect Port")
+                                secondary_pill_button("pos-auto-detect", rust_i18n::t!("settings.apps.auto_detect").to_string())
                                     .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.run_pos_action("/api/desktop/pos-detect", window, cx);
@@ -3753,7 +3773,7 @@ impl SettingsPage {
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
                                             .child(Icon::new(AssetIcon::Wifi).size_3())
-                                            .child("Host URL / Server Endpoint")
+                                            .child(rust_i18n::t!("settings.apps.host_url").to_string())
                                             .child(
                                                 div()
                                                     .text_color(cx.theme().danger)
@@ -3768,7 +3788,7 @@ impl SettingsPage {
                                             .gap_1p5()
                                             .text_size(px(11.))
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("Usually")
+                                            .child(rust_i18n::t!("settings.apps.usually").to_string())
                                             .child(
                                                 div()
                                                     .px_1p5()
@@ -3778,7 +3798,7 @@ impl SettingsPage {
                                                     .font_family(cx.theme().mono_font_family.clone())
                                                     .child("http://127.0.0.1:8000"),
                                             )
-                                            .child("or your store's LAN IP."),
+                                            .child(rust_i18n::t!("settings.apps.or_lan_ip").to_string()),
                                     ),
                             )
                             .child(
@@ -3793,7 +3813,7 @@ impl SettingsPage {
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
                                             .child(Icon::new(AssetIcon::KeyRound).size_3())
-                                            .child("API Key / Access Token"),
+                                            .child(rust_i18n::t!("settings.apps.api_key").to_string()),
                                     )
                                     .child(Self::render_secret_input_box(&self.pos_key_input, cx)),
                             )
@@ -3815,7 +3835,7 @@ impl SettingsPage {
                                                     .text_xs()
                                                     .text_color(cx.theme().secondary_foreground)
                                                     .child(Icon::new(AssetIcon::User).size_3())
-                                                    .child("Operator Username"),
+                                                    .child(rust_i18n::t!("settings.apps.operator_user").to_string()),
                                             )
                                             .child(Self::render_input_box(&self.pos_user_input, cx)),
                                     )
@@ -3833,7 +3853,7 @@ impl SettingsPage {
                                                     .text_xs()
                                                     .text_color(cx.theme().secondary_foreground)
                                                     .child(Icon::new(AssetIcon::Lock).size_3())
-                                                    .child("Operator Password / PIN"),
+                                                    .child(rust_i18n::t!("settings.apps.operator_pass").to_string()),
                                             )
                                             .child(Self::render_secret_input_box(&self.pos_pass_input, cx)),
                                     ),
@@ -3851,7 +3871,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("pos-test")
                                     .icon(Icon::new(AssetIcon::Wifi).size_3p5())
-                                    .label("Test Connection")
+                                    .label(rust_i18n::t!("settings.apps.test_connection").to_string())
                                     .secondary()
                                     .h(px(34.))
                                     .px_4()
@@ -3866,7 +3886,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("pos-save")
                                     .icon(Icon::new(IconName::Check).size_3p5())
-                                    .label("Save Configuration")
+                                    .label(rust_i18n::t!("settings.apps.save_config").to_string())
                                     .primary()
                                     .h(px(34.))
                                     .px_4()
@@ -3883,8 +3903,8 @@ impl SettingsPage {
         &self,
         id: &'static str,
         icon: IconName,
-        title: &'static str,
-        desc: &'static str,
+        title: String,
+        desc: String,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -3981,14 +4001,14 @@ impl SettingsPage {
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Desktop Automation & OS Behavior"),
+                                    .child(rust_i18n::t!("settings.automation.title").to_string()),
                             ),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Configure desktop Office automation (Word, Excel, PowerPoint), document application interaction, and operating system notifications."),
+                            .child(rust_i18n::t!("settings.automation.subtitle").to_string()),
                     ),
             )
             .child(
@@ -3998,32 +4018,32 @@ impl SettingsPage {
                     .child(self.render_automation_row(
                         "auto_open_office",
                         IconName::LayoutDashboard,
-                        "Launch Microsoft Office on Edit",
-                        "Opens native desktop Office applications visibly on screen when executing document tasks. If disabled, modifications run silently in headless mode.",
+                        rust_i18n::t!("settings.automation.office_title").to_string(),
+                        rust_i18n::t!("settings.automation.office_desc").to_string(),
                         self.automation.auto_open_office,
                         cx,
                     ))
                     .child(self.render_automation_row(
                         "auto_backup",
                         IconName::CircleCheck,
-                        "Automatic Snapshot Backup Before Modifications",
-                        "Creates an immutable local snapshot in .arunika/baseline/ before mutating files for instant recovery.",
+                        rust_i18n::t!("settings.automation.backup_title").to_string(),
+                        rust_i18n::t!("settings.automation.backup_desc").to_string(),
                         self.automation.auto_backup,
                         cx,
                     ))
                     .child(self.render_automation_row(
                         "desktop_notification",
                         IconName::Bell,
-                        "Desktop OS Notifications",
-                        "Displays native desktop notifications when document and ledger tasks complete.",
+                        rust_i18n::t!("settings.automation.notify_title").to_string(),
+                        rust_i18n::t!("settings.automation.notify_desc").to_string(),
                         self.automation.desktop_notification,
                         cx,
                     ))
                     .child(self.render_automation_row(
                         "smart_compaction",
                         IconName::Cpu,
-                        "Smart Context Compaction & Token Pruning",
-                        "Automatically compacts conversation history and prunes old raw tool outputs to reduce token usage without losing working context.",
+                        rust_i18n::t!("settings.automation.compact_title").to_string(),
+                        rust_i18n::t!("settings.automation.compact_desc").to_string(),
                         self.automation.smart_compaction,
                         cx,
                     ))
@@ -4037,7 +4057,7 @@ impl SettingsPage {
                                 .child(
                                     Button::new("auto-test-notify")
                                         .icon(Icon::new(IconName::Bell).size_3p5())
-                                        .label("Test Notification")
+                                        .label(rust_i18n::t!("settings.automation.test_notify").to_string())
                                         .secondary()
                                         .h(px(34.))
                                         .px_4()
@@ -4052,7 +4072,7 @@ impl SettingsPage {
                                 .child(
                                     Button::new("auto-backup-ws")
                                         .icon(Icon::new(IconName::Folder).size_3p5())
-                                        .label("Backup Workspace")
+                                        .label(rust_i18n::t!("settings.automation.backup_ws").to_string())
                                         .secondary()
                                         .h(px(34.))
                                         .px_4()
@@ -4065,7 +4085,7 @@ impl SettingsPage {
                                         })),
                                 )
                                 .child(
-                                    secondary_pill_button("auto-check-updates", "Check Updates")
+                                    secondary_pill_button("auto-check-updates", rust_i18n::t!("settings.automation.check_updates").to_string())
                                         .icon(Icon::new(IconName::RefreshCw).size_3p5())
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.check_for_updates(cx);
@@ -4096,16 +4116,16 @@ impl SettingsPage {
                                         .text_sm()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Enable Telegram Bot Bridge"),
+                                        .child(rust_i18n::t!("settings.messaging.tg_title").to_string()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(if self.msg_status.telegram_connected {
-                                            format!("Connected as @{}", self.msg_status.bot_username)
+                                            rust_i18n::t!("settings.messaging.tg_connected", username = self.msg_status.bot_username).to_string()
                                         } else {
-                                            "Turn on to let Arunika poll Telegram for incoming chat instructions and send progress updates.".to_string()
+                                            rust_i18n::t!("settings.messaging.tg_disconnected").to_string()
                                         }),
                                 ),
                         )
@@ -4118,7 +4138,7 @@ impl SettingsPage {
                                 .child(
                                     Button::new("tg-setup-guide")
                                         .icon(Icon::new(IconName::BookOpen).size_3p5())
-                                        .label("Setup Guide")
+                                        .label(rust_i18n::t!("settings.apps.setup_guide").to_string())
                                         .secondary()
                                         .h(px(34.))
                                         .px_4()
@@ -4153,7 +4173,7 @@ impl SettingsPage {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().secondary_foreground)
-                                        .child("Telegram Bot Token"),
+                                        .child(rust_i18n::t!("settings.messaging.tg_token").to_string()),
                                 )
                                 .child(Self::render_secret_input_box(&self.msg_token_input, cx))
                                 .child(
@@ -4163,7 +4183,7 @@ impl SettingsPage {
                                         .child(
                                             Button::new("msg-test-token")
                                                 .icon(Icon::new(IconName::CircleCheck).size_3p5())
-                                                .label("Test Bot Token")
+                                                .label(rust_i18n::t!("settings.messaging.test_token").to_string())
                                                 .secondary()
                                                 .h(px(34.))
                                                 .px_4()
@@ -4185,14 +4205,14 @@ impl SettingsPage {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().secondary_foreground)
-                                        .child("Allowed Telegram User ID (Whitelist)"),
+                                        .child(rust_i18n::t!("settings.messaging.tg_user_id").to_string()),
                                 )
                                 .child(Self::render_input_box(&self.msg_user_input, cx))
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Only messages sent by this Telegram User ID will be executed. All other accounts are rejected."),
+                                        .child(rust_i18n::t!("settings.messaging.tg_user_hint").to_string()),
                                 ),
                         )
                         .child(
@@ -4208,11 +4228,11 @@ impl SettingsPage {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().secondary_foreground)
-                                                .child("Target Workspace Folder"),
+                                                .child(rust_i18n::t!("settings.messaging.target_folder").to_string()),
                                         )
                                         .child(
                                             Button::new("msg-use-current")
-                                                .label("Use Active Folder")
+                                                .label(rust_i18n::t!("settings.messaging.use_active_folder").to_string())
                                                 .ghost()
                                                 .h(px(28.))
                                                 .px_3()
@@ -4238,7 +4258,7 @@ impl SettingsPage {
                                         .child(
                                             Button::new("msg-browse-folder")
                                                 .icon(Icon::new(IconName::FolderOpen).size_3p5())
-                                                .label("Browse...")
+                                                .label(rust_i18n::t!("settings.messaging.browse").to_string())
                                                 .secondary()
                                                 .h(px(38.))
                                                 .px_4()
@@ -4255,7 +4275,7 @@ impl SettingsPage {
                                     div()
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("All files, spreadsheets, and documents edited via Telegram will be bound strictly to this folder."),
+                                        .child(rust_i18n::t!("settings.messaging.target_folder_hint").to_string()),
                                 ),
                         ),
                 )
@@ -4270,7 +4290,7 @@ impl SettingsPage {
                         .child(
                             Button::new("msg-save")
                                 .icon(Icon::new(IconName::Check).size_3p5())
-                                .label("Save Configuration")
+                                .label(rust_i18n::t!("settings.apps.save_config").to_string())
                                 .primary()
                                 .h(px(34.))
                                 .px_4()
@@ -4297,24 +4317,23 @@ impl SettingsPage {
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("WhatsApp Sidecar Bridge"),
+                                    .child(rust_i18n::t!("settings.messaging.wa_title").to_string()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(if self.msg_status.whatsapp_connected {
-                                        format!("Linked number: {}", self.msg_status.whatsapp_phone)
+                                        rust_i18n::t!("settings.messaging.wa_connected", phone = self.msg_status.whatsapp_phone).to_string()
                                     } else {
-                                        "Disconnected. Enable sidecar pairing from Engine settings."
-                                            .to_string()
+                                        rust_i18n::t!("settings.messaging.wa_disconnected").to_string()
                                     }),
                             ),
                     )
                     .when(!self.msg_status.whatsapp_connected, |this| {
                         this.child(
                             Button::new("wa-check-qr")
-                                .label("Check QR Status")
+                                .label(rust_i18n::t!("settings.messaging.check_qr").to_string())
                                 .secondary()
                                 .h(px(34.))
                                 .px_4()
@@ -4330,7 +4349,7 @@ impl SettingsPage {
                     .when(self.msg_status.whatsapp_connected, |this| {
                         this.child(
                             Button::new("wa-logout")
-                                .label("Disconnect")
+                                .label(rust_i18n::t!("settings.messaging.disconnect").to_string())
                                 .danger()
                                 .h(px(34.))
                                 .px_4()
@@ -4348,7 +4367,7 @@ impl SettingsPage {
                                         let _ = this.update(cx, |page, cx| {
                                             page.msg_status.whatsapp_connected = false;
                                             page.msg_status.whatsapp_phone.clear();
-                                            page.set_banner(true, "WhatsApp disconnected.", cx);
+                                            page.set_banner(true, &rust_i18n::t!("settings.messaging.wa_disconnected_msg").to_string(), cx);
                                         });
                                     })
                                     .detach();
@@ -4379,14 +4398,14 @@ impl SettingsPage {
                                 .text_sm()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child("User Account & License"),
+                                .child(rust_i18n::t!("settings.account.title").to_string()),
                         ),
                 )
                 .child(
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("Manage your workstation profile, local offline identity, and workstation license."),
+                        .child(rust_i18n::t!("settings.account.subtitle").to_string()),
                 ),
         );
 
@@ -4440,16 +4459,13 @@ impl SettingsPage {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child(format!(
-                                                    "License: {} · Native GPUI Workstation (Windows)",
-                                                    acc.plan
-                                                )),
+                                                .child(rust_i18n::t!("settings.account.license_meta", plan = acc.plan).to_string()),
                                         ),
                                 ),
                         )
                         .child(
                             Button::new("acc-signout")
-                                .label("Sign Out")
+                                .label(rust_i18n::t!("settings.account.sign_out").to_string())
                                 .danger()
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -4493,13 +4509,13 @@ impl SettingsPage {
                                             .text_sm()
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
-                                            .child("Sign In to Arunika"),
+                                            .child(rust_i18n::t!("settings.account.sign_in_title").to_string()),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("Configure your local workstation profile and license metadata."),
+                                            .child(rust_i18n::t!("settings.account.sign_in_subtitle").to_string()),
                                     ),
                             ),
                     )
@@ -4515,7 +4531,7 @@ impl SettingsPage {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Display Name"),
+                                            .child(rust_i18n::t!("settings.account.display_name").to_string()),
                                     )
                                     .child(Self::render_input_box(&self.acc_name_input, cx)),
                             )
@@ -4527,7 +4543,7 @@ impl SettingsPage {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Email Address"),
+                                            .child(rust_i18n::t!("settings.account.email").to_string()),
                                     )
                                     .child(Self::render_input_box(&self.acc_email_input, cx)),
                             )
@@ -4539,7 +4555,7 @@ impl SettingsPage {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("License Plan"),
+                                            .child(rust_i18n::t!("settings.account.license_plan").to_string()),
                                     )
                                     .child(Self::render_input_box(&self.acc_plan_input, cx)),
                             ),
@@ -4580,7 +4596,7 @@ impl SettingsPage {
                                             .font_semibold()
                                             .line_height(gpui_kit::relative(1.0))
                                             .whitespace_nowrap()
-                                            .child("Sign In"),
+                                            .child(rust_i18n::t!("settings.account.sign_in").to_string()),
                                     ),
                             ),
                     )
@@ -4595,7 +4611,7 @@ impl SettingsPage {
                             .text_size(px(11.))
                             .text_color(cx.theme().muted_foreground)
                             .child(Icon::new(IconName::CircleCheck).size_3())
-                            .child("Privacy & Offline Guarantee: Arunika operates fully offline in local mode without requiring an active account or internet login."),
+                            .child(rust_i18n::t!("settings.account.offline_guarantee").to_string()),
                     ),
             );
         }
@@ -4606,7 +4622,7 @@ impl SettingsPage {
                     .text_xs()
                     .font_semibold()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Synced Engine Accounts"),
+                    .child(rust_i18n::t!("settings.account.synced_accounts").to_string()),
             );
             for acc in &self.stored_accounts {
                 accounts_box = accounts_box.child(
@@ -5519,7 +5535,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("tg-guide-prev")
                                     .icon(Icon::new(IconName::ChevronLeft).size_3p5())
-                                    .label("Previous")
+                                    .label(rust_i18n::t!("settings.guide.previous").to_string())
                                     .secondary()
                                     .h(px(34.))
                                     .px_4()
@@ -5543,7 +5559,11 @@ impl SettingsPage {
                             )
                             .child(
                                 Button::new("tg-guide-next")
-                                    .label(if step >= 3 { "Done & Close Guide" } else { "Next" })
+                                    .label(if step >= 3 {
+                                        rust_i18n::t!("settings.guide.done_close").to_string()
+                                    } else {
+                                        rust_i18n::t!("settings.guide.next").to_string()
+                                    })
                                     .primary()
                                     .h(px(34.))
                                     .px_5()
@@ -5655,22 +5675,20 @@ impl Render for SettingsPage {
                                     .text_xl()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Workstation System Settings"),
+                                    .child(rust_i18n::t!("settings.title").to_string()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(
-                                        "Configure model routing, desktop office automation behavior, and user account licensing.",
-                                    ),
+                                    .child(rust_i18n::t!("settings.subtitle").to_string()),
                             ),
                     )
                     .child(tabs_row)
                     .when_some(
                         match self.active_section_state() {
-                            SectionLoadState::Loading => Some((true, SharedString::from("Loading section data..."))),
-                            SectionLoadState::Failed(err) => Some((false, SharedString::from(format!("Section failed to load: {}", err)))),
+                            SectionLoadState::Loading => Some((true, SharedString::from(rust_i18n::t!("settings.loading_section").to_string()))),
+                            SectionLoadState::Failed(err) => Some((false, SharedString::from(rust_i18n::t!("settings.section_failed", err = err).to_string()))),
                             _ => None,
                         },
                         |this, (is_loading, msg)| {

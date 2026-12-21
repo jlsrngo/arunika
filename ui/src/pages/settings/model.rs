@@ -36,14 +36,14 @@ impl SettingsTab {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SettingsTab::Models => "Model Providers",
-            SettingsTab::Cli => "Connection CLI",
-            SettingsTab::Apps => "Connection Apps",
-            SettingsTab::Automation => "Office Automation",
-            SettingsTab::Messaging => "Messaging Apps",
-            SettingsTab::Account => "Account & License",
+            SettingsTab::Models => rust_i18n::t!("settings.tabs.models").to_string(),
+            SettingsTab::Cli => rust_i18n::t!("settings.tabs.cli").to_string(),
+            SettingsTab::Apps => rust_i18n::t!("settings.tabs.apps").to_string(),
+            SettingsTab::Automation => rust_i18n::t!("settings.tabs.automation").to_string(),
+            SettingsTab::Messaging => rust_i18n::t!("settings.tabs.messaging").to_string(),
+            SettingsTab::Account => rust_i18n::t!("settings.tabs.account").to_string(),
         }
     }
 }
