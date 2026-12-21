@@ -187,6 +187,13 @@ impl ArgVal {
         }
     }
 
+    fn dims(&self) -> (usize, usize) {
+        match self {
+            ArgVal::Scalar(_) => (1, 1),
+            ArgVal::Range { rows, cols, .. } => (*rows, *cols),
+        }
+    }
+
     fn flat_vals(&self) -> Vec<GridValue> {
         match self {
             ArgVal::Scalar(v) => vec![v.clone()],
@@ -341,6 +348,42 @@ fn matches_criteria(val: &GridValue, criteria: &GridValue) -> bool {
             || matches!(val, GridValue::Number(n) if *n == 0.0);
     }
     values_equal(val, criteria)
+}
+
+fn collect_multi_criteria_indices(
+    target_range: Option<&ArgVal>,
+    pairs: &[ArgVal],
+) -> Result<Vec<usize>, String> {
+    if pairs.len() < 2 || pairs.len() % 2 != 0 {
+        return Err("#VALUE!".to_string());
+    }
+    let expected_dims = target_range
+        .map(ArgVal::dims)
+        .unwrap_or_else(|| pairs[0].dims());
+    let mut flat_ranges = Vec::with_capacity(pairs.len() / 2);
+    let mut crits = Vec::with_capacity(pairs.len() / 2);
+    let mut i = 0;
+    while i + 1 < pairs.len() {
+        let r = &pairs[i];
+        if r.dims() != expected_dims {
+            return Err("#VALUE!".to_string());
+        }
+        flat_ranges.push(r.flat_vals());
+        crits.push(pairs[i + 1].clone().into_scalar());
+        i += 2;
+    }
+    let len = expected_dims.0 * expected_dims.1;
+    let mut out = Vec::new();
+    for idx in 0..len {
+        let ok = flat_ranges
+            .iter()
+            .zip(crits.iter())
+            .all(|(vals, crit)| matches_criteria(&vals[idx], crit));
+        if ok {
+            out.push(idx);
+        }
+    }
+    Ok(out)
 }
 
 fn to_num(v: &GridValue) -> f64 {
@@ -946,6 +989,30 @@ impl<'a> Parser<'a> {
                     }
                 }
                 Ok(ArgVal::Scalar(GridValue::Number(total)))
+            }
+            "SUMIFS" => {
+                let Some(sum_arg) = args.first() else {
+                    return Err("#VALUE!".to_string());
+                };
+                if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+                    return Err("#VALUE!".to_string());
+                }
+                let matched = collect_multi_criteria_indices(Some(sum_arg), &args[1..])?;
+                let sum_vals = sum_arg.flat_vals();
+                let mut total = 0.0;
+                for idx in matched {
+                    if let Some(GridValue::Number(n)) = sum_vals.get(idx) {
+                        total += n;
+                    }
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(total)))
+            }
+            "COUNTIFS" => {
+                if args.len() < 2 || args.len() % 2 != 0 {
+                    return Err("#VALUE!".to_string());
+                }
+                let matched = collect_multi_criteria_indices(None, &args)?;
+                Ok(ArgVal::Scalar(GridValue::Number(matched.len() as f64)))
             }
             "MATCH" => {
                 let needle = args
