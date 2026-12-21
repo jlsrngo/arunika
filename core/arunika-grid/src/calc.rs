@@ -1119,7 +1119,7 @@ impl<'a> Parser<'a> {
                     flats.push(a.flat_vals());
                 }
                 let len = expected.0 * expected.1;
-                let mut total = 0.0;
+                let mut terms = Vec::with_capacity(len);
                 for idx in 0..len {
                     let mut prod = 1.0;
                     for arr in &flats {
@@ -1133,9 +1133,9 @@ impl<'a> Parser<'a> {
                         };
                         prod *= n;
                     }
-                    total += prod;
+                    terms.push(prod);
                 }
-                Ok(ArgVal::Scalar(GridValue::Number(total)))
+                Ok(ArgVal::Scalar(GridValue::Number(neumaier_sum(&terms))))
             }
             "PMT" => {
                 if args.len() < 3 || args.len() > 5 {
@@ -1255,7 +1255,7 @@ impl<'a> Parser<'a> {
                 if nums.is_empty() {
                     return Err("#DIV/0!".to_string());
                 }
-                let sum: f64 = nums.iter().sum();
+                let sum = neumaier_sum(&nums);
                 Ok(ArgVal::Scalar(GridValue::Number(sum / nums.len() as f64)))
             }
             "MIN" => {
@@ -1318,7 +1318,7 @@ impl<'a> Parser<'a> {
                         if nums.is_empty() {
                             return Err("#DIV/0!".to_string());
                         }
-                        nums.iter().sum::<f64>() / nums.len() as f64
+                        neumaier_sum(&nums) / nums.len() as f64
                     }
                     2 => nums.len() as f64,
                     3 => filtered_vals.iter().filter(|v| !v.is_empty()).count() as f64,
@@ -1349,7 +1349,7 @@ impl<'a> Parser<'a> {
                             nums.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / nums.len() as f64;
                         var.sqrt()
                     }
-                    9 => nums.into_iter().sum(),
+                    9 => neumaier_sum(&nums),
                     10 => {
                         if nums.len() < 2 {
                             return Err("#DIV/0!".to_string());
@@ -1701,15 +1701,15 @@ impl<'a> Parser<'a> {
                     .get(2)
                     .map(|a| a.flat_vals())
                     .unwrap_or_else(|| range_vals.clone());
-                let mut total = 0.0;
+                let mut matched_nums = Vec::new();
                 for (idx, v) in range_vals.iter().enumerate() {
                     if matches_criteria(v, &crit) {
                         if let Some(GridValue::Number(n)) = sum_vals.get(idx) {
-                            total += n;
+                            matched_nums.push(*n);
                         }
                     }
                 }
-                Ok(ArgVal::Scalar(GridValue::Number(total)))
+                Ok(ArgVal::Scalar(GridValue::Number(neumaier_sum(&matched_nums))))
             }
             "SUMIFS" => {
                 let Some(sum_arg) = args.first() else {
@@ -1720,13 +1720,13 @@ impl<'a> Parser<'a> {
                 }
                 let matched = collect_multi_criteria_indices(Some(sum_arg), &args[1..])?;
                 let sum_vals = sum_arg.flat_vals();
-                let mut total = 0.0;
+                let mut matched_nums = Vec::new();
                 for idx in matched {
                     if let Some(GridValue::Number(n)) = sum_vals.get(idx) {
-                        total += n;
+                        matched_nums.push(*n);
                     }
                 }
-                Ok(ArgVal::Scalar(GridValue::Number(total)))
+                Ok(ArgVal::Scalar(GridValue::Number(neumaier_sum(&matched_nums))))
             }
             "COUNTIFS" => {
                 if args.len() < 2 || args.len() % 2 != 0 {
@@ -1745,20 +1745,20 @@ impl<'a> Parser<'a> {
                     .get(2)
                     .map(|a| a.flat_vals())
                     .unwrap_or_else(|| range_vals.clone());
-                let mut sum = 0.0;
-                let mut count = 0usize;
+                let mut matched_nums = Vec::new();
                 for (idx, v) in range_vals.iter().enumerate() {
                     if matches_criteria(v, &crit) {
                         if let Some(GridValue::Number(n)) = avg_vals.get(idx) {
-                            sum += n;
-                            count += 1;
+                            matched_nums.push(*n);
                         }
                     }
                 }
-                if count == 0 {
+                if matched_nums.is_empty() {
                     return Err("#DIV/0!".to_string());
                 }
-                Ok(ArgVal::Scalar(GridValue::Number(sum / count as f64)))
+                Ok(ArgVal::Scalar(GridValue::Number(
+                    neumaier_sum(&matched_nums) / matched_nums.len() as f64,
+                )))
             }
             "AVERAGEIFS" => {
                 let Some(avg_arg) = args.first() else {
@@ -1769,18 +1769,18 @@ impl<'a> Parser<'a> {
                 }
                 let matched = collect_multi_criteria_indices(Some(avg_arg), &args[1..])?;
                 let avg_vals = avg_arg.flat_vals();
-                let mut sum = 0.0;
-                let mut count = 0usize;
+                let mut matched_nums = Vec::new();
                 for idx in matched {
                     if let Some(GridValue::Number(n)) = avg_vals.get(idx) {
-                        sum += n;
-                        count += 1;
+                        matched_nums.push(*n);
                     }
                 }
-                if count == 0 {
+                if matched_nums.is_empty() {
                     return Err("#DIV/0!".to_string());
                 }
-                Ok(ArgVal::Scalar(GridValue::Number(sum / count as f64)))
+                Ok(ArgVal::Scalar(GridValue::Number(
+                    neumaier_sum(&matched_nums) / matched_nums.len() as f64,
+                )))
             }
             "MATCH" => {
                 let needle = args
