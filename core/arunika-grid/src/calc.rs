@@ -851,6 +851,31 @@ impl<'a> Parser<'a> {
                 let factor = 10f64.powi(digits);
                 Ok(ArgVal::Scalar(GridValue::Number((n * factor).round() / factor)))
             }
+            "ROUNDUP" | "ROUNDDOWN" => {
+                if args.len() != 2 {
+                    return Err("#VALUE!".to_string());
+                }
+                let n = to_num_strict(&args[0].clone().into_scalar())?;
+                let d_raw = to_num_strict(&args[1].clone().into_scalar())?;
+                let digits = d_raw.trunc() as i32;
+                let factor = 10f64.powi(digits);
+                if !factor.is_finite() || factor == 0.0 {
+                    return Err("#NUM!".to_string());
+                }
+                let scaled = n.abs() * factor;
+                let rounded_abs = if (scaled - scaled.round()).abs() < 1e-12 {
+                    scaled.round()
+                } else if upper == "ROUNDUP" {
+                    scaled.ceil()
+                } else {
+                    scaled.floor()
+                };
+                let mut res = rounded_abs / factor;
+                if n < 0.0 && res != 0.0 {
+                    res = -res;
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(res)))
+            }
             "IF" => {
                 let cond = args
                     .first()
