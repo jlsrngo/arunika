@@ -11,14 +11,14 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px,
-    relative,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, PathBuilder, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, relative,
 };
 use model::{
     GraphSnapshot, KnowledgeViewMode, MemorySnapshot, build_path_edge_set, build_sample_graph,
     compute_cluster_layout, encode_dir_query, filter_graph_nodes, parse_graph_snapshot,
-    parse_memory_snapshot,
+    parse_memory_snapshot, relation_label,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -44,6 +44,9 @@ pub struct KnowledgePage {
     search_input: Entity<InputState>,
     search_query: String,
     zoom_scale: f32,
+    pan_offset: (f32, f32),
+    drag_origin: Option<(f32, f32, f32, f32)>,
+    inspector_open: bool,
     rebuilding: bool,
     banner: Option<(bool, SharedString)>,
     memory_snapshot: MemorySnapshot,
@@ -86,6 +89,9 @@ impl KnowledgePage {
             search_input,
             search_query: String::new(),
             zoom_scale: 1.0,
+            pan_offset: (0.0, 0.0),
+            drag_origin: None,
+            inspector_open: true,
             rebuilding: false,
             banner: None,
             memory_snapshot: MemorySnapshot::default(),
@@ -418,13 +424,22 @@ impl KnowledgePage {
             72,
         );
         let visible_ids: BTreeSet<String> = filtered.iter().map(|n| n.id.clone()).collect();
-        let canvas_w = 1600.0 * self.zoom_scale;
-        let canvas_h = 1050.0 * self.zoom_scale;
-        let layout = compute_cluster_layout(&filtered, canvas_w, canvas_h);
+        let base_w = if filtered.len() > 16 { 1400.0 } else { 980.0 };
+        let base_h = if filtered.len() > 16 { 920.0 } else { 620.0 };
+        let raw_layout = compute_cluster_layout(&filtered, base_w, base_h);
+        let zoom = self.zoom_scale;
+        let pan = self.pan_offset;
+        let layout: std::collections::BTreeMap<String, (f32, f32)> = raw_layout
+            .into_iter()
+            .map(|(k, (x, y))| (k, (x * zoom + pan.0, y * zoom + pan.1)))
+            .collect();
         let path_edges = build_path_edge_set(&self.highlighted_path);
         let path_nodes: BTreeSet<String> = self.highlighted_path.iter().cloned().collect();
         let selected_id = self.selected_node_id.clone();
         let affected_ids = self.affected_ids.clone();
+        let node_w = (156.0 * zoom).clamp(96.0, 220.0);
+        let node_h = (46.0 * zoom).clamp(32.0, 64.0);
+        let is_dragging = self.drag_origin.is_some();
 
         let edge_segments: Vec<((f32, f32), (f32, f32), gpui_kit::Hsla, f32)> = self
             .graph
@@ -469,16 +484,17 @@ impl KnowledgePage {
         div()
             .flex_1()
             .min_h_0()
+            .w_full()
             .h_flex()
             .child(
                 div()
-                    .relative()
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
                     .v_flex()
                     .child(
                         div()
+                            .flex_shrink_0()
                             .h_flex()
                             .flex_wrap()
                             .items_center()
@@ -519,25 +535,7 @@ impl KnowledgePage {
                                 div()
                                     .h_flex()
                                     .items_center()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_full()
-                                            .bg(cx.theme().secondary)
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .text_xs()
-                                            .font_features(tabular_nums())
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(format!(
-                                                "{} nodes · {} edges · {} clusters",
-                                                self.graph.nodes.len(),
-                                                self.graph.edges.len(),
-                                                self.graph.clusters.len()
-                                            )),
-                                    )
+                                    .gap_1p5()
                                     .child(
                                         Button::new("kg-zoom-out")
                                             .label("-")
@@ -545,9 +543,18 @@ impl KnowledgePage {
                                             .small()
                                             .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.zoom_scale = (this.zoom_scale - 0.15).max(0.6);
+                                                this.zoom_scale = (this.zoom_scale - 0.15).max(0.5);
                                                 cx.notify();
                                             })),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w(px(44.))
+                                            .text_center()
+                                            .text_xs()
+                                            .font_features(tabular_nums())
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!("{}%", (self.zoom_scale * 100.0).round() as i32)),
                                     )
                                     .child(
                                         Button::new("kg-zoom-in")
@@ -556,7 +563,19 @@ impl KnowledgePage {
                                             .small()
                                             .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.zoom_scale = (this.zoom_scale + 0.15).min(1.8);
+                                                this.zoom_scale = (this.zoom_scale + 0.15).min(2.0);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-zoom-reset")
+                                            .label("Reset")
+                                            .ghost()
+                                            .small()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.zoom_scale = 1.0;
+                                                this.pan_offset = (0.0, 0.0);
                                                 cx.notify();
                                             })),
                                     ),
@@ -570,6 +589,7 @@ impl KnowledgePage {
                             .items_center()
                             .justify_center()
                             .gap_3()
+                            .p_6()
                             .child(Icon::new(AssetIcon::Brain).size_8().text_color(cx.theme().muted_foreground))
                             .child(
                                 div()
@@ -588,222 +608,323 @@ impl KnowledgePage {
                                 div()
                                     .h_flex()
                                     .items_center()
-                                    .gap_2()
+                                    .gap_2p5()
+                                    .pt_1()
                                     .child(
                                         Button::new("kg-empty-rebuild")
-                                        .label("Rebuild Graph")
-                                        .primary()
-                                        .h(px(36.))
-                                        .px_5()
-                                        .rounded(ButtonRounded::Size(px(999.)))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.rebuild_graph(false, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("kg-empty-sample")
-                                        .label("Preview Sample")
-                                        .secondary()
-                                        .h(px(36.))
-                                        .px_5()
-                                        .rounded(ButtonRounded::Size(px(999.)))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.graph = build_sample_graph();
-                                            this.selected_node_id = Some("n1".to_string());
-                                            this.banner = Some((true, "Showing sample preview graph (12 nodes, 3 clusters).".into()));
-                                            cx.notify();
-                                        })),
+                                            .label("Rebuild Graph")
+                                            .primary()
+                                            .h(px(36.))
+                                            .px_5()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.rebuild_graph(false, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("kg-empty-sample")
+                                            .label("Preview Sample")
+                                            .secondary()
+                                            .h(px(36.))
+                                            .px_5()
+                                            .rounded(ButtonRounded::Size(px(999.)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.graph = build_sample_graph();
+                                                this.pan_offset = (0.0, 0.0);
+                                                this.zoom_scale = 1.0;
+                                                this.selected_node_id = Some("n1".to_string());
+                                                this.inspector_open = true;
+                                                this.banner = Some((true, "Showing sample preview graph (12 nodes, 3 clusters).".into()));
+                                                cx.notify();
+                                            })),
                                     ),
                             )
                             .into_any_element()
                     } else {
                         div()
-                            .id("kg-graph-scroll")
+                            .id("kg-graph-viewport")
                             .flex_1()
+                            .min_w_0()
                             .min_h_0()
-                            .overflow_scrollbar()
-                            .on_scroll(cx.listener(|this, ev: &gpui_kit::ScrollEvent, _, cx| {
-                                if ev.modifiers.control {
-                                    let dy = ev.delta.pixel_delta(px(16.)).y.as_f32();
-                                    let step = if dy > 0.0 { 0.1 } else { -0.1 };
-                                    this.zoom_scale = (this.zoom_scale + step).clamp(0.45, 2.2);
+                            .m_4()
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().background)
+                            .overflow_hidden()
+                            .relative()
+                            .when(!is_dragging, |d| d.cursor_grab())
+                            .when(is_dragging, |d| d.cursor_grabbing())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                                    this.drag_origin = Some((
+                                        ev.position.x.as_f32(),
+                                        ev.position.y.as_f32(),
+                                        this.pan_offset.0,
+                                        this.pan_offset.1,
+                                    ));
+                                    cx.notify();
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                                if let Some((sx, sy, px0, py0)) = this.drag_origin {
+                                    this.pan_offset = (
+                                        px0 + (ev.position.x.as_f32() - sx),
+                                        py0 + (ev.position.y.as_f32() - sy),
+                                    );
                                     cx.notify();
                                 }
                             }))
-                            .p_4()
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.drag_origin.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.drag_origin.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_scroll(cx.listener(|this, ev: &gpui_kit::ScrollEvent, _, cx| {
+                                let dy = ev.delta.pixel_delta(px(16.)).y.as_f32();
+                                if dy.abs() > 0.1 {
+                                    let step = if dy > 0.0 { 0.08 } else { -0.08 };
+                                    this.zoom_scale = (this.zoom_scale + step).clamp(0.5, 2.0);
+                                    cx.notify();
+                                }
+                            }))
                             .child(
-                                div()
-                                    .relative()
-                                    .w(px(canvas_w))
-                                    .h(px(canvas_h))
-                                    .rounded_xl()
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().background)
-                                    .child(
-                                        canvas(
-                                            move |bounds: Bounds<Pixels>, _, _| bounds,
-                                            move |_, bounds, window, _| {
-                                                let ox = bounds.origin.x.as_f32();
-                                                let oy = bounds.origin.y.as_f32();
-                                                for (p0, p1, color, width) in &edge_segments {
-                                                    let mut pb = PathBuilder::stroke(px(*width));
-                                                    pb.move_to(point(px(ox + p0.0), px(oy + p0.1)));
-                                                    pb.line_to(point(px(ox + p1.0), px(oy + p1.1)));
-                                                    if let Ok(path) = pb.build() {
-                                                        window.paint_path(path, *color);
-                                                    }
-                                                }
-                                            },
-                                        )
+                                canvas(
+                                    move |bounds: Bounds<Pixels>, _, _| bounds,
+                                    move |_, bounds, window, _| {
+                                        let ox = bounds.origin.x.as_f32();
+                                        let oy = bounds.origin.y.as_f32();
+                                        for (p0, p1, color, width) in &edge_segments {
+                                            let mut pb = PathBuilder::stroke(px(*width));
+                                            pb.move_to(point(px(ox + p0.0), px(oy + p0.1)));
+                                            pb.line_to(point(px(ox + p1.0), px(oy + p1.1)));
+                                            if let Ok(path) = pb.build() {
+                                                window.paint_path(path, *color);
+                                            }
+                                        }
+                                    },
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                            .children(filtered.iter().enumerate().filter_map(|(ix, node)| {
+                                let (nx, ny) = *layout.get(&node.id)?;
+                                let is_sel = selected_id.as_deref() == Some(node.id.as_str());
+                                let is_path = path_nodes.contains(&node.id);
+                                let is_aff = affected_ids.contains(&node.id);
+                                let accent = self.cluster_accent(node.cluster, cx);
+                                let border_col = if is_path {
+                                    cx.theme().success
+                                } else if is_sel {
+                                    cx.theme().primary
+                                } else if is_aff {
+                                    cx.theme().warning
+                                } else {
+                                    accent.opacity(0.65)
+                                };
+                                let nid = node.id.clone();
+                                let short_label: SharedString = node
+                                    .label
+                                    .chars()
+                                    .take(24)
+                                    .collect::<String>()
+                                    .into();
+                                let kind_badge = node.kind.clone();
+                                Some(
+                                    div()
+                                        .id(("kg-node", ix))
                                         .absolute()
-                                        .inset_0(),
-                                    )
-                                    .children(filtered.iter().enumerate().filter_map(|(ix, node)| {
-                                        let (nx, ny) = *layout.get(&node.id)?;
-                                        let is_sel = selected_id.as_deref() == Some(node.id.as_str());
-                                        let is_path = path_nodes.contains(&node.id);
-                                        let is_aff = affected_ids.contains(&node.id);
-                                        let accent = self.cluster_accent(node.cluster, cx);
-                                        let border_col = if is_path {
-                                            cx.theme().success
-                                        } else if is_sel {
-                                            cx.theme().primary
-                                        } else if is_aff {
-                                            cx.theme().warning
+                                        .left(px(nx - node_w * 0.5))
+                                        .top(px(ny - node_h * 0.5))
+                                        .w(px(node_w))
+                                        .h(px(node_h))
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .v_flex()
+                                        .justify_center()
+                                        .rounded_lg()
+                                        .border_1()
+                                        .border_color(border_col)
+                                        .bg(if is_sel {
+                                            cx.theme().list_active
                                         } else {
-                                            accent.opacity(0.6)
-                                        };
-                                        let nid = node.id.clone();
-                                        let short_label: SharedString = node
-                                            .label
-                                            .chars()
-                                            .take(22)
-                                            .collect::<String>()
-                                            .into();
-                                        let kind_badge = node.kind.clone();
-                                        Some(
+                                            cx.theme().popover
+                                        })
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(cx.theme().list_hover))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation();
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_node_id = Some(nid.clone());
+                                            this.inspector_open = true;
+                                            cx.notify();
+                                        }))
+                                        .child(
                                             div()
-                                                .id(("kg-node", ix))
-                                                .absolute()
-                                                .left(px((nx - 66.0).max(8.0)))
-                                                .top(px((ny - 20.0).max(8.0)))
-                                                .w(px(132.))
-                                                .px_2p5()
-                                                .py_1p5()
-                                                .rounded_lg()
-                                                .border_1()
-                                                .border_color(border_col)
-                                                .bg(if is_sel {
-                                                    cx.theme().list_active
-                                                } else {
-                                                    cx.theme().popover
-                                                })
-                                                .cursor_pointer()
-                                                .hover(|s| s.bg(cx.theme().list_hover))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.selected_node_id = Some(nid.clone());
-                                                    cx.notify();
-                                                }))
+                                                .h_flex()
+                                                .items_center()
+                                                .gap_1p5()
                                                 .child(
                                                     div()
-                                                        .h_flex()
-                                                        .items_center()
-                                                        .gap_1p5()
-                                                        .child(
-                                                            div()
-                                                                .w(px(7.))
-                                                                .h(px(7.))
-                                                                .flex_shrink_0()
-                                                                .rounded_full()
-                                                                .bg(accent),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w_0()
-                                                                .truncate()
-                                                                .text_size(px(11.))
-                                                                .font_semibold()
-                                                                .text_color(cx.theme().foreground)
-                                                                .child(short_label),
-                                                        ),
+                                                        .w(px(7.))
+                                                        .h(px(7.))
+                                                        .flex_shrink_0()
+                                                        .rounded_full()
+                                                        .bg(accent),
                                                 )
                                                 .child(
                                                     div()
-                                                        .h_flex()
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .text_size(px(9.))
-                                                        .font_features(tabular_nums())
-                                                        .text_color(cx.theme().muted_foreground)
-                                                        .child(kind_badge)
-                                                        .child(format!("d:{}", node.degree)),
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_size(px(11.))
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(short_label),
                                                 ),
                                         )
-                                    })),
-                            )
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .text_size(px(9.5))
+                                                .font_features(tabular_nums())
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(kind_badge)
+                                                .child(format!("{} links", node.degree)),
+                                        ),
+                                )
+                            }))
                             .into_any_element()
                     }),
             )
-            .when_some(selected_node, |this, node| {
-                let incoming: Vec<_> = self
-                    .graph
-                    .edges
-                    .iter()
-                    .filter(|e| e.target == node.id)
-                    .take(12)
-                    .cloned()
-                    .collect();
-                let outgoing: Vec<_> = self
-                    .graph
-                    .edges
-                    .iter()
-                    .filter(|e| e.source == node.id)
-                    .take(12)
-                    .cloned()
-                    .collect();
-                let nid_aff = node.id.clone();
-                let nid_start = node.id.clone();
-                let nid_end = node.id.clone();
-                let has_start = self.path_start_id.clone();
+            .child(if !self.inspector_open {
+                div()
+                    .id("kg-inspector-collapsed")
+                    .w(px(40.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .border_l_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().sidebar)
+                    .pt_2p5()
+                    .v_flex()
+                    .items_center()
+                    .child(
+                        Button::new("kg-insp-expand")
+                            .icon(IconName::PanelLeftOpen)
+                            .ghost()
+                            .small()
+                            .tooltip("Expand Inspector")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.inspector_open = true;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                let mut sidebar = div()
+                    .id("kg-inspector")
+                    .w(px(300.))
+                    .h_full()
+                    .flex_shrink_0()
+                    .border_l_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().sidebar)
+                    .p_4()
+                    .v_flex()
+                    .justify_start()
+                    .gap_3()
+                    .overflow_y_scrollbar()
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(
+                                        selected_node
+                                            .as_ref()
+                                            .map(|n| n.label.clone())
+                                            .unwrap_or_else(|| "Inspector".to_string()),
+                                    ),
+                            )
+                            .child(
+                                Button::new("kg-insp-collapse")
+                                    .icon(IconName::PanelRightClose)
+                                    .ghost()
+                                    .small()
+                                    .tooltip("Collapse Inspector")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.inspector_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded_lg()
+                            .bg(cx.theme().secondary)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .font_features(tabular_nums())
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "{} nodes · {} edges · {} clusters",
+                                self.graph.nodes.len(),
+                                self.graph.edges.len(),
+                                self.graph.clusters.len()
+                            )),
+                    );
 
-                this.child(
-                    div()
-                        .id("kg-inspector")
-                        .w(px(290.))
-                        .h_full()
-                        .border_l_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
-                        .p_4()
-                        .pt_16()
-                        .v_flex()
-                        .gap_3()
-                        .overflow_y_scrollbar()
-                        .child(
-                            div()
-                                .h_flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_semibold()
-                                        .text_color(cx.theme().foreground)
-                                        .child(node.label.clone()),
-                                )
-                                .child(
-                                    Button::new("kg-insp-close")
-                                        .icon(IconName::Close)
-                                        .ghost()
-                                        .xsmall()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.selected_node_id = None;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
+                if let Some(node) = selected_node {
+                    let incoming: Vec<_> = self
+                        .graph
+                        .edges
+                        .iter()
+                        .filter(|e| e.target == node.id)
+                        .take(12)
+                        .cloned()
+                        .collect();
+                    let outgoing: Vec<_> = self
+                        .graph
+                        .edges
+                        .iter()
+                        .filter(|e| e.source == node.id)
+                        .take(12)
+                        .cloned()
+                        .collect();
+                    let nid_aff = node.id.clone();
+                    let nid_start = node.id.clone();
+                    let nid_end = node.id.clone();
+                    let has_start = self.path_start_id.clone();
+
+                    sidebar = sidebar
                         .child(
                             div()
                                 .text_size(px(11.))
@@ -822,7 +943,7 @@ impl KnowledgePage {
                                 .flex_wrap()
                                 .gap_1p5()
                                 .child(
-                                    pill_button("kg-btn-affected", "Affected", false)
+                                    pill_button("kg-btn-affected", "Impact", false)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.load_affected(nid_aff.clone(), cx);
                                         })),
@@ -862,14 +983,22 @@ impl KnowledgePage {
                         .child(
                             div()
                                 .v_flex()
-                                .gap_1()
+                                .gap_1p5()
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child(format!("Incoming ({})", incoming.len())),
+                                        .child(format!("Connected From ({})", incoming.len())),
                                 )
+                                .when(incoming.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("No incoming links."),
+                                    )
+                                })
                                 .children(incoming.into_iter().enumerate().map(|(ix, e)| {
                                     let jump = e.source.clone();
                                     let label = self
@@ -877,32 +1006,68 @@ impl KnowledgePage {
                                         .nodes
                                         .iter()
                                         .find(|n| n.id == e.source)
-                                        .map(|n| n.label.as_str())
-                                        .unwrap_or(&e.source);
+                                        .map(|n| n.label.clone())
+                                        .unwrap_or_else(|| e.source.clone());
+                                    let rel = relation_label(&e.kind);
                                     div()
                                         .id(("kg-in", ix))
-                                        .text_size(px(11.))
-                                        .text_color(cx.theme().muted_foreground)
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_lg()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
                                         .cursor_pointer()
-                                        .hover(|s| s.text_color(cx.theme().foreground))
+                                        .hover(|s| s.bg(cx.theme().list_hover))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.selected_node_id = Some(jump.clone());
                                             cx.notify();
                                         }))
-                                        .child(format!("<- {} ({})", label, e.kind))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(11.))
+                                                .text_color(cx.theme().foreground)
+                                                .child(label),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(cx.theme().secondary)
+                                                .text_size(px(10.))
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(rel),
+                                        )
                                 })),
                         )
                         .child(
                             div()
                                 .v_flex()
-                                .gap_1()
+                                .gap_1p5()
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child(format!("Outgoing ({})", outgoing.len())),
+                                        .child(format!("Connects To ({})", outgoing.len())),
                                 )
+                                .when(outgoing.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("No outgoing links."),
+                                    )
+                                })
                                 .children(outgoing.into_iter().enumerate().map(|(ix, e)| {
                                     let jump = e.target.clone();
                                     let label = self
@@ -910,22 +1075,64 @@ impl KnowledgePage {
                                         .nodes
                                         .iter()
                                         .find(|n| n.id == e.target)
-                                        .map(|n| n.label.as_str())
-                                        .unwrap_or(&e.target);
+                                        .map(|n| n.label.clone())
+                                        .unwrap_or_else(|| e.target.clone());
+                                    let rel = relation_label(&e.kind);
                                     div()
                                         .id(("kg-out", ix))
-                                        .text_size(px(11.))
-                                        .text_color(cx.theme().muted_foreground)
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_lg()
+                                        .bg(cx.theme().background)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
                                         .cursor_pointer()
-                                        .hover(|s| s.text_color(cx.theme().foreground))
+                                        .hover(|s| s.bg(cx.theme().list_hover))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.selected_node_id = Some(jump.clone());
                                             cx.notify();
                                         }))
-                                        .child(format!("-> {} ({})", label, e.kind))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(11.))
+                                                .text_color(cx.theme().foreground)
+                                                .child(label),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .px_2()
+                                                .py_0p5()
+                                                .rounded_full()
+                                                .bg(cx.theme().secondary)
+                                                .text_size(px(10.))
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(rel),
+                                        )
                                 })),
-                        ),
-                )
+                        );
+                } else {
+                    sidebar = sidebar.child(
+                        div()
+                            .p_3()
+                            .rounded_lg()
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Click any node to inspect its details and links. Drag inside the graph area to pan, and scroll to zoom."),
+                    );
+                }
+
+                sidebar.into_any_element()
             })
     }
 

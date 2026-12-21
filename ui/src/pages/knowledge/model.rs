@@ -191,6 +191,28 @@ pub fn filter_graph_nodes<'a>(
     matched
 }
 
+pub fn relation_label(kind: &str) -> &'static str {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "calls" => "Calls",
+        "invokes" => "Invokes",
+        "emits" => "Sends event to",
+        "reads" => "Reads",
+        "renders" => "Renders in",
+        "event" => "Triggers",
+        "hosts" => "Contains",
+        "opens" => "Opens",
+        "feeds" => "Feeds data to",
+        "injects" => "Loads into",
+        "instructs" => "Rules for",
+        "references" => "References",
+        "logs" => "Logs to",
+        "imports" => "Imports",
+        "defines" => "Defines",
+        "uses" => "Uses",
+        _ => "Related to",
+    }
+}
+
 pub fn compute_cluster_layout(
     nodes: &[&GraphNodeView],
     canvas_w: f32,
@@ -209,7 +231,7 @@ pub fn compute_cluster_layout(
     let cluster_count = by_cluster.len();
     let cx = canvas_w * 0.5;
     let cy = canvas_h * 0.5;
-    let outer_r = (canvas_w.min(canvas_h) * 0.34).max(120.0);
+    let outer_r = (canvas_w.min(canvas_h) * 0.31).max(150.0);
 
     for (c_idx, (_, mut members)) in by_cluster.into_iter().enumerate() {
         members.sort_by(|a, b| b.degree.cmp(&a.degree).then_with(|| a.label.cmp(&b.label)));
@@ -229,17 +251,73 @@ pub fn compute_cluster_layout(
         positions.insert(members[0].id.clone(), (center_x, center_y));
         let rest = &members[1..];
         let ring_r = if cluster_count == 1 {
-            (canvas_w.min(canvas_h) * 0.28).max(110.0)
+            (canvas_w.min(canvas_h) * 0.28).max(140.0)
         } else {
-            (92.0 + (rest.len() as f32 * 8.0)).min(185.0)
+            (118.0 + (rest.len() as f32 * 14.0)).min(210.0)
         };
         for (i, n) in rest.iter().enumerate() {
-            let angle = (i as f32 / rest.len() as f32) * TAU;
-            let ring_scale = if i % 2 == 0 { 1.0 } else { 1.32 };
-            let px = center_x + ring_r * ring_scale * angle.cos();
-            let py = center_y + ring_r * ring_scale * angle.sin();
+            let angle = (i as f32 / rest.len() as f32) * TAU - std::f32::consts::FRAC_PI_6;
+            let px = center_x + ring_r * angle.cos();
+            let py = center_y + ring_r * angle.sin();
             positions.insert(n.id.clone(), (px, py));
         }
+    }
+
+    let min_dx = 178.0_f32;
+    let min_dy = 72.0_f32;
+    let keys: Vec<String> = positions.keys().cloned().collect();
+    let mut coords: Vec<(f32, f32)> = keys.iter().map(|k| positions[k]).collect();
+    for _ in 0..80 {
+        let mut moved = false;
+        for i in 0..coords.len() {
+            for j in (i + 1)..coords.len() {
+                let dx = coords[j].0 - coords[i].0;
+                let dy = coords[j].1 - coords[i].1;
+                let abs_dx = dx.abs();
+                let abs_dy = dy.abs();
+                if abs_dx < min_dx && abs_dy < min_dy {
+                    let ox = min_dx - abs_dx;
+                    let oy = min_dy - abs_dy;
+                    if oy <= ox {
+                        let shift = oy * 0.5 + 0.5;
+                        let dir = if dy >= 0.0 { 1.0 } else { -1.0 };
+                        coords[i].1 -= shift * dir;
+                        coords[j].1 += shift * dir;
+                    } else {
+                        let shift = ox * 0.5 + 0.5;
+                        let dir = if dx >= 0.0 { 1.0 } else { -1.0 };
+                        coords[i].0 -= shift * dir;
+                        coords[j].0 += shift * dir;
+                    }
+                    moved = true;
+                }
+            }
+        }
+        if !moved {
+            break;
+        }
+    }
+
+    let pad_x = 96.0_f32;
+    let pad_y = 48.0_f32;
+    let min_x = coords.iter().map(|p| p.0).fold(f32::INFINITY, f32::min);
+    let max_x = coords.iter().map(|p| p.0).fold(f32::NEG_INFINITY, f32::max);
+    let min_y = coords.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+    let max_y = coords.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+    let span_cx = (min_x + max_x) * 0.5;
+    let span_cy = (min_y + max_y) * 0.5;
+    let target_cx = canvas_w * 0.5;
+    let target_cy = canvas_h * 0.5;
+    for (k, c) in keys.into_iter().zip(coords.into_iter()) {
+        let mut x = c.0 + (target_cx - span_cx);
+        let mut y = c.1 + (target_cy - span_cy);
+        if canvas_w > pad_x * 2.0 {
+            x = x.clamp(pad_x, canvas_w - pad_x);
+        }
+        if canvas_h > pad_y * 2.0 {
+            y = y.clamp(pad_y, canvas_h - pad_y);
+        }
+        positions.insert(k, (x, y));
     }
 
     positions
@@ -417,6 +495,28 @@ mod tests {
         assert_eq!(snap.daily_logs.len(), 1);
         assert_eq!(snap.proposals.len(), 1);
         assert_eq!(snap.candidate_count, 1);
+    }
+
+    #[test]
+    fn sample_graph_layout_has_no_overlapping_nodes_and_readable_relations() {
+        let g = build_sample_graph();
+        let refs: Vec<&GraphNodeView> = g.nodes.iter().collect();
+        let layout = compute_cluster_layout(&refs, 980.0, 620.0);
+        assert_eq!(layout.len(), g.nodes.len());
+        let coords: Vec<(f32, f32)> = layout.values().copied().collect();
+        for i in 0..coords.len() {
+            for j in (i + 1)..coords.len() {
+                let dx = (coords[j].0 - coords[i].0).abs();
+                let dy = (coords[j].1 - coords[i].1).abs();
+                assert!(
+                    dx >= 156.0 || dy >= 48.0,
+                    "nodes {i} and {j} overlap: dx={dx:.1}, dy={dy:.1}"
+                );
+            }
+        }
+        assert_eq!(relation_label("calls"), "Calls");
+        assert_eq!(relation_label("emits"), "Sends event to");
+        assert_eq!(relation_label("unknown_edge"), "Related to");
     }
 }
 
