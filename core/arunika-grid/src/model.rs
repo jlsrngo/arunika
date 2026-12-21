@@ -140,6 +140,8 @@ pub struct GridModel {
     #[serde(default)]
     pub array_formulas: BTreeMap<CellRef, RangeRef>,
     #[serde(default)]
+    pub data_table_formulas: BTreeMap<CellRef, String>,
+    #[serde(default)]
     pub theme_xml: Option<String>,
     #[serde(default)]
     pub spill_sources: BTreeMap<CellRef, RangeRef>,
@@ -176,6 +178,7 @@ impl GridModel {
             print_titles: None,
             rich_text: BTreeMap::new(),
             array_formulas: BTreeMap::new(),
+            data_table_formulas: BTreeMap::new(),
             theme_xml: None,
             spill_sources: BTreeMap::new(),
             config: GridConfig::default(),
@@ -299,6 +302,7 @@ impl GridModel {
         self.formulas.remove(&addr);
         self.rich_text.remove(&addr);
         self.array_formulas.remove(&addr);
+        self.data_table_formulas.remove(&addr);
         self.cells.set(addr, value);
     }
 

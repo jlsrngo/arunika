@@ -235,3 +235,37 @@ fn indexed_colors_resolve_standard_and_custom_palette() {
     let st2 = eng2.model.get_style(CellRef::new(0, 0)).unwrap();
     assert_eq!(st2.font_color_hex.as_deref(), Some("FF0000"));
 }
+
+#[test]
+fn datatable_formula_passes_through_xlsx_roundtrip() {
+    use std::io::{Read, Write};
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><sheets><sheet name=\"WhatIf\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>").unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        z.write_all(
+            br#"<worksheet><sheetData><row r="2"><c r="B2"><f t="dataTable" ref="B2:D5" r1="A1" dt2D="1"/><v>123</v></c></row></sheetData></worksheet>"#,
+        )
+        .unwrap();
+        z.finish().unwrap();
+    }
+    let (eng, warnings) = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap();
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+    let addr = CellRef::new(1, 1);
+    assert_eq!(eng.get_cell(addr), GridValue::Number(123.0));
+    assert_eq!(
+        eng.model.data_table_formulas.get(&addr).map(String::as_str),
+        Some(r#"<f t="dataTable" ref="B2:D5" r1="A1" dt2D="1"/>"#)
+    );
+    let rt = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
+    let mut arch = zip::ZipArchive::new(std::io::Cursor::new(rt)).unwrap();
+    let mut sheet_xml = String::new();
+    arch.by_name("xl/worksheets/sheet1.xml")
+        .unwrap()
+        .read_to_string(&mut sheet_xml)
+        .unwrap();
+    assert!(sheet_xml.contains(r#"<f t="dataTable" ref="B2:D5" r1="A1" dt2D="1"/><v>123</v>"#));
+}

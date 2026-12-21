@@ -384,6 +384,9 @@ fn build_sheet_xml(
     for &cell in model.formulas.keys() {
         coords.insert(cell);
     }
+    for &cell in model.data_table_formulas.keys() {
+        coords.insert(cell);
+    }
 
     let mut rows_map: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for cell in coords {
@@ -488,7 +491,28 @@ fn build_sheet_xml(
                 .map(|idx| format!(" s=\"{idx}\""))
                 .unwrap_or_default();
             let val = model.get_cell(addr);
-            if let Some(formula) = model.formulas.get(&addr) {
+            if let Some(dt_tag) = model.data_table_formulas.get(&addr) {
+                match val {
+                    GridValue::Number(n) => {
+                        xml.push_str(&format!("<c r=\"{a1}\"{s_attr}>{dt_tag}<v>{n}</v></c>"));
+                    }
+                    GridValue::Bool(b) => {
+                        let v = if b { "1" } else { "0" };
+                        xml.push_str(&format!(
+                            "<c r=\"{a1}\"{s_attr} t=\"b\">{dt_tag}<v>{v}</v></c>"
+                        ));
+                    }
+                    GridValue::Empty => {
+                        xml.push_str(&format!("<c r=\"{a1}\"{s_attr}>{dt_tag}<v></v></c>"));
+                    }
+                    _ => {
+                        let v_esc = xml_escape(&val.as_display_string());
+                        xml.push_str(&format!(
+                            "<c r=\"{a1}\"{s_attr} t=\"str\">{dt_tag}<v>{v_esc}</v></c>"
+                        ));
+                    }
+                }
+            } else if let Some(formula) = model.formulas.get(&addr) {
                 let f_esc = xml_escape(formula);
                 let f_tag = if let Some(arr_ref) = model.array_formulas.get(&addr) {
                     format!("<f t=\"array\" ref=\"{}\">{f_esc}</f>", arr_ref.a1())
@@ -2455,7 +2479,34 @@ fn populate_sheet_from_xml(
                     }
                 }
                 let cell_type = extract_attr(open_tag, "t").unwrap_or("");
-                if let Some(formula) = extract_tag_inner(cell_body, "f") {
+                let data_table_tag = cell_body.find("<f").and_then(|pos| {
+                    let after_f = &cell_body[pos..];
+                    let next_b = after_f.as_bytes().get(2).copied();
+                    if !matches!(next_b, Some(b' ') | Some(b'>') | Some(b'/')) {
+                        return None;
+                    }
+                    let gt_f = after_f.find('>')?;
+                    let f_open = &after_f[..gt_f + 1];
+                    if extract_attr(f_open, "t") != Some("dataTable") {
+                        return None;
+                    }
+                    if f_open.ends_with("/>") {
+                        Some(f_open.to_string())
+                    } else if let Some(close) = after_f[gt_f + 1..].find("</f>") {
+                        Some(after_f[..gt_f + 1 + close + 4].to_string())
+                    } else {
+                        Some(f_open.to_string())
+                    }
+                });
+                if let Some(dt_tag) = data_table_tag {
+                    model.data_table_formulas.insert(addr, dt_tag);
+                    if let Some(v_body) = extract_tag_inner(cell_body, "v") {
+                        let v_unesc = xml_unescape(v_body);
+                        if !v_unesc.is_empty() {
+                            model.cells.set(addr, GridValue::from_input(&v_unesc));
+                        }
+                    }
+                } else if let Some(formula) = extract_tag_inner(cell_body, "f") {
                     let array_ref = cell_body.find("<f").and_then(|pos| {
                         let after_f = &cell_body[pos..];
                         let gt_f = after_f.find('>')?;
@@ -2538,10 +2589,7 @@ fn populate_sheet_from_xml(
     }
 }
 
-fn detect_xlsx_loss_warnings(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
-    sheet_xmls: &[String],
-) -> Vec<String> {
+fn detect_xlsx_loss_warnings(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<String> {
     let mut warnings = Vec::new();
     let has_entry = |a: &mut ZipArchive<Cursor<&[u8]>>, prefix: &str| -> bool {
         (0..a.len()).any(|i| {
@@ -2559,9 +2607,6 @@ fn detect_xlsx_loss_warnings(
     }
     if has_entry(archive, "xl/media/") {
         warnings.push("Embedded images/media are not preserved on export.".to_string());
-    }
-    if sheet_xmls.iter().any(|s| s.contains("t=\"dataTable\"")) {
-        warnings.push("Data table formulas are not preserved on export.".to_string());
     }
     warnings
 }
@@ -2610,7 +2655,7 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         sheet_rels_list.push(rels);
     }
 
-    let warnings = detect_xlsx_loss_warnings(&mut archive, &sheet_xmls);
+    let warnings = detect_xlsx_loss_warnings(&mut archive);
 
     let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
     eng.model.hidden = sheet_entries[0].1;
