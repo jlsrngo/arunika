@@ -451,6 +451,72 @@ struct Parser<'a> {
     visiting: &'a mut HashSet<(String, CellRef)>,
 }
 
+fn compare_scalars(op: &Tok, lv: &GridValue, rv: &GridValue) -> bool {
+    match (lv, rv) {
+        (GridValue::Text(a), GridValue::Text(b)) => {
+            let la = a.to_lowercase();
+            let lb = b.to_lowercase();
+            match op {
+                Tok::Eq => la == lb,
+                Tok::Ne => la != lb,
+                Tok::Lt => la < lb,
+                Tok::Le => la <= lb,
+                Tok::Gt => la > lb,
+                Tok::Ge => la >= lb,
+                _ => false,
+            }
+        }
+        _ => {
+            let a = to_num(lv);
+            let b = to_num(rv);
+            match op {
+                Tok::Eq => (a - b).abs() < 1e-12,
+                Tok::Ne => (a - b).abs() >= 1e-12,
+                Tok::Lt => a < b,
+                Tok::Le => a <= b,
+                Tok::Gt => a > b,
+                Tok::Ge => a >= b,
+                _ => false,
+            }
+        }
+    }
+}
+
+fn value_type_rank(v: &GridValue) -> u8 {
+    match v {
+        GridValue::Number(_) => 0,
+        GridValue::Text(_) => 1,
+        GridValue::Bool(_) => 2,
+        GridValue::Empty => 3,
+    }
+}
+
+fn cmp_values_excel(a: &GridValue, b: &GridValue, descending: bool) -> std::cmp::Ordering {
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => return std::cmp::Ordering::Equal,
+        (true, false) => return std::cmp::Ordering::Greater,
+        (false, true) => return std::cmp::Ordering::Less,
+        (false, false) => {}
+    }
+    let ord = match (a, b) {
+        (GridValue::Number(na), GridValue::Number(nb)) => {
+            na.partial_cmp(nb).unwrap_or(std::cmp::Ordering::Equal)
+        }
+        (GridValue::Text(ta), GridValue::Text(tb)) => ta.to_lowercase().cmp(&tb.to_lowercase()),
+        (GridValue::Bool(ba), GridValue::Bool(bb)) => ba.cmp(bb),
+        _ => value_type_rank(a).cmp(&value_type_rank(b)),
+    };
+    if descending {
+        ord.reverse()
+    } else {
+        ord
+    }
+}
+
+fn slice_eq(a: &[GridValue], b: &[GridValue]) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| values_equal(x, y))
+}
+
 impl<'a> Parser<'a> {
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos)
@@ -586,33 +652,57 @@ impl<'a> Parser<'a> {
             Some(op @ (Tok::Eq | Tok::Ne | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge)) => {
                 self.next();
                 let right = self.parse_add()?;
-                let lv = left.into_scalar();
-                let rv = right.into_scalar();
-                let res = match (&lv, &rv) {
-                    (GridValue::Text(a), GridValue::Text(b)) => match op {
-                        Tok::Eq => a.eq_ignore_ascii_case(b),
-                        Tok::Ne => !a.eq_ignore_ascii_case(b),
-                        Tok::Lt => a.as_ref() < b.as_ref(),
-                        Tok::Le => a.as_ref() <= b.as_ref(),
-                        Tok::Gt => a.as_ref() > b.as_ref(),
-                        Tok::Ge => a.as_ref() >= b.as_ref(),
-                        _ => false,
-                    },
-                    _ => {
-                        let a = to_num(&lv);
-                        let b = to_num(&rv);
-                        match op {
-                            Tok::Eq => (a - b).abs() < 1e-12,
-                            Tok::Ne => (a - b).abs() >= 1e-12,
-                            Tok::Lt => a < b,
-                            Tok::Le => a <= b,
-                            Tok::Gt => a > b,
-                            Tok::Ge => a >= b,
-                            _ => false,
-                        }
+                match (left, right) {
+                    (ArgVal::Scalar(lv), ArgVal::Scalar(rv)) => {
+                        Ok(ArgVal::Scalar(GridValue::Bool(compare_scalars(&op, &lv, &rv))))
                     }
-                };
-                Ok(ArgVal::Scalar(GridValue::Bool(res)))
+                    (ArgVal::Range { vals, rows, cols, .. }, ArgVal::Scalar(rv)) => {
+                        let out: Vec<GridValue> = vals
+                            .iter()
+                            .map(|lv| GridValue::Bool(compare_scalars(&op, lv, &rv)))
+                            .collect();
+                        let len = out.len();
+                        Ok(ArgVal::Range {
+                            vals: out,
+                            rows,
+                            cols,
+                            meta: vec![(false, false); len],
+                        })
+                    }
+                    (ArgVal::Scalar(lv), ArgVal::Range { vals, rows, cols, .. }) => {
+                        let out: Vec<GridValue> = vals
+                            .iter()
+                            .map(|rv| GridValue::Bool(compare_scalars(&op, &lv, rv)))
+                            .collect();
+                        let len = out.len();
+                        Ok(ArgVal::Range {
+                            vals: out,
+                            rows,
+                            cols,
+                            meta: vec![(false, false); len],
+                        })
+                    }
+                    (
+                        ArgVal::Range { vals: lvals, rows: lr, cols: lc, .. },
+                        ArgVal::Range { vals: rvals, rows: rr, cols: rc, .. },
+                    ) => {
+                        if lr != rr || lc != rc {
+                            return Err("#VALUE!".to_string());
+                        }
+                        let out: Vec<GridValue> = lvals
+                            .iter()
+                            .zip(rvals.iter())
+                            .map(|(lv, rv)| GridValue::Bool(compare_scalars(&op, lv, rv)))
+                            .collect();
+                        let len = out.len();
+                        Ok(ArgVal::Range {
+                            vals: out,
+                            rows: lr,
+                            cols: lc,
+                            meta: vec![(false, false); len],
+                        })
+                    }
+                }
             }
             _ => Ok(left),
         }
@@ -1765,20 +1855,247 @@ impl<'a> Parser<'a> {
                     Err("#N/A".to_string())
                 }
             }
+            "FILTER" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err("#VALUE!".to_string());
+                }
+                let (arows, acols) = args[0].dims();
+                let avals = args[0].flat_vals();
+                let (irows, icols) = args[1].dims();
+                let ivals = args[1].flat_vals();
+                let by_row = irows == arows && icols == 1;
+                let by_col = icols == acols && irows == 1;
+                if by_row {
+                    let mut kept = Vec::new();
+                    let mut out_rows = 0usize;
+                    for r in 0..arows {
+                        if to_bool(&ivals[r]) {
+                            for c in 0..acols {
+                                kept.push(avals[r * acols + c].clone());
+                            }
+                            out_rows += 1;
+                        }
+                    }
+                    if out_rows == 0 {
+                        if let Some(fb) = args.get(2) {
+                            return Ok(fb.clone());
+                        }
+                        return Err("#CALC!".to_string());
+                    }
+                    let len = kept.len();
+                    Ok(ArgVal::Range {
+                        vals: kept,
+                        rows: out_rows,
+                        cols: acols,
+                        meta: vec![(false, false); len],
+                    })
+                } else if by_col {
+                    let mut keep_cols = Vec::new();
+                    for c in 0..acols {
+                        if to_bool(&ivals[c]) {
+                            keep_cols.push(c);
+                        }
+                    }
+                    if keep_cols.is_empty() {
+                        if let Some(fb) = args.get(2) {
+                            return Ok(fb.clone());
+                        }
+                        return Err("#CALC!".to_string());
+                    }
+                    let out_cols = keep_cols.len();
+                    let mut kept = Vec::with_capacity(arows * out_cols);
+                    for r in 0..arows {
+                        for &c in &keep_cols {
+                            kept.push(avals[r * acols + c].clone());
+                        }
+                    }
+                    let len = kept.len();
+                    Ok(ArgVal::Range {
+                        vals: kept,
+                        rows: arows,
+                        cols: out_cols,
+                        meta: vec![(false, false); len],
+                    })
+                } else {
+                    Err("#VALUE!".to_string())
+                }
+            }
+            "SORT" => {
+                if args.is_empty() || args.len() > 4 {
+                    return Err("#VALUE!".to_string());
+                }
+                let (rows, cols) = args[0].dims();
+                let vals = args[0].flat_vals();
+                let sort_idx = args
+                    .get(1)
+                    .map(|a| to_num_strict(&a.clone().into_scalar()).map(|n| n.trunc() as isize))
+                    .transpose()?
+                    .unwrap_or(1);
+                let sort_order = args
+                    .get(2)
+                    .map(|a| to_num_strict(&a.clone().into_scalar()).map(|n| n.trunc() as i32))
+                    .transpose()?
+                    .unwrap_or(1);
+                let by_col = args
+                    .get(3)
+                    .map(|a| to_bool(&a.clone().into_scalar()))
+                    .unwrap_or(false);
+                if sort_order != 1 && sort_order != -1 {
+                    return Err("#VALUE!".to_string());
+                }
+                let desc = sort_order == -1;
+                if by_col {
+                    if sort_idx < 1 || sort_idx as usize > rows {
+                        return Err("#VALUE!".to_string());
+                    }
+                    let kr = sort_idx as usize - 1;
+                    let mut order: Vec<usize> = (0..cols).collect();
+                    order.sort_by(|&a, &b| {
+                        cmp_values_excel(&vals[kr * cols + a], &vals[kr * cols + b], desc)
+                    });
+                    let mut out = Vec::with_capacity(vals.len());
+                    for r in 0..rows {
+                        for &c in &order {
+                            out.push(vals[r * cols + c].clone());
+                        }
+                    }
+                    let len = out.len();
+                    Ok(ArgVal::Range {
+                        vals: out,
+                        rows,
+                        cols,
+                        meta: vec![(false, false); len],
+                    })
+                } else {
+                    if sort_idx < 1 || sort_idx as usize > cols {
+                        return Err("#VALUE!".to_string());
+                    }
+                    let kc = sort_idx as usize - 1;
+                    let mut order: Vec<usize> = (0..rows).collect();
+                    order.sort_by(|&a, &b| {
+                        cmp_values_excel(&vals[a * cols + kc], &vals[b * cols + kc], desc)
+                    });
+                    let mut out = Vec::with_capacity(vals.len());
+                    for &r in &order {
+                        for c in 0..cols {
+                            out.push(vals[r * cols + c].clone());
+                        }
+                    }
+                    let len = out.len();
+                    Ok(ArgVal::Range {
+                        vals: out,
+                        rows,
+                        cols,
+                        meta: vec![(false, false); len],
+                    })
+                }
+            }
+            "UNIQUE" => {
+                if args.is_empty() || args.len() > 3 {
+                    return Err("#VALUE!".to_string());
+                }
+                let (rows, cols) = args[0].dims();
+                let vals = args[0].flat_vals();
+                let by_col = args
+                    .get(1)
+                    .map(|a| to_bool(&a.clone().into_scalar()))
+                    .unwrap_or(false);
+                let exactly_once = args
+                    .get(2)
+                    .map(|a| to_bool(&a.clone().into_scalar()))
+                    .unwrap_or(false);
+                if by_col {
+                    let mut col_slices: Vec<Vec<GridValue>> = Vec::with_capacity(cols);
+                    for c in 0..cols {
+                        let col: Vec<GridValue> =
+                            (0..rows).map(|r| vals[r * cols + c].clone()).collect();
+                        col_slices.push(col);
+                    }
+                    let mut kept: Vec<Vec<GridValue>> = Vec::new();
+                    if exactly_once {
+                        for (i, col) in col_slices.iter().enumerate() {
+                            let cnt = col_slices
+                                .iter()
+                                .filter(|other| slice_eq(col, other))
+                                .count();
+                            if cnt == 1 {
+                                kept.push(col_slices[i].clone());
+                            }
+                        }
+                    } else {
+                        for col in &col_slices {
+                            if !kept.iter().any(|k| slice_eq(k, col)) {
+                                kept.push(col.clone());
+                            }
+                        }
+                    }
+                    if kept.is_empty() {
+                        return Err("#CALC!".to_string());
+                    }
+                    let out_cols = kept.len();
+                    let mut out = Vec::with_capacity(rows * out_cols);
+                    for r in 0..rows {
+                        for col in &kept {
+                            out.push(col[r].clone());
+                        }
+                    }
+                    let len = out.len();
+                    Ok(ArgVal::Range {
+                        vals: out,
+                        rows,
+                        cols: out_cols,
+                        meta: vec![(false, false); len],
+                    })
+                } else {
+                    let row_slices: Vec<&[GridValue]> = (0..rows)
+                        .map(|r| &vals[r * cols..(r + 1) * cols])
+                        .collect();
+                    let mut kept: Vec<&[GridValue]> = Vec::new();
+                    if exactly_once {
+                        for row in &row_slices {
+                            let cnt = row_slices.iter().filter(|other| slice_eq(row, other)).count();
+                            if cnt == 1 {
+                                kept.push(*row);
+                            }
+                        }
+                    } else {
+                        for row in &row_slices {
+                            if !kept.iter().any(|k| slice_eq(k, row)) {
+                                kept.push(*row);
+                            }
+                        }
+                    }
+                    if kept.is_empty() {
+                        return Err("#CALC!".to_string());
+                    }
+                    let out_rows = kept.len();
+                    let mut out = Vec::with_capacity(out_rows * cols);
+                    for row in kept {
+                        out.extend(row.iter().cloned());
+                    }
+                    let len = out.len();
+                    Ok(ArgVal::Range {
+                        vals: out,
+                        rows: out_rows,
+                        cols,
+                        meta: vec![(false, false); len],
+                    })
+                }
+            }
             _ => Err(format!("#NAME? ({upper})")),
         }
     }
 }
 
-fn eval_formula_with_visiting(
+fn eval_formula_arg_with_visiting(
     model: &GridModel,
     sheets: &[&GridModel],
     expr: &str,
     visiting: &mut HashSet<(String, CellRef)>,
-) -> Result<GridValue, String> {
+) -> Result<ArgVal, String> {
     let toks = tokenize(expr)?;
     if toks.is_empty() {
-        return Ok(GridValue::Empty);
+        return Ok(ArgVal::Scalar(GridValue::Empty));
     }
     let mut parser = Parser {
         toks: &toks,
@@ -1787,7 +2104,32 @@ fn eval_formula_with_visiting(
         sheets,
         visiting,
     };
-    Ok(parser.parse_cmp()?.into_scalar())
+    parser.parse_cmp()
+}
+
+fn eval_formula_with_visiting(
+    model: &GridModel,
+    sheets: &[&GridModel],
+    expr: &str,
+    visiting: &mut HashSet<(String, CellRef)>,
+) -> Result<GridValue, String> {
+    Ok(eval_formula_arg_with_visiting(model, sheets, expr, visiting)?.into_scalar())
+}
+
+pub fn eval_formula_array_in_workbook(
+    model: &GridModel,
+    sheets: &[&GridModel],
+    expr: &str,
+) -> Result<(Vec<GridValue>, usize, usize), String> {
+    let mut visiting = HashSet::new();
+    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting)? {
+        ArgVal::Scalar(v) => Ok((vec![v], 1, 1)),
+        ArgVal::Range { vals, rows, cols, .. } => Ok((vals, rows, cols)),
+    }
+}
+
+pub fn eval_formula_array(model: &GridModel, expr: &str) -> Result<(Vec<GridValue>, usize, usize), String> {
+    eval_formula_array_in_workbook(model, &[model], expr)
 }
 
 pub fn eval_formula(model: &GridModel, expr: &str) -> GridValue {

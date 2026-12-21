@@ -335,6 +335,48 @@ fn offset_and_indirect_cases() {
 }
 
 #[test]
+fn dynamic_array_filter_sort_unique_spill_cases() {
+    let mut m = sample_ledger();
+    m.set_cell(CellRef::new(0, 8), GridValue::from_input("=FILTER(C1:C4, B1:B4=\"North\")"));
+    assert_eq!(m.get_cell(CellRef::new(0, 8)), GridValue::Number(100.0));
+    assert_eq!(m.get_cell(CellRef::new(1, 8)), GridValue::Number(150.0));
+    assert_eq!(m.get_cell(CellRef::new(2, 8)), GridValue::Number(250.0));
+    assert_eq!(m.get_cell(CellRef::new(3, 8)), GridValue::Empty);
+
+    m.set_cell(CellRef::new(0, 8), GridValue::from_input("=SORT(C1:C4, 1, -1)"));
+    assert_eq!(m.get_cell(CellRef::new(0, 8)), GridValue::Number(250.0));
+    assert_eq!(m.get_cell(CellRef::new(1, 8)), GridValue::Number(200.0));
+    assert_eq!(m.get_cell(CellRef::new(2, 8)), GridValue::Number(150.0));
+    assert_eq!(m.get_cell(CellRef::new(3, 8)), GridValue::Number(100.0));
+
+    m.set_cell(CellRef::new(0, 8), GridValue::from_input("=UNIQUE(A1:A4)"));
+    assert_eq!(m.get_cell(CellRef::new(0, 8)).as_display_string(), "Sales");
+    assert_eq!(m.get_cell(CellRef::new(1, 8)).as_display_string(), "Ops");
+    assert_eq!(m.get_cell(CellRef::new(2, 8)).as_display_string(), "Marketing");
+    assert_eq!(m.get_cell(CellRef::new(3, 8)), GridValue::Empty);
+
+    m.set_cell(CellRef::new(0, 8), GridValue::from_input("=UNIQUE(A1:A4, FALSE, TRUE)"));
+    assert_eq!(m.get_cell(CellRef::new(0, 8)).as_display_string(), "Ops");
+    assert_eq!(m.get_cell(CellRef::new(1, 8)).as_display_string(), "Marketing");
+    assert_eq!(m.get_cell(CellRef::new(2, 8)), GridValue::Empty);
+
+    m.set_cell(CellRef::new(1, 9), GridValue::from_input("BLOCK"));
+    m.set_cell(CellRef::new(0, 9), GridValue::from_input("=SORT(C1:C4)"));
+    assert_eq!(m.get_cell(CellRef::new(0, 9)).as_display_string(), "#SPILL!");
+    assert_eq!(m.get_cell(CellRef::new(1, 9)).as_display_string(), "BLOCK");
+
+    assert_eq!(
+        eval_str(&m, "FILTER(C1:C4, B1:B4=\"None\")"),
+        "#CALC!"
+    );
+    assert_eq!(
+        eval_str(&m, "FILTER(C1:C4, B1:B4=\"None\", \"Empty\")"),
+        "Empty"
+    );
+    assert_eq!(eval_str(&m, "SORT(C1:C4, 1, 2)"), "#VALUE!");
+}
+
+#[test]
 fn optional_libreoffice_soffice_oracle() {
     let soffice = if Command::new("soffice").arg("--version").output().is_ok() {
         Some("soffice".to_string())

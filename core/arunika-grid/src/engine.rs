@@ -99,14 +99,20 @@ impl GridEngine {
         if formulas.is_empty() {
             return;
         }
-        let sheets_refs: Vec<&GridModel> = self.all_sheets();
         let mut updates = Vec::with_capacity(formulas.len());
-        for (addr, expr) in formulas {
-            let val = crate::calc::eval_formula_in_workbook(&self.model, &sheets_refs, &expr);
-            updates.push((addr, val));
+        {
+            let sheets_refs: Vec<&GridModel> = self.all_sheets();
+            for (addr, expr) in formulas {
+                let val = crate::calc::eval_formula_array_in_workbook(
+                    &self.model,
+                    &sheets_refs,
+                    &expr,
+                );
+                updates.push((addr, val));
+            }
         }
         for (addr, val) in updates {
-            self.model.cells.set(addr, val);
+            self.model.apply_eval_result(addr, val);
         }
     }
 

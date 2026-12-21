@@ -1,5 +1,5 @@
 use crate::addr::{CellRef, RangeRef};
-use crate::calc::eval_formula;
+use crate::calc::eval_formula_array;
 use crate::store::CellStore;
 use crate::style::{CellStyle, CondFormat};
 use crate::value::GridValue;
@@ -123,6 +123,8 @@ pub struct GridModel {
     pub col_widths: BTreeMap<u32, f32>,
     #[serde(default)]
     pub hidden_rows: BTreeSet<u32>,
+    #[serde(default)]
+    pub spill_sources: BTreeMap<CellRef, RangeRef>,
     pub config: GridConfig,
 }
 
@@ -148,6 +150,7 @@ impl GridModel {
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
             hidden_rows: BTreeSet::new(),
+            spill_sources: BTreeMap::new(),
             config: GridConfig::default(),
         }
     }
@@ -169,6 +172,84 @@ impl GridModel {
         }
     }
 
+    pub fn clear_spill_from(&mut self, anchor: CellRef) {
+        if let Some(old_range) = self.spill_sources.remove(&anchor) {
+            for r in old_range.start.row..=old_range.end.row {
+                for c in old_range.start.col..=old_range.end.col {
+                    let target = CellRef::new(r, c);
+                    if target != anchor && !self.formulas.contains_key(&target) {
+                        self.cells.remove(target);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn apply_eval_result(
+        &mut self,
+        anchor: CellRef,
+        res: Result<(Vec<GridValue>, usize, usize), String>,
+    ) {
+        self.clear_spill_from(anchor);
+        match res {
+            Err(err) => {
+                self.cells.set(anchor, GridValue::Text(std::sync::Arc::from(err)));
+            }
+            Ok((mut vals, rows, cols)) => {
+                if rows == 0 || cols == 0 || vals.is_empty() {
+                    self.cells.set(anchor, GridValue::Empty);
+                    return;
+                }
+                if rows == 1 && cols == 1 {
+                    self.cells.set(anchor, vals.remove(0));
+                    return;
+                }
+                let end_row = anchor.row as u64 + rows as u64 - 1;
+                let end_col = anchor.col as u64 + cols as u64 - 1;
+                if end_row >= crate::addr::MAX_ROWS as u64
+                    || end_col >= crate::addr::MAX_COLS as u64
+                {
+                    self.cells
+                        .set(anchor, GridValue::Text(std::sync::Arc::from("#REF!")));
+                    return;
+                }
+                let spill_range = RangeRef::new(
+                    anchor,
+                    CellRef::new(end_row as u32, end_col as u32),
+                );
+                for r in spill_range.start.row..=spill_range.end.row {
+                    for c in spill_range.start.col..=spill_range.end.col {
+                        let target = CellRef::new(r, c);
+                        if target == anchor {
+                            continue;
+                        }
+                        if self.formulas.contains_key(&target)
+                            || self.cells.get(target).is_some_and(|v| !v.is_empty())
+                        {
+                            self.cells
+                                .set(anchor, GridValue::Text(std::sync::Arc::from("#SPILL!")));
+                            return;
+                        }
+                    }
+                }
+                if end_row as u32 >= self.row_count {
+                    self.row_count = end_row as u32 + 1;
+                }
+                if end_col as u32 >= self.col_count {
+                    self.col_count = end_col as u32 + 1;
+                }
+                for r in 0..rows {
+                    for c in 0..cols {
+                        let target = CellRef::new(anchor.row + r as u32, anchor.col + c as u32);
+                        let val = vals[r * cols + c].clone();
+                        self.cells.set(target, val);
+                    }
+                }
+                self.spill_sources.insert(anchor, spill_range);
+            }
+        }
+    }
+
     pub fn set_cell(&mut self, addr: CellRef, value: GridValue) {
         if !addr.is_valid() {
             return;
@@ -182,11 +263,12 @@ impl GridModel {
         if let GridValue::Text(ref raw) = value {
             if let Some(expr) = raw.trim().strip_prefix('=') {
                 self.formulas.insert(addr, expr.trim().to_string());
-                let evaluated = eval_formula(self, expr.trim());
-                self.cells.set(addr, evaluated);
+                let evaluated = eval_formula_array(self, expr.trim());
+                self.apply_eval_result(addr, evaluated);
                 return;
             }
         }
+        self.clear_spill_from(addr);
         self.formulas.remove(&addr);
         self.cells.set(addr, value);
     }
@@ -195,8 +277,8 @@ impl GridModel {
         let keys: Vec<CellRef> = self.formulas.keys().copied().collect();
         for addr in keys {
             if let Some(expr) = self.formulas.get(&addr).cloned() {
-                let evaluated = eval_formula(self, &expr);
-                self.cells.set(addr, evaluated);
+                let evaluated = eval_formula_array(self, &expr);
+                self.apply_eval_result(addr, evaluated);
             }
         }
     }
