@@ -22,10 +22,10 @@
     { "kind": "calls", "source": "sym:code/js_app/report.js::render", "target": "sym:code/js_app/utils.js::cleanLabel" },
     { "kind": "calls", "source": "sym:code/js_app/report.js::buildReportTitle", "target": "sym:code/js_app/utils.js::cleanLabel" },
 
-    { "kind": "inherits", "source": "sym:code/rust_app/src/pricing.rs::StandardPricing", "target": "sym:code/rust_app/src/pricing.rs::PriceRule" },
+    { "kind": "mixes_in", "source": "sym:code/rust_app/src/pricing.rs::StandardPricing", "target": "sym:code/rust_app/src/pricing.rs::PriceRule" },
     { "kind": "inherits", "source": "sym:code/py_app/models.py::LedgerEntry", "target": "sym:code/py_app/models.py::BaseRecord" },
     { "kind": "inherits", "source": "sym:code/ts_app/ledger.ts::LedgerSheet", "target": "sym:code/ts_app/types.ts::BaseDocument" },
-    { "kind": "inherits", "source": "sym:code/ts_app/ledger.ts::LedgerSheet", "target": "sym:code/ts_app/types.ts::Serializable" },
+    { "kind": "mixes_in", "source": "sym:code/ts_app/ledger.ts::LedgerSheet", "target": "sym:code/ts_app/types.ts::Serializable" },
     { "kind": "inherits", "source": "sym:code/js_app/report.js::MonthlyReport", "target": "sym:code/js_app/utils.js::BaseFormatter" }
   ]
 }

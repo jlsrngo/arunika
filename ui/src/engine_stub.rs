@@ -316,6 +316,7 @@ impl EngineRuntime {
     pub fn write_file(&self, _base: &Path, path: &str, _bytes: &[u8]) -> Result<String, String> {
         Ok(path.to_string())
     }
+    pub fn schedule_graph_refresh(&self, _workspace_dir: &str) {}
     pub fn write_file_with_origin(
         &self,
         _base: &Path,

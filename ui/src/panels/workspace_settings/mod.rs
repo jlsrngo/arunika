@@ -63,6 +63,9 @@ pub struct WorkspaceSettingsModal {
     workspace_dir: String,
     active_tab: WorkspaceSettingsTab,
     busy_turn_mode: String,
+    graph_semantic_enabled: bool,
+    graph_semantic_preview: Option<(usize, usize)>,
+    graph_semantic_busy: bool,
     status_message: Option<(bool, SharedString)>,
 
     mcp_state: McpLoadState,
@@ -161,11 +164,14 @@ impl WorkspaceSettingsModal {
         cx: &mut Context<Self>,
     ) -> Self {
         let busy_turn_mode = load_busy_turn_mode(&workspace_dir);
-        Self {
+        let mut modal = Self {
             engine,
             workspace_dir,
             active_tab: WorkspaceSettingsTab::General,
             busy_turn_mode,
+            graph_semantic_enabled: false,
+            graph_semantic_preview: None,
+            graph_semantic_busy: false,
             status_message: None,
             mcp_state: McpLoadState::Idle,
             mcp_configs: Vec::new(),
@@ -214,7 +220,141 @@ impl WorkspaceSettingsModal {
             remote_status: None,
             remote_disable_confirm: false,
             remote_busy: false,
+        };
+        if !modal.workspace_dir.trim().is_empty() {
+            modal.load_graph_semantic_state(cx);
         }
+        modal
+    }
+
+    fn load_graph_semantic_state(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let ws = self.workspace_dir.clone();
+        let cfg_path = format!(
+            "/api/graph/config?workspace={}",
+            crate::pages::knowledge::model::encode_dir_query(&ws)
+        );
+        let prev_body = json!({ "workspace": ws });
+        cx.spawn(async move |this, cx| {
+            let cfg_res = eng.dispatch_json("GET", &cfg_path, Value::Null).await;
+            let prev_res = eng
+                .dispatch_json("POST", "/api/graph/semantic/preview", prev_body)
+                .await;
+            _ = this.update(cx, |modal, cx| {
+                if let Ok(v) = cfg_res {
+                    modal.graph_semantic_enabled = v
+                        .pointer("/config/graph_semantic_enabled")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(false);
+                }
+                if let Ok(v) = prev_res {
+                    if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
+                        let fc = v.get("fileCount").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                        let cc = v.get("charCount").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                        modal.graph_semantic_preview = Some((fc, cc));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_graph_semantic(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.graph_semantic_enabled = enabled;
+        let eng = self.engine.clone();
+        let body = json!({
+            "workspace": self.workspace_dir,
+            "graph_semantic_enabled": enabled
+        });
+        cx.spawn(async move |this, cx| {
+            let res = eng.dispatch_json("POST", "/api/graph/config", body).await;
+            _ = this.update(cx, |modal, cx| {
+                match res {
+                    Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
+                        modal.set_banner(true, "Saved graph.config.json", cx);
+                    }
+                    Ok(v) => {
+                        let err = v
+                            .get("error")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Failed to save graph.config.json");
+                        modal.set_banner(false, err.to_string(), cx);
+                    }
+                    Err(e) => modal.set_banner(false, e, cx),
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn run_graph_semantic(&mut self, cx: &mut Context<Self>) {
+        if self.graph_semantic_busy || !self.graph_semantic_enabled {
+            return;
+        }
+        self.graph_semantic_busy = true;
+        cx.notify();
+        let eng = self.engine.clone();
+        let body = json!({ "workspace": self.workspace_dir });
+        cx.spawn(async move |this, cx| {
+            let res = eng
+                .dispatch_json("POST", "/api/graph/semantic/run", body)
+                .await;
+            _ = this.update(cx, |modal, cx| {
+                modal.graph_semantic_busy = false;
+                match res {
+                    Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
+                        let kept = v
+                            .pointer("/stats/entitiesKept")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(0);
+                        let dropped = v
+                            .pointer("/stats/entitiesDroppedEvidence")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(0);
+                        modal.set_banner(
+                            true,
+                            format!("Semantic done: {kept} kept, {dropped} dropped"),
+                            cx,
+                        );
+                    }
+                    Ok(v) => {
+                        let err = v
+                            .get("error")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Semantic extraction failed");
+                        modal.set_banner(false, err.to_string(), cx);
+                    }
+                    Err(e) => modal.set_banner(false, e, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn clear_graph_semantic(&mut self, cx: &mut Context<Self>) {
+        let eng = self.engine.clone();
+        let body = json!({ "workspace": self.workspace_dir });
+        cx.spawn(async move |this, cx| {
+            let res = eng
+                .dispatch_json("POST", "/api/graph/semantic/clear", body)
+                .await;
+            _ = this.update(cx, |modal, cx| match res {
+                Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
+                    modal.set_banner(true, "Cleared semantic cache", cx);
+                }
+                Ok(v) => {
+                    let err = v
+                        .get("error")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("Failed to clear semantic cache");
+                    modal.set_banner(false, err.to_string(), cx);
+                }
+                Err(e) => modal.set_banner(false, e, cx),
+            });
+        })
+        .detach();
     }
 
     fn set_banner(&mut self, ok: bool, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -721,6 +861,96 @@ impl WorkspaceSettingsModal {
                             .child(desc),
                     )
             }))
+            .child(
+                div()
+                    .v_flex()
+                    .gap_2()
+                    .mt_3()
+                    .p_3()
+                    .rounded(px(8.))
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .gap_0p5()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(rust_i18n::t!("ws_settings.general.graph_semantic_heading").to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(rust_i18n::t!("ws_settings.general.graph_semantic_desc").to_string()),
+                                    ),
+                            )
+                            .child(
+                                Switch::new("ws-graph-semantic-toggle")
+                                    .checked(self.graph_semantic_enabled)
+                                    .on_change(cx.listener(|this, checked, _, cx| {
+                                        this.toggle_graph_semantic(*checked, cx);
+                                    })),
+                            ),
+                    )
+                    .when_some(self.graph_semantic_preview, |d, (files, chars)| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .font_features(tabular_nums())
+                                .child(
+                                    rust_i18n::t!(
+                                        "ws_settings.general.graph_semantic_preview",
+                                        files = files,
+                                        chars = chars
+                                    )
+                                    .to_string(),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new("ws-graph-semantic-run")
+                                    .label(if self.graph_semantic_busy {
+                                        rust_i18n::t!("ws_settings.general.graph_semantic_running").to_string()
+                                    } else {
+                                        rust_i18n::t!("ws_settings.general.graph_semantic_run").to_string()
+                                    })
+                                    .primary()
+                                    .xsmall()
+                                    .disabled(!self.graph_semantic_enabled || self.graph_semantic_busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.run_graph_semantic(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("ws-graph-semantic-clear")
+                                    .label(rust_i18n::t!("ws_settings.general.graph_semantic_clear").to_string())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.clear_graph_semantic(cx);
+                                    })),
+                            ),
+                    ),
+            )
     }
 
     fn render_mcp_form(&self, cx: &mut Context<Self>) -> impl IntoElement {

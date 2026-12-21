@@ -467,6 +467,9 @@ async fn handle_write_file(Json(body): Json<Value>) -> Response {
             } else {
                 (false, false, None)
             };
+            if !ws_root.is_empty() && !arunika_contracts::ignore::is_ignored_temp_or_internal_path(&path.to_string_lossy()) {
+                crate::session::watcher::schedule_graph_refresh_debounced(&ws_root);
+            }
             crate::session::message::emit_event(
                 &ws_root,
                 "file.edited",
@@ -802,6 +805,9 @@ async fn handle_write_excel(Json(body): Json<Value>) -> Response {
             } else {
                 (false, false, None)
             };
+            if !ws_root.is_empty() && !arunika_contracts::ignore::is_ignored_temp_or_internal_path(&fp_for_event) {
+                crate::session::watcher::schedule_graph_refresh_debounced(&ws_root);
+            }
             crate::session::message::emit_event(
                 &ws_root,
                 "file.edited",

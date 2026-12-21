@@ -228,7 +228,8 @@ fn first_summary_line(text: &str, fallback: &str) -> String {
 
 fn classify_file_kind(ext: &str) -> &'static str {
     match ext {
-        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" => "code",
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "java" | "c" | "h" | "cpp" | "cc"
+        | "cxx" | "hpp" | "hh" | "hxx" | "cs" | "rb" | "php" => "code",
         "sql" | "csv" | "xlsx" | "json" | "toml" => "data",
         "md" | "txt" | "pdf" | "docx" | "pptx" => "doc",
         _ => "file",

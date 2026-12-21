@@ -27,6 +27,8 @@ pub fn router() -> Router {
         .route("/api/graph/export", post(handle_export_graph))
         .route("/api/graph/export-html", post(handle_export_html))
         .route("/api/graph/config", get(handle_get_config).post(handle_set_config))
+        .route("/api/graph/semantic/preview", post(handle_semantic_preview))
+        .route("/api/graph/semantic/run", post(handle_semantic_run))
         .route("/api/graph/semantic/clear", post(handle_clear_semantic))
 }
 
@@ -346,6 +348,258 @@ async fn handle_clear_semantic(Json(body): Json<Value>) -> Response {
     }
 }
 
+fn collect_semantic_docs(workspace_dir: &str) -> Vec<(String, String)> {
+    let root = std::path::Path::new(workspace_dir);
+    let mut docs = Vec::new();
+    let ignore = arunika_contracts::ignore::WorkspaceIgnore::load(root);
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if docs.len() >= semantic::MAX_SEMANTIC_DOCS {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<std::path::PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if docs.len() >= semantic::MAX_SEMANTIC_DOCS {
+                break;
+            }
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if !arunika_contracts::ignore::WorkspaceIgnore::is_ignored_dir_name(name)
+                    && !ignore.is_ignored(&rel, name, true)
+                {
+                    stack.push(path);
+                }
+                continue;
+            }
+            if !path.is_file()
+                || ignore.is_ignored(&rel, name, false)
+                || !semantic::is_valid_semantic_doc(std::path::Path::new(&rel))
+            {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let p_str = path.to_string_lossy();
+            let text = match ext.as_str() {
+                "md" | "txt" | "csv" => std::fs::read_to_string(&path).unwrap_or_default(),
+                "docx" => arunika_docs::build_word_map(&p_str).unwrap_or_default(),
+                "xlsx" => arunika_docs::build_excel_map(&p_str).unwrap_or_default(),
+                "pptx" => arunika_docs::build_ppt_map(&p_str).unwrap_or_default(),
+                "pdf" => arunika_docs::build_pdf_map(&p_str, Some(8)).unwrap_or_default(),
+                _ => continue,
+            };
+            if !text.trim().is_empty() {
+                docs.push((format!("file:{rel}"), text));
+            }
+        }
+    }
+    docs
+}
+
+fn resolve_default_llm_endpoint() -> (String, String, String) {
+    let cfg = crate::provider::read_arunika_config();
+    let model_raw = cfg
+        .get("model")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let (provider_id, model_id) = if let Some((p, m)) = model_raw.split_once('/') {
+        (p.to_string(), m.to_string())
+    } else {
+        (String::new(), model_raw.to_string())
+    };
+    let base_url = if !provider_id.is_empty() {
+        cfg.pointer(&format!("/provider/{}/options/baseURL", provider_id))
+            .or_else(|| cfg.pointer(&format!("/provider/{}/api/url", provider_id)))
+            .or_else(|| cfg.pointer(&format!("/provider/{}/api", provider_id)))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim_end_matches('/').to_string())
+            .unwrap_or_else(crate::bridge::get_bridge_base_url)
+    } else {
+        crate::bridge::get_bridge_base_url()
+    };
+    let api_key = if !provider_id.is_empty() {
+        cfg.pointer(&format!("/provider/{}/options/apiKey", provider_id))
+            .or_else(|| cfg.pointer(&format!("/provider/{}/api/key", provider_id)))
+            .and_then(|v| v.as_str())
+            .unwrap_or("local-cli-bridge")
+            .to_string()
+    } else {
+        "local-cli-bridge".to_string()
+    };
+    (base_url, api_key, model_id)
+}
+
+async fn handle_semantic_preview(Json(body): Json<Value>) -> Response {
+    let ws = resolve_ws(
+        None,
+        body.get("workspace")
+            .or_else(|| body.get("directory"))
+            .and_then(|v| v.as_str()),
+    );
+    if ws.is_empty() {
+        return (
+            StatusCode::PRECONDITION_FAILED,
+            Json(json!({ "ok": false, "error": "workspace_not_set" })),
+        )
+            .into_response();
+    }
+    let cfg = config::load_graph_config(&ws);
+    match tokio::task::spawn_blocking(move || {
+        let docs = collect_semantic_docs(&ws);
+        semantic::preview_semantic_scope(&docs)
+    })
+    .await
+    {
+        Ok((file_count, char_count)) => Json(json!({
+            "ok": true,
+            "enabled": cfg.graph_semantic_enabled,
+            "fileCount": file_count,
+            "charCount": char_count
+        }))
+        .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn handle_semantic_run(Json(body): Json<Value>) -> Response {
+    let ws = resolve_ws(
+        None,
+        body.get("workspace")
+            .or_else(|| body.get("directory"))
+            .and_then(|v| v.as_str()),
+    );
+    if ws.is_empty() {
+        return (
+            StatusCode::PRECONDITION_FAILED,
+            Json(json!({ "ok": false, "error": "workspace_not_set" })),
+        )
+            .into_response();
+    }
+    let cfg = config::load_graph_config(&ws);
+    if !cfg.graph_semantic_enabled {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "error": "semantic_disabled", "sentBytes": 0 })),
+        )
+            .into_response();
+    }
+    let (base_url, api_key, model_id) = resolve_default_llm_endpoint();
+    if model_id.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "default_model_not_configured" })),
+        )
+            .into_response();
+    }
+
+    let res = tokio::task::spawn_blocking(move || {
+        let docs = collect_semantic_docs(&ws);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(45))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let system_prompt = "Extract entities and relations as strict JSON matching {\"entities\":[{\"type\":\"vendor|party|document_no|account|period|other\",\"name\":\"...\",\"evidence\":\"exact substring\"}],\"relations\":[{\"from\":\"...\",\"to\":\"...\",\"relation\":\"...\",\"evidence\":\"exact substring\"}]}. Return JSON only.";
+
+        let merged = semantic::run_semantic_extraction(&ws, true, &docs, |chunk| {
+            let req = json!({
+                "model": model_id,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": chunk }
+                ],
+                "temperature": 0.0
+            });
+            rt.block_on(async {
+                let resp = client
+                    .post(format!("{}/chat/completions", base_url))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", format!("Bearer {}", api_key))
+                    .json(&req)
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if !resp.status().is_success() {
+                    return Err(format!("llm_http_{}", resp.status()));
+                }
+                let data: Value = resp.json().await.map_err(|e| e.to_string())?;
+                data.pointer("/choices/0/message/content")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .ok_or_else(|| "empty_llm_response".to_string())
+            })
+        });
+
+        let mut graph = load_or_build(&ws)?;
+        graph.nodes.retain(|n| n.kind != "entity");
+        graph.edges.retain(|e| e.origin != arunika_tool_runtime::graph::EdgeOrigin::Llm);
+        graph.nodes.extend(merged.nodes);
+        graph.edges.extend(merged.edges);
+        let mut algo_used = String::new();
+        let (clusters, god_nodes, orphan_nodes, report) =
+            arunika_tool_runtime::graph::analysis::finalize_graph_analysis_with_algo(
+                &mut graph.nodes,
+                &mut graph.edges,
+                &ws,
+                &cfg.cluster_algo,
+                graph.meta.truncated,
+                &graph.meta.skipped_files,
+                graph.meta.ambiguous_calls,
+                &mut algo_used,
+            )?;
+        graph.clusters = clusters;
+        graph.god_nodes = god_nodes;
+        graph.orphan_nodes = orphan_nodes;
+        graph.summary_report = report;
+        graph.meta.cluster_algo = algo_used;
+        graph.meta.orphan_count = graph.nodes.iter().filter(|n| n.degree == 0).count();
+        graph.meta.orphan_pct = if graph.nodes.is_empty() {
+            0
+        } else {
+            ((graph.meta.orphan_count * 100) / graph.nodes.len()) as u32
+        };
+        let _ = arunika_tool_runtime::graph::save_graph(&ws, &graph);
+        let _ = export::export_graph_report(&ws, &graph);
+        let _ = export::export_graph_html(&ws, &graph);
+        Ok::<Value, String>(json!({
+            "ok": true,
+            "stats": {
+                "docsProcessed": merged.stats.docs_processed,
+                "docsCached": merged.stats.docs_cached,
+                "totalCharsSent": merged.stats.total_chars_sent,
+                "entitiesKept": merged.stats.entities_kept,
+                "entitiesDroppedEvidence": merged.stats.entities_dropped_evidence,
+                "relationsKept": merged.stats.relations_kept,
+                "relationsDroppedEvidence": merged.stats.relations_dropped_evidence,
+                "truncated": merged.stats.truncated
+            }
+        }))
+    })
+    .await;
+
+    match res {
+        Ok(Ok(val)) => Json(val).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "error": e.to_string() }))).into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +630,34 @@ mod tests {
         let val: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(val["ok"], true);
         assert!(val["stats"]["node_count"].as_u64().unwrap_or(0) >= 2);
+
+        let sem_body = serde_json::to_vec(&json!({ "workspace": ws_str })).unwrap();
+        let (st_sem, _, bytes_sem) = rt
+            .dispatch_local(
+                "POST",
+                "/api/graph/semantic/run",
+                vec![("content-type".to_string(), "application/json".to_string())],
+                Some(sem_body),
+            )
+            .await;
+        assert_eq!(st_sem, 403);
+        let sem_val: Value = serde_json::from_slice(&bytes_sem).unwrap();
+        assert_eq!(sem_val["error"], "semantic_disabled");
+        assert_eq!(sem_val["sentBytes"], 0);
+
+        let prev_body = serde_json::to_vec(&json!({ "workspace": ws_str })).unwrap();
+        let (st_prev, _, bytes_prev) = rt
+            .dispatch_local(
+                "POST",
+                "/api/graph/semantic/preview",
+                vec![("content-type".to_string(), "application/json".to_string())],
+                Some(prev_body),
+            )
+            .await;
+        assert_eq!(st_prev, 200);
+        let prev_val: Value = serde_json::from_slice(&bytes_prev).unwrap();
+        assert_eq!(prev_val["enabled"], false);
+        assert!(prev_val["fileCount"].as_u64().unwrap_or(0) >= 1);
 
         let _ = std::fs::remove_dir_all(&ws);
     }

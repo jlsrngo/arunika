@@ -698,8 +698,17 @@ impl EngineRuntime {
         content: &[u8],
         origin: files::WriteOrigin,
     ) -> Result<files::CheckpointOutcome, String> {
-        files::write_file_payload_with_origin(base_dir, path, content, origin)
-            .map_err(|(_, msg)| msg)
+        let outcome = files::write_file_payload_with_origin(base_dir, path, content, origin)
+            .map_err(|(_, msg)| msg)?;
+        let ws = base_dir.to_string_lossy();
+        if !arunika_contracts::ignore::is_ignored_temp_or_internal_path(path) {
+            crate::session::watcher::schedule_graph_refresh_debounced(&ws);
+        }
+        Ok(outcome)
+    }
+
+    pub fn schedule_graph_refresh(&self, workspace_dir: &str) {
+        crate::session::watcher::schedule_graph_refresh_debounced(workspace_dir);
     }
 
     pub fn undo_checkpoint(

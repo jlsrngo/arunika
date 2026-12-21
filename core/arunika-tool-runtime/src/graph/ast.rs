@@ -17,6 +17,13 @@ pub enum LangId {
     TypeScript,
     Tsx,
     JavaScript,
+    Go,
+    Java,
+    C,
+    Cpp,
+    CSharp,
+    Ruby,
+    Php,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +96,85 @@ const LANG_SPECS: &[LangSpec] = &[
         call_kinds: &["call_expression", "new_expression"],
         import_kinds: &["import_statement", "export_statement"],
     },
+    LangSpec {
+        id: LangId::Go,
+        label: "Go",
+        symbol_kinds: &[
+            "function_declaration",
+            "method_declaration",
+            "type_spec",
+        ],
+        call_kinds: &["call_expression"],
+        import_kinds: &["import_spec"],
+    },
+    LangSpec {
+        id: LangId::Java,
+        label: "Java",
+        symbol_kinds: &[
+            "class_declaration",
+            "interface_declaration",
+            "enum_declaration",
+            "method_declaration",
+        ],
+        call_kinds: &["method_invocation", "object_creation_expression"],
+        import_kinds: &["import_declaration"],
+    },
+    LangSpec {
+        id: LangId::C,
+        label: "C",
+        symbol_kinds: &[
+            "function_definition",
+            "struct_specifier",
+            "enum_specifier",
+        ],
+        call_kinds: &["call_expression"],
+        import_kinds: &["preproc_include"],
+    },
+    LangSpec {
+        id: LangId::Cpp,
+        label: "C++",
+        symbol_kinds: &[
+            "function_definition",
+            "class_specifier",
+            "struct_specifier",
+            "enum_specifier",
+        ],
+        call_kinds: &["call_expression"],
+        import_kinds: &["preproc_include"],
+    },
+    LangSpec {
+        id: LangId::CSharp,
+        label: "C#",
+        symbol_kinds: &[
+            "class_declaration",
+            "interface_declaration",
+            "struct_declaration",
+            "enum_declaration",
+            "method_declaration",
+        ],
+        call_kinds: &["invocation_expression", "object_creation_expression"],
+        import_kinds: &["using_directive"],
+    },
+    LangSpec {
+        id: LangId::Ruby,
+        label: "Ruby",
+        symbol_kinds: &["method", "class", "module"],
+        call_kinds: &["call"],
+        import_kinds: &["call"],
+    },
+    LangSpec {
+        id: LangId::Php,
+        label: "PHP",
+        symbol_kinds: &[
+            "function_definition",
+            "method_declaration",
+            "class_declaration",
+            "interface_declaration",
+            "trait_declaration",
+        ],
+        call_kinds: &["function_call_expression", "member_call_expression", "object_creation_expression"],
+        import_kinds: &["namespace_use_declaration"],
+    },
 ];
 
 pub fn detect_lang(ext: &str) -> Option<LangId> {
@@ -98,6 +184,13 @@ pub fn detect_lang(ext: &str) -> Option<LangId> {
         "ts" | "mts" | "cts" => Some(LangId::TypeScript),
         "tsx" => Some(LangId::Tsx),
         "js" | "jsx" | "mjs" | "cjs" => Some(LangId::JavaScript),
+        "go" => Some(LangId::Go),
+        "java" => Some(LangId::Java),
+        "c" | "h" => Some(LangId::C),
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some(LangId::Cpp),
+        "cs" => Some(LangId::CSharp),
+        "rb" => Some(LangId::Ruby),
+        "php" => Some(LangId::Php),
         _ => None,
     }
 }
@@ -113,6 +206,13 @@ fn ts_language(id: LangId) -> Language {
         LangId::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         LangId::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
         LangId::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+        LangId::Go => tree_sitter_go::LANGUAGE.into(),
+        LangId::Java => tree_sitter_java::LANGUAGE.into(),
+        LangId::C => tree_sitter_c::LANGUAGE.into(),
+        LangId::Cpp => tree_sitter_cpp::LANGUAGE.into(),
+        LangId::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+        LangId::Ruby => tree_sitter_ruby::LANGUAGE.into(),
+        LangId::Php => tree_sitter_php::LANGUAGE_PHP.into(),
     }
 }
 
@@ -148,10 +248,43 @@ fn short_type_name(raw: &str) -> String {
         .collect()
 }
 
+fn unwrap_declarator_name(node: Node<'_>, src: &[u8]) -> Option<String> {
+    if matches!(
+        node.kind(),
+        "identifier" | "type_identifier" | "property_identifier" | "field_identifier"
+    ) {
+        let s = clean_ident(node_text(node, src));
+        return (!s.is_empty()).then_some(s);
+    }
+    if let Some(d) = node.child_by_field_name("declarator") {
+        if let Some(name) = unwrap_declarator_name(d, src) {
+            return Some(name);
+        }
+    }
+    let mut c = node.walk();
+    for ch in node.named_children(&mut c) {
+        if matches!(
+            ch.kind(),
+            "identifier" | "type_identifier" | "property_identifier" | "field_identifier"
+        ) {
+            let s = clean_ident(node_text(ch, src));
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
 fn find_symbol_name(node: Node<'_>, src: &[u8]) -> Option<String> {
     if let Some(n) = node.child_by_field_name("name") {
         let s = clean_ident(node_text(n, src));
         if !s.is_empty() {
+            return Some(s);
+        }
+    }
+    if let Some(d) = node.child_by_field_name("declarator") {
+        if let Some(s) = unwrap_declarator_name(d, src) {
             return Some(s);
         }
     }
@@ -281,6 +414,31 @@ fn extract_call_target(node: Node<'_>, lang: LangId, src: &[u8]) -> Option<(Stri
         LangId::TypeScript | LangId::Tsx | LangId::JavaScript => {
             if node.kind() == "new_expression" {
                 node.child_by_field_name("constructor")
+            } else {
+                node.child_by_field_name("function")
+            }
+        }
+        LangId::Go | LangId::C | LangId::Cpp => node.child_by_field_name("function"),
+        LangId::Java => {
+            if node.kind() == "object_creation_expression" {
+                node.child_by_field_name("type")
+            } else {
+                node.child_by_field_name("name")
+            }
+        }
+        LangId::CSharp => {
+            if node.kind() == "object_creation_expression" {
+                node.child_by_field_name("type")
+            } else {
+                node.child_by_field_name("function")
+            }
+        }
+        LangId::Ruby => node.child_by_field_name("method"),
+        LangId::Php => {
+            if node.kind() == "object_creation_expression" {
+                node.child_by_field_name("type")
+            } else if node.kind() == "member_call_expression" {
+                node.child_by_field_name("name")
             } else {
                 node.child_by_field_name("function")
             }
@@ -417,6 +575,15 @@ impl<'a> WalkCtx<'a> {
                 {
                     self.handle_ts_js_heritage(node, &sid);
                 }
+                if self.spec.id == LangId::Java && kind == "class_declaration" {
+                    self.handle_java_heritage(node, &sid);
+                }
+                if self.spec.id == LangId::Cpp && matches!(kind, "class_specifier" | "struct_specifier") {
+                    self.handle_cpp_heritage(node, &sid);
+                }
+                if self.spec.id == LangId::Php && kind == "class_declaration" {
+                    self.handle_php_heritage(node, &sid);
+                }
                 if !matches!(
                     kind,
                     "struct_item" | "enum_item" | "interface_declaration" | "type_alias_declaration"
@@ -542,6 +709,75 @@ impl<'a> WalkCtx<'a> {
                     }
                 }
             }
+            LangId::Go => {
+                let path_node = node.child_by_field_name("path").unwrap_or(node);
+                let spec = clean_ident(node_text(path_node, self.src));
+                if !spec.is_empty() {
+                    self.imports.push(ImportRef {
+                        source_file_id: self.fid.to_string(),
+                        specifier: spec,
+                        imported_names: Vec::new(),
+                        is_relative: false,
+                        evidence,
+                    });
+                }
+            }
+            LangId::Java | LangId::CSharp | LangId::Php => {
+                let cleaned = txt
+                    .trim_start_matches("import ")
+                    .trim_start_matches("static ")
+                    .trim_start_matches("using ")
+                    .trim_start_matches("use ")
+                    .trim_end_matches(';')
+                    .trim();
+                if !cleaned.is_empty() {
+                    let short = short_type_name(cleaned);
+                    self.imports.push(ImportRef {
+                        source_file_id: self.fid.to_string(),
+                        specifier: cleaned.to_string(),
+                        imported_names: if short.is_empty() { Vec::new() } else { vec![short] },
+                        is_relative: false,
+                        evidence,
+                    });
+                }
+            }
+            LangId::C | LangId::Cpp => {
+                if let Some(path_node) = node.child_by_field_name("path") {
+                    let spec = node_text(path_node, self.src)
+                        .trim()
+                        .trim_matches(['"', '<', '>'])
+                        .to_string();
+                    if !spec.is_empty() {
+                        self.imports.push(ImportRef {
+                            source_file_id: self.fid.to_string(),
+                            specifier: spec,
+                            imported_names: Vec::new(),
+                            is_relative: node_text(path_node, self.src).trim().starts_with('"'),
+                            evidence,
+                        });
+                    }
+                }
+            }
+            LangId::Ruby => {
+                let method = node
+                    .child_by_field_name("method")
+                    .map(|m| node_text(m, self.src).trim())
+                    .unwrap_or("");
+                if matches!(method, "require" | "require_relative") {
+                    if let Some(args) = node.child_by_field_name("arguments") {
+                        let spec = clean_ident(node_text(args, self.src).trim_matches(['(', ')']));
+                        if !spec.is_empty() {
+                            self.imports.push(ImportRef {
+                                source_file_id: self.fid.to_string(),
+                                specifier: spec,
+                                imported_names: Vec::new(),
+                                is_relative: method == "require_relative",
+                                evidence,
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -569,7 +805,7 @@ impl<'a> WalkCtx<'a> {
         self.inherits.push(InheritRef {
             child_id,
             parent_name: trait_name,
-            relation: "inherits".to_string(),
+            relation: "mixes_in".to_string(),
             evidence,
         });
     }
@@ -653,6 +889,11 @@ impl<'a> WalkCtx<'a> {
                 let mut h_cursor = ch.walk();
                 for clause in ch.named_children(&mut h_cursor) {
                     if clause.kind() == "extends_clause" || clause.kind() == "implements_clause" {
+                        let rel = if clause.kind() == "implements_clause" {
+                            "mixes_in"
+                        } else {
+                            "inherits"
+                        };
                         let mut c_cursor = clause.walk();
                         for t in clause.named_children(&mut c_cursor) {
                             let parent = short_type_name(node_text(t, self.src));
@@ -660,7 +901,7 @@ impl<'a> WalkCtx<'a> {
                                 self.inherits.push(InheritRef {
                                     child_id: child_id.to_string(),
                                     parent_name: parent,
-                                    relation: "inherits".to_string(),
+                                    relation: rel.to_string(),
                                     evidence: evidence.clone(),
                                 });
                             }
@@ -675,6 +916,82 @@ impl<'a> WalkCtx<'a> {
                                 evidence: evidence.clone(),
                             });
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_java_heritage(&mut self, node: Node<'_>, child_id: &str) {
+        let evidence = node_text(node, self.src).lines().next().unwrap_or("").trim().chars().take(100).collect::<String>();
+        let mut cursor = node.walk();
+        for ch in node.children(&mut cursor) {
+            if ch.kind() == "superclass" {
+                let parent = short_type_name(node_text(ch, self.src).trim_start_matches("extends "));
+                if !parent.is_empty() {
+                    self.inherits.push(InheritRef {
+                        child_id: child_id.to_string(),
+                        parent_name: parent,
+                        relation: "inherits".to_string(),
+                        evidence: evidence.clone(),
+                    });
+                }
+            } else if ch.kind() == "super_interfaces" {
+                let mut ic = ch.walk();
+                for t in ch.named_children(&mut ic) {
+                    let parent = short_type_name(node_text(t, self.src));
+                    if !parent.is_empty() {
+                        self.inherits.push(InheritRef {
+                            child_id: child_id.to_string(),
+                            parent_name: parent,
+                            relation: "mixes_in".to_string(),
+                            evidence: evidence.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_cpp_heritage(&mut self, node: Node<'_>, child_id: &str) {
+        let evidence = node_text(node, self.src).lines().next().unwrap_or("").trim().chars().take(100).collect::<String>();
+        let mut cursor = node.walk();
+        for ch in node.children(&mut cursor) {
+            if ch.kind() == "base_class_clause" {
+                let mut bc = ch.walk();
+                for item in ch.named_children(&mut bc) {
+                    if matches!(item.kind(), "type_identifier" | "qualified_identifier") {
+                        let parent = short_type_name(node_text(item, self.src));
+                        if !parent.is_empty() {
+                            self.inherits.push(InheritRef {
+                                child_id: child_id.to_string(),
+                                parent_name: parent,
+                                relation: "inherits".to_string(),
+                                evidence: evidence.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_php_heritage(&mut self, node: Node<'_>, child_id: &str) {
+        let evidence = node_text(node, self.src).lines().next().unwrap_or("").trim().chars().take(100).collect::<String>();
+        let mut cursor = node.walk();
+        for ch in node.children(&mut cursor) {
+            if ch.kind() == "base_clause" || ch.kind() == "class_interface_clause" {
+                let rel = if ch.kind() == "class_interface_clause" { "mixes_in" } else { "inherits" };
+                let mut ic = ch.walk();
+                for t in ch.named_children(&mut ic) {
+                    let parent = short_type_name(node_text(t, self.src));
+                    if !parent.is_empty() {
+                        self.inherits.push(InheritRef {
+                            child_id: child_id.to_string(),
+                            parent_name: parent,
+                            relation: rel.to_string(),
+                            evidence: evidence.clone(),
+                        });
                     }
                 }
             }
@@ -853,5 +1170,31 @@ mod tests {
 
         let broken = b"pub fn broken( {{{";
         assert!(parse_code_ast(Path::new("broken.rs"), "broken.rs", broken, LangId::Rust).is_ok());
+    }
+
+    #[test]
+    fn emits_distinct_mixes_in_and_inherits_and_parses_all_tier2_languages() {
+        let rs = b"pub trait Rule {}\npub struct MyRule {}\nimpl Rule for MyRule {}\n";
+        let fr = parse_code_ast(Path::new("r.rs"), "r.rs", rs, LangId::Rust).unwrap();
+        assert!(fr.inherits.iter().any(|i| i.relation == "mixes_in" && i.parent_name == "Rule"));
+
+        let ts = b"interface Ser {}\nclass Base {}\nclass Child extends Base implements Ser {}\n";
+        let ft = parse_code_ast(Path::new("t.ts"), "t.ts", ts, LangId::TypeScript).unwrap();
+        assert!(ft.inherits.iter().any(|i| i.relation == "inherits" && i.parent_name == "Base"));
+        assert!(ft.inherits.iter().any(|i| i.relation == "mixes_in" && i.parent_name == "Ser"));
+
+        let cases: &[(LangId, &str, &[u8])] = &[
+            (LangId::Go, "a.go", b"package main\nimport \"fmt\"\nfunc run() { fmt.Println() }\n"),
+            (LangId::Java, "A.java", b"import java.util.List;\nclass Sub extends Base implements Runner { void go() {} }\n"),
+            (LangId::C, "a.c", b"#include \"util.h\"\nint run() { return helper(); }\n"),
+            (LangId::Cpp, "a.cpp", b"#include \"base.hpp\"\nclass Sub : public Base { void run() {} };\n"),
+            (LangId::CSharp, "A.cs", b"using System;\nclass App { void Run() {} }\n"),
+            (LangId::Ruby, "a.rb", b"require_relative \"helper\"\nclass App\n  def run; end\nend\n"),
+            (LangId::Php, "a.php", b"<?php\nuse App\\Helper;\nclass Sub extends Base implements Contract { public function run() {} }\n"),
+        ];
+        for (lang, fname, src) in cases {
+            let frag = parse_code_ast(Path::new(fname), fname, src, *lang).unwrap();
+            assert!(frag.nodes.len() >= 2, "expected symbols for {fname}");
+        }
     }
 }

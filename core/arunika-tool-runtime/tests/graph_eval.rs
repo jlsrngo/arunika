@@ -143,7 +143,7 @@ fn graph_eval_metrics_report() {
         .collect();
 
     let mut pr_lines = BTreeMap::new();
-    for kind in ["imports", "calls", "inherits"] {
+    for kind in ["imports", "calls", "inherits", "mixes_in"] {
         let (p, r, tp, got, exp) = edge_precision_recall(&graph, &expected, kind);
         let exp_set: BTreeSet<(&str, &str)> = expected
             .iter()

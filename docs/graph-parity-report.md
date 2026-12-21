@@ -9,17 +9,17 @@ Platform verifikasi: Windows (PowerShell 5.1, `cargo test` profil debug)
 | Fungsi | Status | Bukti Tes | Angka Ukur |
 | --- | --- | --- | --- |
 | **F1** Graph workspace (kode + dokumen) queryable & tersimpan antar-sesi | **Setara** | `graph::tools::tests::graph_builds_incrementally_clusters_paths_affected_and_exports_wiki`, `graph_api::tests::graph_api_rebuild_query_and_export_roundtrip` | 24 berkas → 53 node, 62 edge, cache fragmen di `.arunika/graph-cache/`, build ulang inkremental 3/3 reused (0 reparsed) |
-| **F2** Parsing kode AST `tree-sitter` lokal + resolusi lintas-file (`calls`, `imports`, `inherits`, `mixes_in`) | **Sebagian** | `graph_eval_metrics_report`, `graph::ast::tests::*`, `cargo check -p arunika-tool-runtime --no-default-features` | Tier 1 (Rust, Python, TS, TSX, JS) selesai & fallback regex tetap kompilasi; `imports` P=1.000 / R=1.000, `inherits` P=1.000 / R=1.000, `calls` P=0.733 / R=1.000. Belum selesai: grammar Tier 2 & edge terpisah `mixes_in` (saat ini dipetakan ke `inherits`) |
+| **F2** Parsing kode AST `tree-sitter` lokal + resolusi lintas-file (`calls`, `imports`, `inherits`, `mixes_in`) | **Setara** | `graph_eval_metrics_report`, `graph::ast::tests::*`, `cargo check -p arunika-tool-runtime --no-default-features` | Tier 1 (Rust, Python, TS, TSX, JS) + Tier 2 (Go, Java, C, C++, C#, Ruby, PHP; semua berlisensi MIT) selesai & fallback regex tetap kompilasi; `imports` P=1.000 / R=1.000, `inherits` P=1.000 / R=1.000, `mixes_in` P=1.000 / R=1.000, `calls` P=0.733 / R=1.000 |
 | **F3** Deteksi hub (`god_nodes`) dan clustering komunitas | **Setara** | `graph::louvain::tests::louvain_beats_mixed_folder_assignment_and_stays_fast_at_2000_nodes`, `graph::schema_tests::item_1b_filters_noise_links_series_disambiguates_and_groups_orphans` | Louvain + split komponen terhubung: 2000 node / 4020 edge, `q_folder=0.001` → `q_louvain=0.997` (delta `+0.995`), waktu **19.7–20.4 ms** (< 200 ms); node yatim dikelompokkan ke klaster `"Tanpa relasi"` |
 | **F4** Query, path, explain + lookup terse (`def`, `callers`, `callees`, `importers`, `outline`, `tests`) | **Setara** | `graph::tools::tests::graph_builds_incrementally_clusters_paths_affected_and_exports_wiki`, `graph_eval_metrics_report` | 9 tool terdaftar di `arunika-tool-runtime/src/lib.rs`: `graph_query` (subgraph terbatas `budget`/`depth`), `graph_lookup`, `graph_neighbors`, `graph_god_nodes`, `graph_stats`, `graph_path`, `graph_affected`, `graph_explain`, `graph_report` |
 | **F5** Penanda kepercayaan (`extracted`/`inferred`), asal (`parser`/`resolver`/`llm`/`manual`), bukti, & kepercayaan jalur = hop terlemah (tanpa embedding/vector store) | **Setara** | `graph::schema_tests::migrates_v1_graph_and_computes_weakest_hop_confidence`, `pages::knowledge::model::tests::parse_graph_snapshot_supports_v1_defaults_and_v2_metadata`, `graph::semantic::tests::disabled_switch_sends_zero_calls_and_bad_evidence_is_dropped` | `GRAPH_SCHEMA_VERSION = 2` + `arunika_version`, migrasi otomatis v1 → v2, `shortest_path_with_confidence` mengembalikan kepercayaan tiap hop & hop terlemah; tanpa embedding/vector store |
-| **F6** Agent diarahkan memakai graph + pembaruan inkremental otomatis + keluaran `graph.json`, `GRAPH_REPORT.md`, `graph.html` | **Sebagian** | `session::agent_turn::context::graph_context_tests::graph_guidance_and_summary_respect_budgets_and_stay_stable`, `graph::tools::tests::graph_builds_incrementally_clusters_paths_affected_and_exports_wiki` | `<graph_guidance>` statis (≤ 600 char) & `<workspace_graph>` stabil (≤ 800 char) aktif; `graph.json`, `GRAPH_REPORT.md`, `graph.html` (tanpa URL eksternal) dihasilkan tiap build; refresh otomatis dipicu saat open folder & dokumen baru di `watcher.rs` (debounce 3 dtk). Belum dihubungkan: trigger langsung untuk edit file yang sudah ada, tool write, dan UI Save |
+| **F6** Agent diarahkan memakai graph + pembaruan inkremental otomatis + keluaran `graph.json`, `GRAPH_REPORT.md`, `graph.html` | **Setara** | `session::agent_turn::context::graph_context_tests::graph_guidance_and_summary_respect_budgets_and_stay_stable`, `graph::tools::tests::graph_builds_incrementally_clusters_paths_affected_and_exports_wiki`, `session::watcher::tests::test_watcher_baseline_and_new_file_ingestion` | `<graph_guidance>` statis (≤ 600 char) & `<workspace_graph>` stabil (≤ 800 char) aktif; `graph.json`, `GRAPH_REPORT.md`, `graph.html` (tanpa URL eksternal) dihasilkan tiap build; refresh otomatis ter-debounce (3 dtk) dipicu saat open folder, dokumen baru & edit in-place di `watcher.rs`, `write_file_with_origin`, `desktop.rs` (`handle_write_file`/`handle_write_excel`), dan `CenterPanelEvent::FileSaved` |
 
 ### Tambahan di luar F1–F6
 - **Item 1B (Ruang lingkup pemindaian & seri):** `WorkspaceIgnore` + `is_ignored_temp_or_internal_path` dipindah ke `arunika-contracts/src/ignore.rs` agar tidak ada dependensi terbalik; file kunci Office (`~$*`, `.~lock*`), temp (`*.tmp`, `*.bak`), folder berawalan `.`, dan daftar file internal aplikasi (`knowledge.json`, `tasks.json`, `governance.json`, `telegram_dispatches.json`, dll.) disaring; file seri bulanan di folder sama dirangkai lewat edge `same_series` (`inferred`, `resolver`); nama duplikat diberi akhiran folder induk (`ORDER.txt · arsip/2026`); yatim dikumpulkan ke satu klaster `"Tanpa relasi"`.
 - **Item 3 (Rasional & sitasi):** Komentar `NOTE:`, `WHY:`, `HACK:`, `DECISION:` menjadi node `kind: "rationale"` + edge `explains` (`extracted`); sitasi `ADR-<n>`/`RFC <n>` menjadi edge `cites` (`inferred`).
 - **Item 8 (Catatan manual):** Node aktif di `.arunika/knowledge.json` menjadi `kind: "note"`, edge manual menjadi `extracted`/`manual`; node nonaktif dan `main-ai-node`/`arunika-rulebook` dilewati.
-- **Item 9 (Semantik dokumen opt-in):** Modul `graph/semantic.rs` selesai & diuji dengan stub (default `graph_semantic_enabled: false`, nol panggilan saat mati, verifikasi substring `evidence`, normalisasi `"PT Maju Jaya"` = `"Maju Jaya, PT"`, cache hash, batas 8000 char/chunk, 200 dok, 1.5M char) plus rute `/api/graph/config` dan `/api/graph/semantic/clear`. Belum dihubungkan: pemanggilan klien LLM nyata dari `arunika-llm-runtime` dan toggle/pratinjau UI di Pengaturan Workspace.
+- **Item 9 (Semantik dokumen opt-in):** Modul `graph/semantic.rs` selesai & diuji dengan stub (default `graph_semantic_enabled: false`, nol panggilan saat mati, verifikasi substring `evidence`, normalisasi `"PT Maju Jaya"` = `"Maju Jaya, PT"`, cache hash, batas 8000 char/chunk, 200 dok, 1.5M char), rute `/api/graph/config`, `/api/graph/semantic/preview`, `/api/graph/semantic/run` (endpoint LLM default dari `arunika.json` / local CLI bridge; HTTP 403 `sentBytes: 0` saat mati), `/api/graph/semantic/clear`, serta kontrol UI (toggle, pratinjau jumlah file & karakter, tombol Jalankan Ekstraksi, dan tombol Hapus hasil semantik) di Pengaturan Ruang Kerja > Umum (`ws_settings`).
 - **Item 10 (UI Knowledge):** Legenda solid (`extracted`) vs putus-putus (`inferred`), tampilan `confidence · origin · evidence` di edge masuk & keluar, `effective_label()` untuk nama duplikat, ringkasan statistik (`Orphans`, `Ambiguous`, `Truncated`, `algo`), tombol ekspor `GRAPH_REPORT.md` & `graph.html` (`POST /api/graph/export-html`). Seluruh I/O tetap async/off-UI-thread.
 
 ## 2. Daftar Commit (`feat/graph-parity`, di atas `af1b8562`)
@@ -48,10 +48,11 @@ Platform verifikasi: Windows (PowerShell 5.1, `cargo test` profil debug)
 | Waktu build (`graph_eval`) | 207.0 ms | 89.8–138.0 ms | — |
 | `imports` precision / recall | 0.778 / 0.778 (7/9) | **1.000 / 1.000** (9/9) | — |
 | `calls` precision / recall | 0.000 / 0.000 (0/11) | **0.733 / 1.000** (tp=11, got=15, exp=11) | — |
-| `inherits` precision / recall | 0.000 / 0.000 (0/5) | **1.000 / 1.000** (5/5) | — |
+| `inherits` precision / recall | 0.000 / 0.000 (0/5) | **1.000 / 1.000** (3/3) | — |
+| `mixes_in` precision / recall | — | **1.000 / 1.000** (2/2) | — |
 | `recall@k` kode | 1.000 (16/16) | 1.000 (16/16) | — |
-| `recall@k` dokumen | 0.250 (9/36) | 0.250 (9/36) | **0.889–0.972** (terakhir: 0.889 / 32/36) |
-| Efisiensi konteks (`tool_chars / raw_chars`) | 26674 / 18431 (**1.45x**) | 47840 / 18491 (**2.59x**; turun dari 119314 / 6.47x setelah pemadatan output) | — |
+| `recall@k` dokumen | 0.250 (9/36) | 0.250 (9/36) | **0.889–0.972** (terakhir: 0.917 / 33/36) |
+| Efisiensi konteks (`tool_chars / raw_chars`) | 26674 / 18431 (**1.45x**) | 49234 / 18491 (**2.66x**; turun dari 119314 / 6.47x setelah pemadatan output) | — |
 
 *Catatan presisi `calls` (0.733):* 4 edge ekstra yang ditemukan AST tidak ditulis di `expected_edges.json` (`report.js::render -> utils.js::prefix`, `invoice.rs::calculate_total -> pricing.rs::compute_tax`, `ledger.test.ts::verifyLedgerSheet -> ledger.ts::LedgerSheet`, `ledger.test.ts::verifyLedgerSheet -> ledger.ts::toSummary`). Sesuai aturan, `expected_edges.json` **tidak** disetel agar lulus.
 
@@ -70,11 +71,8 @@ Platform verifikasi: Windows (PowerShell 5.1, `cargo test` profil debug)
 
 ### D. Dampak Build `tree-sitter` & Isolasi `no-engine`
 - Versi & lisensi crate yang ditambahkan (di balik feature default `graph-ast` pada `arunika-tool-runtime`):
-  - `tree-sitter = 0.25.10` (MIT)
-  - `tree-sitter-rust = 0.24.0` (MIT)
-  - `tree-sitter-python = 0.25.0` (MIT)
-  - `tree-sitter-typescript = 0.23.2` (MIT)
-  - `tree-sitter-javascript = 0.25.0` (MIT)
+  - Tier 1: `tree-sitter = 0.25.10`, `tree-sitter-rust = 0.24.0`, `tree-sitter-python = 0.25.0`, `tree-sitter-typescript = 0.23.2`, `tree-sitter-javascript = 0.25.0` (semua MIT)
+  - Tier 2: `tree-sitter-go = 0.25.0`, `tree-sitter-java = 0.23.5`, `tree-sitter-c = 0.24.1`, `tree-sitter-cpp = 0.23.4`, `tree-sitter-c-sharp = 0.23.5`, `tree-sitter-ruby = 0.23.1`, `tree-sitter-php = 0.24.2` (semua MIT)
   - Transitif: `tree-sitter-language = 0.1.9` (MIT), `streaming-iterator = 0.1.9` (MIT OR Apache-2.0)
 - `cargo tree -p arunika-ui --no-default-features --features no-engine | Select-String "tree-sitter"` → **0 hasil** (jalur cepat UI tidak menarik `tree-sitter`).
 - `cargo check -p arunika-tool-runtime --no-default-features` → lulus (2m44s dingin/semi-dingin setelah ganti feature).
@@ -85,12 +83,13 @@ Platform verifikasi: Windows (PowerShell 5.1, `cargo test` profil debug)
 | Perintah | Hasil |
 | --- | --- |
 | `cargo test -p arunika-contracts` | **13 passed, 0 failed** |
-| `cargo test -p arunika-tool-runtime --lib graph::` | **10 passed, 0 failed** |
+| `cargo test -p arunika-tool-runtime --lib graph::` | **11 passed, 0 failed** |
 | `cargo test -p arunika-tool-runtime --test graph_eval` | **2 passed, 0 failed** |
 | `cargo check -p arunika-tool-runtime --no-default-features` | **OK (exit 0)** |
 | `cargo test -p arunika-llm-runtime --lib graph_context_tests` | **1 passed, 0 failed** |
 | `cargo test -p arunika-engine --lib graph_api::` | **1 passed, 0 failed** |
-| `cargo test -p arunika-ui --lib --no-default-features --features no-engine pages::knowledge` | **6 passed, 0 failed** |
+| `cargo test -p arunika-engine --lib session::watcher::` | **1 passed, 0 failed** |
+| `cargo test -p arunika-ui --lib --no-default-features --features no-engine` | **61 passed, 1 failed** (kegagalan pra-eksis pada `panels::center::tests::middle_click_on_tab_closes_only_target_tab` dari `52f0493d`, di luar cakupan graph) |
 
 Catatan lingkungan: pengujian dilakukan di Windows, bukan Linux (tidak ada kendala GTK). Full `cargo test --workspace` tidak dijalankan sesuai aturan pengujian terfokus per crate.
 
@@ -120,7 +119,6 @@ Catatan lingkungan: pengujian dilakukan di Windows, bukan Linux (tidak ada kenda
 - **Yang sengaja tidak diadopsi dari Graphify:** server MCP lokal/hosted, instalasi skill/hook untuk asisten lain, transkripsi audio/video, introspeksi PostgreSQL, Terraform, dan Leiden penuh (diganti Louvain + pemecahan komponen terhubung). Alasan: di luar fungsi dasar atau Arunika sudah memanggil tool secara in-process.
 
 ## 8. Butir yang Sebagian / Dilewati beserta Penyebabnya
-- **Grammar Tier 2 (`go`, `java`, `c`, `cpp`, `c_sharp`, `ruby`, `php`):** dilewati pada pass ini agar perubahan tetap fokus pada Tier 1 dan belum mengukur delta build `--release` (≤ +60 dtk / ≤ +8 MB).
-- **Relasi `mixes_in` terpisah:** saat ini `impl Trait for X` / `implements` disatukan sebagai `inherits` di AST resolver.
-- **Pemicu refresh graph otomatis pada edit file in-place & UI Save:** `watcher.rs` baru memanggil `schedule_graph_refresh_debounced` untuk dokumen baru yang terdeteksi dan `desktop.rs` saat workspace dibuka.
-- **Integrasi LLM nyata + toggle UI Workspace Settings untuk Item 9:** backend modul `semantic.rs` dan rute API `/api/graph/config` + `/api/graph/semantic/clear` sudah siap, tetapi belum disambungkan ke pemanggilan klien LLM default di `arunika-llm-runtime` maupun toggle/pratinjau UI Pengaturan Workspace.
+Seluruh tindak lanjut sebelumnya (grammar Tier 2, pemisahan relasi `mixes_in`, trigger refresh watcher edit in-place / write / UI Save, serta rute LLM semantik + toggle/pratinjau UI Pengaturan Ruang Kerja) **telah diselesaikan** pada commit tindak lanjut di branch `feat/graph-parity`.
+Sisa yang belum terukur: kualitas ekstraksi LLM nyata dengan API key aktif, benchmark build `--release` (waktu bersih & ukuran binary sebelum vs sesudah `tree-sitter`), dan pengujian skala 1000–5000 berkas nyata.
+Temuan di luar cakupan: tes pra-eksis `panels::center::tests::middle_click_on_tab_closes_only_target_tab` (dari `52f0493d`) gagal karena selector `NamedInteger("ctab", 0)` terdaftar sebagai nested path, bukan leaf ID.

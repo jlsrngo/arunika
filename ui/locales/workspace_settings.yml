@@ -37,6 +37,27 @@ ws_settings:
     active:
       en: Active
       id: Aktif
+    graph_semantic_heading:
+      en: Knowledge Graph Semantic Extraction (Opt-in)
+      id: Ekstraksi Semantik Knowledge Graph (Opt-in)
+    graph_semantic_desc:
+      en: Sends non-ignored document text to your default LLM provider to link shared vendors, invoices, and accounts. Off by default.
+      id: Mengirim teks dokumen (selain yang diabaikan) ke penyedia LLM default untuk menautkan vendor, faktur, dan akun. Nonaktif secara bawaan.
+    graph_semantic_toggle:
+      en: Enable semantic extraction for this workspace
+      id: Aktifkan ekstraksi semantik untuk ruang kerja ini
+    graph_semantic_preview:
+      en: "%{files} files, %{chars} chars will be sent to the LLM provider"
+      id: "%{files} file, %{chars} karakter akan dikirim ke penyedia LLM"
+    graph_semantic_run:
+      en: Run Extraction
+      id: Jalankan Ekstraksi
+    graph_semantic_clear:
+      en: Clear Semantic Results
+      id: Hapus hasil semantik
+    graph_semantic_running:
+      en: Running...
+      id: Memproses...
   mcp:
     title:
       en: MCP Servers

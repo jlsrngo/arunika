@@ -25,6 +25,7 @@ pub struct DetectedDocument {
 struct DirectoryWatchEntry {
     baseline_initialized: bool,
     known_files: HashSet<String>,
+    file_fingerprints: HashMap<String, (u64, u64)>,
     pending_detected: Vec<DetectedDocument>,
 }
 
@@ -140,7 +141,15 @@ pub fn classify_document(filename: &str, full_path: &str, size_bytes: u64) -> De
     }
 }
 
-fn list_candidate_files(workspace_dir: &str) -> Vec<(String, String, u64)> {
+fn file_modified_ms(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn list_candidate_files(workspace_dir: &str) -> Vec<(String, String, u64, u64)> {
     let root = Path::new(workspace_dir);
     let mut results = Vec::new();
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -166,11 +175,14 @@ fn list_candidate_files(workspace_dir: &str) -> Vec<(String, String, u64)> {
         if !is_supported_document_ext(&ext) {
             continue;
         }
-        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        let meta = entry.metadata().ok();
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let mtime = meta.as_ref().map(file_modified_ms).unwrap_or(0);
         results.push((
             name.to_string(),
             path.to_string_lossy().to_string(),
             size,
+            mtime,
         ));
     }
     results.sort_by(|a, b| a.0.cmp(&b.0));
@@ -182,8 +194,9 @@ pub fn seed_baseline_snapshot(workspace_dir: &str) {
     let files = list_candidate_files(workspace_dir);
     if let Ok(mut reg) = registry().lock() {
         let entry = reg.entry(norm_dir).or_default();
-        for (name, _, _) in files {
-            entry.known_files.insert(name);
+        for (name, _, size, mtime) in files {
+            entry.known_files.insert(name.clone());
+            entry.file_fingerprints.insert(name, (size, mtime));
         }
         entry.baseline_initialized = true;
     }
@@ -194,29 +207,36 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
     let current_files = list_candidate_files(workspace_dir);
 
     let mut newly_detected: Vec<DetectedDocument> = Vec::new();
+    let mut modified_existing = false;
     let mut pending_list: Vec<DetectedDocument> = Vec::new();
 
     if let Ok(mut reg) = registry().lock() {
         let entry = reg.entry(norm_dir.clone()).or_default();
 
-        let current_names: HashSet<String> = current_files.iter().map(|(n, _, _)| n.clone()).collect();
+        let current_names: HashSet<String> = current_files.iter().map(|(n, _, _, _)| n.clone()).collect();
         entry
             .pending_detected
             .retain(|doc| current_names.contains(&doc.filename));
 
         if !entry.baseline_initialized && !detect_all_on_first_scan {
-            for (name, _, _) in &current_files {
+            for (name, _, size, mtime) in &current_files {
                 entry.known_files.insert(name.clone());
+                entry.file_fingerprints.insert(name.clone(), (*size, *mtime));
             }
             entry.baseline_initialized = true;
         } else {
             entry.baseline_initialized = true;
-            for (name, full_path, size) in &current_files {
+            for (name, full_path, size, mtime) in &current_files {
+                let fp = (*size, *mtime);
                 if !entry.known_files.contains(name) {
                     entry.known_files.insert(name.clone());
+                    entry.file_fingerprints.insert(name.clone(), fp);
                     let doc = classify_document(name, full_path, *size);
                     entry.pending_detected.push(doc.clone());
                     newly_detected.push(doc);
+                } else if entry.file_fingerprints.get(name).copied() != Some(fp) {
+                    entry.file_fingerprints.insert(name.clone(), fp);
+                    modified_existing = true;
                 }
             }
         }
@@ -237,6 +257,8 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
                 "timestamp": now_ms(),
             }),
         );
+        schedule_graph_refresh_debounced(&norm_dir);
+    } else if modified_existing {
         schedule_graph_refresh_debounced(&norm_dir);
     }
 
@@ -367,6 +389,10 @@ mod tests {
 
         let ack_all = acknowledge_detected_documents(&dir_str, None);
         assert_eq!(ack_all["remainingPending"].as_u64().unwrap_or(99), 0);
+
+        std::fs::write(temp_dir.join("existing_notes.txt"), "Updated existing file content").unwrap();
+        let third_scan = scan_workspace_directory(&dir_str, false);
+        assert_eq!(third_scan["newCount"].as_u64().unwrap_or(99), 0);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

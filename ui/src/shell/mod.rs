@@ -373,6 +373,13 @@ impl WorkstationShell {
                     shell.checkpoint_toast = Some((path.clone(), undo_snapshot.clone()));
                     cx.notify();
                 }
+                let ws_refresh = shell.workspace_path.to_string();
+                if !ws_refresh.trim().is_empty() {
+                    let eng = shell.engine.clone();
+                    let _ = shell.engine.spawn_blocking(move || {
+                        eng.engine().schedule_graph_refresh(&ws_refresh);
+                    });
+                }
             }
         });
 
