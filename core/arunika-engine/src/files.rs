@@ -1410,7 +1410,7 @@ pub fn baseline_spawn_count() -> usize {
 }
 
 pub fn ensure_workspace_baseline(base_dir: &Path) {
-    if !base_dir.exists() || base_dir.join(".git").exists() {
+    if !base_dir.exists() {
         return;
     }
     let baseline_root = base_dir.join(".arunika").join("baseline");
@@ -1468,7 +1468,7 @@ pub fn ensure_workspace_baseline(base_dir: &Path) {
 }
 
 pub fn schedule_workspace_baseline_bg(base_dir: PathBuf) {
-    if !base_dir.exists() || base_dir.join(".git").exists() {
+    if !base_dir.exists() {
         return;
     }
     let init_marker = base_dir.join(".arunika").join("baseline").join(".initialized");
@@ -1781,6 +1781,7 @@ fn collect_baseline_files_recursive(
     }
 }
 
+#[allow(dead_code)]
 fn compute_git_workspace_diffs(base_dir: &Path) -> Option<WorkspaceDiffReport> {
     if !base_dir.join(".git").exists() {
         return None;
@@ -1983,9 +1984,6 @@ fn compute_git_workspace_diffs_uncached(base_dir: &Path) -> Option<WorkspaceDiff
 fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
     if base_dir.as_os_str().is_empty() || !base_dir.is_dir() {
         return WorkspaceDiffReport::empty();
-    }
-    if let Some(git_report) = compute_git_workspace_diffs(base_dir) {
-        return git_report;
     }
 
     let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
@@ -3029,7 +3027,7 @@ mod tests {
             let d = temp_dir.clone();
             handles.push(std::thread::spawn(move || {
                 b.wait();
-                compute_workspace_diffs(&d)
+                compute_git_workspace_diffs(&d).expect("git diff report")
             }));
         }
         let mut reports = Vec::new();
