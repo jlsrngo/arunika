@@ -80,12 +80,14 @@ def inspect_pair(orig_path: Path, rt_path: Path):
         rb = bool(rws["A1"].border and rws["A1"].border.left and rws["A1"].border.left.style)
         o_theme = of.color is not None and of.color.type == "theme"
         r_theme = rf.color is not None and rf.color.type == "theme"
+        r_rgb = rf.color.rgb if (rf.color is not None and rf.color.type == "rgb") else None
+        r_fill = rws["A1"].fill.fgColor.rgb if (rws["A1"].fill and rws["A1"].fill.fgColor and rws["A1"].fill.fgColor.type == "rgb") else None
         same_font = of.name == rf.name and of.size == rf.size
         if same_font and o_theme == r_theme and ob == rb:
             return ("Terjaga", f"font={rf.name}/{rf.size}, border={rb}")
         return (
             "Berubah",
-            f"font={of.name}/{of.size}->{rf.name}/{rf.size}, theme={o_theme}->{r_theme}, bold={rf.bold}, border={ob}->{rb}",
+            f"font={of.name}/{of.size}->{rf.name}/{rf.size}, theme={o_theme}->rgb({r_rgb}), fill=rgb({r_fill}), bold={rf.bold}, border={ob}->{rb}",
         )
     if name == "merge":
         o_m = {str(x) for x in ows.merged_cells.ranges}

@@ -83,6 +83,11 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
                 assert_eq!(eng.model.charts[1].title, "Monthly Cost");
                 assert_eq!(eng.model.charts[1].chart_type, ChartType::Line);
             }
+            "theme_color_fonts" => {
+                let st = eng.model.get_style(CellRef::new(0, 0)).unwrap();
+                assert_eq!(st.font_color_hex.as_deref(), Some("4F81BD"));
+                assert_eq!(st.fill_hex.as_deref(), Some("F7F6F0"));
+            }
             _ => {}
         }
         let rt_bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();

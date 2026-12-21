@@ -1795,7 +1795,172 @@ struct ParsedFont {
     color_hex: Option<String>,
 }
 
-fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
+fn default_office_theme_palette() -> [String; 12] {
+    [
+        "FFFFFF".to_string(),
+        "000000".to_string(),
+        "EEECE1".to_string(),
+        "1F497D".to_string(),
+        "4F81BD".to_string(),
+        "C0504D".to_string(),
+        "9BBB59".to_string(),
+        "8064A2".to_string(),
+        "4BACC6".to_string(),
+        "F79646".to_string(),
+        "0000FF".to_string(),
+        "800080".to_string(),
+    ]
+}
+
+fn parse_theme_palette(theme_xml: Option<&str>) -> [String; 12] {
+    let mut palette = default_office_theme_palette();
+    let Some(xml) = theme_xml else {
+        return palette;
+    };
+    let Some(scheme) = extract_tag_inner(xml, "a:clrScheme")
+        .or_else(|| extract_tag_inner(xml, "clrScheme"))
+    else {
+        return palette;
+    };
+    let slots = [
+        ("lt1", 0usize),
+        ("dk1", 1),
+        ("lt2", 2),
+        ("dk2", 3),
+        ("accent1", 4),
+        ("accent2", 5),
+        ("accent3", 6),
+        ("accent4", 7),
+        ("accent5", 8),
+        ("accent6", 9),
+        ("hlink", 10),
+        ("folHlink", 11),
+    ];
+    for (tag, idx) in slots {
+        let block = extract_tag_inner(scheme, &format!("a:{tag}"))
+            .or_else(|| extract_tag_inner(scheme, tag));
+        if let Some(body) = block {
+            let hex = body
+                .find("srgbClr")
+                .and_then(|pos| {
+                    let tail = &body[pos..];
+                    let end = tail.find('>')?;
+                    extract_attr(&tail[..end], "val").and_then(parse_argb_hex)
+                })
+                .or_else(|| {
+                    body.find("sysClr").and_then(|pos| {
+                        let tail = &body[pos..];
+                        let end = tail.find('>')?;
+                        extract_attr(&tail[..end], "lastClr").and_then(parse_argb_hex)
+                    })
+                });
+            if let Some(h) = hex {
+                palette[idx] = h;
+            }
+        }
+    }
+    palette
+}
+
+fn apply_ooxml_tint(hex: &str, tint: f64) -> String {
+    if tint.abs() < 1e-9 || hex.len() != 6 {
+        return hex.to_string();
+    }
+    let Ok(r_u) = u8::from_str_radix(&hex[0..2], 16) else {
+        return hex.to_string();
+    };
+    let Ok(g_u) = u8::from_str_radix(&hex[2..4], 16) else {
+        return hex.to_string();
+    };
+    let Ok(b_u) = u8::from_str_radix(&hex[4..6], 16) else {
+        return hex.to_string();
+    };
+    let r = r_u as f64 / 255.0;
+    let g = g_u as f64 / 255.0;
+    let b = b_u as f64 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let mut l = (max + min) * 0.5;
+    let (h, s) = if d.abs() < 1e-12 {
+        (0.0, 0.0)
+    } else {
+        let s = if l > 0.5 {
+            d / (2.0 - max - min)
+        } else {
+            d / (max + min)
+        };
+        let mut h = if (max - r).abs() < 1e-12 {
+            (g - b) / d + if g < b { 6.0 } else { 0.0 }
+        } else if (max - g).abs() < 1e-12 {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
+        h /= 6.0;
+        (h, s)
+    };
+    let t = tint.clamp(-1.0, 1.0);
+    l = if t < 0.0 {
+        l * (1.0 + t)
+    } else {
+        l * (1.0 - t) + t
+    };
+    l = l.clamp(0.0, 1.0);
+    let hue_to_rgb = |p: f64, q: f64, mut tt: f64| -> f64 {
+        if tt < 0.0 {
+            tt += 1.0;
+        }
+        if tt > 1.0 {
+            tt -= 1.0;
+        }
+        if tt < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * tt
+        } else if tt < 0.5 {
+            q
+        } else if tt < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - tt) * 6.0
+        } else {
+            p
+        }
+    };
+    let (nr, ng, nb) = if s.abs() < 1e-12 {
+        (l, l, l)
+    } else {
+        let q = if l < 0.5 {
+            l * (1.0 + s)
+        } else {
+            l + s - l * s
+        };
+        let p = 2.0 * l - q;
+        (
+            hue_to_rgb(p, q, h + 1.0 / 3.0),
+            hue_to_rgb(p, q, h),
+            hue_to_rgb(p, q, h - 1.0 / 3.0),
+        )
+    };
+    let rb = (nr * 255.0).round().clamp(0.0, 255.0) as u8;
+    let gb = (ng * 255.0).round().clamp(0.0, 255.0) as u8;
+    let bb = (nb * 255.0).round().clamp(0.0, 255.0) as u8;
+    format!("{rb:02X}{gb:02X}{bb:02X}")
+}
+
+fn resolve_ooxml_color(attrs: &str, theme_palette: &[String; 12]) -> Option<String> {
+    if let Some(rgb) = extract_attr(attrs, "rgb").and_then(parse_argb_hex) {
+        return Some(rgb);
+    }
+    if let Some(idx) = extract_attr(attrs, "theme").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(base) = theme_palette.get(idx) {
+            let tint = extract_attr(attrs, "tint")
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            return Some(apply_ooxml_tint(base, tint));
+        }
+    }
+    None
+}
+
+fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
     let mut custom_num_fmts: BTreeMap<u32, String> = BTreeMap::new();
     if let Some(sec) = extract_tag_inner(xml, "numFmts") {
         for block in split_top_blocks(sec, "numFmt") {
@@ -1832,7 +1997,7 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
                 .and_then(|pos| {
                     let tail = &block[pos..];
                     let end = tail.find('>')?;
-                    extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+                    resolve_ooxml_color(&tail[..end], theme_palette)
                 });
             fonts.push(ParsedFont {
                 bold,
@@ -1852,7 +2017,7 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
                 block.find("<fgColor ").and_then(|pos| {
                     let tail = &block[pos..];
                     let end = tail.find('>')?;
-                    extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+                    resolve_ooxml_color(&tail[..end], theme_palette)
                 })
             } else {
                 None
@@ -1881,8 +2046,7 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
                             if let Some(cpos) = tail.find("<color ") {
                                 let ctail = &tail[cpos..];
                                 if let Some(cend) = ctail.find('>') {
-                                    bcolor = extract_attr(&ctail[..cend], "rgb")
-                                        .and_then(parse_argb_hex);
+                                    bcolor = resolve_ooxml_color(&ctail[..cend], theme_palette);
                                 }
                             }
                             if bstyle.is_some() {
@@ -2227,7 +2391,7 @@ fn detect_xlsx_loss_warnings(
         warnings.push("Rich-text run formatting inside cells is flattened to plain text.".to_string());
     }
     if styles_xml.is_some_and(has_non_default_theme_color) {
-        warnings.push("Theme colors are not preserved on export.".to_string());
+        warnings.push("Theme colors are resolved to static RGB on export.".to_string());
     }
     warnings
 }
@@ -2248,10 +2412,12 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         .map(parse_shared_strings)
         .unwrap_or_default();
 
+    let theme_xml = read_zip_text(&mut archive, "xl/theme/theme1.xml");
+    let theme_palette = parse_theme_palette(theme_xml.as_deref());
     let styles_xml = read_zip_text(&mut archive, "xl/styles.xml");
     let styles = styles_xml
         .as_deref()
-        .map(parse_styles_xml)
+        .map(|s| parse_styles_xml(s, &theme_palette))
         .unwrap_or_default();
     let dxfs = styles_xml
         .as_deref()
