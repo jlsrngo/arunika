@@ -208,43 +208,43 @@ pub fn format_automation_timestamp(ms: u64) -> String {
 
 pub fn format_next_run_label(next_run_ms: Option<u64>, enabled: bool, now_ms: u64) -> String {
     if !enabled {
-        return "Paused".to_string();
+        return rust_i18n::t!("tasks.next_paused").to_string();
     }
     let Some(next) = next_run_ms else {
-        return "Not scheduled".to_string();
+        return rust_i18n::t!("tasks.next_not_scheduled").to_string();
     };
     if next <= now_ms {
-        return "Due now".to_string();
+        return rust_i18n::t!("tasks.next_due_now").to_string();
     }
     let secs = (next - now_ms + 999) / 1000;
-    format!("in {}", format_interval_label(secs))
+    rust_i18n::t!("tasks.next_in", interval = format_interval_label(secs)).to_string()
 }
 
 pub fn format_last_run_label(last_run_ms: Option<u64>, now_ms: u64) -> String {
     match last_run_ms {
-        None => "Never".to_string(),
+        None => rust_i18n::t!("tasks.last_never").to_string(),
         Some(t) if t <= now_ms => {
             let secs = (now_ms - t) / 1000;
             if secs < 5 {
-                "Just now".to_string()
+                rust_i18n::t!("tasks.last_just_now").to_string()
             } else {
-                format!("{} ago", format_interval_label(secs))
+                rust_i18n::t!("tasks.last_ago", interval = format_interval_label(secs)).to_string()
             }
         }
         Some(t) => format_automation_timestamp(t),
     }
 }
 
-pub fn automation_status_label(status: Option<&str>) -> &'static str {
+pub fn automation_status_label(status: Option<&str>) -> String {
     match status
         .map(|s| s.trim().to_ascii_lowercase())
         .as_deref()
     {
-        Some("ok") | Some("success") => "OK",
-        Some("error") | Some("failed") => "Error",
-        Some("running") => "Running",
-        Some("") | None => "Never run",
-        _ => "Unknown",
+        Some("ok") | Some("success") => rust_i18n::t!("tasks.status_ok").to_string(),
+        Some("error") | Some("failed") => rust_i18n::t!("tasks.status_error").to_string(),
+        Some("running") => rust_i18n::t!("tasks.status_running").to_string(),
+        Some("") | None => rust_i18n::t!("tasks.status_never").to_string(),
+        _ => rust_i18n::t!("tasks.status_unknown").to_string(),
     }
 }
 

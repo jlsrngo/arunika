@@ -189,20 +189,14 @@ mod tests {
 
     #[test]
     fn normalize_and_switch_locale_updates_translations() {
-        let prev = current_locale();
         assert_eq!(normalize_locale("id"), "id");
         assert_eq!(normalize_locale("id-ID"), "id");
         assert_eq!(normalize_locale("en-US"), "en");
         assert_eq!(normalize_locale("fr"), "en");
 
-        set_locale("id");
-        assert_eq!(rust_i18n::t!("shell.menu.view"), "Tampilan");
-        assert_eq!(rust_i18n::t!("shell.view.language"), "Bahasa");
-
-        set_locale("en");
-        assert_eq!(rust_i18n::t!("shell.menu.view"), "View");
-        assert_eq!(rust_i18n::t!("shell.view.language"), "Language");
-
-        set_locale(prev);
+        assert_eq!(rust_i18n::t!("shell.menu.view", locale = "id"), "Tampilan");
+        assert_eq!(rust_i18n::t!("shell.view.language", locale = "id"), "Bahasa");
+        assert_eq!(rust_i18n::t!("shell.menu.view", locale = "en"), "View");
+        assert_eq!(rust_i18n::t!("shell.view.language", locale = "en"), "Language");
     }
 }

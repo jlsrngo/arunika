@@ -20,11 +20,11 @@ pub enum HistoryFilterTab {
 }
 
 impl HistoryFilterTab {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            HistoryFilterTab::All => "All",
-            HistoryFilterTab::Active => "Active",
-            HistoryFilterTab::Empty => "Empty",
+            HistoryFilterTab::All => rust_i18n::t!("history.filter_all").to_string(),
+            HistoryFilterTab::Active => rust_i18n::t!("history.filter_active").to_string(),
+            HistoryFilterTab::Empty => rust_i18n::t!("history.filter_empty").to_string(),
         }
     }
 }

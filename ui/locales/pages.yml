@@ -1,0 +1,640 @@
+_version: 2
+history:
+  title:
+    en: Chat History
+    id: Riwayat Obrolan
+  subtitle:
+    en: View, resume, or clean up previous conversations and sessions
+    id: Lihat, lanjutkan, atau bersihkan percakapan dan sesi sebelumnya
+  search_placeholder:
+    en: Search by title or project folder...
+    id: Cari berdasarkan judul atau folder proyek...
+  rename_placeholder:
+    en: Enter new session title...
+    id: Masukkan judul sesi baru...
+  refresh:
+    en: Refresh History
+    id: Segarkan Riwayat
+  delete_all_btn:
+    en: "Delete All (%{count})"
+    id: "Hapus Semua (%{count})"
+  delete_empty_btn:
+    en: "Delete Empty (%{count})"
+    id: "Hapus Kosong (%{count})"
+  confirm_delete_all_msg:
+    en: "Delete all %{count} chat sessions permanently? This cannot be undone."
+    id: "Hapus permanen semua %{count} sesi obrolan? Tindakan ini tidak dapat dibatalkan."
+  confirm_delete_empty_msg:
+    en: "Delete all %{count} empty sessions permanently? Active conversations will be kept."
+    id: "Hapus permanen semua %{count} sesi kosong? Percakapan aktif akan tetap disimpan."
+  confirm_delete_all:
+    en: Confirm Delete All
+    id: Konfirmasi Hapus Semua
+  confirm_delete_empty:
+    en: Confirm Delete Empty
+    id: Konfirmasi Hapus Kosong
+  deleting:
+    en: Deleting...
+    id: Menghapus...
+  cancel:
+    en: Cancel
+    id: Batal
+  save:
+    en: Save
+    id: Simpan
+  confirm:
+    en: Confirm
+    id: Konfirmasi
+  tab_all:
+    en: "All (%{count})"
+    id: "Semua (%{count})"
+  tab_active:
+    en: "Active Conversations (%{count})"
+    id: "Percakapan Aktif (%{count})"
+  tab_empty:
+    en: "Empty Stubs (%{count})"
+    id: "Sesi Kosong (%{count})"
+  filter_all:
+    en: All
+    id: Semua
+  filter_active:
+    en: Active
+    id: Aktif
+  filter_empty:
+    en: Empty
+    id: Kosong
+  empty_title:
+    en: No Matching Sessions
+    id: Tidak Ada Sesi yang Cocok
+  empty_desc:
+    en: Start a conversation in Workstation or adjust your filter.
+    id: Mulai percakapan di Ruang Kerja atau sesuaikan filter Anda.
+  no_folder:
+    en: No Folder
+    id: Tanpa Folder
+  msgs_count:
+    en: "%{count} msgs"
+    id: "%{count} pesan"
+  rename_session:
+    en: Rename Session
+    id: Ubah Nama Sesi
+  fork_session:
+    en: Fork Session
+    id: Duplikasi Sesi
+  delete_session:
+    en: Delete Session
+    id: Hapus Sesi
+  renamed_ok:
+    en: "Renamed session to \"%{title}\"."
+    id: "Nama sesi diubah menjadi \"%{title}\"."
+  rename_fail:
+    en: Failed to rename session.
+    id: Gagal mengubah nama sesi.
+  forked_ok:
+    en: "Forked session -> %{id}."
+    id: "Sesi diduplikasi -> %{id}."
+  fork_fail:
+    en: Failed to fork session.
+    id: Gagal menduplikasi sesi.
+  deleted_one:
+    en: "Deleted session %{id}."
+    id: "Sesi %{id} dihapus."
+  deleted_many:
+    en: "Deleted %{count} sessions."
+    id: "%{count} sesi dihapus."
+  deleted_empty:
+    en: "Deleted %{count} empty sessions."
+    id: "%{count} sesi kosong dihapus."
+tasks:
+  title_schedules:
+    en: Automation Schedules
+    id: Jadwal Otomasi
+  title_history:
+    en: Agenda History
+    id: Riwayat Agenda
+  title_agenda:
+    en: Operational Agenda
+    id: Agenda Operasional
+  count_schedules:
+    en: "%{count} Schedules"
+    id: "%{count} Jadwal"
+  count_tasks:
+    en: "%{count} Tasks"
+    id: "%{count} Tugas"
+  no_workspace:
+    en: No workspace selected
+    id: Tidak ada ruang kerja dipilih
+  tab_agenda:
+    en: Agenda
+    id: Agenda
+  tab_schedules:
+    en: Schedules
+    id: Jadwal
+  search_placeholder:
+    en: Search agenda...
+    id: Cari agenda...
+  flt_all:
+    en: All
+    id: Semua
+  flt_active:
+    en: Active
+    id: Aktif
+  flt_done:
+    en: Completed
+    id: Selesai
+  refresh_tasks:
+    en: Refresh Tasks
+    id: Segarkan Tugas
+  refresh_schedules:
+    en: Refresh Schedules
+    id: Segarkan Jadwal
+  board:
+    en: Board
+    id: Papan
+  history:
+    en: History
+    id: Riwayat
+  new_agenda:
+    en: New Agenda
+    id: Agenda Baru
+  close_form:
+    en: Close Form
+    id: Tutup Formulir
+  new_automation:
+    en: New Automation
+    id: Otomasi Baru
+  edit_task:
+    en: Edit Task
+    id: Edit Tugas
+  new_task:
+    en: New Task
+    id: Tugas Baru
+  save_task:
+    en: Save Task
+    id: Simpan Tugas
+  cancel:
+    en: Cancel
+    id: Batal
+  edit:
+    en: Edit
+    id: Edit
+  delete:
+    en: Delete
+    id: Hapus
+  start:
+    en: Start
+    id: Mulai
+  done:
+    en: Done
+    id: Selesai
+  restore:
+    en: Restore
+    id: Pulihkan
+  add_check:
+    en: + Check
+    id: + Cek
+  verify_doc:
+    en: Verify document
+    id: Verifikasi dokumen
+  empty_column:
+    en: No agenda scheduled for this section
+    id: Belum ada agenda di bagian ini
+  create_agenda:
+    en: Create Agenda
+    id: Buat Agenda
+  col_overdue:
+    en: Overdue
+    id: Terlambat
+  col_today:
+    en: Today
+    id: Hari Ini
+  col_inprogress:
+    en: In Progress
+    id: Dikerjakan
+  col_upcoming:
+    en: Upcoming
+    id: Mendatang
+  col_incoming:
+    en: Incoming
+    id: Akan Datang
+  form_title:
+    en: Task title
+    id: Judul tugas
+  form_desc:
+    en: Notes or action checklist...
+    id: Catatan atau daftar periksa...
+  form_date:
+    en: YYYY-MM-DD (optional)
+    id: TTTT-BB-HH (opsional)
+  form_time:
+    en: HH:MM (optional)
+    id: JJ:MM (opsional)
+  form_file:
+    en: Attached file path (optional)
+    id: Jalur berkas terlampir (opsional)
+  auto_name_ph:
+    en: e.g. Daily report summary
+    id: mis. Ringkasan laporan harian
+  auto_prompt_ph:
+    en: Prompt to run automatically on schedule...
+    id: Instruksi yang dijalankan otomatis sesuai jadwal...
+  auto_dir_ph:
+    en: Workspace folder path
+    id: Jalur folder ruang kerja
+  auto_custom_secs_ph:
+    en: Seconds (min 60)
+    id: Detik (min 60)
+  task_title_required:
+    en: Task title is required.
+    id: Judul tugas wajib diisi.
+  task_board_saved:
+    en: Task board saved.
+    id: Papan tugas tersimpan.
+  scheduled_title:
+    en: Scheduled Automations
+    id: Otomasi Terjadwal
+  scheduled_desc:
+    en: Run prompts automatically on a recurring interval. Minimum interval is 60 seconds.
+    id: Jalankan instruksi otomatis secara berkala. Interval minimum 60 detik.
+  active_total:
+    en: "%{active} Active / %{total} Total"
+    id: "%{active} Aktif / %{total} Total"
+  queue_title:
+    en: Automation Queue
+    id: Antrean Otomasi
+  loading_schedules:
+    en: Loading schedules...
+    id: Memuat jadwal...
+  loading_automations:
+    en: Loading scheduled automations...
+    id: Memuat otomasi terjadwal...
+  empty_automations:
+    en: No automations scheduled yet. Use New Automation to schedule a recurring prompt.
+    id: Belum ada otomasi terjadwal. Gunakan Otomasi Baru untuk menjadwalkan instruksi berkala.
+  label_name:
+    en: Name
+    id: Nama
+  label_prompt:
+    en: Prompt
+    id: Instruksi
+  label_folder:
+    en: Workspace Folder
+    id: Folder Ruang Kerja
+  label_interval:
+    en: Interval (minimum 60 seconds)
+    id: Interval (minimum 60 detik)
+  custom:
+    en: Custom
+    id: Kustom
+  enable_immediately:
+    en: Enable schedule immediately
+    id: Aktifkan jadwal segera
+  creating:
+    en: Creating...
+    id: Membuat...
+  create_automation:
+    en: Create Automation
+    id: Buat Otomasi
+  every_interval:
+    en: "Every %{interval}"
+    id: "Setiap %{interval}"
+  running:
+    en: Running...
+    id: Berjalan...
+  run_now:
+    en: Run Now
+    id: Jalankan Sekarang
+  folder_prefix:
+    en: "Folder: %{dir}"
+    id: "Folder: %{dir}"
+  active_workspace:
+    en: Active workspace
+    id: Ruang kerja aktif
+  last_run:
+    en: "Last run: %{val}"
+    id: "Terakhir jalan: %{val}"
+  next_run:
+    en: "Next run: %{val}"
+    id: "Berikutnya: %{val}"
+  confirm_delete_auto:
+    en: "Delete automation '%{name}'?"
+    id: "Hapus otomasi '%{name}'?"
+  confirm_delete:
+    en: Confirm Delete
+    id: Konfirmasi Hapus
+  next_paused:
+    en: Paused
+    id: Dijeda
+  next_not_scheduled:
+    en: Not scheduled
+    id: Belum dijadwalkan
+  next_due_now:
+    en: Due now
+    id: Jatuh tempo
+  next_in:
+    en: "in %{interval}"
+    id: "dalam %{interval}"
+  last_never:
+    en: Never
+    id: Belum pernah
+  last_just_now:
+    en: Just now
+    id: Baru saja
+  last_ago:
+    en: "%{interval} ago"
+    id: "%{interval} lalu"
+  status_ok:
+    en: OK
+    id: OK
+  status_error:
+    en: Error
+    id: Galat
+  status_running:
+    en: Running
+    id: Berjalan
+  status_never:
+    en: Never run
+    id: Belum dijalankan
+  status_unknown:
+    en: Unknown
+    id: Tidak diketahui
+  load_auto_fail:
+    en: "Failed to load automations: %{err}"
+    id: "Gagal memuat otomasi: %{err}"
+  created_auto:
+    en: "Created automation '%{name}'."
+    id: "Otomasi '%{name}' dibuat."
+  create_fail:
+    en: "Create failed: %{err}"
+    id: "Gagal membuat: %{err}"
+  toggle_ok:
+    en: "%{state} automation '%{name}'."
+    id: "Otomasi '%{name}' %{state}."
+  state_enabled:
+    en: Enabled
+    id: diaktifkan
+  state_paused:
+    en: Paused
+    id: dijeda
+  toggle_fail:
+    en: "Toggle failed: %{err}"
+    id: "Gagal mengubah status: %{err}"
+  run_finished:
+    en: "Automation '%{name}' finished (%{status})."
+    id: "Otomasi '%{name}' selesai (%{status})."
+  run_finished_plain:
+    en: "Automation '%{name}' finished."
+    id: "Otomasi '%{name}' selesai."
+  run_fail:
+    en: "Run failed: %{err}"
+    id: "Gagal menjalankan: %{err}"
+  deleted_auto:
+    en: "Deleted automation '%{name}'."
+    id: "Otomasi '%{name}' dihapus."
+  delete_fail:
+    en: "Delete failed: %{err}"
+    id: "Gagal menghapus: %{err}"
+knowledge:
+  search_placeholder:
+    en: Filter nodes, symbols, files...
+    id: Saring simpul, simbol, berkas...
+  memory_placeholder:
+    en: Add concise imperative memory note...
+    id: Tambah catatan memori singkat...
+  tab_graph:
+    en: Graph
+    id: Graf
+  tab_report:
+    en: Report
+    id: Laporan
+  tab_clusters:
+    en: Clusters
+    id: Klaster
+  tab_memory:
+    en: Memory
+    id: Memori
+  kind_all:
+    en: All
+    id: Semua
+  kind_code:
+    en: Code
+    id: Kode
+  kind_doc:
+    en: Docs
+    id: Dokumen
+  kind_data:
+    en: Data
+    id: Data
+  kind_symbol:
+    en: Symbols
+    id: Simbol
+  cluster_clear:
+    en: "Cluster %{num} x"
+    id: "Klaster %{num} x"
+  reset:
+    en: Reset
+    id: Atur Ulang
+  reset_tip_sample:
+    en: Reset zoom or exit sample preview
+    id: Atur ulang zoom atau keluar dari pratinjau contoh
+  reset_tip:
+    en: Reset zoom and pan
+    id: Atur ulang zoom dan posisi
+  exit_sample:
+    en: Exit Sample
+    id: Keluar Contoh
+  empty_title:
+    en: Workspace Knowledge Graph Not Built Yet
+    id: Graf Pengetahuan Ruang Kerja Belum Dibangun
+  empty_desc:
+    en: Open a workspace folder and click Rebuild Graph to map code, symbols, and documents.
+    id: Buka folder ruang kerja lalu klik Bangun Ulang Graf untuk memetakan kode, simbol, dan dokumen.
+  rebuild_graph:
+    en: Rebuild Graph
+    id: Bangun Ulang Graf
+  scanning:
+    en: Scanning...
+    id: Memindai...
+  preview_sample:
+    en: Preview Sample
+    id: Pratinjau Contoh
+  export_wiki_tip:
+    en: Export Graph Wiki (.arunika/graph-wiki.md)
+    id: Ekspor Wiki Graf (.arunika/graph-wiki.md)
+  expand_inspector:
+    en: Expand Inspector
+    id: Buka Inspektor
+  collapse_inspector:
+    en: Collapse Inspector
+    id: Tutup Inspektor
+  inspector:
+    en: Inspector
+    id: Inspektor
+  graph_stats:
+    en: "%{nodes} nodes · %{edges} edges · %{clusters} clusters"
+    id: "%{nodes} simpul · %{edges} relasi · %{clusters} klaster"
+  links_count:
+    en: "%{count} links"
+    id: "%{count} tautan"
+  impact:
+    en: Impact
+    id: Dampak
+  path_start:
+    en: Path Start
+    id: Awal Jalur
+  path_end:
+    en: Path End
+    id: Akhir Jalur
+  clear:
+    en: Clear
+    id: Bersihkan
+  connected_from:
+    en: "Connected From (%{count})"
+    id: "Terhubung Dari (%{count})"
+  connects_to:
+    en: "Connects To (%{count})"
+    id: "Terhubung Ke (%{count})"
+  no_incoming:
+    en: No incoming links.
+    id: Tidak ada tautan masuk.
+  no_outgoing:
+    en: No outgoing links.
+    id: Tidak ada tautan keluar.
+  inspector_hint:
+    en: Click any node to inspect its details and links. Drag inside the graph area to pan, and scroll to zoom.
+    id: Klik simpul untuk melihat detail dan tautannya. Seret area graf untuk menggeser, gulir untuk zoom.
+  no_report:
+    en: No graph report available yet. Click **Rebuild** to scan your workspace.
+    id: Belum ada laporan graf. Klik **Bangun Ulang Graf** untuk memindai ruang kerja.
+  cluster_summaries:
+    en: Cluster Summaries (Click to focus on Graph)
+    id: Ringkasan Klaster (Klik untuk fokus di Graf)
+  candidates_count:
+    en: "Candidates: %{count}"
+    id: "Kandidat: %{count}"
+  compact_memory:
+    en: Compact Memory
+    id: Ringkas Memori
+  capacity_title:
+    en: "%{target} Capacity"
+    id: "Kapasitas %{target}"
+  chars_used:
+    en: "%{used} / %{max} chars (%{pct}%)"
+    id: "%{used} / %{max} karakter (%{pct}%)"
+  add_note:
+    en: Add Note
+    id: Tambah Catatan
+  no_entries:
+    en: No curated entries stored in this layer yet.
+    id: Belum ada entri tersimpan di lapisan ini.
+  remove_entry:
+    en: Remove entry
+    id: Hapus entri
+  pending_proposals:
+    en: "Pending AGENTS.md Proposals (%{count})"
+    id: "Usulan AGENTS.md Menunggu (%{count})"
+  approve_proposal:
+    en: Approve -> AGENTS.md
+    id: Setujui -> AGENTS.md
+  dismiss:
+    en: Dismiss
+    id: Abaikan
+  daily_logs:
+    en: Daily Logs (.arunika/memory/)
+    id: Log Harian (.arunika/memory/)
+  no_daily_logs:
+    en: No daily logs recorded yet.
+    id: Belum ada log harian tercatat.
+  msg_scanning_graph:
+    en: Scanning workspace graph (SHA-256)...
+    id: Memindai graf ruang kerja (SHA-256)...
+  msg_graph_updated:
+    en: "Graph updated: %{nodes} nodes, %{edges} edges (%{parsed} parsed, %{cached} cached)."
+    id: "Graf diperbarui: %{nodes} simpul, %{edges} relasi (%{parsed} dipindai, %{cached} tembolok)."
+  msg_graph_fail:
+    en: Graph rebuild failed.
+    id: Gagal membangun ulang graf.
+  msg_exported_wiki:
+    en: Exported graph wiki.
+    id: Wiki graf diekspor.
+  msg_export_fail:
+    en: Export failed.
+    id: Ekspor gagal.
+  msg_blast_radius:
+    en: "Blast radius: %{count} impacted node(s)."
+    id: "Radius dampak: %{count} simpul terdampak."
+  msg_path_not_found:
+    en: No connection path found between those nodes.
+    id: Tidak ada jalur koneksi antara simpul tersebut.
+  msg_path_found:
+    en: "Shortest path found (%{hops} hop(s))."
+    id: "Jalur terpendek ditemukan (%{hops} langkah)."
+  msg_path_start_set:
+    en: Start node set. Select another node and click Path End.
+    id: Simpul awal ditetapkan. Pilih simpul lain lalu klik Akhir Jalur.
+  msg_sample_banner:
+    en: Showing sample preview graph (12 nodes, 3 clusters).
+    id: Menampilkan graf pratinjau contoh (12 simpul, 3 klaster).
+  msg_memory_updated:
+    en: Memory updated.
+    id: Memori diperbarui.
+  msg_memory_fail:
+    en: Memory operation failed.
+    id: Operasi memori gagal.
+  msg_proposal_updated:
+    en: Proposal updated.
+    id: Usulan diperbarui.
+  msg_proposal_fail:
+    en: Failed to update proposal.
+    id: Gagal memperbarui usulan.
+  rel_calls:
+    en: Calls
+    id: Memanggil
+  rel_invokes:
+    en: Invokes
+    id: Menjalankan
+  rel_emits:
+    en: Sends event to
+    id: Mengirim acara ke
+  rel_reads:
+    en: Reads
+    id: Membaca
+  rel_renders:
+    en: Renders in
+    id: Ditampilkan di
+  rel_event:
+    en: Triggers
+    id: Memicu
+  rel_hosts:
+    en: Contains
+    id: Berisi
+  rel_opens:
+    en: Opens
+    id: Membuka
+  rel_feeds:
+    en: Feeds data to
+    id: Memasok data ke
+  rel_injects:
+    en: Loads into
+    id: Dimuat ke
+  rel_instructs:
+    en: Rules for
+    id: Aturan untuk
+  rel_references:
+    en: References
+    id: Merujuk
+  rel_logs:
+    en: Logs to
+    id: Mencatat ke
+  rel_imports:
+    en: Imports
+    id: Mengimpor
+  rel_defines:
+    en: Defines
+    id: Mendefinisikan
+  rel_uses:
+    en: Uses
+    id: Menggunakan
+  rel_default:
+    en: Related to
+    id: Terkait dengan

@@ -64,8 +64,10 @@ impl KnowledgePage {
         cx: &mut Context<Self>,
     ) -> Self {
         let workspace_path: SharedString = initial_workspace.unwrap_or_default().into();
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter nodes, symbols, files..."));
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("knowledge.search_placeholder").to_string())
+        });
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
             if let InputEvent::Change = event {
                 this.search_query = state.read(cx).value().to_string();
@@ -73,7 +75,8 @@ impl KnowledgePage {
             }
         });
         let memory_entry_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Add concise imperative memory note...")
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("knowledge.memory_placeholder").to_string())
         });
 
         Self {
@@ -174,7 +177,7 @@ impl KnowledgePage {
             return;
         }
         self.rebuilding = true;
-        self.banner = Some((true, "Scanning workspace graph (SHA-256)...".into()));
+        self.banner = Some((true, rust_i18n::t!("knowledge.msg_scanning_graph").to_string().into()));
         cx.notify();
         let eng = self.engine.clone();
         let body = json!({
@@ -199,13 +202,14 @@ impl KnowledgePage {
                             .unwrap_or(0);
                         page.banner = Some((
                             true,
-                            format!(
-                                "Graph updated: {} nodes, {} edges ({} parsed, {} cached).",
-                                page.graph.nodes.len(),
-                                page.graph.edges.len(),
-                                reparsed,
-                                reused
+                            rust_i18n::t!(
+                                "knowledge.msg_graph_updated",
+                                nodes = page.graph.nodes.len(),
+                                edges = page.graph.edges.len(),
+                                parsed = reparsed,
+                                cached = reused
                             )
+                            .to_string()
                             .into(),
                         ));
                     }
@@ -213,8 +217,9 @@ impl KnowledgePage {
                         let err = v
                             .get("error")
                             .and_then(|x| x.as_str())
-                            .unwrap_or("Graph rebuild failed.");
-                        page.banner = Some((false, err.to_string().into()));
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_graph_fail").to_string());
+                        page.banner = Some((false, err.into()));
                     }
                     Err(e) => page.banner = Some((false, e.into())),
                 }
@@ -235,15 +240,17 @@ impl KnowledgePage {
                         let msg = v
                             .get("message")
                             .and_then(|x| x.as_str())
-                            .unwrap_or("Exported graph wiki.");
-                        page.banner = Some((true, msg.to_string().into()));
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_exported_wiki").to_string());
+                        page.banner = Some((true, msg.into()));
                     }
                     Ok(v) => {
                         let err = v
                             .get("error")
                             .and_then(|x| x.as_str())
-                            .unwrap_or("Export failed.");
-                        page.banner = Some((false, err.to_string().into()));
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_export_fail").to_string());
+                        page.banner = Some((false, err.into()));
                     }
                     Err(e) => page.banner = Some((false, e.into())),
                 }
@@ -279,7 +286,7 @@ impl KnowledgePage {
                     page.highlighted_path.clear();
                     page.banner = Some((
                         true,
-                        format!("Blast radius: {} impacted node(s).", count).into(),
+                        rust_i18n::t!("knowledge.msg_blast_radius", count = count).to_string().into(),
                     ));
                     cx.notify();
                 }
@@ -313,11 +320,11 @@ impl KnowledgePage {
                     page.affected_ids.clear();
                     if path.is_empty() {
                         page.highlighted_path.clear();
-                        page.banner = Some((false, "No connection path found between those nodes.".into()));
+                        page.banner = Some((false, rust_i18n::t!("knowledge.msg_path_not_found").to_string().into()));
                     } else {
                         let hops = path.len().saturating_sub(1);
                         page.highlighted_path = path;
-                        page.banner = Some((true, format!("Shortest path found ({} hop(s)).", hops).into()));
+                        page.banner = Some((true, rust_i18n::t!("knowledge.msg_path_found", hops = hops).to_string().into()));
                     }
                     cx.notify();
                 }
@@ -370,15 +377,17 @@ impl KnowledgePage {
                         let msg = val
                             .get("message")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Memory updated.");
-                        page.banner = Some((true, msg.to_string().into()));
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_memory_updated").to_string());
+                        page.banner = Some((true, msg.into()));
                     }
                     Ok(val) => {
                         let err = val
                             .get("error")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Memory operation failed.");
-                        page.banner = Some((false, err.to_string().into()));
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_memory_fail").to_string());
+                        page.banner = Some((false, err.into()));
                     }
                     Err(e) => page.banner = Some((false, e.into())),
                 }
@@ -404,15 +413,17 @@ impl KnowledgePage {
                         let msg = val
                             .get("message")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Proposal updated.");
-                        page.banner = Some((true, msg.to_string().into()));
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_proposal_updated").to_string());
+                        page.banner = Some((true, msg.into()));
                     }
                     Ok(val) => {
                         let err = val
                             .get("error")
                             .and_then(|v| v.as_str())
-                            .unwrap_or("Failed to update proposal.");
-                        page.banner = Some((false, err.to_string().into()));
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| rust_i18n::t!("knowledge.msg_proposal_fail").to_string());
+                        page.banner = Some((false, err.into()));
                     }
                     Err(e) => page.banner = Some((false, e.into())),
                 }
@@ -491,12 +502,12 @@ impl KnowledgePage {
             .and_then(|id| self.graph.nodes.iter().find(|n| n.id == id))
             .cloned();
 
-        let kind_pills: [(&'static str, &'static str); 5] = [
-            ("all", "All"),
-            ("code", "Code"),
-            ("doc", "Docs"),
-            ("data", "Data"),
-            ("symbol", "Symbols"),
+        let kind_pills: [(&'static str, String); 5] = [
+            ("all", rust_i18n::t!("knowledge.kind_all").to_string()),
+            ("code", rust_i18n::t!("knowledge.kind_code").to_string()),
+            ("doc", rust_i18n::t!("knowledge.kind_doc").to_string()),
+            ("data", rust_i18n::t!("knowledge.kind_data").to_string()),
+            ("symbol", rust_i18n::t!("knowledge.kind_symbol").to_string()),
         ];
 
         div()
@@ -544,7 +555,7 @@ impl KnowledgePage {
                                     .when_some(self.cluster_filter, |d, cid| {
                                         d.child(
                                             Button::new("kg-clear-cluster")
-                                                .label(format!("Cluster {} x", cid + 1))
+                                                .label(rust_i18n::t!("knowledge.cluster_clear", num = cid + 1).to_string())
                                                 .secondary()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -593,13 +604,13 @@ impl KnowledgePage {
                                     )
                                     .child(
                                         Button::new("kg-zoom-reset")
-                                            .label("Reset")
+                                            .label(rust_i18n::t!("knowledge.reset").to_string())
                                             .ghost()
                                             .small()
                                             .tooltip(if self.is_sample_graph {
-                                                "Reset zoom or exit sample preview"
+                                                rust_i18n::t!("knowledge.reset_tip_sample").to_string()
                                             } else {
-                                                "Reset zoom and pan"
+                                                rust_i18n::t!("knowledge.reset_tip").to_string()
                                             })
                                             .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -618,7 +629,7 @@ impl KnowledgePage {
                                     .when(self.is_sample_graph, |d| {
                                         d.child(
                                             Button::new("kg-exit-sample")
-                                                .label("Exit Sample")
+                                                .label(rust_i18n::t!("knowledge.exit_sample").to_string())
                                                 .secondary()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -644,13 +655,13 @@ impl KnowledgePage {
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Workspace Knowledge Graph Not Built Yet"),
+                                    .child(rust_i18n::t!("knowledge.empty_title").to_string()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Open a workspace folder and click Rebuild Graph to map code, symbols, and documents."),
+                                    .child(rust_i18n::t!("knowledge.empty_desc").to_string()),
                             )
                             .child(
                                 div()
@@ -660,7 +671,7 @@ impl KnowledgePage {
                                     .pt_1()
                                     .child(
                                         Button::new("kg-empty-rebuild")
-                                            .label("Rebuild Graph")
+                                            .label(rust_i18n::t!("knowledge.rebuild_graph").to_string())
                                             .primary()
                                             .h(px(36.))
                                             .px_5()
@@ -671,7 +682,7 @@ impl KnowledgePage {
                                     )
                                     .child(
                                         Button::new("kg-empty-sample")
-                                            .label("Preview Sample")
+                                            .label(rust_i18n::t!("knowledge.preview_sample").to_string())
                                             .secondary()
                                             .h(px(36.))
                                             .px_5()
@@ -683,7 +694,7 @@ impl KnowledgePage {
                                                 this.zoom_scale = 1.0;
                                                 this.selected_node_id = Some("n1".to_string());
                                                 this.inspector_open = true;
-                                                this.banner = Some((true, "Showing sample preview graph (12 nodes, 3 clusters).".into()));
+                                                this.banner = Some((true, rust_i18n::t!("knowledge.msg_sample_banner").to_string().into()));
                                                 cx.notify();
                                             })),
                                     ),
@@ -854,7 +865,7 @@ impl KnowledgePage {
                                                 .font_features(tabular_nums())
                                                 .text_color(cx.theme().muted_foreground)
                                                 .child(kind_badge)
-                                                .child(format!("{} links", node.degree)),
+                                                .child(rust_i18n::t!("knowledge.links_count", count = node.degree).to_string()),
                                         ),
                                 )
                             }))
@@ -878,7 +889,7 @@ impl KnowledgePage {
                             .icon(IconName::PanelLeftOpen)
                             .ghost()
                             .small()
-                            .tooltip("Expand Inspector")
+                            .tooltip(rust_i18n::t!("knowledge.expand_inspector").to_string())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.inspector_open = true;
                                 cx.notify();
@@ -917,7 +928,7 @@ impl KnowledgePage {
                                         selected_node
                                             .as_ref()
                                             .map(|n| n.label.clone())
-                                            .unwrap_or_else(|| "Inspector".to_string()),
+                                            .unwrap_or_else(|| rust_i18n::t!("knowledge.inspector").to_string()),
                                     ),
                             )
                             .child(
@@ -925,7 +936,7 @@ impl KnowledgePage {
                                     .icon(IconName::PanelRightClose)
                                     .ghost()
                                     .small()
-                                    .tooltip("Collapse Inspector")
+                                    .tooltip(rust_i18n::t!("knowledge.collapse_inspector").to_string())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.inspector_open = false;
                                         cx.notify();
@@ -943,12 +954,15 @@ impl KnowledgePage {
                             .text_xs()
                             .font_features(tabular_nums())
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!(
-                                "{} nodes · {} edges · {} clusters",
-                                self.graph.nodes.len(),
-                                self.graph.edges.len(),
-                                self.graph.clusters.len()
-                            )),
+                            .child(
+                                rust_i18n::t!(
+                                    "knowledge.graph_stats",
+                                    nodes = self.graph.nodes.len(),
+                                    edges = self.graph.edges.len(),
+                                    clusters = self.graph.clusters.len()
+                                )
+                                .to_string(),
+                            ),
                     );
 
                 if let Some(node) = selected_node {
@@ -992,22 +1006,22 @@ impl KnowledgePage {
                                 .flex_wrap()
                                 .gap_1p5()
                                 .child(
-                                    pill_button("kg-btn-affected", "Impact", false)
+                                    pill_button("kg-btn-affected", rust_i18n::t!("knowledge.impact").to_string(), false)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.load_affected(nid_aff.clone(), cx);
                                         })),
                                 )
                                 .child(
-                                    pill_button("kg-btn-path-start", "Path Start", false)
+                                    pill_button("kg-btn-path-start", rust_i18n::t!("knowledge.path_start").to_string(), false)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.path_start_id = Some(nid_start.clone());
-                                            this.banner = Some((true, "Start node set. Select another node and click Path End.".into()));
+                                            this.banner = Some((true, rust_i18n::t!("knowledge.msg_path_start_set").to_string().into()));
                                             cx.notify();
                                         })),
                                 )
                                 .when_some(has_start, |d, start_id| {
                                     d.child(
-                                        pill_button("kg-btn-path-end", "Path End", true)
+                                        pill_button("kg-btn-path-end", rust_i18n::t!("knowledge.path_end").to_string(), true)
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.load_shortest_path(start_id.clone(), nid_end.clone(), cx);
                                             })),
@@ -1016,7 +1030,7 @@ impl KnowledgePage {
                                 .when(!self.affected_ids.is_empty() || !self.highlighted_path.is_empty(), |d| {
                                     d.child(
                                         Button::new("kg-btn-clear-hl")
-                                            .label("Clear")
+                                            .label(rust_i18n::t!("knowledge.clear").to_string())
                                             .ghost()
                                             .xsmall()
                                             .rounded(ButtonRounded::Size(px(999.)))
@@ -1038,14 +1052,14 @@ impl KnowledgePage {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child(format!("Connected From ({})", incoming.len())),
+                                        .child(rust_i18n::t!("knowledge.connected_from", count = incoming.len()).to_string()),
                                 )
                                 .when(incoming.is_empty(), |d| {
                                     d.child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("No incoming links."),
+                                            .child(rust_i18n::t!("knowledge.no_incoming").to_string()),
                                     )
                                 })
                                 .children(incoming.into_iter().enumerate().map(|(ix, e)| {
@@ -1107,14 +1121,14 @@ impl KnowledgePage {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child(format!("Connects To ({})", outgoing.len())),
+                                        .child(rust_i18n::t!("knowledge.connects_to", count = outgoing.len()).to_string()),
                                 )
                                 .when(outgoing.is_empty(), |d| {
                                     d.child(
                                         div()
                                             .text_size(px(11.))
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("No outgoing links."),
+                                            .child(rust_i18n::t!("knowledge.no_outgoing").to_string()),
                                     )
                                 })
                                 .children(outgoing.into_iter().enumerate().map(|(ix, e)| {
@@ -1177,7 +1191,7 @@ impl KnowledgePage {
                             .border_color(cx.theme().border)
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Click any node to inspect its details and links. Drag inside the graph area to pan, and scroll to zoom."),
+                            .child(rust_i18n::t!("knowledge.inspector_hint").to_string()),
                     );
                 }
 
@@ -1187,7 +1201,7 @@ impl KnowledgePage {
 
     fn render_report_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let report_text = if self.graph.summary_report.trim().is_empty() {
-            "No graph report available yet. Click **Rebuild** to scan your workspace.".to_string()
+            rust_i18n::t!("knowledge.no_report").to_string()
         } else {
             self.graph.summary_report.clone()
         };
@@ -1226,7 +1240,7 @@ impl KnowledgePage {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("Cluster Summaries (Click to focus on Graph)"),
+                                        .child(rust_i18n::t!("knowledge.cluster_summaries").to_string()),
                                 )
                                 .child(
                                     div()
@@ -1460,7 +1474,7 @@ impl KnowledgePage {
                                     .text_xs()
                                     .font_features(tabular_nums())
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!("Candidates: {}", candidate_count)),
+                                    .child(rust_i18n::t!("knowledge.candidates_count", count = candidate_count).to_string()),
                             )
                             .child(
                                 Button::new("mem-compact-btn")
@@ -1468,7 +1482,7 @@ impl KnowledgePage {
                                     .secondary()
                                     .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip("Compact Memory")
+                                    .tooltip(rust_i18n::t!("knowledge.compact_memory").to_string())
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.mutate_memory(
                                             "compact",
@@ -1511,17 +1525,22 @@ impl KnowledgePage {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child(format!("{} Capacity", active_target.to_uppercase())),
+                                    .child(rust_i18n::t!("knowledge.capacity_title", target = active_target.to_uppercase()).to_string()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .font_features(tabular_nums())
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{} / {} chars ({}%)",
-                                        layer.used_chars, layer.max_chars, layer.usage_pct
-                                    )),
+                                    .child(
+                                        rust_i18n::t!(
+                                            "knowledge.chars_used",
+                                            used = layer.used_chars,
+                                            max = layer.max_chars,
+                                            pct = layer.usage_pct
+                                        )
+                                        .to_string(),
+                                    ),
                             ),
                     )
                     .child(
@@ -1570,7 +1589,7 @@ impl KnowledgePage {
                                     .w(px(28.))
                                     .h(px(28.))
                                     .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip("Add Note")
+                                    .tooltip(rust_i18n::t!("knowledge.add_note").to_string())
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         let txt = this
                                             .memory_entry_input
@@ -1600,7 +1619,7 @@ impl KnowledgePage {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("No curated entries stored in this layer yet."),
+                                        .child(rust_i18n::t!("knowledge.no_entries").to_string()),
                                 )
                             })
                             .children(layer.entries.iter().enumerate().map(|(ix, entry)| {
@@ -1630,7 +1649,7 @@ impl KnowledgePage {
                                             .icon(AssetIcon::Trash)
                                             .ghost()
                                             .xsmall()
-                                            .tooltip("Remove entry")
+                                            .tooltip(rust_i18n::t!("knowledge.remove_entry").to_string())
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.mutate_memory(
                                                     "remove",
@@ -1660,10 +1679,7 @@ impl KnowledgePage {
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child(format!(
-                                    "Pending AGENTS.md Proposals ({})",
-                                    pending_proposals.len()
-                                )),
+                                .child(rust_i18n::t!("knowledge.pending_proposals", count = pending_proposals.len()).to_string()),
                         )
                         .children(pending_proposals.into_iter().enumerate().map(|(ix, p)| {
                             let pid_app = p.id.clone();
@@ -1695,7 +1711,7 @@ impl KnowledgePage {
                                         .gap_1()
                                         .child(
                                             Button::new(("mem-prop-approve", ix))
-                                                .label("Approve -> AGENTS.md")
+                                                .label(rust_i18n::t!("knowledge.approve_proposal").to_string())
                                                 .primary()
                                                 .xsmall()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -1705,7 +1721,7 @@ impl KnowledgePage {
                                         )
                                         .child(
                                             Button::new(("mem-prop-dismiss", ix))
-                                                .label("Dismiss")
+                                                .label(rust_i18n::t!("knowledge.dismiss").to_string())
                                                 .ghost()
                                                 .xsmall()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -1731,14 +1747,14 @@ impl KnowledgePage {
                             .text_xs()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child("Daily Logs (.arunika/memory/)"),
+                            .child(rust_i18n::t!("knowledge.daily_logs").to_string()),
                     )
                     .when(logs.is_empty(), |d| {
                         d.child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("No daily logs recorded yet."),
+                                .child(rust_i18n::t!("knowledge.no_daily_logs").to_string()),
                         )
                     })
                     .children(logs.into_iter().map(|log| {
@@ -1760,11 +1776,11 @@ impl KnowledgePage {
 impl Render for KnowledgePage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.view_mode;
-        let nav_tabs: [(KnowledgeViewMode, &'static str); 4] = [
-            (KnowledgeViewMode::Graph, "Graph"),
-            (KnowledgeViewMode::Report, "Report"),
-            (KnowledgeViewMode::Clusters, "Clusters"),
-            (KnowledgeViewMode::Memory, "Memory"),
+        let nav_tabs: [(KnowledgeViewMode, String); 4] = [
+            (KnowledgeViewMode::Graph, rust_i18n::t!("knowledge.tab_graph").to_string()),
+            (KnowledgeViewMode::Report, rust_i18n::t!("knowledge.tab_report").to_string()),
+            (KnowledgeViewMode::Clusters, rust_i18n::t!("knowledge.tab_clusters").to_string()),
+            (KnowledgeViewMode::Memory, rust_i18n::t!("knowledge.tab_memory").to_string()),
         ];
 
         div()
@@ -1826,7 +1842,11 @@ impl Render for KnowledgePage {
                                 icon_pill_button(
                                     "kg-rebuild-btn",
                                     IconName::RefreshCw,
-                                    if self.rebuilding { "Scanning..." } else { "Rebuild Graph" },
+                                    if self.rebuilding {
+                                        rust_i18n::t!("knowledge.scanning").to_string()
+                                    } else {
+                                        rust_i18n::t!("knowledge.rebuild_graph").to_string()
+                                    },
                                 )
                                     .rounded(ButtonRounded::Size(px(999.)))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1839,7 +1859,7 @@ impl Render for KnowledgePage {
                                     .ghost()
                                     .xsmall()
                                     .rounded(ButtonRounded::Size(px(999.)))
-                                    .tooltip("Export Graph Wiki (.arunika/graph-wiki.md)")
+                                    .tooltip(rust_i18n::t!("knowledge.export_wiki_tip").to_string())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.export_wiki(cx);
                                     })),

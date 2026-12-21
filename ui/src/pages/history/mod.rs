@@ -47,10 +47,14 @@ pub struct HistoryPage {
 
 impl HistoryPage {
     pub fn new(engine: EngineBridge, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search by title or project folder..."));
-        let rename_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Enter new session title..."));
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("history.search_placeholder").to_string())
+        });
+        let rename_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("history.rename_placeholder").to_string())
+        });
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
             if let InputEvent::Change = event {
                 this.search_query = state.read(cx).value().to_string();
@@ -128,11 +132,11 @@ impl HistoryPage {
                 page.editing_session_id = None;
                 match res {
                     Ok(Some(_)) => {
-                        page.banner = Some((true, format!("Renamed session to \"{}\".", title).into()));
+                        page.banner = Some((true, rust_i18n::t!("history.renamed_ok", title = title).to_string().into()));
                         page.refresh(cx);
                     }
                     _ => {
-                        page.banner = Some((false, "Failed to rename session.".into()));
+                        page.banner = Some((false, rust_i18n::t!("history.rename_fail").to_string().into()));
                         cx.notify();
                     }
                 }
@@ -155,11 +159,11 @@ impl HistoryPage {
                         .get("id")
                         .and_then(|v| v.as_str())
                         .unwrap_or(&id);
-                    page.banner = Some((true, format!("Forked session -> {}.", fid).into()));
+                    page.banner = Some((true, rust_i18n::t!("history.forked_ok", id = fid).to_string().into()));
                     page.refresh(cx);
                 }
                 _ => {
-                    page.banner = Some((false, "Failed to fork session.".into()));
+                    page.banner = Some((false, rust_i18n::t!("history.fork_fail").to_string().into()));
                     cx.notify();
                 }
             });
@@ -177,7 +181,7 @@ impl HistoryPage {
             let _ = rx.await;
             let _ = this.update(cx, |page, cx| {
                 page.pending_delete_id = None;
-                page.banner = Some((true, format!("Deleted session {}.", id).into()));
+                page.banner = Some((true, rust_i18n::t!("history.deleted_one", id = id).to_string().into()));
                 page.refresh(cx);
             });
         })
@@ -201,7 +205,7 @@ impl HistoryPage {
                 page.deleting = false;
                 page.confirm_delete_all = false;
                 page.confirm_delete_empty = false;
-                page.banner = Some((true, format!("Deleted {} sessions.", removed).into()));
+                page.banner = Some((true, rust_i18n::t!("history.deleted_many", count = removed).to_string().into()));
                 page.refresh(cx);
             });
         })
@@ -229,7 +233,7 @@ impl HistoryPage {
             let _ = this.update(cx, |page, cx| {
                 page.deleting = false;
                 page.confirm_delete_empty = false;
-                page.banner = Some((true, format!("Deleted {} empty sessions.", removed).into()));
+                page.banner = Some((true, rust_i18n::t!("history.deleted_empty", count = removed).to_string().into()));
                 page.refresh(cx);
             });
         })
@@ -284,13 +288,13 @@ impl Render for HistoryPage {
                                             .text_xl()
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
-                                            .child("Chat History"),
+                                            .child(rust_i18n::t!("history.title").to_string()),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("View, resume, or clean up previous conversations and sessions"),
+                                            .child(rust_i18n::t!("history.subtitle").to_string()),
                                     ),
                             )
                             .child(
@@ -302,7 +306,7 @@ impl Render for HistoryPage {
                                         icon_pill_button(
                                             "hist-refresh",
                                             IconName::RefreshCw,
-                                            "Refresh History",
+                                            rust_i18n::t!("history.refresh").to_string(),
                                         )
                                             .w(px(36.))
                                             .h(px(36.))
@@ -314,7 +318,7 @@ impl Render for HistoryPage {
                                         this.child(
                                             Button::new("hist-delete-all-req")
                                                 .icon(Icon::new(AssetIcon::Trash).xsmall())
-                                                .label(format!("Delete All ({})", total_cnt))
+                                                .label(rust_i18n::t!("history.delete_all_btn", count = total_cnt).to_string())
                                                 .danger()
                                                 .rounded(ButtonRounded::Size(px(999.)))
                                                 .h(px(36.))
@@ -374,10 +378,7 @@ impl Render for HistoryPage {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().foreground)
-                                .child(format!(
-                                    "Delete all {} chat sessions permanently? This cannot be undone.",
-                                    total_cnt
-                                )),
+                                .child(rust_i18n::t!("history.confirm_delete_all_msg", count = total_cnt).to_string()),
                         )
                         .child(
                             div()
@@ -385,7 +386,7 @@ impl Render for HistoryPage {
                                 .gap_2()
                                 .child(
                                     Button::new("hist-delete-all-cancel")
-                                        .label("Cancel")
+                                        .label(rust_i18n::t!("history.cancel").to_string())
                                         .ghost()
                                         .small()
                                         .disabled(self.deleting)
@@ -399,9 +400,9 @@ impl Render for HistoryPage {
                                 .child(
                                     Button::new("hist-delete-all-confirm")
                                         .label(if self.deleting {
-                                            "Deleting..."
+                                            rust_i18n::t!("history.deleting").to_string()
                                         } else {
-                                            "Confirm Delete All"
+                                            rust_i18n::t!("history.confirm_delete_all").to_string()
                                         })
                                         .danger()
                                         .small()
@@ -431,10 +432,7 @@ impl Render for HistoryPage {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().foreground)
-                                .child(format!(
-                                    "Delete all {} empty sessions permanently? Active conversations will be kept.",
-                                    empty_cnt
-                                )),
+                                .child(rust_i18n::t!("history.confirm_delete_empty_msg", count = empty_cnt).to_string()),
                         )
                         .child(
                             div()
@@ -442,7 +440,7 @@ impl Render for HistoryPage {
                                 .gap_2()
                                 .child(
                                     Button::new("hist-delete-empty-cancel")
-                                        .label("Cancel")
+                                        .label(rust_i18n::t!("history.cancel").to_string())
                                         .ghost()
                                         .small()
                                         .disabled(self.deleting)
@@ -456,9 +454,9 @@ impl Render for HistoryPage {
                                 .child(
                                     Button::new("hist-delete-empty-confirm")
                                         .label(if self.deleting {
-                                            "Deleting..."
+                                            rust_i18n::t!("history.deleting").to_string()
                                         } else {
-                                            "Confirm Delete Empty"
+                                            rust_i18n::t!("history.confirm_delete_empty").to_string()
                                         })
                                         .danger()
                                         .small()
@@ -524,19 +522,19 @@ impl Render for HistoryPage {
                                 (
                                     "hist-tab-all",
                                     None,
-                                    format!("All ({})", total_cnt),
+                                    rust_i18n::t!("history.tab_all", count = total_cnt).to_string(),
                                     HistoryFilterTab::All,
                                 ),
                                 (
                                     "hist-tab-active",
                                     Some(AssetIcon::MessageSquare),
-                                    format!("Active Conversations ({})", active_cnt),
+                                    rust_i18n::t!("history.tab_active", count = active_cnt).to_string(),
                                     HistoryFilterTab::Active,
                                 ),
                                 (
                                     "hist-tab-empty",
                                     None,
-                                    format!("Empty Stubs ({})", empty_cnt),
+                                    rust_i18n::t!("history.tab_empty", count = empty_cnt).to_string(),
                                     HistoryFilterTab::Empty,
                                 ),
                             ].into_iter().map(|(id, icon_opt, label, target)| {
@@ -581,7 +579,7 @@ impl Render for HistoryPage {
                             this.child(
                                 Button::new("hist-delete-empty-req")
                                     .icon(Icon::new(AssetIcon::Trash).xsmall())
-                                    .label(format!("Delete Empty ({})", empty_cnt))
+                                    .label(rust_i18n::t!("history.delete_empty_btn", count = empty_cnt).to_string())
                                     .secondary()
                                     .rounded(ButtonRounded::Size(px(999.)))
                                     .h(px(34.))
@@ -613,13 +611,13 @@ impl Render for HistoryPage {
                                         .text_sm()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("No Matching Sessions"),
+                                        .child(rust_i18n::t!("history.empty_title").to_string()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Start a conversation in Workstation or adjust your filter."),
+                                        .child(rust_i18n::t!("history.empty_desc").to_string()),
                                 ),
                         )
                     })
@@ -692,7 +690,7 @@ impl Render for HistoryPage {
                                     let confirming = pending_del.as_deref() == Some(sess.id.as_str());
                                     let is_editing = editing_id.as_deref() == Some(sess.id.as_str());
                                     let folder_label = if sess.directory.is_empty() {
-                                        "No Folder".to_string()
+                                        rust_i18n::t!("history.no_folder").to_string()
                                     } else {
                                         std::path::Path::new(&sess.directory)
                                             .file_name()
@@ -774,7 +772,7 @@ impl Render for HistoryPage {
                                                                             "hist-ren-save-{}",
                                                                             sess.id
                                                                         )))
-                                                                        .label("Save")
+                                                                        .label(rust_i18n::t!("history.save").to_string())
                                                                         .primary()
                                                                         .small()
                                                                         .rounded(ButtonRounded::Size(px(999.)))
@@ -789,7 +787,7 @@ impl Render for HistoryPage {
                                                                             "hist-ren-cancel-{}",
                                                                             sess.id
                                                                         )))
-                                                                        .label("Cancel")
+                                                                        .label(rust_i18n::t!("history.cancel").to_string())
                                                                         .ghost()
                                                                         .small()
                                                                         .rounded(ButtonRounded::Size(px(999.)))
@@ -846,7 +844,7 @@ impl Render for HistoryPage {
                                                             .font_medium()
                                                             .text_color(cx.theme().foreground)
                                                             .font_features(tabular_nums())
-                                                            .child(format!("{} msgs", sess.message_count)),
+                                                            .child(rust_i18n::t!("history.msgs_count", count = sess.message_count).to_string()),
                                                     )
                                                     .when(!confirming && !is_editing, |this| {
                                                         this.child(
@@ -858,7 +856,7 @@ impl Render for HistoryPage {
                                                             .ghost()
                                                             .small()
                                                             .rounded(ButtonRounded::Size(px(999.)))
-                                                            .tooltip("Rename Session")
+                                                            .tooltip(rust_i18n::t!("history.rename_session").to_string())
                                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                                 cx.stop_propagation();
                                                                 this.start_rename(
@@ -878,7 +876,7 @@ impl Render for HistoryPage {
                                                             .ghost()
                                                             .small()
                                                             .rounded(ButtonRounded::Size(px(999.)))
-                                                            .tooltip("Fork Session")
+                                                            .tooltip(rust_i18n::t!("history.fork_session").to_string())
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
                                                                 this.fork_session(sid_fork.clone(), cx);
@@ -893,7 +891,7 @@ impl Render for HistoryPage {
                                                             .ghost()
                                                             .small()
                                                             .rounded(ButtonRounded::Size(px(999.)))
-                                                            .tooltip("Delete Session")
+                                                            .tooltip(rust_i18n::t!("history.delete_session").to_string())
                                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                                 cx.stop_propagation();
                                                                 this.pending_delete_id = Some(sid_ask.clone());
@@ -907,7 +905,7 @@ impl Render for HistoryPage {
                                                                 "hist-del-ok-{}",
                                                                 sess.id
                                                             )))
-                                                            .label("Confirm")
+                                                            .label(rust_i18n::t!("history.confirm").to_string())
                                                             .danger()
                                                             .small()
                                                             .rounded(ButtonRounded::Size(px(999.)))

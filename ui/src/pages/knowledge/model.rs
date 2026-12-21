@@ -191,25 +191,25 @@ pub fn filter_graph_nodes<'a>(
     matched
 }
 
-pub fn relation_label(kind: &str) -> &'static str {
+pub fn relation_label(kind: &str) -> String {
     match kind.trim().to_ascii_lowercase().as_str() {
-        "calls" => "Calls",
-        "invokes" => "Invokes",
-        "emits" => "Sends event to",
-        "reads" => "Reads",
-        "renders" => "Renders in",
-        "event" => "Triggers",
-        "hosts" => "Contains",
-        "opens" => "Opens",
-        "feeds" => "Feeds data to",
-        "injects" => "Loads into",
-        "instructs" => "Rules for",
-        "references" => "References",
-        "logs" => "Logs to",
-        "imports" => "Imports",
-        "defines" => "Defines",
-        "uses" => "Uses",
-        _ => "Related to",
+        "calls" => rust_i18n::t!("knowledge.rel_calls").to_string(),
+        "invokes" => rust_i18n::t!("knowledge.rel_invokes").to_string(),
+        "emits" => rust_i18n::t!("knowledge.rel_emits").to_string(),
+        "reads" => rust_i18n::t!("knowledge.rel_reads").to_string(),
+        "renders" => rust_i18n::t!("knowledge.rel_renders").to_string(),
+        "event" => rust_i18n::t!("knowledge.rel_event").to_string(),
+        "hosts" => rust_i18n::t!("knowledge.rel_hosts").to_string(),
+        "opens" => rust_i18n::t!("knowledge.rel_opens").to_string(),
+        "feeds" => rust_i18n::t!("knowledge.rel_feeds").to_string(),
+        "injects" => rust_i18n::t!("knowledge.rel_injects").to_string(),
+        "instructs" => rust_i18n::t!("knowledge.rel_instructs").to_string(),
+        "references" => rust_i18n::t!("knowledge.rel_references").to_string(),
+        "logs" => rust_i18n::t!("knowledge.rel_logs").to_string(),
+        "imports" => rust_i18n::t!("knowledge.rel_imports").to_string(),
+        "defines" => rust_i18n::t!("knowledge.rel_defines").to_string(),
+        "uses" => rust_i18n::t!("knowledge.rel_uses").to_string(),
+        _ => rust_i18n::t!("knowledge.rel_default").to_string(),
     }
 }
 

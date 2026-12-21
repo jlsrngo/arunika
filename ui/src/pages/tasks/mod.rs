@@ -97,37 +97,56 @@ impl TasksBoardPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let workspace_path: SharedString = initial_workspace.unwrap_or_default().into();
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search agenda..."));
+        let search_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.search_placeholder").to_string())
+        });
         let search_sub = cx.subscribe(&search_input, |this, state, event, cx| {
             if let InputEvent::Change = event {
                 this.search_query = state.read(cx).value().to_string();
                 cx.notify();
             }
         });
-        let form_title = cx.new(|cx| InputState::new(window, cx).placeholder("Task title"));
+        let form_title = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.form_title").to_string())
+        });
         let form_desc = cx.new(|cx| {
-            let mut st = TextareaState::new(window, cx).placeholder("Notes or action checklist...");
+            let mut st = TextareaState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.form_desc").to_string());
             st.set_auto_grow(2, 6, cx);
             st
         });
-        let form_date =
-            cx.new(|cx| InputState::new(window, cx).placeholder("YYYY-MM-DD (optional)"));
-        let form_time = cx.new(|cx| InputState::new(window, cx).placeholder("HH:MM (optional)"));
-        let form_file =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Attached file path (optional)"));
-        let automation_form_name = cx
-            .new(|cx| InputState::new(window, cx).placeholder("e.g. Daily report summary"));
+        let form_date = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.form_date").to_string())
+        });
+        let form_time = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.form_time").to_string())
+        });
+        let form_file = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.form_file").to_string())
+        });
+        let automation_form_name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.auto_name_ph").to_string())
+        });
         let automation_form_prompt = cx.new(|cx| {
             let mut st = TextareaState::new(window, cx)
-                .placeholder("Prompt to run automatically on schedule...");
+                .placeholder(rust_i18n::t!("tasks.auto_prompt_ph").to_string());
             st.set_auto_grow(2, 6, cx);
             st
         });
-        let automation_form_directory =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Workspace folder path"));
-        let automation_form_custom_secs =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Seconds (min 60)"));
+        let automation_form_directory = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.auto_dir_ph").to_string())
+        });
+        let automation_form_custom_secs = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("tasks.auto_custom_secs_ph").to_string())
+        });
 
         let page = Self {
             engine,
@@ -258,7 +277,7 @@ impl TasksBoardPage {
     fn save_form(&mut self, cx: &mut Context<Self>) {
         let title = self.form_title.read(cx).value().trim().to_string();
         if title.is_empty() {
-            self.banner = Some((false, "Task title is required.".into()));
+            self.banner = Some((false, rust_i18n::t!("tasks.task_title_required").to_string().into()));
             cx.notify();
             return;
         }
@@ -298,7 +317,7 @@ impl TasksBoardPage {
         }
         self.show_form = false;
         self.editing_id = None;
-        self.banner = Some((true, "Task board saved.".into()));
+        self.banner = Some((true, rust_i18n::t!("tasks.task_board_saved").to_string().into()));
         self.persist_tasks(next, cx);
     }
 
@@ -365,7 +384,7 @@ impl TasksBoardPage {
                     Err(e) => {
                         page.banner = Some((
                             false,
-                            format!("Failed to load automations: {}", e).into(),
+                            rust_i18n::t!("tasks.load_auto_fail", err = e).to_string().into(),
                         ));
                     }
                 }
@@ -449,11 +468,11 @@ impl TasksBoardPage {
                         page.show_automation_form = false;
                         page.banner = Some((
                             true,
-                            format!("Created automation '{}'.", created_name).into(),
+                            rust_i18n::t!("tasks.created_auto", name = created_name).to_string().into(),
                         ));
                     }
                     Err(e) => {
-                        page.banner = Some((false, format!("Create failed: {}", e).into()));
+                        page.banner = Some((false, rust_i18n::t!("tasks.create_fail", err = e).to_string().into()));
                     }
                 }
                 cx.notify();
@@ -493,18 +512,20 @@ impl TasksBoardPage {
                         } else {
                             page.load_automations(cx);
                         }
+                        let state_word = if enabled {
+                            rust_i18n::t!("tasks.state_enabled").to_string()
+                        } else {
+                            rust_i18n::t!("tasks.state_paused").to_string()
+                        };
                         page.banner = Some((
                             true,
-                            format!(
-                                "{} automation '{}'.",
-                                if enabled { "Enabled" } else { "Paused" },
-                                name
-                            )
-                            .into(),
+                            rust_i18n::t!("tasks.toggle_ok", state = state_word, name = name)
+                                .to_string()
+                                .into(),
                         ));
                     }
                     Err(e) => {
-                        page.banner = Some((false, format!("Toggle failed: {}", e).into()));
+                        page.banner = Some((false, rust_i18n::t!("tasks.toggle_fail", err = e).to_string().into()));
                     }
                 }
                 cx.notify();
@@ -541,18 +562,18 @@ impl TasksBoardPage {
                             page.upsert_automation(item);
                             page.banner = Some((
                                 true,
-                                format!("Automation '{}' finished ({}).", name, status).into(),
+                                rust_i18n::t!("tasks.run_finished", name = name, status = status).to_string().into(),
                             ));
                         } else {
                             page.banner = Some((
                                 true,
-                                format!("Automation '{}' finished.", name).into(),
+                                rust_i18n::t!("tasks.run_finished_plain", name = name).to_string().into(),
                             ));
                             page.load_automations(cx);
                         }
                     }
                     Err(e) => {
-                        page.banner = Some((false, format!("Run failed: {}", e).into()));
+                        page.banner = Some((false, rust_i18n::t!("tasks.run_fail", err = e).to_string().into()));
                     }
                 }
                 cx.notify();
@@ -587,11 +608,11 @@ impl TasksBoardPage {
                         page.automations.retain(|a| a.id != id);
                         page.banner = Some((
                             true,
-                            format!("Deleted automation '{}'.", name).into(),
+                            rust_i18n::t!("tasks.deleted_auto", name = name).to_string().into(),
                         ));
                     }
                     Err(e) => {
-                        page.banner = Some((false, format!("Delete failed: {}", e).into()));
+                        page.banner = Some((false, rust_i18n::t!("tasks.delete_fail", err = e).to_string().into()));
                     }
                 }
                 cx.notify();
@@ -626,7 +647,7 @@ impl TasksBoardPage {
         let custom_active = self.automation_form_custom;
         interval_pills = interval_pills.child(
             Button::new("auto-int-custom")
-                .label("Custom")
+                .label(rust_i18n::t!("tasks.custom").to_string())
                 .with_variant(if custom_active {
                     gpui_kit::component::button::ButtonVariant::Secondary
                 } else {
@@ -654,7 +675,7 @@ impl TasksBoardPage {
                     .text_sm()
                     .font_semibold()
                     .text_color(cx.theme().foreground)
-                    .child("New Automation"),
+                    .child(rust_i18n::t!("tasks.new_automation").to_string()),
             )
             .child(
                 div()
@@ -664,7 +685,7 @@ impl TasksBoardPage {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Name"),
+                            .child(rust_i18n::t!("tasks.label_name").to_string()),
                     )
                     .child(Input::new(&self.automation_form_name).small()),
             )
@@ -676,7 +697,7 @@ impl TasksBoardPage {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Prompt"),
+                            .child(rust_i18n::t!("tasks.label_prompt").to_string()),
                     )
                     .child(Textarea::new(&self.automation_form_prompt).small()),
             )
@@ -688,7 +709,7 @@ impl TasksBoardPage {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Workspace Folder"),
+                            .child(rust_i18n::t!("tasks.label_folder").to_string()),
                     )
                     .child(Input::new(&self.automation_form_directory).small()),
             )
@@ -700,7 +721,7 @@ impl TasksBoardPage {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Interval (minimum 60 seconds)"),
+                            .child(rust_i18n::t!("tasks.label_interval").to_string()),
                     )
                     .child(
                         div()
@@ -735,7 +756,7 @@ impl TasksBoardPage {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Enable schedule immediately"),
+                            .child(rust_i18n::t!("tasks.enable_immediately").to_string()),
                     ),
             )
             .child(
@@ -745,7 +766,7 @@ impl TasksBoardPage {
                     .gap_2()
                     .child(
                         Button::new("automation-form-cancel")
-                            .label("Cancel")
+                            .label(rust_i18n::t!("tasks.cancel").to_string())
                             .ghost()
                             .small()
                             .rounded(ButtonRounded::Size(px(999.)))
@@ -759,9 +780,9 @@ impl TasksBoardPage {
                         Button::new("automation-form-save")
                             .icon(Icon::new(IconName::Check).xsmall())
                             .label(if self.automation_saving {
-                                "Creating..."
+                                rust_i18n::t!("tasks.creating").to_string()
                             } else {
-                                "Create Automation"
+                                rust_i18n::t!("tasks.create_automation").to_string()
                             })
                             .primary()
                             .small()
@@ -809,7 +830,7 @@ impl TasksBoardPage {
         let prompt_snippet = format_last_output_snippet(Some(&item.prompt), 180);
         let output_snippet = format_last_output_snippet(item.last_output.as_deref(), 260);
         let dir_display = if item.directory.trim().is_empty() {
-            "Active workspace".to_string()
+            rust_i18n::t!("tasks.active_workspace").to_string()
         } else {
             item.directory.clone()
         };
@@ -854,10 +875,7 @@ impl TasksBoardPage {
                                     .font_medium()
                                     .text_color(cx.theme().secondary_foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!(
-                                        "Every {}",
-                                        format_interval_label(item.interval_secs)
-                                    )),
+                                    .child(rust_i18n::t!("tasks.every_interval", interval = format_interval_label(item.interval_secs)).to_string()),
                             )
                             .child(
                                 div()
@@ -902,7 +920,11 @@ impl TasksBoardPage {
                                     idx
                                 )))
                                 .icon(Icon::new(IconName::Play).xsmall())
-                                .label(if running { "Running..." } else { "Run Now" })
+                                .label(if running {
+                                    rust_i18n::t!("tasks.running").to_string()
+                                } else {
+                                    rust_i18n::t!("tasks.run_now").to_string()
+                                })
                                 .secondary()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -918,7 +940,7 @@ impl TasksBoardPage {
                                     idx
                                 )))
                                 .icon(Icon::new(IconName::Delete).xsmall())
-                                .label("Delete")
+                                .label(rust_i18n::t!("tasks.delete").to_string())
                                 .secondary()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -944,7 +966,7 @@ impl TasksBoardPage {
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_color(cx.theme().muted_foreground)
                     .truncate()
-                    .child(format!("Folder: {}", dir_display)),
+                    .child(rust_i18n::t!("tasks.folder_prefix", dir = dir_display).to_string()),
             )
             .child(
                 div()
@@ -955,8 +977,8 @@ impl TasksBoardPage {
                     .text_size(px(11.))
                     .text_color(cx.theme().muted_foreground)
                     .font_features(tabular_nums())
-                    .child(format!("Last run: {}", last_label))
-                    .child(format!("Next run: {}", next_label)),
+                    .child(rust_i18n::t!("tasks.last_run", val = last_label).to_string())
+                    .child(rust_i18n::t!("tasks.next_run", val = next_label).to_string()),
             );
         if !output_snippet.is_empty() {
             card = card.child(
@@ -988,7 +1010,7 @@ impl TasksBoardPage {
                         div()
                             .text_xs()
                             .text_color(cx.theme().foreground)
-                            .child(format!("Delete automation '{}'?", item.name)),
+                            .child(rust_i18n::t!("tasks.confirm_delete_auto", name = item.name).to_string()),
                     )
                     .child(
                         div()
@@ -1000,7 +1022,7 @@ impl TasksBoardPage {
                                     "automation-delete-cancel-{}",
                                     idx
                                 )))
-                                .label("Cancel")
+                                .label(rust_i18n::t!("tasks.cancel").to_string())
                                 .ghost()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -1015,7 +1037,7 @@ impl TasksBoardPage {
                                     "automation-delete-confirm-{}",
                                     idx
                                 )))
-                                .label("Confirm Delete")
+                                .label(rust_i18n::t!("tasks.confirm_delete").to_string())
                                 .danger()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -1057,13 +1079,13 @@ impl TasksBoardPage {
                                     .text_sm()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Scheduled Automations"),
+                                    .child(rust_i18n::t!("tasks.scheduled_title").to_string()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Run prompts automatically on a recurring interval. Minimum interval is 60 seconds."),
+                                    .child(rust_i18n::t!("tasks.scheduled_desc").to_string()),
                             ),
                     )
                     .child(
@@ -1078,7 +1100,7 @@ impl TasksBoardPage {
                             .font_medium()
                             .text_color(cx.theme().secondary_foreground)
                             .font_features(tabular_nums())
-                            .child(format!("{} Active / {} Total", enabled_count, total_count)),
+                            .child(rust_i18n::t!("tasks.active_total", active = enabled_count, total = total_count).to_string()),
                     ),
             );
         if self.show_automation_form {
@@ -1106,14 +1128,14 @@ impl TasksBoardPage {
                             .text_sm()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child("Automation Queue"),
+                            .child(rust_i18n::t!("tasks.queue_title").to_string()),
                     )
                     .when(self.automations_loading, |d| {
                         d.child(
                             div()
                                 .text_size(px(11.))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Loading schedules..."),
+                                .child(rust_i18n::t!("tasks.loading_schedules").to_string()),
                         )
                     }),
             );
@@ -1134,9 +1156,9 @@ impl TasksBoardPage {
                             .text_color(cx.theme().muted_foreground)
                             .text_center()
                             .child(if self.automations_loading {
-                                "Loading scheduled automations..."
+                                rust_i18n::t!("tasks.loading_automations").to_string()
                             } else {
-                                "No automations scheduled yet. Use New Automation to schedule a recurring prompt."
+                                rust_i18n::t!("tasks.empty_automations").to_string()
                             }),
                     ),
             );
@@ -1200,7 +1222,7 @@ impl TasksBoardPage {
                             .gap_1()
                             .child(
                                 Button::new(SharedString::from(format!("task-edit-{}", task.id)))
-                                    .label("Edit")
+                                    .label(rust_i18n::t!("tasks.edit").to_string())
                                     .ghost()
                                     .xsmall()
                                     .rounded(ButtonRounded::Size(px(999.)))
@@ -1312,13 +1334,14 @@ impl TasksBoardPage {
                 .border_color(cx.theme().border)
                 .child(
                     Button::new(SharedString::from(format!("task-addsub-{}", task.id)))
-                        .label("+ Check")
+                        .label(rust_i18n::t!("tasks.add_check").to_string())
                         .ghost()
                         .xsmall()
                         .rounded(ButtonRounded::Size(px(999.)))
                         .px_2p5()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.add_quick_subtask(&tid_sub, "Verify document", cx);
+                            let label = rust_i18n::t!("tasks.verify_doc").to_string();
+                            this.add_quick_subtask(&tid_sub, &label, cx);
                         })),
                 )
                 .child(
@@ -1328,7 +1351,7 @@ impl TasksBoardPage {
                         .when(task.column_id != "inprogress" && task.column_id != "done", |this| {
                             this.child(
                                 Button::new(SharedString::from(format!("task-start-{}", task.id)))
-                                    .label("Start")
+                                    .label(rust_i18n::t!("tasks.start").to_string())
                                     .secondary()
                                     .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
@@ -1342,9 +1365,9 @@ impl TasksBoardPage {
                             Button::new(SharedString::from(format!("task-done-{}", task.id)))
                                 .icon(Icon::new(IconName::Check).xsmall())
                                 .label(if task.column_id == "done" {
-                                    "Restore"
+                                    rust_i18n::t!("tasks.restore").to_string()
                                 } else {
-                                    "Done"
+                                    rust_i18n::t!("tasks.done").to_string()
                                 })
                                 .secondary()
                                 .small()
@@ -1372,7 +1395,7 @@ impl Render for TasksBoardPage {
         };
         let total_count = self.tasks.len();
         let ws_display: SharedString = if self.workspace_path.as_ref().trim().is_empty() {
-            "No workspace selected".into()
+            rust_i18n::t!("tasks.no_workspace").to_string().into()
         } else {
             self.workspace_path.clone()
         };
@@ -1434,11 +1457,11 @@ impl Render for TasksBoardPage {
                                                     .font_semibold()
                                                     .text_color(cx.theme().foreground)
                                                     .child(if is_schedules {
-                                                        "Automation Schedules"
+                                                        rust_i18n::t!("tasks.title_schedules").to_string()
                                                     } else if showing_completed {
-                                                        "Agenda History"
+                                                        rust_i18n::t!("tasks.title_history").to_string()
                                                     } else {
-                                                        "Operational Agenda"
+                                                        rust_i18n::t!("tasks.title_agenda").to_string()
                                                     }),
                                             )
                                             .child(
@@ -1452,9 +1475,9 @@ impl Render for TasksBoardPage {
                                                     .text_color(cx.theme().secondary_foreground)
                                                     .font_features(tabular_nums())
                                                     .child(if is_schedules {
-                                                        format!("{} Schedules", self.automations.len())
+                                                        rust_i18n::t!("tasks.count_schedules", count = self.automations.len()).to_string()
                                                     } else {
-                                                        format!("{} Tasks", total_count)
+                                                        rust_i18n::t!("tasks.count_tasks", count = total_count).to_string()
                                                     }),
                                             ),
                                     )
@@ -1479,8 +1502,8 @@ impl Render for TasksBoardPage {
                             .border_color(cx.theme().border)
                             .flex_shrink_0()
                             .children([
-                                ("tasks-tab-agenda", "Agenda", TasksTab::Agenda),
-                                ("tasks-tab-schedules", "Schedules", TasksTab::Schedules),
+                                ("tasks-tab-agenda", rust_i18n::t!("tasks.tab_agenda").to_string(), TasksTab::Agenda),
+                                ("tasks-tab-schedules", rust_i18n::t!("tasks.tab_schedules").to_string(), TasksTab::Schedules),
                             ].into_iter().map(|(id, label, target)| {
                                 let active = self.active_tab == target;
                                 div()
@@ -1572,9 +1595,9 @@ impl Render for TasksBoardPage {
                                     .border_1()
                                     .border_color(cx.theme().border)
                                     .children([
-                                        ("tasks-flt-all", "All", AgendaFilter::All),
-                                        ("tasks-flt-active", "Active", AgendaFilter::Active),
-                                        ("tasks-flt-done", "Completed", AgendaFilter::Completed),
+                                        ("tasks-flt-all", rust_i18n::t!("tasks.flt_all").to_string(), AgendaFilter::All),
+                                        ("tasks-flt-active", rust_i18n::t!("tasks.flt_active").to_string(), AgendaFilter::Active),
+                                        ("tasks-flt-done", rust_i18n::t!("tasks.flt_done").to_string(), AgendaFilter::Completed),
                                     ].into_iter().map(|(id, label, target)| {
                                         let active = self.agenda_filter == target;
                                         div()
@@ -1617,7 +1640,7 @@ impl Render for TasksBoardPage {
                                 icon_pill_button(
                                     "tasks-refresh",
                                     IconName::RefreshCw,
-                                    "Refresh Tasks",
+                                    rust_i18n::t!("tasks.refresh_tasks").to_string(),
                                 )
                                     .w(px(36.))
                                     .h(px(36.))
@@ -1628,7 +1651,11 @@ impl Render for TasksBoardPage {
                             .child(
                                 Button::new("tasks-toggle-history")
                                     .icon(Icon::new(AssetIcon::Clock).xsmall())
-                                    .label(if showing_completed { "Board" } else { "History" })
+                                    .label(if showing_completed {
+                                        rust_i18n::t!("tasks.board").to_string()
+                                    } else {
+                                        rust_i18n::t!("tasks.history").to_string()
+                                    })
                                     .secondary()
                                     .h(px(36.))
                                     .px_4()
@@ -1647,7 +1674,7 @@ impl Render for TasksBoardPage {
                             .child(
                                 Button::new("tasks-new")
                                     .icon(Icon::new(IconName::Plus).xsmall())
-                                    .label("New Agenda")
+                                    .label(rust_i18n::t!("tasks.new_agenda").to_string())
                                     .with_variant(if self.show_form {
                                         gpui_kit::component::button::ButtonVariant::Secondary
                                     } else {
@@ -1676,7 +1703,7 @@ impl Render for TasksBoardPage {
                                         .w(px(36.))
                                         .h(px(36.))
                                         .rounded(ButtonRounded::Size(px(999.)))
-                                        .tooltip("Refresh Schedules")
+                                        .tooltip(rust_i18n::t!("tasks.refresh_schedules").to_string())
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.load_automations(cx);
                                         })),
@@ -1685,9 +1712,9 @@ impl Render for TasksBoardPage {
                                     Button::new("automation-new")
                                         .icon(Icon::new(IconName::Plus).xsmall())
                                         .label(if self.show_automation_form {
-                                            "Close Form"
+                                            rust_i18n::t!("tasks.close_form").to_string()
                                         } else {
-                                            "New Automation"
+                                            rust_i18n::t!("tasks.new_automation").to_string()
                                         })
                                         .with_variant(if self.show_automation_form {
                                             gpui_kit::component::button::ButtonVariant::Secondary
@@ -1741,11 +1768,18 @@ impl Render for TasksBoardPage {
             .when(self.active_tab == TasksTab::Agenda && self.show_form, |this| {
                 let mut col_pills = div().h_flex().gap_1();
                 for (cid, label) in active_columns() {
+                    let col_label = match *cid {
+                        "overdue" => rust_i18n::t!("tasks.col_overdue").to_string(),
+                        "today" => rust_i18n::t!("tasks.col_today").to_string(),
+                        "inprogress" => rust_i18n::t!("tasks.col_inprogress").to_string(),
+                        "upcoming" => rust_i18n::t!("tasks.col_upcoming").to_string(),
+                        _ => (*label).to_string(),
+                    };
                     let active = self.form_column == *cid;
                     let col_id = (*cid).to_string();
                     col_pills = col_pills.child(
                         Button::new(SharedString::from(format!("task-col-{}", cid)))
-                            .label(*label)
+                            .label(col_label)
                             .with_variant(if active {
                                 gpui_kit::component::button::ButtonVariant::Secondary
                             } else {
@@ -1780,9 +1814,9 @@ impl Render for TasksBoardPage {
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
                                         .child(if self.editing_id.is_some() {
-                                            "Edit Task"
+                                            rust_i18n::t!("tasks.edit_task").to_string()
                                         } else {
-                                            "New Task"
+                                            rust_i18n::t!("tasks.new_task").to_string()
                                         }),
                                 )
                                 .child(col_pills),
@@ -1804,7 +1838,7 @@ impl Render for TasksBoardPage {
                                 .gap_2()
                                 .child(
                                     Button::new("task-form-cancel")
-                                        .label("Cancel")
+                                        .label(rust_i18n::t!("tasks.cancel").to_string())
                                         .ghost()
                                         .small()
                                         .rounded(ButtonRounded::Size(px(999.)))
@@ -1818,7 +1852,7 @@ impl Render for TasksBoardPage {
                                 .child(
                                     Button::new("task-form-save")
                                         .icon(Icon::new(IconName::Check).xsmall())
-                                        .label("Save Task")
+                                        .label(rust_i18n::t!("tasks.save_task").to_string())
                                         .primary()
                                         .small()
                                         .rounded(ButtonRounded::Size(px(999.)))
@@ -1852,7 +1886,13 @@ impl Render for TasksBoardPage {
             .when(self.active_tab == TasksTab::Agenda && !showing_completed, |this| {
                 let mut board = div().h_flex().flex_1().min_w_0().min_h_0().gap_3().overflow_x_scrollbar();
                 for (cid, title) in active_columns() {
-                    let display_title = if *cid == "upcoming" { "Incoming" } else { *title };
+                    let display_title = match *cid {
+                        "overdue" => rust_i18n::t!("tasks.col_overdue").to_string(),
+                        "today" => rust_i18n::t!("tasks.col_today").to_string(),
+                        "inprogress" => rust_i18n::t!("tasks.col_inprogress").to_string(),
+                        "upcoming" => rust_i18n::t!("tasks.col_incoming").to_string(),
+                        _ => (*title).to_string(),
+                    };
                     let dot_color = match *cid {
                         "overdue" => cx.theme().danger,
                         "today" => cx.theme().foreground,
@@ -1884,12 +1924,12 @@ impl Render for TasksBoardPage {
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .text_center()
-                                        .child("No agenda scheduled for this section"),
+                                        .child(rust_i18n::t!("tasks.empty_column").to_string()),
                                 )
                                 .child(
                                     Button::new(SharedString::from(format!("col-empty-add-{}", cid)))
                                         .icon(Icon::new(IconName::Plus).xsmall())
-                                        .label("Create Agenda")
+                                        .label(rust_i18n::t!("tasks.create_agenda").to_string())
                                         .ghost()
                                         .small()
                                         .rounded(ButtonRounded::Size(px(999.)))
