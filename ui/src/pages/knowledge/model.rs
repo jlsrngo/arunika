@@ -12,10 +12,20 @@ pub enum KnowledgeViewMode {
     Memory,
 }
 
+fn default_edge_confidence() -> String {
+    "extracted".to_string()
+}
+
+fn default_edge_origin() -> String {
+    "parser".to_string()
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphNodeView {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub display_label: String,
     pub kind: String,
     pub path: String,
     pub line: usize,
@@ -24,12 +34,28 @@ pub struct GraphNodeView {
     pub degree: usize,
 }
 
+impl GraphNodeView {
+    pub fn effective_label(&self) -> &str {
+        if self.display_label.is_empty() {
+            &self.label
+        } else {
+            &self.display_label
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GraphEdgeView {
     pub source: String,
     pub target: String,
     pub kind: String,
     pub weight: f32,
+    #[serde(default = "default_edge_confidence")]
+    pub confidence: String,
+    #[serde(default = "default_edge_origin")]
+    pub origin: String,
+    #[serde(default)]
+    pub evidence: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,10 +65,36 @@ pub struct GraphClusterView {
     pub node_count: usize,
     pub top_nodes: Vec<String>,
     pub summary: String,
+    #[serde(default)]
+    pub is_unconnected: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphMetaStatsView {
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub skipped_files: Vec<String>,
+    #[serde(default)]
+    pub ambiguous_calls: usize,
+    #[serde(default)]
+    pub orphan_count: usize,
+    #[serde(default)]
+    pub orphan_pct: u32,
+    #[serde(default)]
+    pub cluster_algo: String,
+    #[serde(default)]
+    pub max_files: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GraphSnapshot {
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub arunika_version: String,
+    #[serde(default)]
+    pub generated_at_ms: u64,
     pub workspace_root: String,
     pub nodes: Vec<GraphNodeView>,
     pub edges: Vec<GraphEdgeView>,
@@ -50,6 +102,8 @@ pub struct GraphSnapshot {
     pub god_nodes: Vec<String>,
     pub orphan_nodes: Vec<String>,
     pub summary_report: String,
+    #[serde(default)]
+    pub meta: GraphMetaStatsView,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -141,8 +195,25 @@ pub fn parse_graph_snapshot(val: &Value) -> GraphSnapshot {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    let version = root.get("version").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
+    let arunika_version = root
+        .get("arunika_version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let generated_at_ms = root
+        .get("generated_at_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let meta = root
+        .get("meta")
+        .and_then(|v| serde_json::from_value::<GraphMetaStatsView>(v.clone()).ok())
+        .unwrap_or_default();
 
     GraphSnapshot {
+        version,
+        arunika_version,
+        generated_at_ms,
         workspace_root,
         nodes,
         edges,
@@ -150,6 +221,7 @@ pub fn parse_graph_snapshot(val: &Value) -> GraphSnapshot {
         god_nodes,
         orphan_nodes,
         summary_report,
+        meta,
     }
 }
 
@@ -513,6 +585,39 @@ mod tests {
     }
 
     #[test]
+    fn parse_graph_snapshot_supports_v1_defaults_and_v2_metadata() {
+        let v1 = serde_json::json!({
+            "workspace_root": "/ws",
+            "nodes": [{ "id": "a", "label": "a.rs", "kind": "code", "path": "a.rs", "line": 1, "cluster": 0, "summary": "", "degree": 1 }],
+            "edges": [{ "source": "a", "target": "b", "kind": "imports", "weight": 1.0 }],
+            "clusters": []
+        });
+        let s1 = parse_graph_snapshot(&v1);
+        assert_eq!(s1.edges[0].confidence, "extracted");
+        assert_eq!(s1.edges[0].origin, "parser");
+        assert_eq!(s1.edges[0].evidence, None);
+
+        let v2 = serde_json::json!({
+            "version": 2,
+            "arunika_version": "0.1.0",
+            "workspace_root": "/ws",
+            "nodes": [{ "id": "a", "label": "a.rs", "display_label": "a.rs · src", "kind": "code", "path": "src/a.rs", "line": 1, "cluster": 0, "summary": "", "degree": 1 }],
+            "edges": [{ "source": "a", "target": "b", "kind": "calls", "weight": 0.8, "confidence": "inferred", "origin": "resolver", "evidence": "foo()" }],
+            "clusters": [{ "id": 0, "label": "Tanpa relasi", "node_count": 1, "top_nodes": [], "summary": "", "is_unconnected": true }],
+            "meta": { "truncated": true, "ambiguous_calls": 3, "orphan_count": 1, "orphan_pct": 100 }
+        });
+        let s2 = parse_graph_snapshot(&v2);
+        assert_eq!(s2.version, 2);
+        assert_eq!(s2.nodes[0].effective_label(), "a.rs · src");
+        assert_eq!(s2.edges[0].confidence, "inferred");
+        assert_eq!(s2.edges[0].origin, "resolver");
+        assert_eq!(s2.edges[0].evidence.as_deref(), Some("foo()"));
+        assert!(s2.clusters[0].is_unconnected);
+        assert!(s2.meta.truncated);
+        assert_eq!(s2.meta.ambiguous_calls, 3);
+    }
+
+    #[test]
     fn dense_single_cluster_layout_has_no_overlapping_nodes() {
         let nodes: Vec<GraphNodeView> = (0..28)
             .map(|i| GraphNodeView {
@@ -524,6 +629,7 @@ mod tests {
                 cluster: 0,
                 summary: String::new(),
                 degree: if i == 0 { 12 } else { 1 },
+                ..Default::default()
             })
             .collect();
         let refs: Vec<&GraphNodeView> = nodes.iter().collect();
@@ -545,41 +651,43 @@ mod tests {
 
 pub fn build_sample_graph() -> GraphSnapshot {
     let nodes = vec![
-        GraphNodeView { id: "n1".into(), label: "agent_turn/mod.rs".into(), kind: "code".into(), path: "core/arunika-llm-runtime/src/session/agent_turn/mod.rs".into(), line: 1, cluster: 0, summary: "Main LLM turn loop, retries, compaction, and tool execution.".into(), degree: 4 },
-        GraphNodeView { id: "n2".into(), label: "context.rs".into(), kind: "code".into(), path: "core/arunika-llm-runtime/src/session/agent_turn/context.rs".into(), line: 15, cluster: 0, summary: "Assembles system prompt, env, memory, and instruction deltas.".into(), degree: 3 },
-        GraphNodeView { id: "n3".into(), label: "instruction_delta.rs".into(), kind: "symbol".into(), path: "core/arunika-llm-runtime/src/session/instruction_delta.rs".into(), line: 16, cluster: 0, summary: "SHA-256 delta hashing for dynamic context blocks.".into(), degree: 2 },
-        GraphNodeView { id: "n4".into(), label: "base.txt".into(), kind: "doc".into(), path: "core/arunika-llm-runtime/src/session/prompt/base.txt".into(), line: 1, cluster: 0, summary: "Unified Arunika base system prompt for all models.".into(), degree: 2 },
-        GraphNodeView { id: "n5".into(), label: "open_app.rs".into(), kind: "code".into(), path: "core/arunika-tool-runtime/src/open_app.rs".into(), line: 39, cluster: 1, summary: "Launches GridCraft, WordCraft, PdfCraft, and DeckCraft.".into(), degree: 3 },
-        GraphNodeView { id: "n6".into(), label: "ui_mapper.rs".into(), kind: "code".into(), path: "core/arunika-engine/src/session/ui_mapper.rs".into(), line: 401, cluster: 1, summary: "Maps tool steps with input/output JSON for the chat UI.".into(), degree: 3 },
-        GraphNodeView { id: "n7".into(), label: "chat/mod.rs".into(), kind: "code".into(), path: "ui/src/panels/chat/mod.rs".into(), line: 1, cluster: 1, summary: "GPUI chat panel with collapsible tool steps and scrollbar.".into(), degree: 3 },
-        GraphNodeView { id: "n8".into(), label: "shell/mod.rs".into(), kind: "code".into(), path: "ui/src/shell/mod.rs".into(), line: 684, cluster: 1, summary: "Workstation shell listening for open_document_app events.".into(), degree: 2 },
-        GraphNodeView { id: "n9".into(), label: "daily_report.xlsx".into(), kind: "data".into(), path: "workspace/daily_report.xlsx".into(), line: 1, cluster: 2, summary: "Daily revenue spreadsheet edited via GridCraft / excel_com.".into(), degree: 2 },
-        GraphNodeView { id: "n10".into(), label: "invoices_2026.pdf".into(), kind: "doc".into(), path: "workspace/invoices_2026.pdf".into(), line: 1, cluster: 2, summary: "Monthly vendor invoices analyzed via PdfCraft.".into(), degree: 2 },
-        GraphNodeView { id: "n11".into(), label: "MEMORY.md".into(), kind: "doc".into(), path: ".arunika/MEMORY.md".into(), line: 1, cluster: 2, summary: "Curated workspace memory injected into system prompt.".into(), degree: 2 },
-        GraphNodeView { id: "n12".into(), label: "AGENTS.md".into(), kind: "doc".into(), path: "AGENTS.md".into(), line: 1, cluster: 2, summary: "Repository rules and zero-comment guidelines.".into(), degree: 1 },
+        GraphNodeView { id: "n1".into(), label: "agent_turn/mod.rs".into(), kind: "code".into(), path: "core/arunika-llm-runtime/src/session/agent_turn/mod.rs".into(), line: 1, cluster: 0, summary: "Main LLM turn loop, retries, compaction, and tool execution.".into(), degree: 4, ..Default::default() },
+        GraphNodeView { id: "n2".into(), label: "context.rs".into(), kind: "code".into(), path: "core/arunika-llm-runtime/src/session/agent_turn/context.rs".into(), line: 15, cluster: 0, summary: "Assembles system prompt, env, memory, and instruction deltas.".into(), degree: 3, ..Default::default() },
+        GraphNodeView { id: "n3".into(), label: "instruction_delta.rs".into(), kind: "symbol".into(), path: "core/arunika-llm-runtime/src/session/instruction_delta.rs".into(), line: 16, cluster: 0, summary: "SHA-256 delta hashing for dynamic context blocks.".into(), degree: 2, ..Default::default() },
+        GraphNodeView { id: "n4".into(), label: "base.txt".into(), kind: "doc".into(), path: "core/arunika-llm-runtime/src/session/prompt/base.txt".into(), line: 1, cluster: 0, summary: "Unified Arunika base system prompt for all models.".into(), degree: 2, ..Default::default() },
+        GraphNodeView { id: "n5".into(), label: "open_app.rs".into(), kind: "code".into(), path: "core/arunika-tool-runtime/src/open_app.rs".into(), line: 39, cluster: 1, summary: "Launches GridCraft, WordCraft, PdfCraft, and DeckCraft.".into(), degree: 3, ..Default::default() },
+        GraphNodeView { id: "n6".into(), label: "ui_mapper.rs".into(), kind: "code".into(), path: "core/arunika-engine/src/session/ui_mapper.rs".into(), line: 401, cluster: 1, summary: "Maps tool steps with input/output JSON for the chat UI.".into(), degree: 3, ..Default::default() },
+        GraphNodeView { id: "n7".into(), label: "chat/mod.rs".into(), kind: "code".into(), path: "ui/src/panels/chat/mod.rs".into(), line: 1, cluster: 1, summary: "GPUI chat panel with collapsible tool steps and scrollbar.".into(), degree: 3, ..Default::default() },
+        GraphNodeView { id: "n8".into(), label: "shell/mod.rs".into(), kind: "code".into(), path: "ui/src/shell/mod.rs".into(), line: 684, cluster: 1, summary: "Workstation shell listening for open_document_app events.".into(), degree: 2, ..Default::default() },
+        GraphNodeView { id: "n9".into(), label: "daily_report.xlsx".into(), kind: "data".into(), path: "workspace/daily_report.xlsx".into(), line: 1, cluster: 2, summary: "Daily revenue spreadsheet edited via GridCraft / excel_com.".into(), degree: 2, ..Default::default() },
+        GraphNodeView { id: "n10".into(), label: "invoices_2026.pdf".into(), kind: "doc".into(), path: "workspace/invoices_2026.pdf".into(), line: 1, cluster: 2, summary: "Monthly vendor invoices analyzed via PdfCraft.".into(), degree: 2, ..Default::default() },
+        GraphNodeView { id: "n11".into(), label: "MEMORY.md".into(), kind: "doc".into(), path: ".arunika/MEMORY.md".into(), line: 1, cluster: 2, summary: "Curated workspace memory injected into system prompt.".into(), degree: 2, ..Default::default() },
+        GraphNodeView { id: "n12".into(), label: "AGENTS.md".into(), kind: "doc".into(), path: "AGENTS.md".into(), line: 1, cluster: 2, summary: "Repository rules and zero-comment guidelines.".into(), degree: 1, ..Default::default() },
     ];
     let edges = vec![
-        GraphEdgeView { source: "n1".into(), target: "n2".into(), kind: "calls".into(), weight: 1.0 },
-        GraphEdgeView { source: "n2".into(), target: "n3".into(), kind: "calls".into(), weight: 1.0 },
-        GraphEdgeView { source: "n2".into(), target: "n4".into(), kind: "reads".into(), weight: 0.9 },
-        GraphEdgeView { source: "n1".into(), target: "n5".into(), kind: "invokes".into(), weight: 0.8 },
-        GraphEdgeView { source: "n1".into(), target: "n6".into(), kind: "emits".into(), weight: 0.9 },
-        GraphEdgeView { source: "n6".into(), target: "n7".into(), kind: "renders".into(), weight: 1.0 },
-        GraphEdgeView { source: "n5".into(), target: "n8".into(), kind: "event".into(), weight: 1.0 },
-        GraphEdgeView { source: "n8".into(), target: "n7".into(), kind: "hosts".into(), weight: 0.7 },
-        GraphEdgeView { source: "n5".into(), target: "n9".into(), kind: "opens".into(), weight: 0.8 },
-        GraphEdgeView { source: "n10".into(), target: "n9".into(), kind: "feeds".into(), weight: 0.9 },
-        GraphEdgeView { source: "n11".into(), target: "n2".into(), kind: "injects".into(), weight: 1.0 },
-        GraphEdgeView { source: "n12".into(), target: "n2".into(), kind: "instructs".into(), weight: 0.8 },
-        GraphEdgeView { source: "n4".into(), target: "n11".into(), kind: "references".into(), weight: 0.6 },
-        GraphEdgeView { source: "n10".into(), target: "n6".into(), kind: "logs".into(), weight: 0.5 },
+        GraphEdgeView { source: "n1".into(), target: "n2".into(), kind: "calls".into(), weight: 1.0, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n2".into(), target: "n3".into(), kind: "calls".into(), weight: 1.0, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n2".into(), target: "n4".into(), kind: "reads".into(), weight: 0.9, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n1".into(), target: "n5".into(), kind: "invokes".into(), weight: 0.8, confidence: "inferred".into(), origin: "resolver".into(), evidence: None },
+        GraphEdgeView { source: "n1".into(), target: "n6".into(), kind: "emits".into(), weight: 0.9, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n6".into(), target: "n7".into(), kind: "renders".into(), weight: 1.0, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n5".into(), target: "n8".into(), kind: "event".into(), weight: 1.0, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n8".into(), target: "n7".into(), kind: "hosts".into(), weight: 0.7, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n5".into(), target: "n9".into(), kind: "opens".into(), weight: 0.8, confidence: "inferred".into(), origin: "resolver".into(), evidence: None },
+        GraphEdgeView { source: "n10".into(), target: "n9".into(), kind: "feeds".into(), weight: 0.9, confidence: "inferred".into(), origin: "resolver".into(), evidence: None },
+        GraphEdgeView { source: "n11".into(), target: "n2".into(), kind: "injects".into(), weight: 1.0, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n12".into(), target: "n2".into(), kind: "instructs".into(), weight: 0.8, confidence: "extracted".into(), origin: "parser".into(), evidence: None },
+        GraphEdgeView { source: "n4".into(), target: "n11".into(), kind: "references".into(), weight: 0.6, confidence: "inferred".into(), origin: "resolver".into(), evidence: None },
+        GraphEdgeView { source: "n10".into(), target: "n6".into(), kind: "logs".into(), weight: 0.5, confidence: "inferred".into(), origin: "resolver".into(), evidence: None },
     ];
     let clusters = vec![
-        GraphClusterView { id: 0, label: "Prompt & Context".into(), node_count: 4, top_nodes: vec!["agent_turn/mod.rs".into(), "context.rs".into()], summary: "System prompt assembly, SHA-256 deltas, and base rules.".into() },
-        GraphClusterView { id: 1, label: "UI & Document Apps".into(), node_count: 4, top_nodes: vec!["open_app.rs".into(), "ui_mapper.rs".into(), "chat/mod.rs".into()], summary: "Tool step mapping and Center Panel launching.".into() },
-        GraphClusterView { id: 2, label: "Docs & Memory".into(), node_count: 4, top_nodes: vec!["daily_report.xlsx".into(), "MEMORY.md".into()], summary: "Workspace documents, invoices, and curated memory files.".into() },
+        GraphClusterView { id: 0, label: "Prompt & Context".into(), node_count: 4, top_nodes: vec!["agent_turn/mod.rs".into(), "context.rs".into()], summary: "System prompt assembly, SHA-256 deltas, and base rules.".into(), is_unconnected: false },
+        GraphClusterView { id: 1, label: "UI & Document Apps".into(), node_count: 4, top_nodes: vec!["open_app.rs".into(), "ui_mapper.rs".into(), "chat/mod.rs".into()], summary: "Tool step mapping and Center Panel launching.".into(), is_unconnected: false },
+        GraphClusterView { id: 2, label: "Docs & Memory".into(), node_count: 4, top_nodes: vec!["daily_report.xlsx".into(), "MEMORY.md".into()], summary: "Workspace documents, invoices, and curated memory files.".into(), is_unconnected: false },
     ];
     GraphSnapshot {
+        version: 2,
+        arunika_version: "0.1.0".into(),
         workspace_root: "Sample Preview".into(),
         nodes,
         edges,
@@ -587,5 +695,6 @@ pub fn build_sample_graph() -> GraphSnapshot {
         god_nodes: vec!["agent_turn/mod.rs".into(), "context.rs".into(), "ui_mapper.rs".into()],
         orphan_nodes: Vec::new(),
         summary_report: "# Sample Knowledge Graph\n\n- **12 nodes**, **14 edges**, **3 clusters**\n- **Hubs:** `agent_turn/mod.rs`, `context.rs`, `ui_mapper.rs`\n- Click **Rebuild Graph** once a workspace folder is open to replace this sample with live data.".into(),
+        ..Default::default()
     }
 }

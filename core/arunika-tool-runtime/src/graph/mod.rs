@@ -12,12 +12,83 @@ use std::path::{Path, PathBuf};
 pub const GRAPH_FILE_NAME: &str = "graph.json";
 pub const GRAPH_WIKI_FILE_NAME: &str = "graph-wiki.md";
 pub const GRAPH_SCHEMA_VERSION: u32 = 2;
+pub const ARUNIKA_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_SCAN_FILES: usize = 400;
+
+fn default_arunika_version() -> String {
+    ARUNIKA_VERSION.to_string()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeConfidence {
+    Inferred,
+    #[default]
+    Extracted,
+}
+
+impl EdgeConfidence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Extracted => "extracted",
+            Self::Inferred => "inferred",
+        }
+    }
+
+    pub fn weakest(self, other: Self) -> Self {
+        if matches!(self, Self::Inferred) || matches!(other, Self::Inferred) {
+            Self::Inferred
+        } else {
+            Self::Extracted
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum EdgeOrigin {
+    #[default]
+    Parser,
+    Resolver,
+    Llm,
+    Manual,
+}
+
+impl EdgeOrigin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Parser => "parser",
+            Self::Resolver => "resolver",
+            Self::Llm => "llm",
+            Self::Manual => "manual",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GraphMetaStats {
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub skipped_files: Vec<String>,
+    #[serde(default)]
+    pub ambiguous_calls: usize,
+    #[serde(default)]
+    pub orphan_count: usize,
+    #[serde(default)]
+    pub orphan_pct: u32,
+    #[serde(default)]
+    pub cluster_algo: String,
+    #[serde(default)]
+    pub max_files: usize,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphNode {
     pub id: String,
     pub label: String,
+    #[serde(default)]
+    pub display_label: String,
     pub kind: String,
     pub path: String,
     pub line: usize,
@@ -26,12 +97,62 @@ pub struct GraphNode {
     pub degree: usize,
 }
 
+impl GraphNode {
+    pub fn effective_label(&self) -> &str {
+        if self.display_label.is_empty() {
+            &self.label
+        } else {
+            &self.display_label
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GraphEdge {
     pub source: String,
     pub target: String,
     pub kind: String,
     pub weight: f32,
+    #[serde(default)]
+    pub confidence: EdgeConfidence,
+    #[serde(default)]
+    pub origin: EdgeOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+}
+
+impl GraphEdge {
+    pub fn new(source: String, target: String, kind: String, weight: f32) -> Self {
+        Self {
+            source,
+            target,
+            kind,
+            weight,
+            confidence: EdgeConfidence::Extracted,
+            origin: EdgeOrigin::Parser,
+            evidence: None,
+        }
+    }
+
+    pub fn with_meta(
+        source: String,
+        target: String,
+        kind: String,
+        weight: f32,
+        confidence: EdgeConfidence,
+        origin: EdgeOrigin,
+        evidence: Option<String>,
+    ) -> Self {
+        Self {
+            source,
+            target,
+            kind,
+            weight,
+            confidence,
+            origin,
+            evidence,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,11 +162,15 @@ pub struct GraphCluster {
     pub node_count: usize,
     pub top_nodes: Vec<String>,
     pub summary: String,
+    #[serde(default)]
+    pub is_unconnected: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorkspaceGraph {
     pub version: u32,
+    #[serde(default = "default_arunika_version")]
+    pub arunika_version: String,
     pub workspace_root: String,
     pub generated_at_ms: u64,
     pub file_hashes: BTreeMap<String, String>,
@@ -55,6 +180,8 @@ pub struct WorkspaceGraph {
     pub god_nodes: Vec<String>,
     pub orphan_nodes: Vec<String>,
     pub summary_report: String,
+    #[serde(default)]
+    pub meta: GraphMetaStats,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,17 +209,36 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+pub fn parse_graph_with_migration(raw: &str) -> Option<WorkspaceGraph> {
+    let mut g: WorkspaceGraph = serde_json::from_str(raw).ok()?;
+    if g.version == 0 || g.version > GRAPH_SCHEMA_VERSION {
+        return None;
+    }
+    if g.version == 1 {
+        for e in &mut g.edges {
+            e.confidence = EdgeConfidence::Extracted;
+            e.origin = EdgeOrigin::Parser;
+        }
+        g.version = GRAPH_SCHEMA_VERSION;
+    }
+    if g.arunika_version.trim().is_empty() {
+        g.arunika_version = ARUNIKA_VERSION.to_string();
+    }
+    for n in &mut g.nodes {
+        if n.display_label.is_empty() {
+            n.display_label = n.label.clone();
+        }
+    }
+    Some(g)
+}
+
 pub fn load_graph(workspace_dir: &str) -> Option<WorkspaceGraph> {
     if workspace_dir.trim().is_empty() {
         return None;
     }
     let path = graph_file_path(workspace_dir);
     let raw = std::fs::read_to_string(path).ok()?;
-    let g: WorkspaceGraph = serde_json::from_str(&raw).ok()?;
-    if g.version != GRAPH_SCHEMA_VERSION {
-        return None;
-    }
-    Some(g)
+    parse_graph_with_migration(&raw)
 }
 
 pub fn save_graph(workspace_dir: &str, graph: &WorkspaceGraph) -> Result<PathBuf, String> {
@@ -343,6 +489,7 @@ pub fn build_or_update_graph(
         .map(|(clusters, god_nodes, orphan_nodes, summary_report)| {
             let graph = WorkspaceGraph {
                 version: GRAPH_SCHEMA_VERSION,
+                arunika_version: ARUNIKA_VERSION.to_string(),
                 workspace_root: workspace_dir.to_string(),
                 generated_at_ms: now_ms(),
                 file_hashes: new_hashes,
@@ -352,6 +499,10 @@ pub fn build_or_update_graph(
                 god_nodes,
                 orphan_nodes,
                 summary_report,
+                meta: GraphMetaStats {
+                    max_files: MAX_SCAN_FILES,
+                    ..Default::default()
+                },
             };
             let _ = save_graph(workspace_dir, &graph);
             let stats = BuildStats {
@@ -390,4 +541,52 @@ pub fn export_graph_wiki(workspace_dir: &str, graph: &WorkspaceGraph) -> Result<
     }
     std::fs::write(&path, doc).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+    use crate::graph::analysis::shortest_path_with_confidence;
+
+    #[test]
+    fn migrates_v1_graph_and_computes_weakest_hop_confidence() {
+        let v1_json = r#"{
+            "version": 1,
+            "workspace_root": "/tmp/ws",
+            "generated_at_ms": 10,
+            "file_hashes": {},
+            "nodes": [
+                { "id": "a", "label": "a", "kind": "code", "path": "a.rs", "line": 1, "cluster": 0, "summary": "", "degree": 1 },
+                { "id": "b", "label": "b", "kind": "code", "path": "b.rs", "line": 1, "cluster": 0, "summary": "", "degree": 2 },
+                { "id": "c", "label": "c", "kind": "code", "path": "c.rs", "line": 1, "cluster": 0, "summary": "", "degree": 1 }
+            ],
+            "edges": [
+                { "source": "a", "target": "b", "kind": "imports", "weight": 1.0 },
+                { "source": "b", "target": "c", "kind": "calls", "weight": 0.7 }
+            ],
+            "clusters": [],
+            "god_nodes": [],
+            "orphan_nodes": [],
+            "summary_report": ""
+        }"#;
+        let mut g = parse_graph_with_migration(v1_json).expect("v1 migrates");
+        assert_eq!(g.version, GRAPH_SCHEMA_VERSION);
+        assert_eq!(g.edges[0].confidence, EdgeConfidence::Extracted);
+        assert_eq!(g.edges[0].origin, EdgeOrigin::Parser);
+
+        let p_extracted = shortest_path_with_confidence(&g, "a", "c").unwrap();
+        assert_eq!(p_extracted.confidence, EdgeConfidence::Extracted);
+        assert_eq!(p_extracted.hops.len(), 2);
+
+        g.edges[1].confidence = EdgeConfidence::Inferred;
+        g.edges[1].origin = EdgeOrigin::Resolver;
+        let p_inferred = shortest_path_with_confidence(&g, "a", "c").unwrap();
+        assert_eq!(p_inferred.confidence, EdgeConfidence::Inferred);
+        assert_eq!(p_inferred.hops[0].confidence, EdgeConfidence::Extracted);
+        assert_eq!(p_inferred.hops[1].confidence, EdgeConfidence::Inferred);
+
+        let roundtrip = parse_graph_with_migration(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert_eq!(roundtrip.edges[1].origin, EdgeOrigin::Resolver);
+        assert_eq!(roundtrip.edges[1].confidence, EdgeConfidence::Inferred);
+    }
 }

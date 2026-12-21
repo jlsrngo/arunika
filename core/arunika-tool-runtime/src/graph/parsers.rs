@@ -1,4 +1,4 @@
-use super::{GraphEdge, GraphNode, ParsedFileFragment};
+use super::{EdgeConfidence, EdgeOrigin, GraphEdge, GraphNode, ParsedFileFragment};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -273,7 +273,8 @@ pub fn parse_file_fragment_with_known(
 
     let mut nodes = vec![GraphNode {
         id: fid.clone(),
-        label,
+        label: label.clone(),
+        display_label: label,
         kind,
         path: rel.to_string(),
         line: 1,
@@ -295,6 +296,7 @@ pub fn parse_file_fragment_with_known(
                         nodes.push(GraphNode {
                             id: sid.clone(),
                             label: sym.to_string(),
+                            display_label: sym.to_string(),
                             kind: "symbol".to_string(),
                             path: rel.to_string(),
                             line,
@@ -322,6 +324,7 @@ pub fn parse_file_fragment_with_known(
                         nodes.push(GraphNode {
                             id: sid.clone(),
                             label: sym.to_string(),
+                            display_label: sym.to_string(),
                             kind: "symbol".to_string(),
                             path: rel.to_string(),
                             line,
@@ -349,6 +352,7 @@ pub fn parse_file_fragment_with_known(
                         nodes.push(GraphNode {
                             id: sid.clone(),
                             label: sym.to_string(),
+                            display_label: sym.to_string(),
                             kind: "symbol".to_string(),
                             path: rel.to_string(),
                             line,
@@ -376,6 +380,7 @@ pub fn parse_file_fragment_with_known(
                         nodes.push(GraphNode {
                             id: sid.clone(),
                             label: tbl.to_string(),
+                            display_label: tbl.to_string(),
                             kind: "data".to_string(),
                             path: rel.to_string(),
                             line,
@@ -468,12 +473,20 @@ pub fn resolve_raw_refs(
             continue;
         }
         if id_set.contains(target_raw.as_str()) {
-            edges.push(GraphEdge {
-                source: src.clone(),
-                target: target_raw.clone(),
-                kind: kind.clone(),
-                weight: 1.0,
-            });
+            let (conf, orig) = if kind == "references" {
+                (EdgeConfidence::Inferred, EdgeOrigin::Resolver)
+            } else {
+                (EdgeConfidence::Extracted, EdgeOrigin::Parser)
+            };
+            edges.push(GraphEdge::with_meta(
+                src.clone(),
+                target_raw.clone(),
+                kind.clone(),
+                1.0,
+                conf,
+                orig,
+                Some(target_raw.clone()),
+            ));
             continue;
         }
 
@@ -485,12 +498,15 @@ pub fn resolve_raw_refs(
         let lower = clean.to_lowercase();
 
         if let Some(tid) = by_path.get(&lower) {
-            edges.push(GraphEdge {
-                source: src.clone(),
-                target: tid.clone(),
-                kind: kind.clone(),
-                weight: 1.0,
-            });
+            edges.push(GraphEdge::with_meta(
+                src.clone(),
+                tid.clone(),
+                kind.clone(),
+                1.0,
+                EdgeConfidence::Extracted,
+                EdgeOrigin::Resolver,
+                Some(target_raw.clone()),
+            ));
             continue;
         }
 
@@ -515,24 +531,35 @@ pub fn resolve_raw_refs(
             .or_else(|| by_label.get(&last_seg))
         {
             if let Some(chosen) = pick_closest(src, targets) {
-                edges.push(GraphEdge {
-                    source: src.clone(),
-                    target: chosen,
-                    kind: kind.clone(),
-                    weight: if targets.len() == 1 { 0.95 } else { 0.65 },
-                });
+                let conf = if kind == "calls" || kind == "references" || targets.len() > 1 {
+                    EdgeConfidence::Inferred
+                } else {
+                    EdgeConfidence::Extracted
+                };
+                edges.push(GraphEdge::with_meta(
+                    src.clone(),
+                    chosen,
+                    kind.clone(),
+                    if targets.len() == 1 { 0.95 } else { 0.65 },
+                    conf,
+                    EdgeOrigin::Resolver,
+                    Some(target_raw.clone()),
+                ));
                 continue;
             }
         }
 
         if let Some(targets) = by_stem.get(&lower).or_else(|| by_stem.get(&last_seg)) {
             if targets.len() == 1 {
-                edges.push(GraphEdge {
-                    source: src.clone(),
-                    target: targets[0].clone(),
-                    kind: kind.clone(),
-                    weight: 0.8,
-                });
+                edges.push(GraphEdge::with_meta(
+                    src.clone(),
+                    targets[0].clone(),
+                    kind.clone(),
+                    0.8,
+                    EdgeConfidence::Inferred,
+                    EdgeOrigin::Resolver,
+                    Some(target_raw.clone()),
+                ));
             }
         }
     }

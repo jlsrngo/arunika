@@ -1,4 +1,6 @@
-use super::analysis::{affected_nodes, explain_node, query_graph, shortest_path};
+use super::analysis::{
+    affected_nodes, explain_node, query_graph, shortest_path_with_confidence,
+};
 use super::{build_or_update_graph, load_graph};
 use serde_json::{json, Value};
 
@@ -114,12 +116,20 @@ pub fn execute_graph_tool(name: &str, workspace_dir: &str, arguments: &Value) ->
             let from = arguments.get("from").and_then(|v| v.as_str()).unwrap_or("");
             let to = arguments.get("to").and_then(|v| v.as_str()).unwrap_or("");
             match ensure_graph(workspace_dir, false) {
-                Ok(g) => json!({
-                    "ok": true,
-                    "from": from,
-                    "to": to,
-                    "path": shortest_path(&g, from, to)
-                }),
+                Ok(g) => {
+                    let path_res = shortest_path_with_confidence(&g, from, to);
+                    let nodes = path_res.as_ref().map(|r| r.nodes.clone());
+                    let confidence = path_res.as_ref().map(|r| r.confidence.as_str());
+                    let hops = path_res.as_ref().map(|r| r.hops.clone());
+                    json!({
+                        "ok": true,
+                        "from": from,
+                        "to": to,
+                        "path": nodes,
+                        "confidence": confidence,
+                        "hops": hops
+                    })
+                }
                 Err(e) => json!({ "ok": false, "error": e }),
             }
         }
@@ -182,6 +192,7 @@ pub fn execute_graph_tool(name: &str, workspace_dir: &str, arguments: &Value) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph::analysis::shortest_path;
     use crate::graph::export_graph_wiki;
 
     #[test]

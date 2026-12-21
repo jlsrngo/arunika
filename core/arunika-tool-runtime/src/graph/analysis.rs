@@ -1,4 +1,4 @@
-use super::{GraphCluster, GraphEdge, GraphNode, WorkspaceGraph};
+use super::{EdgeConfidence, EdgeOrigin, GraphCluster, GraphEdge, GraphNode, WorkspaceGraph};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -141,6 +141,7 @@ pub fn finalize_graph_analysis(
             node_count: members.len(),
             top_nodes,
             summary,
+            is_unconnected: false,
         });
     }
     clusters.sort_by(|a, b| b.node_count.cmp(&a.node_count).then_with(|| a.id.cmp(&b.id)));
@@ -210,6 +211,59 @@ fn find_node_id(graph: &WorkspaceGraph, query: &str) -> Option<String> {
         .iter()
         .find(|n| n.label.to_lowercase().contains(&q) || n.path.to_lowercase().contains(&q))
         .map(|n| n.id.clone())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphPathHop {
+    pub source: String,
+    pub target: String,
+    pub kind: String,
+    pub confidence: EdgeConfidence,
+    pub origin: EdgeOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GraphPathResult {
+    pub nodes: Vec<String>,
+    pub hops: Vec<GraphPathHop>,
+    pub confidence: EdgeConfidence,
+}
+
+pub fn shortest_path_with_confidence(
+    graph: &WorkspaceGraph,
+    from: &str,
+    to: &str,
+) -> Option<GraphPathResult> {
+    let nodes = shortest_path(graph, from, to)?;
+    let mut hops = Vec::new();
+    let mut weakest = EdgeConfidence::Extracted;
+    for pair in nodes.windows(2) {
+        let a = &pair[0];
+        let b = &pair[1];
+        if let Some(edge) = graph
+            .edges
+            .iter()
+            .filter(|e| (&e.source == a && &e.target == b) || (&e.source == b && &e.target == a))
+            .max_by_key(|e| (e.confidence, (e.weight * 100.0) as i32))
+        {
+            weakest = weakest.weakest(edge.confidence);
+            hops.push(GraphPathHop {
+                source: a.clone(),
+                target: b.clone(),
+                kind: edge.kind.clone(),
+                confidence: edge.confidence,
+                origin: edge.origin,
+                evidence: edge.evidence.clone(),
+            });
+        }
+    }
+    Some(GraphPathResult {
+        nodes,
+        hops,
+        confidence: weakest,
+    })
 }
 
 pub fn shortest_path(graph: &WorkspaceGraph, from: &str, to: &str) -> Option<Vec<String>> {
