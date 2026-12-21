@@ -20,6 +20,7 @@ enum Tok {
     Minus,
     Star,
     Slash,
+    Percent,
     Eq,
     Ne,
     Lt,
@@ -85,6 +86,10 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
             }
             '/' => {
                 out.push(Tok::Slash);
+                i += 1;
+            }
+            '%' => {
+                out.push(Tok::Percent);
                 i += 1;
             }
             '=' => {
@@ -240,6 +245,24 @@ fn to_num(v: &GridValue) -> f64 {
             }
         }
         GridValue::Text(s) => s.trim().parse::<f64>().unwrap_or(0.0),
+    }
+}
+
+fn to_num_strict(v: &GridValue) -> Result<f64, String> {
+    match v {
+        GridValue::Empty => Ok(0.0),
+        GridValue::Number(n) => Ok(*n),
+        GridValue::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+        GridValue::Text(s) => {
+            let t = s.trim();
+            if t.starts_with('#') {
+                return Err(t.to_string());
+            }
+            if t.is_empty() {
+                return Ok(0.0);
+            }
+            t.parse::<f64>().map_err(|_| "#VALUE!".to_string())
+        }
     }
 }
 
@@ -406,7 +429,18 @@ impl<'a> Parser<'a> {
             self.next();
             return self.parse_unary();
         }
-        self.parse_primary()
+        self.parse_postfix()
+    }
+
+    fn parse_postfix(&mut self) -> Result<ArgVal, String> {
+        let mut val = self.parse_primary()?;
+        while matches!(self.peek(), Some(Tok::Percent)) {
+            self.next();
+            let scalar = val.into_scalar();
+            let n = to_num_strict(&scalar)?;
+            val = ArgVal::Scalar(GridValue::Number(n / 100.0));
+        }
+        Ok(val)
     }
 
     fn parse_primary(&mut self) -> Result<ArgVal, String> {
