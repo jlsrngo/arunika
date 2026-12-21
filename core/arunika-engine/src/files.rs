@@ -943,87 +943,7 @@ use std::sync::{Mutex, OnceLock};
 pub static DOCUMENT_CHANGES: OnceLock<Mutex<HashMap<String, (String, String, u64)>>> =
     OnceLock::new();
 
-pub struct WorkspaceIgnore {
-    patterns: Vec<String>,
-}
-
-impl WorkspaceIgnore {
-    pub fn load(base_dir: &Path) -> Self {
-        let mut patterns = Vec::new();
-        let gitignore = base_dir.join(".gitignore");
-        if let Ok(raw) = std::fs::read_to_string(gitignore) {
-            for line in raw.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
-                    continue;
-                }
-                let cleaned = trimmed
-                    .trim_start_matches("./")
-                    .trim_start_matches('/')
-                    .trim_end_matches('/')
-                    .replace('\\', "/");
-                if !cleaned.is_empty() {
-                    patterns.push(cleaned);
-                }
-            }
-        }
-        Self { patterns }
-    }
-
-    pub fn is_ignored_dir_name(name: &str) -> bool {
-        name.starts_with('.')
-            || name.starts_with("~$")
-            || matches!(
-                name,
-                "node_modules"
-                    | "target"
-                    | "dist"
-                    | "build"
-                    | "deps"
-                    | "incremental"
-                    | "__pycache__"
-                    | ".git"
-                    | ".arunika"
-                    | ".arunaki"
-                    | ".venv"
-                    | "venv"
-            )
-    }
-
-    pub fn is_ignored(&self, rel_path: &str, name: &str, is_dir: bool) -> bool {
-        if is_dir && Self::is_ignored_dir_name(name) {
-            return true;
-        }
-        if name.starts_with('.') || name.starts_with("~$") {
-            return true;
-        }
-        let norm = rel_path.replace('\\', "/");
-        let trimmed = norm.trim_start_matches("./").trim_start_matches('/');
-        for seg in trimmed.split('/') {
-            if Self::is_ignored_dir_name(seg) {
-                return true;
-            }
-        }
-        for pat in &self.patterns {
-            if let Some(suffix) = pat.strip_prefix("*.") {
-                if name.ends_with(&format!(".{}", suffix)) {
-                    return true;
-                }
-            } else if let Some(prefix) = pat.strip_suffix("/*") {
-                if trimmed == prefix || trimmed.starts_with(&format!("{}/", prefix)) {
-                    return true;
-                }
-            } else if pat.contains('/') {
-                if trimmed == pat || trimmed.starts_with(&format!("{}/", pat)) {
-                    return true;
-                }
-            } else if name == pat || trimmed == pat || trimmed.starts_with(&format!("{}/", pat)) {
-                return true;
-            }
-        }
-        false
-    }
-}
+pub use arunika_contracts::ignore::{WorkspaceIgnore, is_ignored_change_path};
 
 const MAX_DIFF_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_BASELINE_FILES: usize = 500;
@@ -1069,56 +989,6 @@ fn build_truncation_reason(
         (false, false, true) => Some("baseline_initializing".to_string()),
         (false, false, false) => None,
     }
-}
-
-fn is_ignored_change_path(rel_path: &str) -> bool {
-    let norm = rel_path.replace('\\', "/");
-    let trimmed = norm.trim_start_matches("./").trim_start_matches('/');
-    if trimmed.is_empty()
-        || trimmed.starts_with('.')
-        || trimmed.starts_with("~$")
-        || trimmed.contains("/.")
-        || trimmed.contains("/~$")
-        || trimmed.ends_with(".__new__")
-    {
-        return true;
-    }
-    for seg in trimmed.split('/') {
-        if WorkspaceIgnore::is_ignored_dir_name(seg) {
-            return true;
-        }
-    }
-    let fname = Path::new(trimmed)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(trimmed);
-    if fname.starts_with('.') || fname.starts_with("~$") || fname.ends_with(".__new__") {
-        return true;
-    }
-    let ext = Path::new(fname)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(
-        ext.as_str(),
-        "py" | "ps1"
-            | "sh"
-            | "bat"
-            | "cmd"
-            | "bak"
-            | "tmp"
-            | "exe"
-            | "dll"
-            | "pdb"
-            | "rlib"
-            | "rmeta"
-            | "obj"
-            | "lib"
-            | "d"
-            | "so"
-            | "dylib"
-    )
 }
 
 pub fn is_binary_doc_ext(path: &Path) -> bool {

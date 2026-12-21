@@ -255,17 +255,179 @@ pub fn save_graph(workspace_dir: &str, graph: &WorkspaceGraph) -> Result<PathBuf
 }
 
 fn should_skip_dir(name: &str) -> bool {
-    name.starts_with('.')
-        || matches!(
-            name.to_ascii_lowercase().as_str(),
-            "node_modules" | "target" | "dist" | "build" | "__pycache__" | "venv"
-        )
+    arunika_contracts::ignore::WorkspaceIgnore::is_ignored_dir_name(name)
 }
 
-fn should_skip_file(name: &str) -> bool {
-    name.starts_with('.')
-        || name.starts_with("~$")
-        || name.to_ascii_lowercase().ends_with(".tmp")
+fn collect_workspace_files(
+    root: &Path,
+    dir: &Path,
+    ignore: &arunika_contracts::ignore::WorkspaceIgnore,
+    out: &mut Vec<PathBuf>,
+    max_files: usize,
+) {
+    if out.len() >= max_files {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for path in entries {
+        if out.len() >= max_files {
+            break;
+        }
+        let rel = normalize_rel(root, &path);
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if !should_skip_dir(name) && !ignore.is_ignored(&rel, name, true) {
+                collect_workspace_files(root, &path, ignore, out, max_files);
+            }
+        } else if path.is_file() && is_supported_file(&path) {
+            if ignore.is_ignored(&rel, name, false)
+                || arunika_contracts::ignore::is_ignored_temp_or_internal_path(&rel)
+            {
+                continue;
+            }
+            if let Ok(meta) = path.metadata() {
+                if meta.len() <= 8 * 1024 * 1024 {
+                    out.push(path);
+                }
+            }
+        }
+    }
+}
+
+pub fn normalize_series_name(file_name: &str) -> String {
+    let stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(file_name)
+        .to_ascii_lowercase();
+    let tokens: Vec<&str> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .filter(|t| !t.chars().all(|c| c.is_ascii_digit()))
+        .filter(|t| {
+            !matches!(
+                *t,
+                "jan"
+                    | "january"
+                    | "januari"
+                    | "feb"
+                    | "february"
+                    | "februari"
+                    | "mar"
+                    | "march"
+                    | "maret"
+                    | "apr"
+                    | "april"
+                    | "may"
+                    | "mei"
+                    | "jun"
+                    | "june"
+                    | "juni"
+                    | "jul"
+                    | "july"
+                    | "juli"
+                    | "aug"
+                    | "august"
+                    | "agu"
+                    | "agustus"
+                    | "sep"
+                    | "sept"
+                    | "september"
+                    | "oct"
+                    | "october"
+                    | "okt"
+                    | "oktober"
+                    | "nov"
+                    | "november"
+                    | "dec"
+                    | "december"
+                    | "des"
+                    | "desember"
+            )
+        })
+        .collect();
+    tokens.join(" ")
+}
+
+fn natural_series_sort_key(label: &str) -> (String, u64, String) {
+    let lower = label.to_ascii_lowercase();
+    let first_num = lower
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|s| !s.is_empty())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let prefix: String = lower
+        .chars()
+        .take_while(|c| !c.is_ascii_digit())
+        .collect();
+    (prefix, first_num, lower)
+}
+
+pub fn build_same_series_edges(nodes: &[GraphNode]) -> Vec<GraphEdge> {
+    let mut groups: BTreeMap<(String, String), Vec<&GraphNode>> = BTreeMap::new();
+    for n in nodes {
+        if !n.id.starts_with("file:") {
+            continue;
+        }
+        let norm_path = n.path.replace('\\', "/");
+        let dir = norm_path
+            .rsplit_once('/')
+            .map(|(d, _)| d.to_ascii_lowercase())
+            .unwrap_or_default();
+        let norm_name = normalize_series_name(&n.label);
+        if norm_name.len() < 3 {
+            continue;
+        }
+        groups.entry((dir, norm_name)).or_default().push(n);
+    }
+
+    let mut edges = Vec::new();
+    for ((_, norm_name), mut members) in groups {
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_by_key(|n| natural_series_sort_key(&n.label));
+        for pair in members.windows(2) {
+            edges.push(GraphEdge::with_meta(
+                pair[0].id.clone(),
+                pair[1].id.clone(),
+                "same_series".to_string(),
+                0.7,
+                EdgeConfidence::Inferred,
+                EdgeOrigin::Resolver,
+                Some(norm_name.clone()),
+            ));
+        }
+    }
+    edges
+}
+
+pub fn disambiguate_node_labels(nodes: &mut [GraphNode]) {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for n in nodes.iter() {
+        *counts.entry(n.label.to_ascii_lowercase()).or_insert(0) += 1;
+    }
+    for n in nodes.iter_mut() {
+        let dup = counts
+            .get(&n.label.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(0)
+            > 1;
+        if dup {
+            let norm_path = n.path.replace('\\', "/");
+            if let Some((parent, _)) = norm_path.rsplit_once('/') {
+                if !parent.is_empty() {
+                    n.display_label = format!("{} · {}", n.label, parent);
+                    continue;
+                }
+            }
+        }
+        n.display_label = n.label.clone();
+    }
 }
 
 fn is_supported_file(path: &Path) -> bool {
@@ -291,41 +453,6 @@ fn is_supported_file(path: &Path) -> bool {
             | "pptx"
             | "csv"
     )
-}
-
-fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_files: usize) {
-    if out.len() >= max_files {
-        return;
-    }
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
-    entries.sort();
-    for path in entries {
-        if out.len() >= max_files {
-            break;
-        }
-        if path.is_dir() {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("");
-            if !should_skip_dir(name) {
-                collect_workspace_files(root, &path, out, max_files);
-            }
-        } else if path.is_file() && is_supported_file(&path) {
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if should_skip_file(name) {
-                continue;
-            }
-            if let Ok(meta) = path.metadata() {
-                if meta.len() <= 8 * 1024 * 1024 {
-                    out.push(path);
-                }
-            }
-        }
-    }
 }
 
 fn normalize_rel(root: &Path, path: &Path) -> String {
@@ -364,8 +491,9 @@ pub fn build_or_update_graph(
         load_graph(workspace_dir)
     };
 
+    let ignore = arunika_contracts::ignore::WorkspaceIgnore::load(root);
     let mut files = Vec::new();
-    collect_workspace_files(root, root, &mut files, MAX_SCAN_FILES);
+    collect_workspace_files(root, root, &ignore, &mut files, MAX_SCAN_FILES);
 
     let mut prev_nodes_by_path: BTreeMap<String, Vec<GraphNode>> = BTreeMap::new();
     let mut prev_edges_by_src_path: BTreeMap<String, Vec<GraphEdge>> = BTreeMap::new();
@@ -472,6 +600,8 @@ pub fn build_or_update_graph(
         .unwrap_or(0);
 
     let mut edges = parsers::resolve_raw_refs(&all_nodes, &raw_refs);
+    edges.extend(build_same_series_edges(&all_nodes));
+    disambiguate_node_labels(&mut all_nodes);
     let node_ids: BTreeSet<String> = all_nodes.iter().map(|n| n.id.clone()).collect();
     for e in reused_edges {
         if node_ids.contains(&e.source) && node_ids.contains(&e.target) {
@@ -487,6 +617,12 @@ pub fn build_or_update_graph(
 
     analysis::finalize_graph_analysis(&mut all_nodes, &mut edges, workspace_dir)
         .map(|(clusters, god_nodes, orphan_nodes, summary_report)| {
+            let orphan_count = all_nodes.iter().filter(|n| n.degree == 0).count();
+            let orphan_pct = if all_nodes.is_empty() {
+                0
+            } else {
+                ((orphan_count * 100) / all_nodes.len()) as u32
+            };
             let graph = WorkspaceGraph {
                 version: GRAPH_SCHEMA_VERSION,
                 arunika_version: ARUNIKA_VERSION.to_string(),
@@ -501,6 +637,9 @@ pub fn build_or_update_graph(
                 summary_report,
                 meta: GraphMetaStats {
                     max_files: MAX_SCAN_FILES,
+                    orphan_count,
+                    orphan_pct,
+                    cluster_algo: "folder".to_string(),
                     ..Default::default()
                 },
             };
@@ -588,5 +727,90 @@ mod schema_tests {
         let roundtrip = parse_graph_with_migration(&serde_json::to_string(&g).unwrap()).unwrap();
         assert_eq!(roundtrip.edges[1].origin, EdgeOrigin::Resolver);
         assert_eq!(roundtrip.edges[1].confidence, EdgeConfidence::Inferred);
+    }
+
+    #[test]
+    fn item_1b_filters_noise_links_series_disambiguates_and_groups_orphans() {
+        let ws = std::env::temp_dir().join(format!(
+            "arunika-graph-1b-{}",
+            arunika_contracts::paths::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join(".arunika")).unwrap();
+        std::fs::create_dir_all(ws.join(".arunaki")).unwrap();
+        std::fs::create_dir_all(ws.join("arsip/2025")).unwrap();
+        std::fs::create_dir_all(ws.join("arsip/2026")).unwrap();
+
+        std::fs::write(ws.join("~$REKAP 9-2026.xlsx"), "lock").unwrap();
+        std::fs::write(ws.join(".~lock.memo.docx#"), "lock").unwrap();
+        std::fs::write(ws.join("temp.tmp"), "tmp").unwrap();
+        std::fs::write(ws.join("backup.bak"), "bak").unwrap();
+        std::fs::write(ws.join("knowledge.json"), "{}").unwrap();
+        std::fs::write(ws.join("tasks.json"), "{}").unwrap();
+        std::fs::write(ws.join("governance.json"), "{}").unwrap();
+        std::fs::write(ws.join("telegram_dispatches.json"), "{}").unwrap();
+        std::fs::write(ws.join(".arunika/knowledge.json"), "{}").unwrap();
+        std::fs::write(ws.join(".arunaki/arunaki.json"), "{}").unwrap();
+
+        std::fs::write(ws.join("REKAP 9-2026.csv"), "a,b\n1,2\n").unwrap();
+        std::fs::write(ws.join("REKAP 10-2026.csv"), "a,b\n3,4\n").unwrap();
+        std::fs::write(ws.join("REKAP 11-2026.csv"), "a,b\n5,6\n").unwrap();
+        std::fs::write(ws.join("REKAP 12-2026.csv"), "a,b\n7,8\n").unwrap();
+        std::fs::write(ws.join("arsip/2025/ORDER.txt"), "order 2025").unwrap();
+        std::fs::write(ws.join("arsip/2026/ORDER.txt"), "order 2026").unwrap();
+        std::fs::write(ws.join("catatan_terpisah.md"), "# Catatan mandiri\n").unwrap();
+        std::fs::write(ws.join("memo_terpisah.md"), "# Memo mandiri\n").unwrap();
+
+        let ws_str = ws.to_string_lossy().to_string();
+        let (g, _) = build_or_update_graph(&ws_str, true).unwrap();
+
+        assert!(g.nodes.iter().all(|n| !n.label.starts_with("~$")));
+        assert!(g.nodes.iter().all(|n| !n.label.starts_with(".~lock")));
+        assert!(g.nodes.iter().all(|n| n.label != "knowledge.json"));
+        assert!(g.nodes.iter().all(|n| n.label != "tasks.json"));
+        assert!(g.nodes.iter().all(|n| n.label != "governance.json"));
+        assert!(g.nodes.iter().all(|n| n.label != "telegram_dispatches.json"));
+        assert!(g.nodes.iter().all(|n| n.label != "arunaki.json"));
+        assert_eq!(g.nodes.len(), 8);
+
+        let series_edges: Vec<&GraphEdge> = g
+            .edges
+            .iter()
+            .filter(|e| e.kind == "same_series")
+            .collect();
+        assert_eq!(series_edges.len(), 3);
+        assert!(series_edges.iter().all(|e| e.confidence == EdgeConfidence::Inferred));
+        assert!(series_edges.iter().all(|e| e.origin == EdgeOrigin::Resolver));
+        assert!(series_edges.iter().all(|e| e.evidence.as_deref() == Some("rekap")));
+
+        let order_nodes: Vec<&GraphNode> = g
+            .nodes
+            .iter()
+            .filter(|n| n.label == "ORDER.txt")
+            .collect();
+        assert_eq!(order_nodes.len(), 2);
+        assert!(order_nodes.iter().any(|n| n.effective_label() == "ORDER.txt · arsip/2025"));
+        assert!(order_nodes.iter().any(|n| n.effective_label() == "ORDER.txt · arsip/2026"));
+
+        let unconn: Vec<&GraphCluster> = g
+            .clusters
+            .iter()
+            .filter(|c| c.is_unconnected)
+            .collect();
+        assert_eq!(unconn.len(), 1);
+        assert_eq!(unconn[0].label, "Tanpa relasi");
+        assert_eq!(unconn[0].node_count, 4);
+        assert_eq!(g.meta.orphan_count, 4);
+        assert_eq!(g.meta.orphan_pct, 50);
+
+        println!(
+            "ITEM_1B_MEASURE nodes={} edges={} orphans={} ({}%) clusters={}",
+            g.nodes.len(),
+            g.edges.len(),
+            g.meta.orphan_count,
+            g.meta.orphan_pct,
+            g.clusters.len()
+        );
+        let _ = std::fs::remove_dir_all(&ws);
     }
 }

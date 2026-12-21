@@ -68,7 +68,13 @@ pub fn finalize_graph_analysis(
 
     let mut group_labels: BTreeMap<String, usize> = BTreeMap::new();
     let mut node_cluster: Vec<usize> = Vec::with_capacity(nodes.len());
+    let mut has_unconnected = false;
     for n in nodes.iter() {
+        if n.degree == 0 {
+            has_unconnected = true;
+            node_cluster.push(usize::MAX);
+            continue;
+        }
         let g = folder_prefix(&n.path);
         let next_id = group_labels.len();
         let cid = *group_labels.entry(g).or_insert(next_id);
@@ -78,13 +84,15 @@ pub fn finalize_graph_analysis(
     for _ in 0..4 {
         let prev = node_cluster.clone();
         for i in 0..nodes.len() {
-            if adj[i].is_empty() {
+            if adj[i].is_empty() || prev[i] == usize::MAX {
                 continue;
             }
             let mut votes: BTreeMap<usize, usize> = BTreeMap::new();
             *votes.entry(prev[i]).or_insert(0) += 2;
             for &nb in &adj[i] {
-                *votes.entry(prev[nb]).or_insert(0) += 1;
+                if prev[nb] != usize::MAX {
+                    *votes.entry(prev[nb]).or_insert(0) += 1;
+                }
             }
             if let Some((best, _)) = votes
                 .into_iter()
@@ -96,10 +104,23 @@ pub fn finalize_graph_analysis(
     }
 
     let mut remap: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut unconnected_cid: Option<usize> = None;
     for (i, cid) in node_cluster.iter().enumerate() {
+        if *cid == usize::MAX {
+            continue;
+        }
         let next = remap.len();
         let dense = *remap.entry(*cid).or_insert(next);
         nodes[i].cluster = dense;
+    }
+    if has_unconnected {
+        let uid = remap.len();
+        unconnected_cid = Some(uid);
+        for (i, cid) in node_cluster.iter().enumerate() {
+            if *cid == usize::MAX {
+                nodes[i].cluster = uid;
+            }
+        }
     }
 
     let mut cluster_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -109,55 +130,79 @@ pub fn finalize_graph_analysis(
 
     let mut clusters: Vec<GraphCluster> = Vec::new();
     for (cid, mut members) in cluster_members {
-        members.sort_by(|&a, &b| nodes[b].degree.cmp(&nodes[a].degree).then_with(|| nodes[a].label.cmp(&nodes[b].label)));
+        let is_unconnected = unconnected_cid == Some(cid);
+        members.sort_by(|&a, &b| {
+            nodes[b]
+                .degree
+                .cmp(&nodes[a].degree)
+                .then_with(|| nodes[a].effective_label().cmp(nodes[b].effective_label()))
+        });
         let top_nodes: Vec<String> = members
             .iter()
             .take(4)
-            .map(|&i| nodes[i].label.clone())
+            .map(|&i| nodes[i].effective_label().to_string())
             .collect();
-        let dominant_prefix = members
-            .iter()
-            .map(|&i| folder_prefix(&nodes[i].path))
-            .fold(BTreeMap::<String, usize>::new(), |mut acc, p| {
-                *acc.entry(p).or_insert(0) += 1;
-                acc
-            })
-            .into_iter()
-            .max_by_key(|(_, c)| *c)
-            .map(|(p, _)| p)
-            .unwrap_or_else(|| format!("Cluster {}", cid + 1));
-        let summary = format!(
-            "{} items centered around {}",
-            members.len(),
-            if top_nodes.is_empty() {
-                dominant_prefix.clone()
-            } else {
-                top_nodes.join(", ")
-            }
-        );
+        let label = if is_unconnected {
+            "Tanpa relasi".to_string()
+        } else {
+            members
+                .iter()
+                .map(|&i| folder_prefix(&nodes[i].path))
+                .fold(BTreeMap::<String, usize>::new(), |mut acc, p| {
+                    *acc.entry(p).or_insert(0) += 1;
+                    acc
+                })
+                .into_iter()
+                .max_by_key(|(_, c)| *c)
+                .map(|(p, _)| p)
+                .unwrap_or_else(|| format!("Cluster {}", cid + 1))
+        };
+        let summary = if is_unconnected {
+            format!("{} unconnected items", members.len())
+        } else {
+            format!(
+                "{} items centered around {}",
+                members.len(),
+                if top_nodes.is_empty() {
+                    label.clone()
+                } else {
+                    top_nodes.join(", ")
+                }
+            )
+        };
         clusters.push(GraphCluster {
             id: cid,
-            label: dominant_prefix,
+            label,
             node_count: members.len(),
             top_nodes,
             summary,
-            is_unconnected: false,
+            is_unconnected,
         });
     }
-    clusters.sort_by(|a, b| b.node_count.cmp(&a.node_count).then_with(|| a.id.cmp(&b.id)));
+    clusters.sort_by(|a, b| {
+        a.is_unconnected
+            .cmp(&b.is_unconnected)
+            .then_with(|| b.node_count.cmp(&a.node_count))
+            .then_with(|| a.id.cmp(&b.id))
+    });
 
     let mut ranked: Vec<usize> = (0..nodes.len()).collect();
-    ranked.sort_by(|&a, &b| nodes[b].degree.cmp(&nodes[a].degree).then_with(|| nodes[a].label.cmp(&nodes[b].label)));
+    ranked.sort_by(|&a, &b| {
+        nodes[b]
+            .degree
+            .cmp(&nodes[a].degree)
+            .then_with(|| nodes[a].effective_label().cmp(nodes[b].effective_label()))
+    });
     let god_nodes: Vec<String> = ranked
         .iter()
         .take(8)
         .filter(|&&i| nodes[i].degree > 0)
-        .map(|&i| nodes[i].label.clone())
+        .map(|&i| nodes[i].effective_label().to_string())
         .collect();
     let orphan_nodes: Vec<String> = nodes
         .iter()
         .filter(|n| n.degree == 0 && n.kind != "symbol")
-        .take(12)
+        .take(50)
         .map(|n| n.path.clone())
         .collect();
 
@@ -412,7 +457,7 @@ pub fn query_graph(graph: &WorkspaceGraph, query: &str, limit: usize) -> Vec<Gra
             .collect();
         hits.push(GraphQueryHit {
             id: n.id.clone(),
-            label: n.label.clone(),
+            label: n.effective_label().to_string(),
             kind: n.kind.clone(),
             path: n.path.clone(),
             cluster: n.cluster,
