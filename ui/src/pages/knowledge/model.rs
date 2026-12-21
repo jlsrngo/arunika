@@ -453,7 +453,7 @@ pub fn build_sample_graph() -> GraphSnapshot {
     ];
     let clusters = vec![
         GraphClusterView { id: 0, label: "Prompt & Context".into(), node_count: 4, top_nodes: vec!["agent_turn/mod.rs".into(), "context.rs".into()], summary: "System prompt assembly, SHA-256 deltas, and base rules.".into() },
-        GraphClusterView { id: 1, label: "UI & Document Apps".into(), node_count: 4, top_nodes: vec!["open_app.rs".into(), "ui_mapper.rs".into(), "chat/mod.rs".into()], summary: "Tool step mapping and ArtCraft Center Panel launching.".into() },
+        GraphClusterView { id: 1, label: "UI & Document Apps".into(), node_count: 4, top_nodes: vec!["open_app.rs".into(), "ui_mapper.rs".into(), "chat/mod.rs".into()], summary: "Tool step mapping and Center Panel launching.".into() },
         GraphClusterView { id: 2, label: "Docs & Memory".into(), node_count: 4, top_nodes: vec!["daily_report.xlsx".into(), "MEMORY.md".into()], summary: "Workspace documents, invoices, and curated memory files.".into() },
     ];
     GraphSnapshot {

@@ -591,26 +591,28 @@ impl KnowledgePage {
                                     .gap_2()
                                     .child(
                                         Button::new("kg-empty-rebuild")
-                                            .label("Rebuild Graph")
-                                            .primary()
-                                            .small()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.rebuild_graph(false, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("kg-empty-sample")
-                                            .label("Preview Sample")
-                                            .secondary()
-                                            .small()
-                                            .rounded(ButtonRounded::Size(px(999.)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.graph = build_sample_graph();
-                                                this.selected_node_id = Some("n1".to_string());
-                                                this.banner = Some((true, "Showing sample preview graph (12 nodes, 3 clusters).".into()));
-                                                cx.notify();
-                                            })),
+                                        .label("Rebuild Graph")
+                                        .primary()
+                                        .h(px(36.))
+                                        .px_5()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.rebuild_graph(false, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("kg-empty-sample")
+                                        .label("Preview Sample")
+                                        .secondary()
+                                        .h(px(36.))
+                                        .px_5()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.graph = build_sample_graph();
+                                            this.selected_node_id = Some("n1".to_string());
+                                            this.banner = Some((true, "Showing sample preview graph (12 nodes, 3 clusters).".into()));
+                                            cx.notify();
+                                        })),
                                     ),
                             )
                             .into_any_element()
@@ -938,79 +940,87 @@ impl KnowledgePage {
             .id("kg-report-view")
             .flex_1()
             .min_h_0()
+            .w_full()
             .overflow_y_scrollbar()
-            .p_4()
-            .v_flex()
-            .gap_4()
             .child(
                 div()
-                    .p_5()
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().popover)
-                    .child(TextView::markdown("kg-report-md", report_text).selectable(true)),
-            )
-            .when(!clusters.is_empty(), |this| {
-                this.child(
-                    div()
-                        .v_flex()
-                        .gap_2()
-                        .child(
+                    .w_full()
+                    .max_w(px(960.))
+                    .mx_auto()
+                    .px_6()
+                    .py_5()
+                    .v_flex()
+                    .gap_4()
+                    .child(
+                        div()
+                            .p_5()
+                            .rounded_xl()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().popover)
+                            .child(TextView::markdown("kg-report-md", report_text).selectable(true)),
+                    )
+                    .when(!clusters.is_empty(), |this| {
+                        this.child(
                             div()
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(cx.theme().foreground)
-                                .child("Cluster Summaries (Click to focus on Graph)"),
-                        )
-                        .child(
-                            div()
-                                .h_flex()
-                                .flex_wrap()
+                                .v_flex()
                                 .gap_2()
-                                .children(clusters.into_iter().map(|c| {
-                                    let cid = c.id;
-                                    let accent = self.cluster_accent(cid, cx);
+                                .child(
                                     div()
-                                        .id(("kg-rep-cluster", cid))
-                                        .w(px(250.))
-                                        .p_3()
-                                        .rounded_xl()
-                                        .border_1()
-                                        .border_color(cx.theme().border)
-                                        .bg(cx.theme().popover)
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(cx.theme().list_hover))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.cluster_filter = Some(cid);
-                                            this.view_mode = KnowledgeViewMode::Graph;
-                                            cx.notify();
-                                        }))
-                                        .child(
+                                        .text_xs()
+                                        .font_semibold()
+                                        .text_color(cx.theme().foreground)
+                                        .child("Cluster Summaries (Click to focus on Graph)"),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .flex_wrap()
+                                        .gap_3()
+                                        .children(clusters.into_iter().map(|c| {
+                                            let cid = c.id;
+                                            let accent = self.cluster_accent(cid, cx);
                                             div()
-                                                .h_flex()
-                                                .items_center()
-                                                .gap_1p5()
-                                                .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(accent))
+                                                .id(("kg-rep-cluster", cid))
+                                                .w(px(280.))
+                                                .p_4()
+                                                .rounded_xl()
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .bg(cx.theme().popover)
+                                                .cursor_pointer()
+                                                .hover(|s| s.bg(cx.theme().list_hover))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cluster_filter = Some(cid);
+                                                    this.view_mode = KnowledgeViewMode::Graph;
+                                                    cx.notify();
+                                                }))
                                                 .child(
                                                     div()
-                                                        .text_xs()
-                                                        .font_semibold()
-                                                        .text_color(cx.theme().foreground)
-                                                        .child(format!("{} ({})", c.label, c.node_count)),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .pt_1()
-                                                .text_size(px(11.))
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(c.summary),
-                                        )
-                                })),
-                        ),
-                )
-            })
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(accent))
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_semibold()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(format!("{} ({})", c.label, c.node_count)),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .pt_1()
+                                                        .text_size(px(11.))
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(c.summary),
+                                                )
+                                        })),
+                                ),
+                        )
+                    }),
+            )
     }
 
     fn render_clusters_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1025,65 +1035,73 @@ impl KnowledgePage {
             .id("kg-clusters-view")
             .flex_1()
             .min_h_0()
+            .w_full()
             .overflow_y_scrollbar()
-            .p_4()
-            .v_flex()
-            .gap_2()
-            .children(filtered.into_iter().enumerate().map(|(ix, n)| {
-                let nid = n.id.clone();
-                let accent = self.cluster_accent(n.cluster, cx);
+            .child(
                 div()
-                    .id(("kg-list-row", ix))
-                    .h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().popover)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(cx.theme().list_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_node_id = Some(nid.clone());
-                        this.view_mode = KnowledgeViewMode::Graph;
-                        cx.notify();
-                    }))
-                    .child(
+                    .w_full()
+                    .max_w(px(960.))
+                    .mx_auto()
+                    .px_6()
+                    .py_5()
+                    .v_flex()
+                    .gap_2()
+                    .children(filtered.into_iter().enumerate().map(|(ix, n)| {
+                        let nid = n.id.clone();
+                        let accent = self.cluster_accent(n.cluster, cx);
                         div()
+                            .id(("kg-list-row", ix))
                             .h_flex()
                             .items_center()
-                            .gap_2()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().w(px(7.)).h(px(7.)).flex_shrink_0().rounded_full().bg(accent))
+                            .justify_between()
+                            .gap_3()
+                            .px_4()
+                            .py_2p5()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().popover)
+                            .cursor_pointer()
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_node_id = Some(nid.clone());
+                                this.view_mode = KnowledgeViewMode::Graph;
+                                cx.notify();
+                            }))
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(n.label.clone()),
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(div().w(px(7.)).h(px(7.)).flex_shrink_0().rounded_full().bg(accent))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child(n.label.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(n.summary.clone()),
+                                    ),
                             )
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
                                     .text_size(px(11.))
+                                    .font_features(tabular_nums())
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(n.summary.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .font_features(tabular_nums())
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{} · d:{}", n.kind, n.degree)),
-                    )
-            }))
+                                    .child(format!("{} · d:{}", n.kind, n.degree)),
+                            )
+                    })),
+            )
     }
 
     fn render_memory_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1132,17 +1150,24 @@ impl KnowledgePage {
             .id("kg-memory-view")
             .flex_1()
             .min_h_0()
+            .w_full()
             .overflow_y_scrollbar()
-            .p_4()
-            .v_flex()
-            .gap_4()
             .child(
                 div()
-                    .h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
+                    .w_full()
+                    .max_w(px(960.))
+                    .mx_auto()
+                    .px_6()
+                    .py_5()
+                    .v_flex()
+                    .gap_4()
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
                     .child(
                         div()
                             .h_flex()
@@ -1464,6 +1489,7 @@ impl KnowledgePage {
                             .child(format!("{}.md", log.date))
                             .child(format!("{} B", log.bytes))
                     })),
+                ),
             )
     }
 }
@@ -1485,23 +1511,20 @@ impl Render for KnowledgePage {
             .min_h_0()
             .v_flex()
             .bg(cx.theme().background)
-            .child(match self.view_mode {
-                KnowledgeViewMode::Graph => self.render_graph_view(cx).into_any_element(),
-                KnowledgeViewMode::Report => self.render_report_view(cx).into_any_element(),
-                KnowledgeViewMode::Clusters => self.render_clusters_view(cx).into_any_element(),
-                KnowledgeViewMode::Memory => self.render_memory_view(cx).into_any_element(),
-            })
             .child(
                 div()
-                    .absolute()
-                    .top_3()
-                    .left_4()
-                    .right_4()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px_6()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
                     .flex()
                     .justify_center()
                     .child(
                         div()
                             .h_flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_3()
                             .px_3()
@@ -1559,6 +1582,21 @@ impl Render for KnowledgePage {
                                     })),
                             ),
                     ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .v_flex()
+                    .child(match self.view_mode {
+                        KnowledgeViewMode::Graph => self.render_graph_view(cx).into_any_element(),
+                        KnowledgeViewMode::Report => self.render_report_view(cx).into_any_element(),
+                        KnowledgeViewMode::Clusters => {
+                            self.render_clusters_view(cx).into_any_element()
+                        }
+                        KnowledgeViewMode::Memory => self.render_memory_view(cx).into_any_element(),
+                    }),
             )
             .when_some(self.banner.clone(), |this, (ok, msg)| {
                 this.child(
