@@ -641,18 +641,18 @@ impl WorkspaceSettingsModal {
         let options = [
             (
                 "queue",
-                "Queue (Default)",
-                "Wait until the current turn finishes, then send the queued message.",
+                rust_i18n::t!("ws_settings.general.queue_title").to_string(),
+                rust_i18n::t!("ws_settings.general.queue_desc").to_string(),
             ),
             (
                 "steer",
-                "Steer",
-                "Inject the new message at the next step boundary while running.",
+                rust_i18n::t!("ws_settings.general.steer_title").to_string(),
+                rust_i18n::t!("ws_settings.general.steer_desc").to_string(),
             ),
             (
                 "interrupt",
-                "Auto-Interrupt",
-                "Stop the active turn immediately and start the new message.",
+                rust_i18n::t!("ws_settings.general.interrupt_title").to_string(),
+                rust_i18n::t!("ws_settings.general.interrupt_desc").to_string(),
             ),
         ];
 
@@ -665,7 +665,7 @@ impl WorkspaceSettingsModal {
                     .text_xs()
                     .font_medium()
                     .text_color(cx.theme().foreground)
-                    .child("When sending a message while Arunika is busy"),
+                    .child(rust_i18n::t!("ws_settings.general.busy_heading").to_string()),
             )
             .children(options.into_iter().map(|(key, title, desc)| {
                 let selected = self.busy_turn_mode == key;
@@ -710,7 +710,7 @@ impl WorkspaceSettingsModal {
                                         .text_xs()
                                         .font_medium()
                                         .text_color(cx.theme().primary)
-                                        .child("Active"),
+                                        .child(rust_i18n::t!("ws_settings.general.active").to_string()),
                                 )
                             }),
                     )
@@ -727,7 +727,7 @@ impl WorkspaceSettingsModal {
         let is_editing = self.mcp_editing_name.is_some();
         let is_local = self.mcp_form_mode == McpTransportKind::Local;
         let mode_local = Button::new("ws-mcp-mode-local")
-            .label("Local (stdio)")
+            .label(rust_i18n::t!("ws_settings.mcp.mode_local").to_string())
             .with_variant(if is_local {
                 gpui_kit::component::button::ButtonVariant::Secondary
             } else {
@@ -745,7 +745,7 @@ impl WorkspaceSettingsModal {
                 cx.notify();
             }));
         let mode_remote = Button::new("ws-mcp-mode-remote")
-            .label("Remote (HTTP/SSE)")
+            .label(rust_i18n::t!("ws_settings.mcp.mode_remote").to_string())
             .with_variant(if is_local {
                 gpui_kit::component::button::ButtonVariant::Ghost
             } else {
@@ -763,9 +763,9 @@ impl WorkspaceSettingsModal {
                 cx.notify();
             }));
         let kv_label = if is_local {
-            "Environment Variables (KEY=VALUE, one per line)"
+            rust_i18n::t!("ws_settings.mcp.env_vars").to_string()
         } else {
-            "HTTP Headers (KEY=VALUE, one per line)"
+            rust_i18n::t!("ws_settings.mcp.http_headers").to_string()
         };
         Self::section_card(cx)
             .child(
@@ -781,9 +781,9 @@ impl WorkspaceSettingsModal {
                             .font_semibold()
                             .text_color(cx.theme().foreground)
                             .child(if is_editing {
-                                "Edit MCP Server"
+                                rust_i18n::t!("ws_settings.mcp.edit_server").to_string()
                             } else {
-                                "Add MCP Server"
+                                rust_i18n::t!("ws_settings.mcp.add_server").to_string()
                             }),
                     )
                     .child(
@@ -803,7 +803,7 @@ impl WorkspaceSettingsModal {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Server Name"),
+                            .child(rust_i18n::t!("ws_settings.mcp.server_name").to_string()),
                     )
                     .child(rounded_input_box(&self.mcp_form_name_input, cx)),
             )
@@ -816,14 +816,14 @@ impl WorkspaceSettingsModal {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().secondary_foreground)
-                                .child("Command + Args"),
+                                .child(rust_i18n::t!("ws_settings.mcp.command_args").to_string()),
                         )
                         .child(rounded_input_box(&self.mcp_form_command_input, cx))
                         .child(
                             div()
                                 .text_size(px(11.))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Executable followed by arguments, for example: npx -y @modelcontextprotocol/server-filesystem C:\\workspace"),
+                                .child(rust_i18n::t!("ws_settings.mcp.command_hint").to_string()),
                         ),
                 )
             })
@@ -836,14 +836,14 @@ impl WorkspaceSettingsModal {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().secondary_foreground)
-                                .child("Remote URL"),
+                                .child(rust_i18n::t!("ws_settings.mcp.remote_url").to_string()),
                         )
                         .child(rounded_input_box(&self.mcp_form_url_input, cx))
                         .child(
                             div()
                                 .text_size(px(11.))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("HTTP or HTTPS endpoint for Streamable HTTP or SSE MCP transport."),
+                                .child(rust_i18n::t!("ws_settings.mcp.remote_url_hint").to_string()),
                         ),
                 )
             })
@@ -888,7 +888,7 @@ impl WorkspaceSettingsModal {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().secondary_foreground)
-                                    .child("Timeout (ms)"),
+                                    .child(rust_i18n::t!("ws_settings.mcp.timeout_ms").to_string()),
                             )
                             .child(rounded_input_box(&self.mcp_form_timeout_input, cx)),
                     )
@@ -910,7 +910,7 @@ impl WorkspaceSettingsModal {
                                 div()
                                     .text_xs()
                                     .text_color(cx.theme().secondary_foreground)
-                                    .child("Enable server immediately"),
+                                    .child(rust_i18n::t!("ws_settings.mcp.enable_immediately").to_string()),
                             ),
                     ),
             )
@@ -922,7 +922,7 @@ impl WorkspaceSettingsModal {
                     .gap_2()
                     .child(
                         Button::new("ws-mcp-form-cancel")
-                            .label("Cancel")
+                            .label(rust_i18n::t!("ws_settings.mcp.cancel").to_string())
                             .ghost()
                             .small()
                             .rounded(ButtonRounded::Size(px(999.)))
@@ -936,7 +936,7 @@ impl WorkspaceSettingsModal {
                     .child(
                         Button::new("ws-mcp-form-save")
                             .icon(Icon::new(IconName::Check).xsmall())
-                            .label("Save Server")
+                            .label(rust_i18n::t!("ws_settings.mcp.save_server").to_string())
                             .primary()
                             .small()
                             .rounded(ButtonRounded::Size(px(999.)))
@@ -1052,7 +1052,7 @@ impl WorkspaceSettingsModal {
                                     .font_medium()
                                     .text_color(cx.theme().secondary_foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!("{} Tools", item.tools.len())),
+                                    .child(rust_i18n::t!("ws_settings.mcp.tools_count", count = item.tools.len()).to_string()),
                             ),
                     )
                     .child(
@@ -1071,7 +1071,7 @@ impl WorkspaceSettingsModal {
                             .child(
                                 Button::new(SharedString::from(format!("ws-mcp-edit-{}", idx)))
                                     .icon(Icon::new(AssetIcon::Pencil).xsmall())
-                                    .label("Edit")
+                                    .label(rust_i18n::t!("ws_settings.mcp.edit").to_string())
                                     .secondary()
                                     .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
@@ -1087,7 +1087,7 @@ impl WorkspaceSettingsModal {
                                             "ws-mcp-disconnect-{}",
                                             idx
                                         )))
-                                        .label("Disconnect")
+                                        .label(rust_i18n::t!("ws_settings.mcp.disconnect").to_string())
                                         .secondary()
                                         .small()
                                         .rounded(ButtonRounded::Size(px(999.)))
@@ -1102,7 +1102,11 @@ impl WorkspaceSettingsModal {
                                             "ws-mcp-login-{}",
                                             idx
                                         )))
-                                        .label(if busy { "Waiting..." } else { "OAuth Login" })
+                                        .label(if busy {
+                                            rust_i18n::t!("ws_settings.mcp.waiting").to_string()
+                                        } else {
+                                            rust_i18n::t!("ws_settings.mcp.oauth_login").to_string()
+                                        })
                                         .secondary()
                                         .small()
                                         .rounded(ButtonRounded::Size(px(999.)))
@@ -1117,7 +1121,7 @@ impl WorkspaceSettingsModal {
                             .child(
                                 Button::new(SharedString::from(format!("ws-mcp-remove-{}", idx)))
                                     .icon(Icon::new(AssetIcon::Trash).xsmall())
-                                    .label("Remove")
+                                    .label(rust_i18n::t!("ws_settings.mcp.remove").to_string())
                                     .secondary()
                                     .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
@@ -1163,10 +1167,7 @@ impl WorkspaceSettingsModal {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().foreground)
-                                .child(format!(
-                                    "Remove '{}' from global MCP configuration?",
-                                    name_confirm
-                                )),
+                                .child(rust_i18n::t!("ws_settings.mcp.confirm_remove_msg", name = name_confirm).to_string()),
                         )
                         .child(
                             div()
@@ -1178,7 +1179,7 @@ impl WorkspaceSettingsModal {
                                         "ws-mcp-remove-cancel-{}",
                                         idx
                                     )))
-                                    .label("Cancel")
+                                    .label(rust_i18n::t!("ws_settings.mcp.cancel").to_string())
                                     .ghost()
                                     .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
@@ -1193,7 +1194,7 @@ impl WorkspaceSettingsModal {
                                         "ws-mcp-remove-confirm-{}",
                                         idx
                                     )))
-                                    .label("Confirm Remove")
+                                    .label(rust_i18n::t!("ws_settings.mcp.confirm_remove").to_string())
                                     .danger()
                                     .small()
                                     .rounded(ButtonRounded::Size(px(999.)))
@@ -1232,13 +1233,13 @@ impl WorkspaceSettingsModal {
                                 .text_sm()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child("MCP Servers"),
+                                .child(rust_i18n::t!("ws_settings.mcp.title").to_string()),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Connect to local stdio or remote HTTP/SSE MCP servers. Saved globally to arunika.json."),
+                                .child(rust_i18n::t!("ws_settings.mcp.subtitle").to_string()),
                         ),
                 )
                 .child(
@@ -1250,7 +1251,7 @@ impl WorkspaceSettingsModal {
                         .child(
                             Button::new("ws-mcp-refresh")
                                 .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                .label("Refresh")
+                                .label(rust_i18n::t!("ws_settings.mcp.refresh").to_string())
                                 .secondary()
                                 .h(px(32.))
                                 .px_3p5()
@@ -1263,9 +1264,9 @@ impl WorkspaceSettingsModal {
                             Button::new("ws-mcp-add")
                                 .icon(Icon::new(IconName::Plus).xsmall())
                                 .label(if self.mcp_show_form {
-                                    "Close Form"
+                                    rust_i18n::t!("ws_settings.mcp.close_form").to_string()
                                 } else {
-                                    "Add Server"
+                                    rust_i18n::t!("ws_settings.mcp.add_server").to_string()
                                 })
                                 .with_variant(add_variant)
                                 .h(px(32.))
@@ -1296,7 +1297,7 @@ impl WorkspaceSettingsModal {
                         .border_color(cx.theme().border)
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("Loading MCP servers..."),
+                        .child(rust_i18n::t!("ws_settings.mcp.loading_servers").to_string()),
                 );
             }
             McpLoadState::Failed(err) => {
@@ -1310,7 +1311,7 @@ impl WorkspaceSettingsModal {
                         .border_color(cx.theme().danger)
                         .text_xs()
                         .text_color(cx.theme().danger_foreground)
-                        .child(format!("Failed to load MCP status: {}", err)),
+                        .child(rust_i18n::t!("ws_settings.mcp.load_failed", err = err).to_string()),
                 );
             }
             McpLoadState::Idle | McpLoadState::Ready => {}
@@ -1336,7 +1337,7 @@ impl WorkspaceSettingsModal {
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child("Configured Servers"),
+                                .child(rust_i18n::t!("ws_settings.mcp.configured_servers").to_string()),
                         )
                         .child(
                             div()
@@ -1358,7 +1359,7 @@ impl WorkspaceSettingsModal {
                         div()
                             .text_size(px(11.))
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!("Authorizing {}...", name)),
+                            .child(rust_i18n::t!("ws_settings.mcp.authorizing", name = name).to_string()),
                     )
                 }),
         );
@@ -1368,7 +1369,7 @@ impl WorkspaceSettingsModal {
                     .py_1()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No MCP servers configured yet. Use Add Server to register a local command or remote HTTP/SSE endpoint."),
+                    .child(rust_i18n::t!("ws_settings.mcp.no_servers").to_string()),
             );
         } else {
             let total = self.mcp_servers.len();
@@ -1390,7 +1391,7 @@ impl WorkspaceSettingsModal {
                         .text_xs()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child("Discovered Tools"),
+                        .child(rust_i18n::t!("ws_settings.mcp.discovered_tools").to_string()),
                 )
                 .child(
                     div()
@@ -1412,7 +1413,7 @@ impl WorkspaceSettingsModal {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No tools discovered yet. Connected MCP servers expose their tools here."),
+                    .child(rust_i18n::t!("ws_settings.mcp.no_tools").to_string()),
             );
         } else {
             let total = self.mcp_tools.len();
@@ -1476,7 +1477,7 @@ impl WorkspaceSettingsModal {
                         .text_xs()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child("MCP Resources"),
+                        .child(rust_i18n::t!("ws_settings.mcp.resources").to_string()),
                 )
                 .child(
                     div()
@@ -1498,7 +1499,7 @@ impl WorkspaceSettingsModal {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No resources exposed by connected MCP servers."),
+                    .child(rust_i18n::t!("ws_settings.mcp.no_resources").to_string()),
             );
         } else {
             let total = self.mcp_resources.len();
@@ -1554,7 +1555,11 @@ impl WorkspaceSettingsModal {
                         .child(
                             Button::new(SharedString::from(format!("ws-mcp-res-preview-{}", idx)))
                                 .icon(Icon::new(IconName::Eye).xsmall())
-                                .label(if loading { "Reading..." } else { "Preview" })
+                                .label(if loading {
+                                    rust_i18n::t!("ws_settings.mcp.reading").to_string()
+                                } else {
+                                    rust_i18n::t!("ws_settings.mcp.preview").to_string()
+                                })
                                 .secondary()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -1603,7 +1608,7 @@ impl WorkspaceSettingsModal {
                                     .child(
                                         Button::new("ws-mcp-preview-copy")
                                             .icon(Icon::new(IconName::Copy).xsmall())
-                                            .label("Copy")
+                                            .label(rust_i18n::t!("ws_settings.mcp.copy").to_string())
                                             .ghost()
                                             .small()
                                             .rounded(ButtonRounded::Size(px(999.)))
@@ -1614,7 +1619,7 @@ impl WorkspaceSettingsModal {
                                                 ));
                                                 this.set_banner(
                                                     true,
-                                                    "Copied resource preview to clipboard.",
+                                                    rust_i18n::t!("ws_settings.mcp.copied_preview").to_string(),
                                                     cx,
                                                 );
                                             })),
@@ -1725,17 +1730,17 @@ impl WorkspaceSettingsModal {
                             }
                             page.set_banner(
                                 true,
-                                format!("Pairing code generated for '{}'.", ch.label),
+                                rust_i18n::t!("ws_settings.pairing.gen_ok", label = ch.label).to_string(),
                                 cx,
                             );
                         } else {
-                            page.set_banner(false, "Unexpected pairing response.", cx);
+                            page.set_banner(false, rust_i18n::t!("ws_settings.pairing.gen_unexpected").to_string(), cx);
                         }
                     }
                     Err(e) => {
                         page.set_banner(
                             false,
-                            format!("Failed to generate pairing code: {}", e),
+                            rust_i18n::t!("ws_settings.pairing.gen_fail", err = e).to_string(),
                             cx,
                         );
                     }
@@ -1773,12 +1778,12 @@ impl WorkspaceSettingsModal {
                         if let Some(status) = page.remote_status.as_mut() {
                             status.pending_challenges_count = page.pairing_challenges.len();
                         }
-                        page.set_banner(true, "Pairing code cancelled.", cx);
+                        page.set_banner(true, rust_i18n::t!("ws_settings.pairing.cancel_ok").to_string(), cx);
                     }
                     Err(e) => {
                         page.set_banner(
                             false,
-                            format!("Failed to cancel pairing code: {}", e),
+                            rust_i18n::t!("ws_settings.pairing.cancel_fail", err = e).to_string(),
                             cx,
                         );
                     }
@@ -1818,10 +1823,10 @@ impl WorkspaceSettingsModal {
                             status.paired_devices_count =
                                 page.pairing_devices.iter().filter(|d| !d.revoked).count();
                         }
-                        page.set_banner(true, format!("Revoked access for '{}'.", name), cx);
+                        page.set_banner(true, rust_i18n::t!("ws_settings.pairing.revoke_ok", name = name).to_string(), cx);
                     }
                     Err(e) => {
-                        page.set_banner(false, format!("Failed to revoke device: {}", e), cx);
+                        page.set_banner(false, rust_i18n::t!("ws_settings.pairing.revoke_fail", err = e).to_string(), cx);
                     }
                 }
                 cx.notify();
@@ -1847,12 +1852,12 @@ impl WorkspaceSettingsModal {
                 match res {
                     Ok(v) => {
                         page.remote_status = Some(parse_remote_access_status(&v));
-                        page.set_banner(true, "Remote access disabled globally.", cx);
+                        page.set_banner(true, rust_i18n::t!("ws_settings.pairing.disable_ok").to_string(), cx);
                     }
                     Err(e) => {
                         page.set_banner(
                             false,
-                            format!("Failed to disable remote access: {}", e),
+                            rust_i18n::t!("ws_settings.pairing.disable_fail", err = e).to_string(),
                             cx,
                         );
                     }
@@ -1883,13 +1888,13 @@ impl WorkspaceSettingsModal {
                                 .text_base()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child("Pairing & Remote Access"),
+                                .child(rust_i18n::t!("ws_settings.pairing.title").to_string()),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Generate one-time pairing codes for trusted remote devices, review paired clients, and disable remote access in an emergency."),
+                                .child(rust_i18n::t!("ws_settings.pairing.subtitle").to_string()),
                         ),
                 )
                 .child(
@@ -1901,7 +1906,7 @@ impl WorkspaceSettingsModal {
                         .child(
                             Button::new("pairing-refresh")
                                 .icon(Icon::new(IconName::RefreshCw).xsmall())
-                                .label("Refresh")
+                                .label(rust_i18n::t!("ws_settings.pairing.refresh").to_string())
                                 .secondary()
                                 .h(px(34.))
                                 .px_4()
@@ -1985,7 +1990,7 @@ impl WorkspaceSettingsModal {
                             .text_sm()
                             .font_semibold()
                             .text_color(cx.theme().foreground)
-                            .child("Pairing Code Generator"),
+                            .child(rust_i18n::t!("ws_settings.pairing.generator_title").to_string()),
                     ),
             )
             .child(
@@ -1996,7 +2001,7 @@ impl WorkspaceSettingsModal {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Device Label"),
+                            .child(rust_i18n::t!("ws_settings.pairing.device_label").to_string()),
                     )
                     .child(Self::render_input_box(&self.pairing_label_input, cx)),
             )
@@ -2008,7 +2013,7 @@ impl WorkspaceSettingsModal {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Code TTL"),
+                            .child(rust_i18n::t!("ws_settings.pairing.code_ttl").to_string()),
                     )
                     .child(ttl_pills),
             )
@@ -2020,7 +2025,7 @@ impl WorkspaceSettingsModal {
                         div()
                             .text_xs()
                             .text_color(cx.theme().secondary_foreground)
-                            .child("Allowed Scopes"),
+                            .child(rust_i18n::t!("ws_settings.pairing.allowed_scopes").to_string()),
                     )
                     .child(scope_row),
             )
@@ -2037,18 +2042,15 @@ impl WorkspaceSettingsModal {
                             .min_w(px(220.))
                             .text_size(px(11.))
                             .text_color(cx.theme().muted_foreground)
-                            .child(format!(
-                                "One-time codes expire after the selected TTL and allow at most {} pairing attempts.",
-                                MAX_PAIRING_ATTEMPTS
-                            )),
+                            .child(rust_i18n::t!("ws_settings.pairing.ttl_hint", max = MAX_PAIRING_ATTEMPTS).to_string()),
                     )
                     .child(
                         Button::new("pairing-generate")
                             .icon(Icon::new(AssetIcon::KeyRound).xsmall())
                             .label(if self.pairing_busy {
-                                "Generating..."
+                                rust_i18n::t!("ws_settings.pairing.generating").to_string()
                             } else {
-                                "Generate Pairing Code"
+                                rust_i18n::t!("ws_settings.pairing.generate_code").to_string()
                             })
                             .primary()
                             .h(px(34.))
@@ -2074,7 +2076,7 @@ impl WorkspaceSettingsModal {
                         .text_sm()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child("Active Pairing Codes"),
+                        .child(rust_i18n::t!("ws_settings.pairing.active_codes_title").to_string()),
                 )
                 .child(
                     div()
@@ -2088,7 +2090,7 @@ impl WorkspaceSettingsModal {
                         .font_medium()
                         .text_color(cx.theme().secondary_foreground)
                         .font_features(tabular_nums())
-                        .child(format!("{} Active", self.pairing_challenges.len())),
+                        .child(rust_i18n::t!("ws_settings.pairing.active_count", count = self.pairing_challenges.len()).to_string()),
                 ),
         );
         if self.pairing_challenges.is_empty() {
@@ -2096,7 +2098,7 @@ impl WorkspaceSettingsModal {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No active pairing codes. Generate one above to pair a new device."),
+                    .child(rust_i18n::t!("ws_settings.pairing.no_active_codes").to_string()),
             );
         } else {
             let total = self.pairing_challenges.len();
@@ -2180,7 +2182,7 @@ impl WorkspaceSettingsModal {
                                     .text_size(px(11.))
                                     .text_color(cx.theme().muted_foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!("Attempts {}", attempts)),
+                                    .child(rust_i18n::t!("ws_settings.pairing.attempts", val = attempts).to_string()),
                             ),
                     )
                     .child(
@@ -2189,7 +2191,7 @@ impl WorkspaceSettingsModal {
                             idx
                         )))
                         .icon(Icon::new(IconName::Close).xsmall())
-                        .label("Cancel Code")
+                        .label(rust_i18n::t!("ws_settings.pairing.cancel_code").to_string())
                         .secondary()
                         .small()
                         .rounded(ButtonRounded::Size(px(999.)))
@@ -2206,7 +2208,7 @@ impl WorkspaceSettingsModal {
                 div()
                     .text_size(px(11.))
                     .text_color(cx.theme().muted_foreground)
-                    .child("This code was created in another session and cannot be displayed here. Generate a new code to view it."),
+                    .child(rust_i18n::t!("ws_settings.pairing.other_session_code").to_string()),
             );
         } else {
             row = row.child(
@@ -2233,7 +2235,7 @@ impl WorkspaceSettingsModal {
                     .child(
                         Button::new("pairing-code-copy")
                             .icon(Icon::new(AssetIcon::Copy).xsmall())
-                            .label("Copy Code")
+                            .label(rust_i18n::t!("ws_settings.pairing.copy_code").to_string())
                             .secondary()
                             .small()
                             .rounded(ButtonRounded::Size(px(999.)))
@@ -2242,7 +2244,7 @@ impl WorkspaceSettingsModal {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     copy_code.clone(),
                                 ));
-                                this.set_banner(true, "Pairing code copied to clipboard.", cx);
+                                this.set_banner(true, rust_i18n::t!("ws_settings.pairing.copied_code").to_string(), cx);
                             })),
                     ),
             );
@@ -2256,8 +2258,8 @@ impl WorkspaceSettingsModal {
                 .text_size(px(11.))
                 .text_color(cx.theme().muted_foreground)
                 .font_features(tabular_nums())
-                .child(format!("Expires in {} ({})", countdown, expiry))
-                .child(format!("Attempts {}/{}", ch.attempts.min(MAX_PAIRING_ATTEMPTS), MAX_PAIRING_ATTEMPTS)),
+                .child(rust_i18n::t!("ws_settings.pairing.expires_in", countdown = countdown, expiry = expiry).to_string())
+                .child(rust_i18n::t!("ws_settings.pairing.attempts", val = format!("{}/{}", ch.attempts.min(MAX_PAIRING_ATTEMPTS), MAX_PAIRING_ATTEMPTS)).to_string()),
         )
     }
 
@@ -2273,7 +2275,7 @@ impl WorkspaceSettingsModal {
                         .text_sm()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child("Paired Devices"),
+                        .child(rust_i18n::t!("ws_settings.pairing.paired_devices").to_string()),
                 )
                 .child(
                     div()
@@ -2287,11 +2289,7 @@ impl WorkspaceSettingsModal {
                         .font_medium()
                         .text_color(cx.theme().secondary_foreground)
                         .font_features(tabular_nums())
-                        .child(format!(
-                            "{} Active / {} Total",
-                            active_count,
-                            self.pairing_devices.len()
-                        )),
+                        .child(rust_i18n::t!("ws_settings.pairing.active_total", active = active_count, total = self.pairing_devices.len()).to_string()),
                 ),
         );
         if self.pairing_devices.is_empty() {
@@ -2299,7 +2297,7 @@ impl WorkspaceSettingsModal {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No paired devices yet. Paired clients appear here with their token prefix and scopes; raw tokens are never shown."),
+                    .child(rust_i18n::t!("ws_settings.pairing.no_paired_devices").to_string()),
             );
         } else {
             let total = self.pairing_devices.len();
@@ -2331,7 +2329,7 @@ impl WorkspaceSettingsModal {
         let last_used = dev
             .last_used_ms
             .map(format_pairing_timestamp)
-            .unwrap_or_else(|| "Never".to_string());
+            .unwrap_or_else(|| rust_i18n::t!("ws_settings.pairing.never").to_string());
         let created = format_pairing_timestamp(dev.created_ms);
         let mut scopes = div().h_flex().items_center().gap_1().flex_wrap();
         for scope in dev.scopes.iter() {
@@ -2395,7 +2393,7 @@ impl WorkspaceSettingsModal {
                                                 .text_size(px(11.))
                                                 .font_medium()
                                                 .text_color(cx.theme().danger_foreground)
-                                                .child("Revoked"),
+                                                .child(rust_i18n::t!("ws_settings.pairing.revoked").to_string()),
                                         )
                                     })
                                     .child(scopes),
@@ -2406,7 +2404,7 @@ impl WorkspaceSettingsModal {
                                     .font_family(cx.theme().mono_font_family.clone())
                                     .text_color(cx.theme().muted_foreground)
                                     .truncate()
-                                    .child(format!("Token prefix: {}", dev.token_prefix)),
+                                    .child(rust_i18n::t!("ws_settings.pairing.token_prefix", prefix = dev.token_prefix).to_string()),
                             )
                             .child(
                                 div()
@@ -2417,15 +2415,15 @@ impl WorkspaceSettingsModal {
                                     .text_size(px(11.))
                                     .text_color(cx.theme().muted_foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!("Created: {}", created))
-                                    .child(format!("Last used: {}", last_used)),
+                                    .child(rust_i18n::t!("ws_settings.pairing.created", date = created).to_string())
+                                    .child(rust_i18n::t!("ws_settings.pairing.last_used", date = last_used).to_string()),
                             ),
                     )
                     .when(!dev.revoked, |d| {
                         d.child(
                             Button::new(SharedString::from(format!("pairing-device-revoke-{}", idx)))
                                 .icon(Icon::new(AssetIcon::Trash).xsmall())
-                                .label("Revoke")
+                                .label(rust_i18n::t!("ws_settings.pairing.revoke").to_string())
                                 .secondary()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -2456,10 +2454,7 @@ impl WorkspaceSettingsModal {
                         div()
                             .text_xs()
                             .text_color(cx.theme().foreground)
-                            .child(format!(
-                                "Revoke access for '{}'? The device will need to pair again.",
-                                dev.name
-                            )),
+                            .child(rust_i18n::t!("ws_settings.pairing.confirm_revoke_msg", name = dev.name).to_string()),
                     )
                     .child(
                         div()
@@ -2471,7 +2466,7 @@ impl WorkspaceSettingsModal {
                                     "pairing-revoke-cancel-{}",
                                     idx
                                 )))
-                                .label("Cancel")
+                                .label(rust_i18n::t!("ws_settings.mcp.cancel").to_string())
                                 .ghost()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -2486,7 +2481,7 @@ impl WorkspaceSettingsModal {
                                     "pairing-revoke-confirm-{}",
                                     idx
                                 )))
-                                .label("Confirm Revoke")
+                                .label(rust_i18n::t!("ws_settings.pairing.confirm_revoke").to_string())
                                 .danger()
                                 .small()
                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -2515,7 +2510,7 @@ impl WorkspaceSettingsModal {
                         .text_sm()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child("Remote Access"),
+                        .child(rust_i18n::t!("ws_settings.pairing.remote_title").to_string()),
                 )
                 .when_some(status.clone(), |d, st| {
                     d.child(
@@ -2550,38 +2545,36 @@ impl WorkspaceSettingsModal {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child("Remote access status is unavailable."),
+                        .child(rust_i18n::t!("ws_settings.pairing.remote_unavailable").to_string()),
                 );
             }
             Some(st) => {
+                let yes_no = |b: bool| {
+                    if b {
+                        rust_i18n::t!("ws_settings.pairing.yes").to_string()
+                    } else {
+                        rust_i18n::t!("ws_settings.pairing.no").to_string()
+                    }
+                };
                 let mut meta = div()
                     .v_flex()
                     .gap_1()
                     .text_size(px(11.))
                     .text_color(cx.theme().secondary_foreground)
                     .font_features(tabular_nums())
-                    .child(format!("Bind Host: {}", st.bind_hostname))
-                    .child(format!(
-                        "Require Pairing: {}",
-                        if st.require_pairing { "Yes" } else { "No" }
-                    ))
-                    .child(format!(
-                        "Auth Configured: {}",
-                        if st.auth_configured { "Yes" } else { "No" }
-                    ))
-                    .child(format!("Paired Devices: {}", st.paired_devices_count))
-                    .child(format!(
-                        "Pending Challenges: {}",
-                        st.pending_challenges_count
-                    ));
+                    .child(rust_i18n::t!("ws_settings.pairing.bind_host", host = st.bind_hostname).to_string())
+                    .child(rust_i18n::t!("ws_settings.pairing.require_pairing", val = yes_no(st.require_pairing)).to_string())
+                    .child(rust_i18n::t!("ws_settings.pairing.auth_configured", val = yes_no(st.auth_configured)).to_string())
+                    .child(rust_i18n::t!("ws_settings.pairing.paired_count", count = st.paired_devices_count).to_string())
+                    .child(rust_i18n::t!("ws_settings.pairing.pending_challenges", count = st.pending_challenges_count).to_string());
                 if let Some(url) = st.listen_url.as_ref().filter(|s| !s.trim().is_empty()) {
-                    meta = meta.child(format!("Listen URL: {}", url));
+                    meta = meta.child(rust_i18n::t!("ws_settings.pairing.listen_url", url = url).to_string());
                 }
                 if let Some(url) = st.public_url.as_ref().filter(|s| !s.trim().is_empty()) {
-                    meta = meta.child(format!("Public URL: {}", url));
+                    meta = meta.child(rust_i18n::t!("ws_settings.pairing.public_url", url = url).to_string());
                 }
                 if !st.allowed_origins.is_empty() {
-                    meta = meta.child(format!("Allowed Origins: {}", st.allowed_origins.join(", ")));
+                    meta = meta.child(rust_i18n::t!("ws_settings.pairing.allowed_origins", origins = st.allowed_origins.join(", ")).to_string());
                 }
                 card = card.child(meta);
                 if st.enabled {
@@ -2605,7 +2598,7 @@ impl WorkspaceSettingsModal {
                                         .min_w(px(200.))
                                         .text_xs()
                                         .text_color(cx.theme().foreground)
-                                        .child("Disable remote access for all clients? Paired devices keep their credentials until revoked."),
+                                        .child(rust_i18n::t!("ws_settings.pairing.disable_confirm_msg").to_string()),
                                 )
                                 .child(
                                     div()
@@ -2615,7 +2608,7 @@ impl WorkspaceSettingsModal {
                                         .flex_shrink_0()
                                         .child(
                                             Button::new("remote-disable-cancel")
-                                                .label("Cancel")
+                                                .label(rust_i18n::t!("ws_settings.mcp.cancel").to_string())
                                                 .ghost()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -2627,7 +2620,7 @@ impl WorkspaceSettingsModal {
                                         )
                                         .child(
                                             Button::new("remote-disable-confirm")
-                                                .label("Confirm Disable")
+                                                .label(rust_i18n::t!("ws_settings.pairing.confirm_disable").to_string())
                                                 .danger()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -2653,15 +2646,15 @@ impl WorkspaceSettingsModal {
                                         .min_w(px(200.))
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Emergency control: disable the remote access listener immediately without deleting paired devices."),
+                                        .child(rust_i18n::t!("ws_settings.pairing.emergency_hint").to_string()),
                                 )
                                 .child(
                                     Button::new("remote-disable")
                                         .icon(Icon::new(AssetIcon::Lock).xsmall())
                                         .label(if self.remote_busy {
-                                            "Disabling..."
+                                            rust_i18n::t!("ws_settings.pairing.disabling").to_string()
                                         } else {
-                                            "Disable Remote Access"
+                                            rust_i18n::t!("ws_settings.pairing.disable_remote").to_string()
                                         })
                                         .danger()
                                         .small()
@@ -2680,7 +2673,7 @@ impl WorkspaceSettingsModal {
                         div()
                             .text_size(px(11.))
                             .text_color(cx.theme().muted_foreground)
-                            .child("Remote access is currently disabled."),
+                            .child(rust_i18n::t!("ws_settings.pairing.remote_disabled").to_string()),
                     );
                 }
             }
@@ -2709,7 +2702,7 @@ impl WorkspaceSettingsModal {
 impl Render for WorkspaceSettingsModal {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ws_label: SharedString = if self.workspace_dir.trim().is_empty() {
-            "No workspace folder open".into()
+            rust_i18n::t!("ws_settings.no_workspace").to_string().into()
         } else {
             self.workspace_dir.clone().into()
         };
@@ -2717,16 +2710,19 @@ impl Render for WorkspaceSettingsModal {
             (
                 WorkspaceSettingsTab::General,
                 "General",
+                rust_i18n::t!("ws_settings.tab_general").to_string(),
                 Icon::new(IconName::Settings2),
             ),
             (
                 WorkspaceSettingsTab::Mcp,
                 "MCP Servers",
+                rust_i18n::t!("ws_settings.tab_mcp").to_string(),
                 Icon::new(IconName::Network),
             ),
             (
                 WorkspaceSettingsTab::Pairing,
                 "Pairing & Remote",
+                rust_i18n::t!("ws_settings.tab_pairing").to_string(),
                 Icon::new(AssetIcon::Link),
             ),
         ];
@@ -2741,10 +2737,10 @@ impl Render for WorkspaceSettingsModal {
             .border_1()
             .border_color(cx.theme().border)
             .flex_shrink_0()
-            .children(tabs.into_iter().map(|(tab, label, icon)| {
+            .children(tabs.into_iter().map(|(tab, id_key, label, icon)| {
                 let active = self.active_tab == tab;
                 div()
-                    .id(SharedString::from(format!("ws-settings-tab-{}", label)))
+                    .id(SharedString::from(format!("ws-settings-tab-{}", id_key)))
                     .h_flex()
                     .flex_1()
                     .items_center()

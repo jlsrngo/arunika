@@ -1,0 +1,332 @@
+_version: 2
+ws_settings:
+  no_workspace:
+    en: No workspace folder open
+    id: Tidak ada folder ruang kerja terbuka
+  tab_general:
+    en: General
+    id: Umum
+  tab_mcp:
+    en: MCP Servers
+    id: Server MCP
+  tab_pairing:
+    en: Pairing & Remote
+    id: Penautan & Jarak Jauh
+  general:
+    busy_heading:
+      en: When sending a message while Arunika is busy
+      id: Saat mengirim pesan ketika Arunika sedang sibuk
+    queue_title:
+      en: Queue (Default)
+      id: Antre (Bawaan)
+    queue_desc:
+      en: Wait until the current turn finishes, then send the queued message.
+      id: Tunggu giliran saat ini selesai, lalu kirim pesan berikutnya.
+    steer_title:
+      en: Steer
+      id: Arahkan
+    steer_desc:
+      en: Inject the new message at the next step boundary while running.
+      id: Sisipkan pesan baru pada batas langkah berikutnya saat berjalan.
+    interrupt_title:
+      en: Auto-Interrupt
+      id: Potong Otomatis
+    interrupt_desc:
+      en: Stop the active turn immediately and start the new message.
+      id: Hentikan giliran aktif segera dan mulai pesan baru.
+    active:
+      en: Active
+      id: Aktif
+  mcp:
+    title:
+      en: MCP Servers
+      id: Server MCP
+    subtitle:
+      en: Connect to local stdio or remote HTTP/SSE MCP servers. Saved globally to arunika.json.
+      id: Hubungkan ke server MCP stdio lokal atau HTTP/SSE jarak jauh. Disimpan global ke arunika.json.
+    refresh:
+      en: Refresh
+      id: Segarkan
+    close_form:
+      en: Close Form
+      id: Tutup Formulir
+    add_server:
+      en: Add Server
+      id: Tambah Server
+    edit_server:
+      en: Edit MCP Server
+      id: Edit Server MCP
+    mode_local:
+      en: Local (stdio)
+      id: Lokal (stdio)
+    mode_remote:
+      en: Remote (HTTP/SSE)
+      id: Jarak Jauh (HTTP/SSE)
+    env_vars:
+      en: Environment Variables (KEY=VALUE, one per line)
+      id: Variabel Lingkungan (KUNCI=NILAI, satu per baris)
+    http_headers:
+      en: HTTP Headers (KEY=VALUE, one per line)
+      id: Header HTTP (KUNCI=NILAI, satu per baris)
+    server_name:
+      en: Server Name
+      id: Nama Server
+    command_args:
+      en: Command + Args
+      id: Perintah + Argumen
+    command_hint:
+      en: "Executable followed by arguments, for example: npx -y @modelcontextprotocol/server-filesystem C:\\workspace"
+      id: "Program diikuti argumen, contoh: npx -y @modelcontextprotocol/server-filesystem C:\\workspace"
+    remote_url:
+      en: Remote URL
+      id: URL Jarak Jauh
+    remote_url_hint:
+      en: HTTP or HTTPS endpoint for Streamable HTTP or SSE MCP transport.
+      id: Endpoint HTTP atau HTTPS untuk transpor MCP Streamable HTTP atau SSE.
+    timeout_ms:
+      en: Timeout (ms)
+      id: Batas Waktu (md)
+    enable_immediately:
+      en: Enable server immediately
+      id: Aktifkan server segera
+    cancel:
+      en: Cancel
+      id: Batal
+    save_server:
+      en: Save Server
+      id: Simpan Server
+    tools_count:
+      en: "%{count} Tools"
+      id: "%{count} Alat"
+    edit:
+      en: Edit
+      id: Edit
+    disconnect:
+      en: Disconnect
+      id: Putuskan
+    waiting:
+      en: Waiting...
+      id: Menunggu...
+    oauth_login:
+      en: OAuth Login
+      id: Login OAuth
+    remove:
+      en: Remove
+      id: Hapus
+    confirm_remove_msg:
+      en: "Remove '%{name}' from global MCP configuration?"
+      id: "Hapus '%{name}' dari konfigurasi MCP global?"
+    confirm_remove:
+      en: Confirm Remove
+      id: Konfirmasi Hapus
+    loading_servers:
+      en: Loading MCP servers...
+      id: Memuat server MCP...
+    load_failed:
+      en: "Failed to load MCP status: %{err}"
+      id: "Gagal memuat status MCP: %{err}"
+    configured_servers:
+      en: Configured Servers
+      id: Server Terkonfigurasi
+    authorizing:
+      en: "Authorizing %{name}..."
+      id: "Mengotorisasi %{name}..."
+    no_servers:
+      en: No MCP servers configured yet. Use Add Server to register a local command or remote HTTP/SSE endpoint.
+      id: Belum ada server MCP. Gunakan Tambah Server untuk mendaftarkan perintah lokal atau endpoint HTTP/SSE.
+    discovered_tools:
+      en: Discovered Tools
+      id: Alat Ditemukan
+    no_tools:
+      en: No tools discovered yet. Connected MCP servers expose their tools here.
+      id: Belum ada alat ditemukan. Server MCP yang terhubung akan menampilkan alatnya di sini.
+    resources:
+      en: MCP Resources
+      id: Sumber Daya MCP
+    no_resources:
+      en: No resources exposed by connected MCP servers.
+      id: Tidak ada sumber daya dari server MCP yang terhubung.
+    reading:
+      en: Reading...
+      id: Membaca...
+    preview:
+      en: Preview
+      id: Pratinjau
+    copy:
+      en: Copy
+      id: Salin
+    copied_preview:
+      en: Copied resource preview to clipboard.
+      id: Pratinjau sumber daya disalin ke papan klip.
+  pairing:
+    title:
+      en: Pairing & Remote Access
+      id: Penautan & Akses Jarak Jauh
+    subtitle:
+      en: Generate one-time pairing codes for trusted remote devices, review paired clients, and disable remote access in an emergency.
+      id: Buat kode penautan sekali pakai untuk perangkat jarak jauh tepercaya, tinjau klien tertaut, dan nonaktifkan akses darurat.
+    refresh:
+      en: Refresh
+      id: Segarkan
+    generator_title:
+      en: Pairing Code Generator
+      id: Generator Kode Penautan
+    device_label:
+      en: Device Label
+      id: Label Perangkat
+    code_ttl:
+      en: Code TTL
+      id: Masa Berlaku Kode
+    allowed_scopes:
+      en: Allowed Scopes
+      id: Cakupan Diizinkan
+    ttl_hint:
+      en: "One-time codes expire after the selected TTL and allow at most %{max} pairing attempts."
+      id: "Kode sekali pakai kedaluwarsa sesuai TTL pilihan dan maksimal %{max} percobaan penautan."
+    generating:
+      en: Generating...
+      id: Membuat...
+    generate_code:
+      en: Generate Pairing Code
+      id: Buat Kode Penautan
+    active_codes_title:
+      en: Active Pairing Codes
+      id: Kode Penautan Aktif
+    active_count:
+      en: "%{count} Active"
+      id: "%{count} Aktif"
+    no_active_codes:
+      en: No active pairing codes. Generate one above to pair a new device.
+      id: Tidak ada kode penautan aktif. Buat kode di atas untuk menautkan perangkat baru.
+    attempts:
+      en: "Attempts %{val}"
+      id: "Percobaan %{val}"
+    cancel_code:
+      en: Cancel Code
+      id: Batalkan Kode
+    other_session_code:
+      en: This code was created in another session and cannot be displayed here. Generate a new code to view it.
+      id: Kode ini dibuat di sesi lain dan tidak dapat ditampilkan di sini. Buat kode baru untuk melihatnya.
+    copy_code:
+      en: Copy Code
+      id: Salin Kode
+    copied_code:
+      en: Pairing code copied to clipboard.
+      id: Kode penautan disalin ke papan klip.
+    expires_in:
+      en: "Expires in %{countdown} (%{expiry})"
+      id: "Kedaluwarsa dalam %{countdown} (%{expiry})"
+    paired_devices:
+      en: Paired Devices
+      id: Perangkat Tertaut
+    active_total:
+      en: "%{active} Active / %{total} Total"
+      id: "%{active} Aktif / %{total} Total"
+    no_paired_devices:
+      en: No paired devices yet. Paired clients appear here with their token prefix and scopes; raw tokens are never shown.
+      id: Belum ada perangkat tertaut. Klien tertaut tampil di sini dengan prefiks token dan cakupan; token asli tidak pernah ditampilkan.
+    never:
+      en: Never
+      id: Belum pernah
+    revoked:
+      en: Revoked
+      id: Dicabut
+    token_prefix:
+      en: "Token prefix: %{prefix}"
+      id: "Prefiks token: %{prefix}"
+    created:
+      en: "Created: %{date}"
+      id: "Dibuat: %{date}"
+    last_used:
+      en: "Last used: %{date}"
+      id: "Terakhir dipakai: %{date}"
+    revoke:
+      en: Revoke
+      id: Cabut
+    confirm_revoke_msg:
+      en: "Revoke access for '%{name}'? The device will need to pair again."
+      id: "Cabut akses untuk '%{name}'? Perangkat harus menautkan ulang."
+    confirm_revoke:
+      en: Confirm Revoke
+      id: Konfirmasi Cabut
+    remote_title:
+      en: Remote Access
+      id: Akses Jarak Jauh
+    remote_unavailable:
+      en: Remote access status is unavailable.
+      id: Status akses jarak jauh tidak tersedia.
+    yes:
+      en: Yes
+      id: Ya
+    no:
+      en: No
+      id: Tidak
+    bind_host:
+      en: "Bind Host: %{host}"
+      id: "Host Bind: %{host}"
+    require_pairing:
+      en: "Require Pairing: %{val}"
+      id: "Wajib Penautan: %{val}"
+    auth_configured:
+      en: "Auth Configured: %{val}"
+      id: "Autentikasi Diatur: %{val}"
+    paired_count:
+      en: "Paired Devices: %{count}"
+      id: "Perangkat Tertaut: %{count}"
+    pending_challenges:
+      en: "Pending Challenges: %{count}"
+      id: "Tantangan Menunggu: %{count}"
+    listen_url:
+      en: "Listen URL: %{url}"
+      id: "URL Dengar: %{url}"
+    public_url:
+      en: "Public URL: %{url}"
+      id: "URL Publik: %{url}"
+    allowed_origins:
+      en: "Allowed Origins: %{origins}"
+      id: "Origin Diizinkan: %{origins}"
+    disable_confirm_msg:
+      en: Disable remote access for all clients? Paired devices keep their credentials until revoked.
+      id: Nonaktifkan akses jarak jauh untuk semua klien? Perangkat tertaut tetap menyimpan kredensial sampai dicabut.
+    confirm_disable:
+      en: Confirm Disable
+      id: Konfirmasi Nonaktifkan
+    emergency_hint:
+      en: "Emergency control: disable the remote access listener immediately without deleting paired devices."
+      id: "Kontrol darurat: hentikan layanan akses jarak jauh segera tanpa menghapus perangkat tertaut."
+    disabling:
+      en: Disabling...
+      id: Menonaktifkan...
+    disable_remote:
+      en: Disable Remote Access
+      id: Nonaktifkan Akses Jarak Jauh
+    remote_disabled:
+      en: Remote access is currently disabled.
+      id: Akses jarak jauh saat ini nonaktif.
+    gen_ok:
+      en: "Pairing code generated for '%{label}'."
+      id: "Kode penautan dibuat untuk '%{label}'."
+    gen_unexpected:
+      en: Unexpected pairing response.
+      id: Respons penautan tidak terduga.
+    gen_fail:
+      en: "Failed to generate pairing code: %{err}"
+      id: "Gagal membuat kode penautan: %{err}"
+    cancel_ok:
+      en: Pairing code cancelled.
+      id: Kode penautan dibatalkan.
+    cancel_fail:
+      en: "Failed to cancel pairing code: %{err}"
+      id: "Gagal membatalkan kode penautan: %{err}"
+    revoke_ok:
+      en: "Revoked access for '%{name}'."
+      id: "Akses dicabut untuk '%{name}'."
+    revoke_fail:
+      en: "Failed to revoke device: %{err}"
+      id: "Gagal mencabut perangkat: %{err}"
+    disable_ok:
+      en: Remote access disabled globally.
+      id: Akses jarak jauh dinonaktifkan secara global.
+    disable_fail:
+      en: "Failed to disable remote access: %{err}"
+      id: "Gagal menonaktifkan akses jarak jauh: %{err}"
