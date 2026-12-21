@@ -22,8 +22,8 @@ pub struct DiffTruncationMeta {
 pub fn format_truncation_banner(meta: &DiffTruncationMeta) -> Option<(String, String)> {
     if meta.reason.as_deref() == Some("git_timeout") {
         return Some((
-            "Git scan timed out".to_string(),
-            "Suggestion: check the git repository or open a smaller project subfolder.".to_string(),
+            rust_i18n::t!("workspace.source_control.git_timeout_headline").to_string(),
+            rust_i18n::t!("workspace.source_control.git_timeout_suggestion").to_string(),
         ));
     }
     if meta.truncated {
@@ -35,30 +35,37 @@ pub fn format_truncation_banner(meta: &DiffTruncationMeta) -> Option<(String, St
         let total_seen = meta.scanned_files.saturating_add(meta.skipped_over_cap);
         let limit_mb = (meta.max_file_bytes / (1024 * 1024)).max(1);
         let headline = if meta.skipped_over_cap > 0 && meta.skipped_large > 0 {
-            format!(
-                "Large workspace: showing {} of ≥{} files; {} files > {} MB skipped",
-                cap, total_seen, meta.skipped_large, limit_mb
+            rust_i18n::t!(
+                "workspace.source_control.trunc_both",
+                cap = cap,
+                total = total_seen,
+                large = meta.skipped_large,
+                mb = limit_mb
             )
+            .to_string()
         } else if meta.skipped_over_cap > 0 {
-            format!(
-                "Large workspace: showing {} of ≥{} files ({} files skipped)",
-                cap, total_seen, meta.skipped_over_cap
+            rust_i18n::t!(
+                "workspace.source_control.trunc_cap",
+                cap = cap,
+                total = total_seen,
+                skipped = meta.skipped_over_cap
             )
+            .to_string()
         } else {
-            format!(
-                "Large files skipped: {} files > {} MB were not diffed",
-                meta.skipped_large, limit_mb
+            rust_i18n::t!(
+                "workspace.source_control.trunc_large",
+                large = meta.skipped_large,
+                mb = limit_mb
             )
+            .to_string()
         };
-        let suggestion = "Suggestion: open a smaller project folder or initialize a git repository."
-            .to_string();
+        let suggestion = rust_i18n::t!("workspace.source_control.trunc_suggestion").to_string();
         return Some((headline, suggestion));
     }
     if meta.reason.as_deref() == Some("baseline_initializing") {
         return Some((
-            "Preparing workspace baseline in the background...".to_string(),
-            "Click Refresh shortly, or use a git repository for instant change detection."
-                .to_string(),
+            rust_i18n::t!("workspace.source_control.baseline_init_headline").to_string(),
+            rust_i18n::t!("workspace.source_control.baseline_init_suggestion").to_string(),
         ));
     }
     None

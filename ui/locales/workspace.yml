@@ -1,0 +1,277 @@
+_version: 2
+workspace:
+  explorer:
+    title:
+      en: Explorer
+      id: Penjelajah
+    placeholder_default:
+      en: Enter name or path...
+      id: Masukkan nama atau jalur...
+    placeholder_new_file:
+      en: New file name (e.g. notes.md)
+      id: Nama berkas baru (mis. catatan.md)
+    placeholder_new_folder:
+      en: New folder name
+      id: Nama folder baru
+    placeholder_rename:
+      en: Rename item
+      id: Ubah nama item
+    placeholder_connect_folder:
+      en: "Folder path (e.g. E:\\Projects\\Docs)"
+      id: "Jalur folder (mis. E:\\Projects\\Docs)"
+    pick_folder_prompt:
+      en: Select Arunika Workspace Folder
+      id: Pilih Folder Ruang Kerja Arunika
+    new_file:
+      en: New File
+      id: Berkas Baru
+    new_folder:
+      en: New Folder
+      id: Folder Baru
+    rename_selected:
+      en: Rename Selected
+      id: Ubah Nama Item Terpilih
+    delete_selected:
+      en: Delete Selected
+      id: Hapus Item Terpilih
+    refresh:
+      en: Refresh Explorer
+      id: Segarkan Penjelajah
+    close_folder:
+      en: Close Folder
+      id: Tutup Folder
+    open_folder:
+      en: Open Folder
+      id: Buka Folder
+    hide_panel:
+      en: Hide Panel (Ctrl+B)
+      id: Sembunyikan Panel (Ctrl+B)
+    cancel:
+      en: Cancel
+      id: Batal
+    confirm:
+      en: Confirm
+      id: Konfirmasi
+    delete:
+      en: Delete
+      id: Hapus
+    delete_confirm_msg:
+      en: "Delete \"%{name}\" permanently?"
+      id: "Hapus \"%{name}\" secara permanen?"
+    empty_title:
+      en: Select Workspace Folder
+      id: Pilih Folder Ruang Kerja
+    empty_desc:
+      en: Choose a project folder to browse files and documents.
+      id: Pilih folder proyek untuk menelusuri berkas dan dokumen.
+    path_btn:
+      en: Path...
+      id: Jalur...
+    read_error:
+      en: "Failed to read folder: %{err}"
+      id: "Gagal membaca folder: %{err}"
+    try_again:
+      en: Try again
+      id: Coba lagi
+    canvas:
+      en: Canvas
+      id: Kanvas
+    top_5:
+      en: top 5
+      id: 5 teratas
+    no_recent_canvas:
+      en: No recent canvas
+      id: Belum ada kanvas terbaru
+  source_control:
+    title:
+      en: Document Changes
+      id: Perubahan Dokumen
+    refresh:
+      en: Refresh Changes
+      id: Segarkan Perubahan
+    hide_panel:
+      en: Hide Panel (Ctrl+B)
+      id: Sembunyikan Panel (Ctrl+B)
+    changes:
+      en: Changes
+      id: Perubahan
+    scanning:
+      en: Scanning...
+      id: Memindai...
+    empty_title:
+      en: Select Workspace Folder
+      id: Pilih Folder Ruang Kerja
+    empty_desc:
+      en: Choose a project folder to track document changes.
+      id: Pilih folder proyek untuk melacak perubahan dokumen.
+    open_folder:
+      en: Open Folder
+      id: Buka Folder
+    no_changes_title:
+      en: No changes detected
+      id: Tidak ada perubahan terdeteksi
+    no_changes_desc:
+      en: All documents are up to date with disk.
+      id: Semua dokumen sudah sesuai dengan disk.
+    no_changes_limit_title:
+      en: No changes within scan limits
+      id: Tidak ada perubahan dalam batas pemindaian
+    no_changes_limit_desc:
+      en: See the scan limit summary in the banner above.
+      id: Lihat ringkasan batas pemindaian pada spanduk di atas.
+    discard:
+      en: Discard Changes
+      id: Buang Perubahan
+    accept:
+      en: Accept & Save Baseline
+      id: Terima & Simpan Baseline
+    git_timeout_headline:
+      en: Git scan timed out
+      id: Pemindaian Git melebihi batas waktu
+    git_timeout_suggestion:
+      en: "Suggestion: check the git repository or open a smaller project subfolder."
+      id: "Saran: periksa repositori git atau buka subfolder proyek yang lebih kecil."
+    trunc_both:
+      en: "Large workspace: showing %{cap} of ≥%{total} files; %{large} files > %{mb} MB skipped"
+      id: "Ruang kerja besar: menampilkan %{cap} dari ≥%{total} berkas; %{large} berkas > %{mb} MB dilewati"
+    trunc_cap:
+      en: "Large workspace: showing %{cap} of ≥%{total} files (%{skipped} files skipped)"
+      id: "Ruang kerja besar: menampilkan %{cap} dari ≥%{total} berkas (%{skipped} berkas dilewati)"
+    trunc_large:
+      en: "Large files skipped: %{large} files > %{mb} MB were not diffed"
+      id: "Berkas besar dilewati: %{large} berkas > %{mb} MB tidak dibandingkan"
+    trunc_suggestion:
+      en: "Suggestion: open a smaller project folder or initialize a git repository."
+      id: "Saran: buka folder proyek yang lebih kecil atau inisialisasi repositori git."
+    baseline_init_headline:
+      en: Preparing workspace baseline in the background...
+      id: Menyiapkan baseline ruang kerja di latar belakang...
+    baseline_init_suggestion:
+      en: Click Refresh shortly, or use a git repository for instant change detection.
+      id: Klik Segarkan sebentar lagi, atau gunakan repositori git untuk deteksi instan.
+  search:
+    title:
+      en: Search
+      id: Cari
+    placeholder:
+      en: Search files or document text...
+      id: Cari berkas atau teks dokumen...
+    match_case:
+      en: Match Case
+      id: Sesuaikan Huruf Besar/Kecil
+    refresh:
+      en: Refresh Search
+      id: Segarkan Pencarian
+    hide_panel:
+      en: Hide Panel (Ctrl+B)
+      id: Sembunyikan Panel (Ctrl+B)
+    searching:
+      en: Searching...
+      id: Mencari...
+    type_to_search:
+      en: Type to search workspace
+      id: Ketik untuk mencari di ruang kerja
+    summary:
+      en: "%{matches} matches in %{files} files (%{names} filenames)"
+      id: "%{matches} cocok di %{files} berkas (%{names} nama berkas)"
+    no_workspace:
+      en: Select a workspace folder to search files and document content.
+      id: Pilih folder ruang kerja untuk mencari berkas dan isi dokumen.
+    enter_text:
+      en: Enter text to search file names and document content.
+      id: Masukkan teks untuk mencari nama berkas dan isi dokumen.
+    no_matches:
+      en: No matching lines found.
+      id: Tidak ada baris yang cocok.
+  quick_open:
+    placeholder_default:
+      en: Quick open file or session...
+      id: Buka cepat berkas atau sesi...
+    placeholder_files:
+      en: Go to file by name (Ctrl+P)...
+      id: Buka berkas berdasarkan nama (Ctrl+P)...
+    placeholder_sessions:
+      en: Search chat sessions (Ctrl+K)...
+      id: Cari sesi obrolan (Ctrl+K)...
+    files:
+      en: Files
+      id: Berkas
+    sessions:
+      en: Sessions
+      id: Sesi
+    no_matches:
+      en: No matching entries.
+      id: Tidak ada entri yang cocok.
+    recent:
+      en: recent
+      id: terbaru
+  center:
+    save:
+      en: Save
+      id: Simpan
+    save_dirty:
+      en: Save*
+      id: Simpan*
+    open_external:
+      en: Open in Native App / Explorer
+      id: Buka di Aplikasi Bawaan / Explorer
+    copy_content:
+      en: Copy Content
+      id: Salin Isi
+    toggle_maximize:
+      en: Toggle Zen Maximize
+      id: Perbesar / Perkecil Area Kerja
+    loading:
+      en: Loading...
+      id: Memuat...
+    binary_file:
+      en: "[Binary file: %{mime}]"
+      id: "[Berkas biner: %{mime}]"
+    empty_subtitle:
+      en: Work with Agent
+      id: Bekerja bersama Agent
+    discard_changes:
+      en: Discard Changes
+      id: Buang Perubahan
+    accept_save:
+      en: Accept & Save
+      id: Terima & Simpan
+    sheet_prefix:
+      en: "Sheet: %{name}"
+      id: "Lembar: %{name}"
+    changed_count:
+      en: "%{count} changed"
+      id: "%{count} berubah"
+    diff_title:
+      en: "Diff: %{name}"
+      id: "Perbedaan: %{name}"
+    badge_grid:
+      en: GridCraft Viewer
+      id: Penampil GridCraft
+    badge_word:
+      en: WordCraft Viewer
+      id: Penampil WordCraft
+    badge_deck:
+      en: DeckCraft Viewer
+      id: Penampil DeckCraft
+    badge_pdf:
+      en: PdfCraft Viewer
+      id: Penampil PdfCraft
+    badge_diff:
+      en: Working Tree Diff
+      id: Perbedaan Ruang Kerja
+    badge_canvas:
+      en: Canvas
+      id: Kanvas
+    untitled_grid:
+      en: Untitled Sheet.xlsx
+      id: Lembar Tanpa Judul.xlsx
+    untitled_word:
+      en: Untitled Document.docx
+      id: Dokumen Tanpa Judul.docx
+    untitled_pdf:
+      en: Untitled PDF.pdf
+      id: PDF Tanpa Judul.pdf
+    untitled_deck:
+      en: Untitled Deck.pptx
+      id: Presentasi Tanpa Judul.pptx

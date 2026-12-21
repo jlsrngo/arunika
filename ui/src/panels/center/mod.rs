@@ -181,7 +181,13 @@ impl CenterPanel {
             let viewer = cx.new(|cx| PdfViewer::new(eng, full_path, pv_title, cx));
             self.pdf_viewers.insert(tab_id.clone(), viewer);
         } else if kind == TabKind::File {
-            self.ensure_editor(&tab_id, "Loading...", false, window, cx);
+            self.ensure_editor(
+                &tab_id,
+                &rust_i18n::t!("workspace.center.loading").to_string(),
+                false,
+                window,
+                cx,
+            );
             let eng = self.engine.clone();
             let ws = self.workspace_root.clone();
             let read_path = path.clone();
@@ -197,13 +203,14 @@ impl CenterPanel {
                 if let Ok(Ok(payload)) = rx.await {
                     let is_bin = payload.get("type").and_then(|v| v.as_str()) == Some("binary");
                     let text = if is_bin {
-                        format!(
-                            "[Binary file: {}]",
-                            payload
+                        rust_i18n::t!(
+                            "workspace.center.binary_file",
+                            mime = payload
                                 .get("mimeType")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("application/octet-stream")
                         )
+                        .to_string()
                     } else {
                         payload
                             .get("content")
@@ -239,10 +246,10 @@ impl CenterPanel {
 
     pub fn open_app_workspace(&mut self, kind: TabKind, cx: &mut Context<Self>) {
         let (tab_id, title_str) = match kind {
-            TabKind::Grid => ("app:grid", "Untitled Sheet.xlsx"),
-            TabKind::Word => ("app:word", "Untitled Document.docx"),
-            TabKind::Pdf => ("app:pdf", "Untitled PDF.pdf"),
-            TabKind::Deck => ("app:deck", "Untitled Deck.pptx"),
+            TabKind::Grid => ("app:grid", rust_i18n::t!("workspace.center.untitled_grid").to_string()),
+            TabKind::Word => ("app:word", rust_i18n::t!("workspace.center.untitled_word").to_string()),
+            TabKind::Pdf => ("app:pdf", rust_i18n::t!("workspace.center.untitled_pdf").to_string()),
+            TabKind::Deck => ("app:deck", rust_i18n::t!("workspace.center.untitled_deck").to_string()),
             _ => return,
         };
         let tab_id = tab_id.to_string();
@@ -341,7 +348,7 @@ impl CenterPanel {
             self.tabs.push(CenterTabItem {
                 id: tab_id.clone(),
                 kind: TabKind::Diff,
-                title: format!("Diff: {}", item.file_name).into(),
+                title: rust_i18n::t!("workspace.center.diff_title", name = item.file_name).to_string().into(),
                 path: Some(item.file_path),
                 content: String::new(),
                 original_content: String::new(),
@@ -669,7 +676,11 @@ impl Render for CenterPanel {
                                 .when(is_text, |d| {
                                     d.child(
                                         Button::new("center-save-tab")
-                                            .label(if is_dirty { "Save*" } else { "Save" })
+                                            .label(if is_dirty {
+                                                rust_i18n::t!("workspace.center.save_dirty").to_string()
+                                            } else {
+                                                rust_i18n::t!("workspace.center.save").to_string()
+                                            })
                                             .ghost()
                                             .xsmall()
                                             .on_click(cx.listener(|p, _, _, cx| {
@@ -685,7 +696,7 @@ impl Render for CenterPanel {
                                                 .icon(IconName::ExternalLink)
                                                 .ghost()
                                                 .xsmall()
-                                                .tooltip("Open in Native App / Explorer")
+                                                .tooltip(rust_i18n::t!("workspace.center.open_external").to_string())
                                                 .on_click(cx.listener(|p, _, _, cx| {
                                                     p.open_active_externally(cx);
                                                 })),
@@ -701,7 +712,7 @@ impl Render for CenterPanel {
                                         })
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("Copy Content")
+                                        .tooltip(rust_i18n::t!("workspace.center.copy_content").to_string())
                                         .on_click(cx.listener(|p, _, _, cx| {
                                             p.copy_active_content(cx);
                                         })),
@@ -711,7 +722,7 @@ impl Render for CenterPanel {
                                         .icon(IconName::Maximize)
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("Toggle Zen Maximize")
+                                        .tooltip(rust_i18n::t!("workspace.center.toggle_maximize").to_string())
                                         .on_click(cx.listener(|_, _, _, cx| {
                                             cx.emit(CenterPanelEvent::RequestToggleMaximize);
                                         })),
@@ -819,7 +830,7 @@ impl Render for CenterPanel {
                                             .text_xs()
                                             .whitespace_nowrap()
                                             .text_color(cx.theme().secondary_foreground)
-                                            .child("Work with Agent"),
+                                            .child(rust_i18n::t!("workspace.center.empty_subtitle").to_string()),
                                     )
                                 }),
                         ),
@@ -937,7 +948,7 @@ impl Render for CenterPanel {
                                                     .child(
                                                         Button::new("diff-revert")
                                                             .icon(IconName::Undo2)
-                                                            .label("Discard Changes")
+                                                            .label(rust_i18n::t!("workspace.center.discard_changes").to_string())
                                                             .danger()
                                                             .xsmall()
                                                             .on_click(cx.listener(
@@ -953,7 +964,7 @@ impl Render for CenterPanel {
                                                     .child(
                                                         Button::new("diff-accept")
                                                             .icon(IconName::Check)
-                                                            .label("Accept & Save")
+                                                            .label(rust_i18n::t!("workspace.center.accept_save").to_string())
                                                             .primary()
                                                             .xsmall()
                                                             .on_click(cx.listener(
@@ -1119,7 +1130,7 @@ impl Render for CenterPanel {
                                                                     .text_xs()
                                                                     .font_semibold()
                                                                     .text_color(cx.theme().foreground)
-                                                                    .child(format!("Sheet: {}", sheet.name)),
+                                                                    .child(rust_i18n::t!("workspace.center.sheet_prefix", name = sheet.name).to_string()),
                                                             )
                                                             .child(
                                                                 div()
@@ -1130,7 +1141,7 @@ impl Render for CenterPanel {
                                                                     .text_size(px(10.))
                                                                     .font_features(tabular_nums())
                                                                     .text_color(cx.theme().secondary_foreground)
-                                                                    .child(format!("{} changed", sheet.changed_count)),
+                                                                    .child(rust_i18n::t!("workspace.center.changed_count", count = sheet.changed_count).to_string()),
                                                             ),
                                                     )
                                                     .child(table),

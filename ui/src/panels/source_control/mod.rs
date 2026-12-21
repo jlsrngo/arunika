@@ -225,7 +225,7 @@ impl Render for SourceControlPanel {
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
                                     .truncate()
-                                    .child("Document Changes"),
+                                    .child(rust_i18n::t!("workspace.source_control.title").to_string()),
                             ),
                     )
                     .child(
@@ -238,7 +238,7 @@ impl Render for SourceControlPanel {
                                     .icon(IconName::RefreshCw)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Refresh Changes")
+                                    .tooltip(rust_i18n::t!("workspace.source_control.refresh").to_string())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.refresh(cx);
                                     })),
@@ -248,7 +248,7 @@ impl Render for SourceControlPanel {
                                     .icon(IconName::PanelLeftClose)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Hide Panel (Ctrl+B)")
+                                    .tooltip(rust_i18n::t!("workspace.source_control.hide_panel").to_string())
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(SourceControlEvent::RequestClosePanel);
                                     })),
@@ -275,7 +275,7 @@ impl Render for SourceControlPanel {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Changes"),
+                                    .child(rust_i18n::t!("workspace.source_control.changes").to_string()),
                             )
                             .when(count > 0, |this| {
                                 this.child(
@@ -294,7 +294,7 @@ impl Render for SourceControlPanel {
                             div()
                                 .text_size(px(11.))
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Scanning..."),
+                                .child(rust_i18n::t!("workspace.source_control.scanning").to_string()),
                         )
                     }),
             )
@@ -367,7 +367,7 @@ impl Render for SourceControlPanel {
                                         .font_semibold()
                                         .text_center()
                                         .text_color(cx.theme().foreground)
-                                        .child("Select Workspace Folder"),
+                                        .child(rust_i18n::t!("workspace.source_control.empty_title").to_string()),
                                 )
                                 .child(
                                     div()
@@ -375,11 +375,11 @@ impl Render for SourceControlPanel {
                                         .text_size(px(11.))
                                         .text_center()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Choose a project folder to track document changes."),
+                                        .child(rust_i18n::t!("workspace.source_control.empty_desc").to_string()),
                                 )
                                 .child(
                                     Button::new("sc-empty-open-folder")
-                                        .label("Open Folder")
+                                        .label(rust_i18n::t!("workspace.source_control.open_folder").to_string())
                                         .secondary()
                                         .small()
                                         .rounded(ButtonRounded::Size(px(999.)))
@@ -410,13 +410,13 @@ impl Render for SourceControlPanel {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("No changes detected"),
+                                        .child(rust_i18n::t!("workspace.source_control.no_changes_title").to_string()),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("All documents are up to date with disk."),
+                                        .child(rust_i18n::t!("workspace.source_control.no_changes_desc").to_string()),
                                 ),
                         )
                     })
@@ -439,13 +439,13 @@ impl Render for SourceControlPanel {
                                         .text_xs()
                                         .font_semibold()
                                         .text_color(cx.theme().foreground)
-                                        .child("No changes within scan limits"),
+                                        .child(rust_i18n::t!("workspace.source_control.no_changes_limit_title").to_string()),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("See the scan limit summary in the banner above."),
+                                        .child(rust_i18n::t!("workspace.source_control.no_changes_limit_desc").to_string()),
                                 ),
                         )
                     })
@@ -563,7 +563,7 @@ impl Render for SourceControlPanel {
                                                                     .icon(IconName::Undo2)
                                                                     .ghost()
                                                                     .xsmall()
-                                                                    .tooltip("Discard Changes")
+                                                                    .tooltip(rust_i18n::t!("workspace.source_control.discard").to_string())
                                                                     .on_click(cx.listener(
                                                                         move |p, _, _, cx| {
                                                                             p.revert_item(
@@ -578,7 +578,7 @@ impl Render for SourceControlPanel {
                                                                     .icon(IconName::Check)
                                                                     .ghost()
                                                                     .xsmall()
-                                                                    .tooltip("Accept & Save Baseline")
+                                                                    .tooltip(rust_i18n::t!("workspace.source_control.accept").to_string())
                                                                     .on_click(cx.listener(
                                                                         move |p, _, _, cx| {
                                                                             p.accept_item(

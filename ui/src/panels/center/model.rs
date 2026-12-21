@@ -107,14 +107,14 @@ pub enum TabKind {
 }
 
 impl TabKind {
-    pub fn app_badge(&self) -> Option<&'static str> {
+    pub fn app_badge(&self) -> Option<SharedString> {
         match self {
-            Self::Grid => Some("GridCraft Viewer"),
-            Self::Word => Some("WordCraft Viewer"),
-            Self::Deck => Some("DeckCraft Viewer"),
-            Self::Pdf => Some("PdfCraft Viewer"),
-            Self::Diff => Some("Working Tree Diff"),
-            Self::Canvas => Some("Canvas"),
+            Self::Grid => Some(rust_i18n::t!("workspace.center.badge_grid").to_string().into()),
+            Self::Word => Some(rust_i18n::t!("workspace.center.badge_word").to_string().into()),
+            Self::Deck => Some(rust_i18n::t!("workspace.center.badge_deck").to_string().into()),
+            Self::Pdf => Some(rust_i18n::t!("workspace.center.badge_pdf").to_string().into()),
+            Self::Diff => Some(rust_i18n::t!("workspace.center.badge_diff").to_string().into()),
+            Self::Canvas => Some(rust_i18n::t!("workspace.center.badge_canvas").to_string().into()),
             Self::File => None,
         }
     }

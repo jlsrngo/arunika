@@ -67,8 +67,10 @@ impl WorkspaceSearchPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search files or document text..."));
+        let query_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("workspace.search.placeholder").to_string())
+        });
         let sub = cx.subscribe_in(&query_input, window, |this, _, event, _, cx| match event {
             InputEvent::Change => this.schedule_debounced_search(cx),
             InputEvent::PressEnter { .. } => this.run_search_now(cx),
@@ -208,16 +210,17 @@ impl Render for WorkspaceSearchPanel {
         let query_empty = self.query_input.read(cx).value().trim().is_empty();
         let row_count = self.flat_rows.len();
         let summary: SharedString = if self.is_searching {
-            "Searching...".into()
+            rust_i18n::t!("workspace.search.searching").to_string().into()
         } else if query_empty {
-            "Type to search workspace".into()
+            rust_i18n::t!("workspace.search.type_to_search").to_string().into()
         } else {
-            format!(
-                "{} matches in {} files ({} filenames)",
-                self.total_line_matches,
-                self.groups.len(),
-                self.file_matches.len()
+            rust_i18n::t!(
+                "workspace.search.summary",
+                matches = self.total_line_matches,
+                files = self.groups.len(),
+                names = self.file_matches.len()
             )
+            .to_string()
             .into()
         };
 
@@ -247,7 +250,7 @@ impl Render for WorkspaceSearchPanel {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Search"),
+                                    .child(rust_i18n::t!("workspace.search.title").to_string()),
                             ),
                     )
                     .child(
@@ -259,7 +262,7 @@ impl Render for WorkspaceSearchPanel {
                                 Button::new("search-case-toggle")
                                     .icon(IconName::CaseSensitive)
                                     .xsmall()
-                                    .tooltip("Match Case")
+                                    .tooltip(rust_i18n::t!("workspace.search.match_case").to_string())
                                     .with_variant(if self.case_sensitive {
                                         gpui_kit::component::button::ButtonVariant::Secondary
                                     } else {
@@ -274,7 +277,7 @@ impl Render for WorkspaceSearchPanel {
                                     .icon(IconName::RefreshCw)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Refresh Search")
+                                    .tooltip(rust_i18n::t!("workspace.search.refresh").to_string())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.run_search_now(cx);
                                     })),
@@ -284,7 +287,7 @@ impl Render for WorkspaceSearchPanel {
                                     .icon(IconName::PanelLeftClose)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Hide Panel (Ctrl+B)")
+                                    .tooltip(rust_i18n::t!("workspace.search.hide_panel").to_string())
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(SearchPanelEvent::RequestClosePanel);
                                     })),
@@ -329,11 +332,11 @@ impl Render for WorkspaceSearchPanel {
                                 .text_center()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if !has_ws {
-                                    "Select a workspace folder to search files and document content."
+                                    rust_i18n::t!("workspace.search.no_workspace").to_string()
                                 } else if query_empty {
-                                    "Enter text to search file names and document content."
+                                    rust_i18n::t!("workspace.search.enter_text").to_string()
                                 } else {
-                                    "No matching lines found."
+                                    rust_i18n::t!("workspace.search.no_matches").to_string()
                                 }),
                         )
                     })
@@ -479,8 +482,10 @@ impl QuickOpenModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Quick open file or session..."));
+        let query_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("workspace.quick_open.placeholder_default").to_string())
+        });
         let sub = cx.subscribe_in(&query_input, window, |this, _, event, _, cx| match event {
             InputEvent::Change => {
                 this.selected_index = 0;
@@ -531,8 +536,8 @@ impl QuickOpenModal {
         self.is_open = true;
         self.selected_index = 0;
         let placeholder = match mode {
-            QuickOpenMode::Files => "Go to file by name (Ctrl+P)...",
-            QuickOpenMode::Sessions => "Search chat sessions (Ctrl+K)...",
+            QuickOpenMode::Files => rust_i18n::t!("workspace.quick_open.placeholder_files").to_string(),
+            QuickOpenMode::Sessions => rust_i18n::t!("workspace.quick_open.placeholder_sessions").to_string(),
         };
         self.query_input.update(cx, |input, cx| {
             *input = InputState::new(window, cx).placeholder(placeholder);
@@ -679,7 +684,7 @@ impl Render for QuickOpenModal {
                             .border_color(cx.theme().border)
                             .child(
                                 Button::new("qo-mode-files")
-                                    .label("Files")
+                                    .label(rust_i18n::t!("workspace.quick_open.files").to_string())
                                     .xsmall()
                                     .with_variant(if is_files {
                                         gpui_kit::component::button::ButtonVariant::Secondary
@@ -692,7 +697,7 @@ impl Render for QuickOpenModal {
                             )
                             .child(
                                 Button::new("qo-mode-sessions")
-                                    .label("Sessions")
+                                    .label(rust_i18n::t!("workspace.quick_open.sessions").to_string())
                                     .xsmall()
                                     .with_variant(if !is_files {
                                         gpui_kit::component::button::ButtonVariant::Secondary
@@ -731,7 +736,7 @@ impl Render for QuickOpenModal {
                                         .p_6()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("No matching entries."),
+                                        .child(rust_i18n::t!("workspace.quick_open.no_matches").to_string()),
                                 )
                             })
                             .when(item_count > 0, |this| {
@@ -800,7 +805,7 @@ impl Render for QuickOpenModal {
                                                                                 .rounded_sm()
                                                                                 .bg(cx.theme().secondary)
                                                                                 .text_size(px(11.))
-                                                                                .child("recent"),
+                                                                                .child(rust_i18n::t!("workspace.quick_open.recent").to_string()),
                                                                         )
                                                                     }),
                                                             )

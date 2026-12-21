@@ -69,7 +69,10 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prompt_input = cx.new(|cx| InputState::new(window, cx).placeholder("Enter name or path..."));
+        let prompt_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("workspace.explorer.placeholder_default").to_string())
+        });
         let sub = cx.subscribe_in(&prompt_input, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 this.submit_prompt(window, cx);
@@ -234,10 +237,10 @@ impl ExplorerPanel {
             _ => String::new(),
         };
         let placeholder = match &mode {
-            PromptMode::NewFile { .. } => "New file name (e.g. notes.md)",
-            PromptMode::NewFolder { .. } => "New folder name",
-            PromptMode::Rename { .. } => "Rename item",
-            PromptMode::ConnectFolder => "Folder path (e.g. E:\\Projects\\Docs)",
+            PromptMode::NewFile { .. } => rust_i18n::t!("workspace.explorer.placeholder_new_file").to_string(),
+            PromptMode::NewFolder { .. } => rust_i18n::t!("workspace.explorer.placeholder_new_folder").to_string(),
+            PromptMode::Rename { .. } => rust_i18n::t!("workspace.explorer.placeholder_rename").to_string(),
+            PromptMode::ConnectFolder => rust_i18n::t!("workspace.explorer.placeholder_connect_folder").to_string(),
         };
         self.delete_confirm = None;
         self.status_notice = None;
@@ -407,7 +410,7 @@ impl ExplorerPanel {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Select Arunika Workspace Folder".into()),
+            prompt: Some(rust_i18n::t!("workspace.explorer.pick_folder_prompt").to_string().into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
@@ -525,7 +528,7 @@ impl Render for ExplorerPanel {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child("Explorer"),
+                                    .child(rust_i18n::t!("workspace.explorer.title").to_string()),
                             ),
                     )
                     .child(
@@ -539,7 +542,7 @@ impl Render for ExplorerPanel {
                                         .icon(AssetIcon::FilePlus)
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("New File")
+                                        .tooltip(rust_i18n::t!("workspace.explorer.new_file").to_string())
                                         .on_click(cx.listener(|panel, _, window, cx| {
                                             if let Some(base_dir) = panel.selected_parent_dir() {
                                                 panel.begin_prompt(
@@ -555,7 +558,7 @@ impl Render for ExplorerPanel {
                                         .icon(AssetIcon::FolderPlus)
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("New Folder")
+                                        .tooltip(rust_i18n::t!("workspace.explorer.new_folder").to_string())
                                         .on_click(cx.listener(|panel, _, window, cx| {
                                             if let Some(base_dir) = panel.selected_parent_dir() {
                                                 panel.begin_prompt(
@@ -572,7 +575,7 @@ impl Render for ExplorerPanel {
                                             .icon(AssetIcon::Pencil)
                                             .ghost()
                                             .xsmall()
-                                            .tooltip("Rename Selected")
+                                            .tooltip(rust_i18n::t!("workspace.explorer.rename_selected").to_string())
                                             .on_click(cx.listener(|panel, _, window, cx| {
                                                 if let Some(path) = panel.selected_path.clone() {
                                                     let old_name = Path::new(&path)
@@ -593,7 +596,7 @@ impl Render for ExplorerPanel {
                                             .icon(AssetIcon::Trash)
                                             .ghost()
                                             .xsmall()
-                                            .tooltip("Delete Selected")
+                                            .tooltip(rust_i18n::t!("workspace.explorer.delete_selected").to_string())
                                             .on_click(cx.listener(|panel, _, _, cx| {
                                                 panel.request_delete_selected(cx);
                                             })),
@@ -604,7 +607,7 @@ impl Render for ExplorerPanel {
                                         .icon(IconName::RefreshCw)
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("Refresh Explorer")
+                                        .tooltip(rust_i18n::t!("workspace.explorer.refresh").to_string())
                                         .on_click(cx.listener(|panel, _, _, cx| {
                                             panel.refresh(cx);
                                         })),
@@ -614,7 +617,7 @@ impl Render for ExplorerPanel {
                                         .icon(AssetIcon::FolderX)
                                         .ghost()
                                         .xsmall()
-                                        .tooltip("Close Folder")
+                                        .tooltip(rust_i18n::t!("workspace.explorer.close_folder").to_string())
                                         .on_click(cx.listener(|panel, _, _, cx| {
                                             panel.set_workspace(None, cx);
                                         })),
@@ -625,7 +628,7 @@ impl Render for ExplorerPanel {
                                     .icon(IconName::FolderOpen)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Open Folder")
+                                    .tooltip(rust_i18n::t!("workspace.explorer.open_folder").to_string())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.pick_folder_native(cx);
                                     })),
@@ -636,7 +639,7 @@ impl Render for ExplorerPanel {
                                     .icon(IconName::PanelLeftClose)
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Hide Panel (Ctrl+B)")
+                                    .tooltip(rust_i18n::t!("workspace.explorer.hide_panel").to_string())
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ExplorerEvent::RequestClosePanel);
                                     })),
@@ -660,7 +663,7 @@ impl Render for ExplorerPanel {
                                 .gap_1()
                                 .child(
                                     Button::new("exp-prompt-cancel")
-                                        .label("Cancel")
+                                        .label(rust_i18n::t!("workspace.explorer.cancel").to_string())
                                         .ghost()
                                         .xsmall()
                                         .on_click(cx.listener(|panel, _, _, cx| {
@@ -669,7 +672,7 @@ impl Render for ExplorerPanel {
                                 )
                                 .child(
                                     Button::new("exp-prompt-ok")
-                                        .label("Confirm")
+                                        .label(rust_i18n::t!("workspace.explorer.confirm").to_string())
                                         .primary()
                                         .xsmall()
                                         .on_click(cx.listener(|panel, _, window, cx| {
@@ -692,7 +695,7 @@ impl Render for ExplorerPanel {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().foreground)
-                                .child(format!("Delete \"{}\" permanently?", name)),
+                                .child(rust_i18n::t!("workspace.explorer.delete_confirm_msg", name = name).to_string()),
                         )
                         .child(
                             div()
@@ -701,7 +704,7 @@ impl Render for ExplorerPanel {
                                 .gap_1()
                                 .child(
                                     Button::new("exp-del-cancel")
-                                        .label("Cancel")
+                                        .label(rust_i18n::t!("workspace.explorer.cancel").to_string())
                                         .ghost()
                                         .xsmall()
                                         .on_click(cx.listener(|panel, _, _, cx| {
@@ -711,7 +714,7 @@ impl Render for ExplorerPanel {
                                 )
                                 .child(
                                     Button::new("exp-del-confirm")
-                                        .label("Delete")
+                                        .label(rust_i18n::t!("workspace.explorer.delete").to_string())
                                         .danger()
                                         .xsmall()
                                         .on_click(cx.listener(|panel, _, _, cx| {
@@ -760,7 +763,7 @@ impl Render for ExplorerPanel {
                                         .font_semibold()
                                         .text_center()
                                         .text_color(cx.theme().foreground)
-                                        .child("Select Workspace Folder"),
+                                        .child(rust_i18n::t!("workspace.explorer.empty_title").to_string()),
                                 )
                                 .child(
                                     div()
@@ -768,7 +771,7 @@ impl Render for ExplorerPanel {
                                         .text_size(px(11.))
                                         .text_center()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child("Choose a project folder to browse files and documents."),
+                                        .child(rust_i18n::t!("workspace.explorer.empty_desc").to_string()),
                                 )
                                 .child(
                                     div()
@@ -779,7 +782,7 @@ impl Render for ExplorerPanel {
                                         .mt_1()
                                         .child(
                                             Button::new("exp-empty-open")
-                                                .label("Open Folder")
+                                                .label(rust_i18n::t!("workspace.explorer.open_folder").to_string())
                                                 .secondary()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -790,7 +793,7 @@ impl Render for ExplorerPanel {
                                         )
                                         .child(
                                             Button::new("exp-empty-connect")
-                                                .label("Path...")
+                                                .label(rust_i18n::t!("workspace.explorer.path_btn").to_string())
                                                 .ghost()
                                                 .small()
                                                 .rounded(ButtonRounded::Size(px(999.)))
@@ -832,11 +835,11 @@ impl Render for ExplorerPanel {
                                     div()
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(format!("Failed to read folder: {}", err)),
+                                        .child(rust_i18n::t!("workspace.explorer.read_error", err = err).to_string()),
                                 )
                                 .child(
                                     Button::new("exp-retry")
-                                        .label("Try again")
+                                        .label(rust_i18n::t!("workspace.explorer.try_again").to_string())
                                         .ghost()
                                         .xsmall()
                                         .on_click(cx.listener(|panel, _, _, cx| {
@@ -902,7 +905,7 @@ impl Render for ExplorerPanel {
                                             .text_xs()
                                             .font_semibold()
                                             .text_color(cx.theme().foreground)
-                                            .child("Canvas"),
+                                            .child(rust_i18n::t!("workspace.explorer.canvas").to_string()),
                                     )
                                     .when(!self.recent_canvases.is_empty(), |this| {
                                         this.child(
@@ -920,7 +923,7 @@ impl Render for ExplorerPanel {
                                 div()
                                     .text_size(px(11.))
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("top 5"),
+                                    .child(rust_i18n::t!("workspace.explorer.top_5").to_string()),
                             ),
                     )
                     .when(self.canvas_section_open, |this| {
@@ -937,7 +940,7 @@ impl Render for ExplorerPanel {
                                             .py_1()
                                             .text_size(px(11.))
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("No recent canvas"),
+                                            .child(rust_i18n::t!("workspace.explorer.no_recent_canvas").to_string()),
                                     )
                                 })
                                 .children(self.recent_canvases.iter().enumerate().map(
