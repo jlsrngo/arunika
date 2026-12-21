@@ -15,8 +15,9 @@ use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, relative, uniform_list,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use model::{
     CenterTabItem, TabKind, breadcrumb_segments, build_split_diff_rows, classify_tab_kind,
@@ -614,6 +615,7 @@ impl Render for CenterPanel {
                                 .children(self.tabs.iter().enumerate().map(|(ix, tab)| {
                                     let is_active = active_id.as_deref() == Some(tab.id.as_str());
                                     let tid_sel = tab.id.clone();
+                                    let tid_mid = tab.id.clone();
                                     let tid_cls = tab.id.clone();
                                     let icon = self.tab_icon(tab);
 
@@ -636,6 +638,13 @@ impl Render for CenterPanel {
                                         .when(!is_active, |d| {
                                             d.hover(|s| s.bg(cx.theme().list_hover))
                                         })
+                                        .on_mouse_down(
+                                            MouseButton::Middle,
+                                            cx.listener(move |p, _, _, cx| {
+                                                cx.stop_propagation();
+                                                p.close_tab(&tid_mid, cx);
+                                            }),
+                                        )
                                         .on_click(cx.listener(move |p, _, _, cx| {
                                             p.select_tab(tid_sel.clone(), cx);
                                         }))
@@ -1320,5 +1329,67 @@ mod tests {
         assert_eq!(sheets[0].rows[0].row, 3);
         assert_eq!(sheets[0].rows[0].cells[1].kind, "modified");
         assert_eq!(sheets[0].rows[0].cells[1].after_formula, "SUM(B1:B2)");
+    }
+
+    #[gpui_kit::test]
+    async fn middle_click_on_tab_closes_only_target_tab(cx: &mut gpui_kit::TestAppContext) {
+        use super::CenterPanel;
+        use crate::engine_bridge::EngineBridge;
+        use crate::panels::center::model::TabKind;
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::test::TestWindowExt;
+        use gpui_kit::{AppContext as _, Bounds, MouseButton, MouseDownEvent, PlatformInput, WindowBounds, WindowOptions, px, size};
+
+        cx.executor().allow_parking();
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+        });
+
+        let (handle, panel) = cx
+            .update(|cx| {
+                let b = bridge.clone();
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(900.), px(600.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |_, cx| cx.new(|cx| CenterPanel::new(b, None, cx)),
+                )
+            })
+            .await
+            .expect("open center panel window");
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            panel.update(cx, |p, cx| {
+                p.open_app_workspace(TabKind::Grid, cx);
+                p.open_app_workspace(TabKind::Word, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(panel.read(cx).tabs.len(), 2);
+
+            let pos = window.find(("ctab", 0usize)).bounds().center();
+            let _ = window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Middle,
+                    position: pos,
+                    modifiers: gpui_kit::Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            window.render_frame(cx);
+
+            assert_eq!(panel.read(cx).tabs.len(), 1);
+            assert_eq!(panel.read(cx).tabs[0].kind, TabKind::Word);
+        })
+        .unwrap();
     }
 }
