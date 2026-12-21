@@ -206,29 +206,139 @@ fn values_equal(a: &GridValue, b: &GridValue) -> bool {
     }
 }
 
+fn has_unescaped_wildcard(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '~' {
+            let _ = chars.next();
+            continue;
+        }
+        if ch == '*' || ch == '?' {
+            return true;
+        }
+    }
+    false
+}
+
+fn wildcard_match(text: &str, pattern: &str) -> bool {
+    let t: Vec<char> = text.chars().flat_map(|c| c.to_lowercase()).collect();
+    let mut p_tokens: Vec<(bool, char)> = Vec::new();
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '~' {
+            if let Some(esc) = chars.next() {
+                for lc in esc.to_lowercase() {
+                    p_tokens.push((false, lc));
+                }
+            } else {
+                p_tokens.push((false, '~'));
+            }
+        } else if ch == '*' || ch == '?' {
+            p_tokens.push((true, ch));
+        } else {
+            for lc in ch.to_lowercase() {
+                p_tokens.push((false, lc));
+            }
+        }
+    }
+    let m = t.len();
+    let n = p_tokens.len();
+    let mut dp = vec![vec![false; n + 1]; m + 1];
+    dp[0][0] = true;
+    for j in 1..=n {
+        if p_tokens[j - 1] == (true, '*') {
+            dp[0][j] = dp[0][j - 1];
+        }
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let (wild, pc) = p_tokens[j - 1];
+            if wild && pc == '*' {
+                dp[i][j] = dp[i][j - 1] || dp[i - 1][j];
+            } else if (wild && pc == '?') || (!wild && t[i - 1] == pc) {
+                dp[i][j] = dp[i - 1][j - 1];
+            }
+        }
+    }
+    dp[m][n]
+}
+
+fn unescape_excel_pattern(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '~' {
+            if let Some(esc) = chars.next() {
+                out.push(esc);
+            } else {
+                out.push('~');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn criteria_value_matches_pattern(val: &GridValue, pattern: &str) -> bool {
+    if has_unescaped_wildcard(pattern) {
+        return match val {
+            GridValue::Text(s) => wildcard_match(s, pattern),
+            _ => false,
+        };
+    }
+    let clean = unescape_excel_pattern(pattern);
+    if clean.is_empty() {
+        return match val {
+            GridValue::Empty => true,
+            GridValue::Text(s) => s.is_empty(),
+            _ => false,
+        };
+    }
+    let rhs = GridValue::from_input(&clean);
+    values_equal(val, &rhs)
+}
+
+fn criteria_numeric_cmp(val: &GridValue, rhs_str: &str, cmp: impl Fn(f64, f64) -> bool) -> bool {
+    let Ok(rhs_num) = rhs_str.trim().parse::<f64>() else {
+        return false;
+    };
+    match val {
+        GridValue::Number(n) => cmp(*n, rhs_num),
+        _ => false,
+    }
+}
+
 fn matches_criteria(val: &GridValue, criteria: &GridValue) -> bool {
     if let GridValue::Text(crit) = criteria {
-        let s = crit.trim();
+        let s = crit.as_ref();
         if let Some(rest) = s.strip_prefix(">=") {
-            return rest.trim().parse::<f64>().map(|c| to_num(val) >= c).unwrap_or(false);
+            return criteria_numeric_cmp(val, rest, |a, b| a >= b);
         }
         if let Some(rest) = s.strip_prefix("<=") {
-            return rest.trim().parse::<f64>().map(|c| to_num(val) <= c).unwrap_or(false);
+            return criteria_numeric_cmp(val, rest, |a, b| a <= b);
         }
         if let Some(rest) = s.strip_prefix("<>") {
-            let rhs = GridValue::from_input(rest.trim());
-            return !values_equal(val, &rhs);
+            let trimmed = rest.trim();
+            if trimmed.is_empty() {
+                return !val.is_empty();
+            }
+            return !criteria_value_matches_pattern(val, rest);
         }
         if let Some(rest) = s.strip_prefix('>') {
-            return rest.trim().parse::<f64>().map(|c| to_num(val) > c).unwrap_or(false);
+            return criteria_numeric_cmp(val, rest, |a, b| a > b);
         }
         if let Some(rest) = s.strip_prefix('<') {
-            return rest.trim().parse::<f64>().map(|c| to_num(val) < c).unwrap_or(false);
+            return criteria_numeric_cmp(val, rest, |a, b| a < b);
         }
         if let Some(rest) = s.strip_prefix('=') {
-            let rhs = GridValue::from_input(rest.trim());
-            return values_equal(val, &rhs);
+            return criteria_value_matches_pattern(val, rest);
         }
+        return criteria_value_matches_pattern(val, s);
+    }
+    if criteria.is_empty() {
+        return matches!(val, GridValue::Empty)
+            || matches!(val, GridValue::Number(n) if *n == 0.0);
     }
     values_equal(val, criteria)
 }
