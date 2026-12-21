@@ -54,8 +54,8 @@ impl DeckViewer {
     ) -> Self {
         let mut doc = DeckDocument::new(title.as_ref());
         doc.slides.push(Slide {
-            title: "Untitled Slide".to_string(),
-            subtitle: Some("Ask the Agent to draft slides or open an existing .pptx file.".to_string()),
+            title: rust_i18n::t!("viewers.deck.untitled_slide").to_string(),
+            subtitle: Some(rust_i18n::t!("viewers.deck.blank_subtitle").to_string()),
             background_color: None,
             elements: Vec::new(),
             notes: None,
@@ -92,7 +92,7 @@ impl DeckViewer {
             return;
         }
         self.exporting_pdf = true;
-        self.export_status = Some("Exporting PDF...".to_string());
+        self.export_status = Some(rust_i18n::t!("viewers.deck.exporting_pdf").to_string());
         cx.notify();
 
         let source_path = self.file_path.clone();
@@ -109,9 +109,9 @@ impl DeckViewer {
                                 .file_name()
                                 .and_then(|n| n.to_str())
                                 .unwrap_or("deck.pdf");
-                            format!("Saved {}", name)
+                            rust_i18n::t!("viewers.deck.saved_file", name = name).to_string()
                         }
-                        Err(err) => format!("PDF error: {}", err),
+                        Err(err) => rust_i18n::t!("viewers.deck.pdf_error", err = err).to_string(),
                     });
                     cx.notify();
                 });
@@ -157,7 +157,7 @@ pub fn export_deck_to_pdf_file(doc: &DeckDocument, source_path: &str) -> Result<
 }
 
 pub fn load_deck_file(path: &str) -> Result<DeckDocument, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read presentation: {}", e))?;
+    let bytes = std::fs::read(path).map_err(|e| rust_i18n::t!("viewers.deck.read_error", err = e).to_string())?;
     let fallback = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -265,7 +265,7 @@ fn render_slide_element(el: &SlideElement, cx: &gpui_kit::App) -> impl IntoEleme
                         .text_xs()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child(format!("Chart: {}", chart.title)),
+                        .child(rust_i18n::t!("viewers.common.chart_prefix", title = chart.title).to_string()),
                 );
             if !chart.categories.is_empty() {
                 box_el = box_el.child(
@@ -312,9 +312,9 @@ fn render_slide_element(el: &SlideElement, cx: &gpui_kit::App) -> impl IntoEleme
             .text_xs()
             .text_color(cx.theme().muted_foreground)
             .child(if alt.is_empty() {
-                format!("[Slide Image: {}]", media_id)
+                rust_i18n::t!("viewers.deck.slide_image", id = media_id).to_string()
             } else {
-                format!("[Image: {}]", alt)
+                rust_i18n::t!("viewers.common.image_prefix", alt = alt).to_string()
             })
             .into_any_element(),
         SlideElement::Media { label, media_id, .. } => div()
@@ -326,9 +326,9 @@ fn render_slide_element(el: &SlideElement, cx: &gpui_kit::App) -> impl IntoEleme
             .text_xs()
             .text_color(cx.theme().muted_foreground)
             .child(if label.is_empty() {
-                format!("[Media: {}]", media_id)
+                rust_i18n::t!("viewers.deck.media_prefix", label = media_id).to_string()
             } else {
-                format!("[Media: {}]", label)
+                rust_i18n::t!("viewers.deck.media_prefix", label = label).to_string()
             })
             .into_any_element(),
     }
@@ -360,7 +360,7 @@ fn render_active_slide(slide: &Slide, cx: &gpui_kit::App) -> impl IntoElement {
                         .font_semibold()
                         .text_color(cx.theme().foreground)
                         .child(if slide.title.is_empty() {
-                            "Untitled Slide".to_string()
+                            rust_i18n::t!("viewers.deck.untitled_slide").to_string()
                         } else {
                             slide.title.clone()
                         }),
@@ -396,7 +396,7 @@ fn render_active_slide(slide: &Slide, cx: &gpui_kit::App) -> impl IntoElement {
                             .text_size(px(10.0))
                             .font_semibold()
                             .text_color(cx.theme().muted_foreground)
-                            .child("SPEAKER NOTES"),
+                            .child(rust_i18n::t!("viewers.deck.speaker_notes").to_string()),
                     )
                     .child(
                         div()
@@ -464,9 +464,9 @@ impl Render for DeckViewer {
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if self.file_path.is_empty() {
-                                    "Blank Deck"
+                                    rust_i18n::t!("viewers.deck.blank_deck").to_string()
                                 } else {
-                                    "Read-Only"
+                                    rust_i18n::t!("viewers.common.read_only").to_string()
                                 }),
                         )
                         .when(slide_count > 0, |this| {
@@ -475,7 +475,7 @@ impl Render for DeckViewer {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!("Slide {} / {}", active_idx + 1, slide_count)),
+                                    .child(rust_i18n::t!("viewers.deck.slide_counter", current = active_idx + 1, total = slide_count).to_string()),
                             )
                         }),
                 )
@@ -487,7 +487,7 @@ impl Render for DeckViewer {
                         .when(slide_count > 1, |this| {
                             this.child(
                                 Button::new("deck-prev")
-                                    .label("Prev")
+                                    .label(rust_i18n::t!("viewers.common.prev").to_string())
                                     .ghost()
                                     .xsmall()
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -497,7 +497,7 @@ impl Render for DeckViewer {
                             )
                             .child(
                                 Button::new("deck-next")
-                                    .label("Next")
+                                    .label(rust_i18n::t!("viewers.common.next").to_string())
                                     .ghost()
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -521,9 +521,9 @@ impl Render for DeckViewer {
                             this.child(
                                 Button::new("deck-export-pdf")
                                     .label(if self.exporting_pdf {
-                                        "Exporting..."
+                                        rust_i18n::t!("viewers.deck.exporting_ellipsis").to_string()
                                     } else {
-                                        "Export PDF"
+                                        rust_i18n::t!("viewers.deck.export_pdf").to_string()
                                     })
                                     .ghost()
                                     .xsmall()
@@ -555,7 +555,7 @@ impl Render for DeckViewer {
                     .justify_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Loading presentation..."),
+                    .child(rust_i18n::t!("viewers.deck.loading").to_string()),
             );
         }
 
@@ -573,7 +573,7 @@ impl Render for DeckViewer {
                             .text_sm()
                             .font_semibold()
                             .text_color(cx.theme().danger)
-                            .child("Unable to render presentation"),
+                            .child(rust_i18n::t!("viewers.deck.render_error").to_string()),
                     )
                     .child(
                         div()
@@ -597,7 +597,7 @@ impl Render for DeckViewer {
                     .justify_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Presentation contains no slides."),
+                    .child(rust_i18n::t!("viewers.deck.no_slides").to_string()),
             );
         }
 
@@ -638,14 +638,14 @@ impl Render for DeckViewer {
                                     } else {
                                         cx.theme().muted_foreground
                                     })
-                                    .child(format!("Slide {}", idx + 1)),
+                                    .child(rust_i18n::t!("viewers.deck.slide_label", num = idx + 1).to_string()),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.0))
                                     .font_features(tabular_nums())
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(format!("{} el", sl.elements.len())),
+                                    .child(rust_i18n::t!("viewers.deck.elements_short", count = sl.elements.len()).to_string()),
                             ),
                     )
                     .child(
@@ -655,7 +655,7 @@ impl Render for DeckViewer {
                             .text_color(cx.theme().foreground)
                             .truncate()
                             .child(if sl.title.is_empty() {
-                                "Untitled Slide".to_string()
+                                rust_i18n::t!("viewers.deck.untitled_slide").to_string()
                             } else {
                                 sl.title.clone()
                             }),

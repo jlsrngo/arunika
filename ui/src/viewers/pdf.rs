@@ -91,7 +91,7 @@ impl PdfViewer {
 }
 
 pub fn load_pdf_file(path: &str) -> Result<PdfDocument, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read PDF: {}", e))?;
+    let bytes = std::fs::read(path).map_err(|e| rust_i18n::t!("viewers.pdf.read_error", err = e).to_string())?;
     let fallback = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -181,7 +181,7 @@ fn render_pdf_element(el: &PdfElement, cx: &gpui_kit::App) -> impl IntoElement {
                         .text_xs()
                         .font_semibold()
                         .text_color(cx.theme().foreground)
-                        .child(format!("Chart: {}", title)),
+                        .child(rust_i18n::t!("viewers.common.chart_prefix", title = title).to_string()),
                 );
             if !categories.is_empty() {
                 cbox = cbox.child(
@@ -211,7 +211,7 @@ fn render_pdf_element(el: &PdfElement, cx: &gpui_kit::App) -> impl IntoElement {
             .border_color(cx.theme().border)
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .child(format!("[Vector shape {:.0}×{:.0} pt]", w_pt, h_pt))
+            .child(rust_i18n::t!("viewers.pdf.vector_shape", w = format!("{:.0}", w_pt), h = format!("{:.0}", h_pt)).to_string())
             .into_any_element(),
     }
 }
@@ -256,7 +256,7 @@ fn render_pdf_page(page: &PdfPage, zoom_pct: u32, cx: &gpui_kit::App) -> impl In
                     .border_color(cx.theme().border)
                     .text_size(px(10.0))
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("Watermark: {}", wm)),
+                    .child(rust_i18n::t!("viewers.pdf.watermark_prefix", text = wm).to_string()),
             );
         }
     }
@@ -270,7 +270,7 @@ fn render_pdf_page(page: &PdfPage, zoom_pct: u32, cx: &gpui_kit::App) -> impl In
                 .justify_center()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child("No extractable text elements on this page."),
+                .child(rust_i18n::t!("viewers.pdf.no_text").to_string()),
         );
     } else {
         for el in &page.elements {
@@ -370,9 +370,9 @@ impl Render for PdfViewer {
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if self.file_path.is_empty() {
-                                    "Blank Page"
+                                    rust_i18n::t!("viewers.pdf.blank_page").to_string()
                                 } else {
-                                    "Read-Only"
+                                    rust_i18n::t!("viewers.common.read_only").to_string()
                                 }),
                         )
                         .when(page_count > 0, |this| {
@@ -381,7 +381,7 @@ impl Render for PdfViewer {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!("Page {} / {}", active_idx + 1, page_count)),
+                                    .child(rust_i18n::t!("viewers.pdf.page_counter", current = active_idx + 1, total = page_count).to_string()),
                             )
                         }),
                 )
@@ -393,7 +393,7 @@ impl Render for PdfViewer {
                         .when(page_count > 1, |this| {
                             this.child(
                                 Button::new("pdf-prev")
-                                    .label("Prev")
+                                    .label(rust_i18n::t!("viewers.common.prev").to_string())
                                     .ghost()
                                     .xsmall()
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -403,7 +403,7 @@ impl Render for PdfViewer {
                             )
                             .child(
                                 Button::new("pdf-next")
-                                    .label("Next")
+                                    .label(rust_i18n::t!("viewers.common.next").to_string())
                                     .ghost()
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -465,7 +465,7 @@ impl Render for PdfViewer {
                     .justify_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Loading PDF document..."),
+                    .child(rust_i18n::t!("viewers.pdf.loading").to_string()),
             );
         }
 
@@ -483,7 +483,7 @@ impl Render for PdfViewer {
                             .text_sm()
                             .font_semibold()
                             .text_color(cx.theme().danger)
-                            .child("Unable to render PDF document"),
+                            .child(rust_i18n::t!("viewers.pdf.render_error").to_string()),
                     )
                     .child(
                         div()
@@ -507,7 +507,7 @@ impl Render for PdfViewer {
                     .justify_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("PDF document has no pages."),
+                    .child(rust_i18n::t!("viewers.pdf.no_pages").to_string()),
             );
         }
 
@@ -519,7 +519,7 @@ impl Render for PdfViewer {
                     .text_size(px(10.0))
                     .font_semibold()
                     .text_color(cx.theme().muted_foreground)
-                    .child("BOOKMARKS"),
+                    .child(rust_i18n::t!("viewers.pdf.bookmarks").to_string()),
             );
             for (b_idx, bm) in doc.bookmarks.iter().enumerate() {
                 let target_page = bm.page_index.min(doc.pages.len().saturating_sub(1));
@@ -541,7 +541,8 @@ impl Render for PdfViewer {
                 .plain_text()
                 .lines()
                 .next()
-                .unwrap_or("Page")
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| rust_i18n::t!("viewers.pdf.page_fallback").to_string())
                 .chars()
                 .take(48)
                 .collect::<String>();
@@ -574,7 +575,7 @@ impl Render for PdfViewer {
                             } else {
                                 cx.theme().muted_foreground
                             })
-                            .child(format!("Page {}", idx + 1)),
+                            .child(rust_i18n::t!("viewers.pdf.page_label", num = idx + 1).to_string()),
                     )
                     .child(
                         div()

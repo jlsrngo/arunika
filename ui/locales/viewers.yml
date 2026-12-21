@@ -1,0 +1,166 @@
+_version: 2
+viewers:
+  common:
+    read_only:
+      en: Read-Only
+      id: Hanya Baca
+    prev:
+      en: Prev
+      id: Sebelumnya
+    next:
+      en: Next
+      id: Berikutnya
+    chart_prefix:
+      en: "Chart: %{title}"
+      id: "Grafik: %{title}"
+    image_prefix:
+      en: "[Image: %{alt}]"
+      id: "[Gambar: %{alt}]"
+  grid:
+    blank_sheet:
+      en: Blank Sheet
+      id: Lembar Kosong
+    col_left:
+      en: < Col
+      id: < Kolom
+    col_right:
+      en: Col >
+      id: Kolom >
+    loading:
+      en: Loading spreadsheet...
+      id: Memuat lembar kerja...
+    render_error:
+      en: Unable to render spreadsheet
+      id: Gagal menampilkan lembar kerja
+    no_sheets:
+      en: Workbook has no sheets.
+      id: Buku kerja tidak memiliki lembar.
+    read_error:
+      en: "Failed to read spreadsheet: %{err}"
+      id: "Gagal membaca lembar kerja: %{err}"
+  word:
+    blank_hint:
+      en: Start drafting your document here, or ask the Agent to write and format content.
+      id: Mulai menyusun dokumen di sini, atau minta Agent untuk menulis dan memformat isi.
+    blank_doc:
+      en: Blank Document
+      id: Dokumen Kosong
+    summary:
+      en: "%{words} words · %{paragraphs} paragraphs · %{tables} tables"
+      id: "%{words} kata · %{paragraphs} paragraf · %{tables} tabel"
+    loading:
+      en: Loading Word document...
+      id: Memuat dokumen Word...
+    render_error:
+      en: Unable to render Word document
+      id: Gagal menampilkan dokumen Word
+    author_prefix:
+      en: "Author: %{author}"
+      id: "Penulis: %{author}"
+    page_break:
+      en: Page Break
+      id: Pemisah Halaman
+    toc_default:
+      en: Table of Contents
+      id: Daftar Isi
+    embedded_image:
+      en: "[Embedded image: %{id}]"
+      id: "[Gambar tertanam: %{id}]"
+    note_prefix:
+      en: "Note (%{author}): %{text}"
+      id: "Catatan (%{author}): %{text}"
+    read_error:
+      en: "Failed to read document: %{err}"
+      id: "Gagal membaca dokumen: %{err}"
+  deck:
+    untitled_slide:
+      en: Untitled Slide
+      id: Slide Tanpa Judul
+    blank_subtitle:
+      en: Ask the Agent to draft slides or open an existing .pptx file.
+      id: Minta Agent menyusun slide atau buka berkas .pptx yang ada.
+    blank_deck:
+      en: Blank Deck
+      id: Presentasi Kosong
+    slide_counter:
+      en: "Slide %{current} / %{total}"
+      id: "Slide %{current} / %{total}"
+    slide_label:
+      en: "Slide %{num}"
+      id: "Slide %{num}"
+    exporting_ellipsis:
+      en: Exporting...
+      id: Mengekspor...
+    exporting_pdf:
+      en: Exporting PDF...
+      id: Mengekspor PDF...
+    export_pdf:
+      en: Export PDF
+      id: Ekspor PDF
+    saved_file:
+      en: "Saved %{name}"
+      id: "Tersimpan %{name}"
+    pdf_error:
+      en: "PDF error: %{err}"
+      id: "Kesalahan PDF: %{err}"
+    loading:
+      en: Loading presentation...
+      id: Memuat presentasi...
+    render_error:
+      en: Unable to render presentation
+      id: Gagal menampilkan presentasi
+    no_slides:
+      en: Presentation contains no slides.
+      id: Presentasi tidak memiliki slide.
+    speaker_notes:
+      en: SPEAKER NOTES
+      id: CATATAN PEMBICARA
+    slide_image:
+      en: "[Slide Image: %{id}]"
+      id: "[Gambar Slide: %{id}]"
+    media_prefix:
+      en: "[Media: %{label}]"
+      id: "[Media: %{label}]"
+    elements_short:
+      en: "%{count} el"
+      id: "%{count} el"
+    read_error:
+      en: "Failed to read presentation: %{err}"
+      id: "Gagal membaca presentasi: %{err}"
+  pdf:
+    blank_page:
+      en: Blank Page
+      id: Halaman Kosong
+    page_counter:
+      en: "Page %{current} / %{total}"
+      id: "Halaman %{current} / %{total}"
+    page_label:
+      en: "Page %{num}"
+      id: "Halaman %{num}"
+    page_fallback:
+      en: Page
+      id: Halaman
+    loading:
+      en: Loading PDF document...
+      id: Memuat dokumen PDF...
+    render_error:
+      en: Unable to render PDF document
+      id: Gagal menampilkan dokumen PDF
+    no_pages:
+      en: PDF document has no pages.
+      id: Dokumen PDF tidak memiliki halaman.
+    bookmarks:
+      en: BOOKMARKS
+      id: PENANDA
+    watermark_prefix:
+      en: "Watermark: %{text}"
+      id: "Tanda air: %{text}"
+    no_text:
+      en: No extractable text elements on this page.
+      id: Tidak ada elemen teks yang dapat diekstrak pada halaman ini.
+    vector_shape:
+      en: "[Vector shape %{w}×%{h} pt]"
+      id: "[Bentuk vektor %{w}×%{h} pt]"
+    read_error:
+      en: "Failed to read PDF: %{err}"
+      id: "Gagal membaca PDF: %{err}"

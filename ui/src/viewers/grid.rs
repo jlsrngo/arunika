@@ -178,7 +178,7 @@ impl GridViewer {
 }
 
 pub fn load_grid_file_with_warnings(path: &str) -> Result<LoadedWorkbook, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read spreadsheet: {}", e))?;
+    let bytes = std::fs::read(path).map_err(|e| rust_i18n::t!("viewers.grid.read_error", err = e).to_string())?;
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
@@ -398,9 +398,9 @@ impl Render for GridViewer {
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if self.file_path.is_empty() {
-                                    "Blank Sheet"
+                                    rust_i18n::t!("viewers.grid.blank_sheet").to_string()
                                 } else {
-                                    "Read-Only"
+                                    rust_i18n::t!("viewers.common.read_only").to_string()
                                 }),
                         )
                         .when_some(active_sheet.as_ref(), |this, sh| {
@@ -442,7 +442,7 @@ impl Render for GridViewer {
                             this.when(sh.cols > 6, |bar| {
                                 bar.child(
                                     Button::new("grid-col-left")
-                                        .label("< Col")
+                                        .label(rust_i18n::t!("viewers.grid.col_left").to_string())
                                         .ghost()
                                         .xsmall()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -452,7 +452,7 @@ impl Render for GridViewer {
                                 )
                                 .child(
                                     Button::new("grid-col-right")
-                                        .label("Col >")
+                                        .label(rust_i18n::t!("viewers.grid.col_right").to_string())
                                         .ghost()
                                         .xsmall()
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -485,7 +485,7 @@ impl Render for GridViewer {
                     .justify_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Loading spreadsheet..."),
+                    .child(rust_i18n::t!("viewers.grid.loading").to_string()),
             );
         }
 
@@ -503,7 +503,7 @@ impl Render for GridViewer {
                             .text_sm()
                             .font_semibold()
                             .text_color(cx.theme().danger)
-                            .child("Unable to render spreadsheet"),
+                            .child(rust_i18n::t!("viewers.grid.render_error").to_string()),
                     )
                     .child(
                         div()
@@ -523,7 +523,7 @@ impl Render for GridViewer {
                     .justify_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Workbook has no sheets."),
+                    .child(rust_i18n::t!("viewers.grid.no_sheets").to_string()),
             );
         };
 

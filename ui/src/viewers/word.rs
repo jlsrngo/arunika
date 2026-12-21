@@ -57,7 +57,7 @@ impl WordViewer {
     ) -> Self {
         let mut doc = WordDocument::new(title.as_ref());
         doc.blocks.push(Block::Para(Paragraph::with_text(
-            "Start drafting your document here, or ask the Agent to write and format content.",
+            &rust_i18n::t!("viewers.word.blank_hint").to_string(),
         )));
         let summary = WordViewerSummary {
             title: title.to_string(),
@@ -106,7 +106,7 @@ impl WordViewer {
 }
 
 pub fn load_word_file(path: &str) -> Result<WordViewerSummary, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read document: {}", e))?;
+    let bytes = std::fs::read(path).map_err(|e| rust_i18n::t!("viewers.word.read_error", err = e).to_string())?;
     let fallback_title = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -295,9 +295,9 @@ impl Render for WordViewer {
                                 .text_size(px(10.0))
                                 .text_color(cx.theme().muted_foreground)
                                 .child(if self.file_path.is_empty() {
-                                    "Blank Document"
+                                    rust_i18n::t!("viewers.word.blank_doc").to_string()
                                 } else {
-                                    "Read-Only"
+                                    rust_i18n::t!("viewers.common.read_only").to_string()
                                 }),
                         )
                         .when_some(self.loaded.as_ref(), |this, info| {
@@ -306,10 +306,15 @@ impl Render for WordViewer {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .font_features(tabular_nums())
-                                    .child(format!(
-                                        "{} words · {} paragraphs · {} tables",
-                                        info.words, info.paragraphs, info.tables
-                                    )),
+                                    .child(
+                                        rust_i18n::t!(
+                                            "viewers.word.summary",
+                                            words = info.words,
+                                            paragraphs = info.paragraphs,
+                                            tables = info.tables
+                                        )
+                                        .to_string(),
+                                    ),
                             )
                         }),
                 )
@@ -335,7 +340,7 @@ impl Render for WordViewer {
                     .justify_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Loading Word document..."),
+                    .child(rust_i18n::t!("viewers.word.loading").to_string()),
             );
         }
 
@@ -353,7 +358,7 @@ impl Render for WordViewer {
                             .text_sm()
                             .font_semibold()
                             .text_color(cx.theme().danger)
-                            .child("Unable to render Word document"),
+                            .child(rust_i18n::t!("viewers.word.render_error").to_string()),
                     )
                     .child(
                         div()
@@ -400,7 +405,7 @@ impl Render for WordViewer {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(format!("Author: {}", info.author)),
+                                .child(rust_i18n::t!("viewers.word.author_prefix", author = info.author).to_string()),
                         )
                     }),
             );
@@ -435,7 +440,7 @@ impl Render for WordViewer {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(cx.theme().muted_foreground)
-                                    .child("Page Break"),
+                                    .child(rust_i18n::t!("viewers.word.page_break").to_string()),
                             )
                             .child(div().flex_1().h(px(1.0)).bg(cx.theme().border)),
                     );
@@ -452,7 +457,7 @@ impl Render for WordViewer {
                             .font_semibold()
                             .text_color(cx.theme().foreground)
                             .child(if title.is_empty() {
-                                "Table of Contents".to_string()
+                                rust_i18n::t!("viewers.word.toc_default").to_string()
                             } else {
                                 title.clone()
                             }),
@@ -505,7 +510,7 @@ impl Render for WordViewer {
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(cx.theme().foreground)
-                                .child(format!("Chart: {}", title)),
+                                .child(rust_i18n::t!("viewers.common.chart_prefix", title = title).to_string()),
                         );
                     if !categories.is_empty() {
                         cbox = cbox.child(
@@ -557,9 +562,9 @@ impl Render for WordViewer {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(if alt.is_empty() {
-                                format!("[Embedded image: {}]", media_id)
+                                rust_i18n::t!("viewers.word.embedded_image", id = media_id).to_string()
                             } else {
-                                format!("[Image: {}]", alt)
+                                rust_i18n::t!("viewers.common.image_prefix", alt = alt).to_string()
                             }),
                     );
                 }
@@ -622,7 +627,7 @@ impl Render for WordViewer {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(format!("Note ({}): {}", c_item.author, c_item.text)),
+                        .child(rust_i18n::t!("viewers.word.note_prefix", author = c_item.author, text = c_item.text).to_string()),
                 );
             }
             paper = paper.child(notes);
