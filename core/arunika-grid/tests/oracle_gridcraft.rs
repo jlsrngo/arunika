@@ -498,6 +498,19 @@ fn oracle_conditional_formatting_xlsx_e2e() {
                 mid_color: Some("#FFEB84".to_string()),
                 max_color: Some("#63BE7B".to_string()),
             },
+            GridIrAction::SetCondFormat {
+                range: "D2:D3".to_string(),
+                kind: "expression".to_string(),
+                operator: None,
+                value: Some("=A2>100".to_string()),
+                fill: Some("#E2EFDA".to_string()),
+                font_color: Some("#375623".to_string()),
+                bold: Some(true),
+                color: None,
+                min_color: None,
+                mid_color: None,
+                max_color: None,
+            },
         ],
     )
     .unwrap();
@@ -508,9 +521,11 @@ fn oracle_conditional_formatting_xlsx_e2e() {
     let mut styles_xml = String::new();
     std::io::Read::read_to_string(&mut archive.by_name("xl/styles.xml").unwrap(), &mut styles_xml)
         .unwrap();
-    assert!(styles_xml.contains("<dxfs count=\"1\">"));
+    assert!(styles_xml.contains("<dxfs count=\"2\">"));
     assert!(styles_xml.contains("FFFFC7CE"));
     assert!(styles_xml.contains("FF9C0006"));
+    assert!(styles_xml.contains("FFE2EFDA"));
+    assert!(styles_xml.contains("FF375623"));
 
     let mut sheet1 = String::new();
     std::io::Read::read_to_string(
@@ -520,6 +535,8 @@ fn oracle_conditional_formatting_xlsx_e2e() {
     .unwrap();
     assert!(sheet1.contains("<conditionalFormatting sqref=\"A2:A3\">"));
     assert!(sheet1.contains("operator=\"lessThan\""));
+    assert!(sheet1.contains("type=\"expression\""));
+    assert!(sheet1.contains("<formula>A2&gt;100</formula>"));
     assert!(sheet1.contains("<dataBar>"));
     assert!(sheet1.contains("<colorScale>"));
 }

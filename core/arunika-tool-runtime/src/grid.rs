@@ -103,7 +103,7 @@ pub fn grid_ir_tool_definition() -> Value {
         _ => unreachable!(),
     };
     if let Value::Object(extra) = json!({
-        "kind": { "type": "string", "enum": ["cell_is", "data_bar", "color_scale", "list", "whole", "decimal"] },
+        "kind": { "type": "string", "enum": ["cell_is", "expression", "data_bar", "color_scale", "list", "whole", "decimal"] },
         "operator": { "type": "string", "enum": ["gt", "lt", "ge", "le", "eq", "ne"] },
         "color": { "type": "string", "description": "Hex RGB color for data_bar e.g. #638EC6" },
         "min_color": { "type": "string" },

@@ -286,6 +286,34 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                             bold: bold.unwrap_or(false),
                         }
                     }
+                    "expression" => {
+                        let formula = value
+                            .as_deref()
+                            .map(str::trim)
+                            .map(|v| v.strip_prefix('=').unwrap_or(v).trim().to_string())
+                            .filter(|v| !v.is_empty())
+                            .ok_or_else(|| {
+                                format!("[CHECK] action[{idx}] `value` formula required for expression")
+                            })?;
+                        let fill_hex = match fill {
+                            Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                                format!("[CHECK] action[{idx}] invalid hex fill `{raw}`")
+                            })?),
+                            None => None,
+                        };
+                        let font_color_hex = match font_color {
+                            Some(raw) => Some(normalize_hex_rgb(raw).ok_or_else(|| {
+                                format!("[CHECK] action[{idx}] invalid hex font_color `{raw}`")
+                            })?),
+                            None => None,
+                        };
+                        CondFormatRule::Expression {
+                            formula,
+                            fill_hex,
+                            font_color_hex,
+                            bold: bold.unwrap_or(false),
+                        }
+                    }
                     "data_bar" => {
                         let raw = color.as_deref().unwrap_or("#638EC6");
                         let color_hex = normalize_hex_rgb(raw).ok_or_else(|| {
@@ -316,7 +344,7 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                     }
                     other => {
                         return Err(format!(
-                            "[CHECK] action[{idx}] unsupported cond_format kind `{other}` (use cell_is, data_bar, color_scale)"
+                            "[CHECK] action[{idx}] unsupported cond_format kind `{other}` (use cell_is, expression, data_bar, color_scale)"
                         ));
                     }
                 };
