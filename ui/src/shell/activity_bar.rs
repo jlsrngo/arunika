@@ -1,7 +1,8 @@
 use crate::components::icon_pill_button;
 use crate::theme::tabular_nums;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Window, div, prelude::FluentBuilder as _, px,
@@ -24,11 +25,11 @@ impl SidebarView {
         }
     }
 
-    pub fn icon(&self) -> IconName {
+    pub fn icon(&self) -> Icon {
         match self {
-            Self::Explorer => IconName::Folder,
-            Self::SourceControl => IconName::Network,
-            Self::Search => IconName::Search,
+            Self::Explorer => Icon::new(IconName::Folder),
+            Self::SourceControl => Icon::new(AssetIcon::GitPullRequest),
+            Self::Search => Icon::new(IconName::Search),
         }
     }
 

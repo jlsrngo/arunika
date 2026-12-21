@@ -116,6 +116,7 @@ pub struct WorkstationShell {
     metrics_dirty: bool,
     metrics_last_run: Option<std::time::Instant>,
     about_open: bool,
+    checkpoint_toast: Option<(String, Option<String>)>,
     onboarding_modal: Option<Entity<MemoryOnboardingModal>>,
     workspace_settings_modal: Option<Entity<WorkspaceSettingsModal>>,
     _event_listener: Option<gpui_kit::Task<()>>,
@@ -333,8 +334,16 @@ impl WorkstationShell {
                 });
                 shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
             }
-            CenterPanelEvent::FileSaved(_) => {
+            CenterPanelEvent::FileSaved {
+                path,
+                had_pending_agent_change,
+                undo_snapshot,
+            } => {
                 shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                if *had_pending_agent_change {
+                    shell.checkpoint_toast = Some((path.clone(), undo_snapshot.clone()));
+                    cx.notify();
+                }
             }
         });
 
@@ -436,6 +445,7 @@ impl WorkstationShell {
             metrics_dirty: false,
             metrics_last_run: None,
             about_open: false,
+            checkpoint_toast: None,
             onboarding_modal: None,
             workspace_settings_modal: None,
             _event_listener: None,
@@ -1326,6 +1336,76 @@ impl Render for WorkstationShell {
                     }),
             )
             .child(render_status_bar(self.active_route, &self.status, on_route, cx))
+            .when_some(self.checkpoint_toast.clone(), |this, (toast_path, undo_snap)| {
+                let fname = std::path::Path::new(&toast_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(&toast_path)
+                    .to_string();
+                let undo_path = toast_path.clone();
+                let undo_snap_clone = undo_snap.clone();
+                this.child(
+                    div()
+                        .id("checkpoint-undo-toast")
+                        .absolute()
+                        .bottom(px(34.))
+                        .right(px(16.))
+                        .h_flex()
+                        .items_center()
+                        .gap_3()
+                        .px_3p5()
+                        .py_2()
+                        .rounded_lg()
+                        .bg(cx.theme().popover)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(format!("Perubahan dari agent diterima saat menyimpan ({})", fname)),
+                        )
+                        .child(
+                            Button::new("toast-undo-checkpoint")
+                                .label("Urungkan")
+                                .primary()
+                                .xsmall()
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    let ws = shell.workspace_path.to_string();
+                                    let eng = shell.engine.clone();
+                                    let p = undo_path.clone();
+                                    let s = undo_snap_clone.clone();
+                                    let rx = shell.engine.spawn_blocking(move || {
+                                        eng.engine().undo_checkpoint(
+                                            std::path::Path::new(&ws),
+                                            &p,
+                                            s.as_deref(),
+                                        )
+                                    });
+                                    shell.checkpoint_toast = None;
+                                    cx.notify();
+                                    cx.spawn(async move |this, cx| {
+                                        if rx.await.is_ok() {
+                                            _ = this.update(cx, |shell, cx| {
+                                                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                })),
+                        )
+                        .child(
+                            Button::new("toast-dismiss-checkpoint")
+                                .icon(IconName::Close)
+                                .ghost()
+                                .xsmall()
+                                .on_click(cx.listener(|shell, _, _, cx| {
+                                    shell.checkpoint_toast = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .child(self.quick_open.clone())
             .when(self.about_open, |this| {
                 let ws_label: &str = if self.workspace_path.is_empty() {

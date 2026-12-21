@@ -62,6 +62,21 @@ pub mod permission {
 
 pub mod files {
     use super::*;
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub enum WriteOrigin {
+        User,
+        #[default]
+        Agent,
+    }
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
+    pub struct CheckpointOutcome {
+        pub path: String,
+        pub origin: String,
+        pub checkpointed: bool,
+        pub had_pending_agent_change: bool,
+        pub undo_snapshot: Option<String>,
+        pub skipped_large: bool,
+    }
     #[derive(Debug, Clone, Default, Serialize)]
     pub struct WorkspaceDiffReport {
         pub items: Vec<Value>,
@@ -299,6 +314,34 @@ impl EngineRuntime {
         Ok(json!({ "content": "" }))
     }
     pub fn write_file(&self, _base: &Path, path: &str, _bytes: &[u8]) -> Result<String, String> {
+        Ok(path.to_string())
+    }
+    pub fn write_file_with_origin(
+        &self,
+        _base: &Path,
+        path: &str,
+        _bytes: &[u8],
+        origin: files::WriteOrigin,
+    ) -> Result<files::CheckpointOutcome, String> {
+        Ok(files::CheckpointOutcome {
+            path: path.to_string(),
+            origin: if origin == files::WriteOrigin::User {
+                "user_save".to_string()
+            } else {
+                "agent".to_string()
+            },
+            checkpointed: origin == files::WriteOrigin::User,
+            had_pending_agent_change: false,
+            undo_snapshot: None,
+            skipped_large: false,
+        })
+    }
+    pub fn undo_checkpoint(
+        &self,
+        _base: &Path,
+        path: &str,
+        _undo_snapshot: Option<&str>,
+    ) -> Result<String, String> {
         Ok(path.to_string())
     }
     pub fn create_directory(&self, _base: &Path, path: &str) -> Result<String, String> {

@@ -2,6 +2,7 @@ pub mod model;
 
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
@@ -217,7 +218,7 @@ impl Render for SourceControlPanel {
                             .items_center()
                             .gap_2()
                             .min_w_0()
-                            .child(Icon::new(IconName::Network).size_3())
+                            .child(Icon::new(AssetIcon::GitPullRequest).size_3())
                             .child(
                                 div()
                                     .text_xs()
@@ -400,7 +401,7 @@ impl Render for SourceControlPanel {
                                 .p_4()
                                 .gap_2()
                                 .child(
-                                    Icon::new(IconName::Network)
+                                    Icon::new(AssetIcon::GitPullRequest)
                                         .size_6()
                                         .text_color(cx.theme().muted_foreground),
                                 )

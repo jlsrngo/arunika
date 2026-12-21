@@ -73,6 +73,7 @@ pub struct DocumentChangeItem {
     pub added_count: usize,
     pub deleted_count: usize,
     pub status: ChangeStatus,
+    pub grid_diff: Option<Value>,
 }
 
 pub fn count_line_delta(before: &str, after: &str) -> (usize, usize) {
@@ -163,6 +164,7 @@ pub fn parse_workspace_diffs(raw: &[Value]) -> Vec<DocumentChangeItem> {
                 ChangeStatus::Modified
             };
             let (added_count, deleted_count) = count_line_delta(&before, &after);
+            let grid_diff = v.get("grid_diff").cloned().filter(|g| g.is_object());
             Some(DocumentChangeItem {
                 file_path,
                 file_name: file_name.into(),
@@ -171,6 +173,7 @@ pub fn parse_workspace_diffs(raw: &[Value]) -> Vec<DocumentChangeItem> {
                 added_count,
                 deleted_count,
                 status,
+                grid_diff,
             })
         })
         .collect()

@@ -9,6 +9,7 @@ use crate::viewers::deck::DeckViewer;
 use crate::viewers::grid::GridViewer;
 use crate::viewers::pdf::PdfViewer;
 use crate::viewers::word::WordViewer;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -19,6 +20,7 @@ use gpui_kit::{
 };
 use model::{
     CenterTabItem, TabKind, breadcrumb_segments, build_split_diff_rows, classify_tab_kind,
+    parse_grid_diff_sheets,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -39,7 +41,11 @@ pub enum CenterPanelEvent {
     RequestToggleMaximize,
     RevertDiff(String),
     AcceptDiff(String),
-    FileSaved(String),
+    FileSaved {
+        path: String,
+        had_pending_agent_change: bool,
+        undo_snapshot: Option<String>,
+    },
 }
 
 pub struct CenterPanel {
@@ -146,6 +152,7 @@ impl CenterPanel {
             diff_rows: Vec::new(),
             diff_added: 0,
             diff_deleted: 0,
+            grid_diff: None,
             dirty: false,
             line_count: 1,
         });
@@ -256,6 +263,7 @@ impl CenterPanel {
             diff_rows: Vec::new(),
             diff_added: 0,
             diff_deleted: 0,
+            grid_diff: None,
             dirty: false,
             line_count: 1,
         });
@@ -308,6 +316,7 @@ impl CenterPanel {
             diff_rows: Vec::new(),
             diff_added: 0,
             diff_deleted: 0,
+            grid_diff: None,
             dirty: false,
             line_count,
         });
@@ -327,6 +336,7 @@ impl CenterPanel {
             existing.diff_rows = rows;
             existing.diff_added = added;
             existing.diff_deleted = deleted;
+            existing.grid_diff = item.grid_diff;
         } else {
             self.tabs.push(CenterTabItem {
                 id: tab_id.clone(),
@@ -340,6 +350,7 @@ impl CenterPanel {
                 diff_rows: rows,
                 diff_added: added,
                 diff_deleted: deleted,
+                grid_diff: item.grid_diff,
                 dirty: false,
                 line_count: 1,
             });
@@ -435,17 +446,26 @@ impl CenterPanel {
             let base = ws
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(&save_path).parent().unwrap_or(PathBuf::from(".").as_path()).to_path_buf());
-            eng.engine().write_file(&base, &save_path, &write_bytes)
+            eng.engine().write_file_with_origin(
+                &base,
+                &save_path,
+                &write_bytes,
+                crate::engine_api::files::WriteOrigin::User,
+            )
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(rel)) = rx.await {
+            if let Ok(Ok(outcome)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
                     if let Some(t) = panel.tabs.iter_mut().find(|t| t.id == tab_id) {
                         t.original_content = save_content.clone();
                         t.content = save_content;
                         t.dirty = false;
                     }
-                    cx.emit(CenterPanelEvent::FileSaved(rel));
+                    cx.emit(CenterPanelEvent::FileSaved {
+                        path: outcome.path,
+                        had_pending_agent_change: outcome.had_pending_agent_change,
+                        undo_snapshot: outcome.undo_snapshot,
+                    });
                     cx.notify();
                 });
             }
@@ -535,14 +555,14 @@ impl CenterPanel {
         }
     }
 
-    fn tab_icon(&self, tab: &CenterTabItem) -> IconName {
+    fn tab_icon(&self, tab: &CenterTabItem) -> Icon {
         match tab.kind {
-            TabKind::Diff => IconName::Network,
-            TabKind::Canvas => IconName::BookOpen,
-            TabKind::Grid => IconName::ChartPie,
-            TabKind::Word | TabKind::Pdf => IconName::FileText,
-            TabKind::Deck => IconName::LayoutDashboard,
-            TabKind::File => IconName::File,
+            TabKind::Diff => Icon::new(AssetIcon::GitPullRequest),
+            TabKind::Canvas => Icon::new(IconName::BookOpen),
+            TabKind::Grid => Icon::new(IconName::ChartPie),
+            TabKind::Word | TabKind::Pdf => Icon::new(IconName::FileText),
+            TabKind::Deck => Icon::new(IconName::LayoutDashboard),
+            TabKind::File => Icon::new(IconName::File),
         }
     }
 }
@@ -612,7 +632,7 @@ impl Render for CenterPanel {
                                         .on_click(cx.listener(move |p, _, _, cx| {
                                             p.select_tab(tid_sel.clone(), cx);
                                         }))
-                                        .child(Icon::new(icon).size_3())
+                                        .child(icon.size_3())
                                         .child(
                                             div()
                                                 .text_xs()
@@ -851,6 +871,12 @@ impl Render for CenterPanel {
                             let fpath_acc = tab.path.clone().unwrap_or_default();
                             let added_str: SharedString = format!("+{}", tab.diff_added).into();
                             let del_str: SharedString = format!("-{}", tab.diff_deleted).into();
+                            let grid_sheets = tab
+                                .grid_diff
+                                .as_ref()
+                                .map(parse_grid_diff_sheets)
+                                .unwrap_or_default();
+                            let has_grid_diff = !grid_sheets.is_empty();
 
                             this.child(
                                 div()
@@ -942,118 +968,290 @@ impl Render for CenterPanel {
                                                     ),
                                             ),
                                     )
-                                    .child(
-                                        div().flex_1().min_h_0().overflow_hidden().child(
-                                            uniform_list(
-                                                "split-diff-rows",
-                                                row_count,
-                                                cx.processor(
-                                                    |panel, range: std::ops::Range<usize>, _, cx| {
-                                                        let Some(tab) = panel.active_tab() else {
-                                                            return Vec::new();
-                                                        };
-                                                        range
-                                                            .filter_map(|ix| {
-                                                                let row = tab.diff_rows.get(ix)?;
-                                                                let l_del = row.left.kind == "deleted";
-                                                                let r_add = row.right.kind == "added";
-                                                                let l_num: SharedString = row
-                                                                    .left
-                                                                    .line_number
-                                                                    .map(|n| n.to_string())
-                                                                    .unwrap_or_default()
-                                                                    .into();
-                                                                let r_num: SharedString = row
-                                                                    .right
-                                                                    .line_number
-                                                                    .map(|n| n.to_string())
-                                                                    .unwrap_or_default()
-                                                                    .into();
-                                                                Some(
-                                                                    div()
-                                                                        .id(("sdiff-row", ix))
-                                                                        .h(px(22.))
-                                                                        .w_full()
-                                                                        .h_flex()
-                                                                        .border_b_1()
-                                                                        .border_color(cx.theme().border)
-                                                                        .child(
-                                                                            div()
-                                                                                .w_1_2()
-                                                                                .h_full()
-                                                                                .h_flex()
-                                                                                .items_center()
-                                                                                .px_2()
-                                                                                .gap_2()
-                                                                                .border_r_1()
-                                                                                .border_color(cx.theme().border)
-                                                                                .when(l_del, |d| {
-                                                                                    d.bg(cx.theme().secondary)
-                                                                                })
-                                                                                .child(
-                                                                                    div()
-                                                                                        .w(px(36.))
-                                                                                        .text_size(px(11.))
-                                                                                        .font_features(tabular_nums())
-                                                                                        .text_color(if l_del {
-                                                                                            cx.theme().danger
-                                                                                        } else {
-                                                                                            cx.theme().muted_foreground
-                                                                                        })
-                                                                                        .child(l_num),
-                                                                                )
-                                                                                .child(
-                                                                                    div()
-                                                                                        .flex_1()
-                                                                                        .min_w_0()
-                                                                                        .truncate()
-                                                                                        .text_xs()
-                                                                                        .text_color(cx.theme().foreground)
-                                                                                        .child(row.left.content.clone()),
-                                                                                ),
-                                                                        )
-                                                                        .child(
-                                                                            div()
-                                                                                .w_1_2()
-                                                                                .h_full()
-                                                                                .h_flex()
-                                                                                .items_center()
-                                                                                .px_2()
-                                                                                .gap_2()
-                                                                                .when(r_add, |d| {
-                                                                                    d.bg(cx.theme().secondary)
-                                                                                })
-                                                                                .child(
-                                                                                    div()
-                                                                                        .w(px(36.))
-                                                                                        .text_size(px(11.))
-                                                                                        .font_features(tabular_nums())
-                                                                                        .text_color(if r_add {
-                                                                                            cx.theme().primary
-                                                                                        } else {
-                                                                                            cx.theme().muted_foreground
-                                                                                        })
-                                                                                        .child(r_num),
-                                                                                )
-                                                                                .child(
-                                                                                    div()
-                                                                                        .flex_1()
-                                                                                        .min_w_0()
-                                                                                        .truncate()
-                                                                                        .text_xs()
-                                                                                        .text_color(cx.theme().foreground)
-                                                                                        .child(row.right.content.clone()),
-                                                                                ),
-                                                                        ),
-                                                                )
-                                                            })
-                                                            .collect()
-                                                    },
-                                                ),
-                                            )
-                                            .size_full(),
-                                        ),
-                                    ),
+                                    .when(has_grid_diff, |parent| {
+                                        let mut container = div()
+                                            .id("grid-diff-scroll")
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_scroll()
+                                            .p_3()
+                                            .v_flex()
+                                            .gap_4();
+                                        for (s_idx, sheet) in grid_sheets.iter().enumerate() {
+                                            let mut table = div()
+                                                .v_flex()
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .rounded_md()
+                                                .overflow_hidden();
+                                            let mut header_row = div()
+                                                .h_flex()
+                                                .h(px(26.))
+                                                .bg(cx.theme().tab_bar)
+                                                .border_b_1()
+                                                .border_color(cx.theme().border)
+                                                .child(
+                                                    div()
+                                                        .w(px(48.))
+                                                        .flex_shrink_0()
+                                                        .h_full()
+                                                        .px_2()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .border_r_1()
+                                                        .border_color(cx.theme().border)
+                                                        .text_size(px(10.))
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child("#"),
+                                                );
+                                            for h in &sheet.headers {
+                                                header_row = header_row.child(
+                                                    div()
+                                                        .w(px(160.))
+                                                        .flex_shrink_0()
+                                                        .h_full()
+                                                        .px_2()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .border_r_1()
+                                                        .border_color(cx.theme().border)
+                                                        .text_size(px(11.))
+                                                        .font_semibold()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(h.clone()),
+                                                );
+                                            }
+                                            table = table.child(header_row);
+                                            for grow in &sheet.rows {
+                                                let mut row_el = div()
+                                                    .h_flex()
+                                                    .min_h(px(28.))
+                                                    .border_b_1()
+                                                    .border_color(cx.theme().border)
+                                                    .child(
+                                                        div()
+                                                            .w(px(48.))
+                                                            .flex_shrink_0()
+                                                            .px_2()
+                                                            .py_1()
+                                                            .h_flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .bg(cx.theme().tab_bar)
+                                                            .border_r_1()
+                                                            .border_color(cx.theme().border)
+                                                            .text_size(px(11.))
+                                                            .font_features(tabular_nums())
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(grow.row.to_string()),
+                                                    );
+                                                for cell in &grow.cells {
+                                                    let bg = match cell.kind.as_str() {
+                                                        "added" => Some(gpui_kit::rgba(0x22c55e28)),
+                                                        "removed" => Some(gpui_kit::rgba(0xef444428)),
+                                                        "modified" => Some(gpui_kit::rgba(0xf59e0b28)),
+                                                        _ => None,
+                                                    };
+                                                    let display = match cell.kind.as_str() {
+                                                        "added" => {
+                                                            if !cell.after_formula.is_empty() {
+                                                                format!("={} ({})", cell.after_formula, cell.after)
+                                                            } else {
+                                                                cell.after.clone()
+                                                            }
+                                                        }
+                                                        "removed" => {
+                                                            if !cell.before_formula.is_empty() {
+                                                                format!("={} ({})", cell.before_formula, cell.before)
+                                                            } else {
+                                                                cell.before.clone()
+                                                            }
+                                                        }
+                                                        "modified" => {
+                                                            let b = if !cell.before_formula.is_empty() {
+                                                                format!("={} ({})", cell.before_formula, cell.before)
+                                                            } else {
+                                                                cell.before.clone()
+                                                            };
+                                                            let a = if !cell.after_formula.is_empty() {
+                                                                format!("={} ({})", cell.after_formula, cell.after)
+                                                            } else {
+                                                                cell.after.clone()
+                                                            };
+                                                            format!("{} → {}", b, a)
+                                                        }
+                                                        _ => cell.after.clone(),
+                                                    };
+                                                    let mut cell_el = div()
+                                                        .w(px(160.))
+                                                        .flex_shrink_0()
+                                                        .px_2()
+                                                        .py_1()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .border_r_1()
+                                                        .border_color(cx.theme().border)
+                                                        .text_xs()
+                                                        .font_features(tabular_nums())
+                                                        .text_color(cx.theme().foreground)
+                                                        .truncate();
+                                                    if let Some(c) = bg {
+                                                        cell_el = cell_el.bg(c);
+                                                    }
+                                                    row_el = row_el.child(cell_el.child(display));
+                                                }
+                                                table = table.child(row_el);
+                                            }
+                                            container = container.child(
+                                                div()
+                                                    .id(("grid-diff-sheet", s_idx))
+                                                    .v_flex()
+                                                    .gap_1p5()
+                                                    .child(
+                                                        div()
+                                                            .h_flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                div()
+                                                                    .text_xs()
+                                                                    .font_semibold()
+                                                                    .text_color(cx.theme().foreground)
+                                                                    .child(format!("Sheet: {}", sheet.name)),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .px_1p5()
+                                                                    .py(px(1.))
+                                                                    .rounded_sm()
+                                                                    .bg(cx.theme().secondary)
+                                                                    .text_size(px(10.))
+                                                                    .font_features(tabular_nums())
+                                                                    .text_color(cx.theme().secondary_foreground)
+                                                                    .child(format!("{} changed", sheet.changed_count)),
+                                                            ),
+                                                    )
+                                                    .child(table),
+                                            );
+                                        }
+                                        parent.child(container)
+                                    })
+                                    .when(!has_grid_diff, |parent| {
+                                        parent.child(
+                                            div().flex_1().min_h_0().overflow_hidden().child(
+                                                uniform_list(
+                                                    "split-diff-rows",
+                                                    row_count,
+                                                    cx.processor(
+                                                        |panel, range: std::ops::Range<usize>, _, cx| {
+                                                            let Some(tab) = panel.active_tab() else {
+                                                                return Vec::new();
+                                                            };
+                                                            range
+                                                                .filter_map(|ix| {
+                                                                    let row = tab.diff_rows.get(ix)?;
+                                                                    let l_del = row.left.kind == "deleted";
+                                                                    let r_add = row.right.kind == "added";
+                                                                    let l_num: SharedString = row
+                                                                        .left
+                                                                        .line_number
+                                                                        .map(|n| n.to_string())
+                                                                        .unwrap_or_default()
+                                                                        .into();
+                                                                    let r_num: SharedString = row
+                                                                        .right
+                                                                        .line_number
+                                                                        .map(|n| n.to_string())
+                                                                        .unwrap_or_default()
+                                                                        .into();
+                                                                    Some(
+                                                                        div()
+                                                                            .id(("sdiff-row", ix))
+                                                                            .h(px(22.))
+                                                                            .w_full()
+                                                                            .h_flex()
+                                                                            .border_b_1()
+                                                                            .border_color(cx.theme().border)
+                                                                            .child(
+                                                                                div()
+                                                                                    .w_1_2()
+                                                                                    .h_full()
+                                                                                    .h_flex()
+                                                                                    .items_center()
+                                                                                    .px_2()
+                                                                                    .gap_2()
+                                                                                    .border_r_1()
+                                                                                    .border_color(cx.theme().border)
+                                                                                    .when(l_del, |d| {
+                                                                                        d.bg(cx.theme().secondary)
+                                                                                    })
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .w(px(36.))
+                                                                                            .text_size(px(11.))
+                                                                                            .font_features(tabular_nums())
+                                                                                            .text_color(if l_del {
+                                                                                                cx.theme().danger
+                                                                                            } else {
+                                                                                                cx.theme().muted_foreground
+                                                                                            })
+                                                                                            .child(l_num),
+                                                                                    )
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .flex_1()
+                                                                                            .min_w_0()
+                                                                                            .truncate()
+                                                                                            .text_xs()
+                                                                                            .text_color(cx.theme().foreground)
+                                                                                            .child(row.left.content.clone()),
+                                                                                    ),
+                                                                            )
+                                                                            .child(
+                                                                                div()
+                                                                                    .w_1_2()
+                                                                                    .h_full()
+                                                                                    .h_flex()
+                                                                                    .items_center()
+                                                                                    .px_2()
+                                                                                    .gap_2()
+                                                                                    .when(r_add, |d| {
+                                                                                        d.bg(cx.theme().secondary)
+                                                                                    })
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .w(px(36.))
+                                                                                            .text_size(px(11.))
+                                                                                            .font_features(tabular_nums())
+                                                                                            .text_color(if r_add {
+                                                                                                cx.theme().primary
+                                                                                            } else {
+                                                                                                cx.theme().muted_foreground
+                                                                                            })
+                                                                                            .child(r_num),
+                                                                                    )
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .flex_1()
+                                                                                            .min_w_0()
+                                                                                            .truncate()
+                                                                                            .text_xs()
+                                                                                            .text_color(cx.theme().foreground)
+                                                                                            .child(row.right.content.clone()),
+                                                                                    ),
+                                                                            ),
+                                                                    )
+                                                                })
+                                                                .collect()
+                                                        },
+                                                    ),
+                                                )
+                                                .size_full(),
+                                            ),
+                                        )
+                                    }),
                             )
                         }
                         Some(_) => this,
@@ -1085,5 +1283,31 @@ mod tests {
         let crumbs = breadcrumb_segments(Some("E:\\Work\\Project"), "E:/Work/Project/docs/plan.md");
         let joined: Vec<&str> = crumbs.iter().map(|s| s.as_ref()).collect();
         assert_eq!(joined, vec!["docs", "plan.md"]);
+    }
+
+    #[test]
+    fn parse_grid_diff_sheets_reads_changed_cells_and_headers() {
+        let raw = serde_json::json!({
+            "sheets": [{
+                "name": "Budget",
+                "headers": ["A", "B"],
+                "changed_count": 1,
+                "rows": [{
+                    "row": 3,
+                    "cells": [
+                        { "ref": "A3", "col": 1, "before": "Rent", "after": "Rent", "kind": "unchanged" },
+                        { "ref": "B3", "col": 2, "before": "100", "after": "250", "before_formula": "", "after_formula": "SUM(B1:B2)", "kind": "modified" }
+                    ]
+                }]
+            }]
+        });
+        let sheets = parse_grid_diff_sheets(&raw);
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(sheets[0].name, "Budget");
+        assert_eq!(sheets[0].headers, vec!["A", "B"]);
+        assert_eq!(sheets[0].changed_count, 1);
+        assert_eq!(sheets[0].rows[0].row, 3);
+        assert_eq!(sheets[0].rows[0].cells[1].kind, "modified");
+        assert_eq!(sheets[0].rows[0].cells[1].after_formula, "SUM(B1:B2)");
     }
 }
