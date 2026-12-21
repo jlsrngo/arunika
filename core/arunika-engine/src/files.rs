@@ -2472,4 +2472,170 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
+
+    #[tokio::test]
+    async fn step0_reproduce_nongit_save_keeps_diff() {
+        let _guard = baseline_test_guard();
+        let temp_dir = std::env::temp_dir().join(format!("arunika_step0_nongit_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let md_path = temp_dir.join("a.md");
+        let xlsx_path = temp_dir.join("b.xlsx");
+        std::fs::write(&md_path, "v1\n").unwrap();
+        std::fs::write(&xlsx_path, b"PK\x03\x04xlsx_v1").unwrap();
+
+        ensure_workspace_baseline(&temp_dir);
+        let baseline_existed = temp_dir.join(".arunika").join("baseline").join("a.md").exists();
+
+        write_file_payload(&temp_dir, "a.md", b"v2\n").unwrap();
+        write_file_payload(&temp_dir, "a.md", b"v3\n").unwrap();
+        write_file_payload(&temp_dir, "b.xlsx", b"PK\x03\x04xlsx_v2").unwrap();
+
+        crate::desktop::set_active_workspace_root(&temp_dir.to_string_lossy());
+        let rt = crate::EngineRuntime::in_memory();
+        let (st, _, _) = rt
+            .dispatch_local(
+                "POST",
+                "/api/desktop/write-file",
+                vec![("content-type".to_string(), "application/json".to_string())],
+                Some(
+                    serde_json::to_vec(&json!({
+                        "filePath": md_path.to_string_lossy(),
+                        "content": "v4\n"
+                    }))
+                    .unwrap(),
+                ),
+            )
+            .await;
+        assert_eq!(st, 200);
+        crate::desktop::clear_active_workspace_root();
+
+        let report = compute_workspace_diffs(&temp_dir);
+        let paths: Vec<&str> = report
+            .items
+            .iter()
+            .filter_map(|v| v.get("path").and_then(|x| x.as_str()))
+            .collect();
+        let baseline_a = std::fs::read_to_string(temp_dir.join(".arunika").join("baseline").join("a.md"))
+            .unwrap_or_default();
+        println!(
+            "STEP0_NONGIT baseline_existed={} baseline_a={:?} diff_count={} diff_paths={:?}",
+            baseline_existed, baseline_a, report.items.len(), paths
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(
+            report.items.is_empty(),
+            "expected diff to clear after UI save, got {:?}",
+            paths
+        );
+    }
+
+    #[test]
+    fn step0_measure_git_workspace_save_accept_revert_binaries() {
+        let _guard = baseline_test_guard();
+        let temp_dir = std::env::temp_dir().join(format!("arunika_step0_git_{}", crate::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let run_git = |args: &[&str]| {
+            let out = run_command_with_timeout(
+                "git",
+                &temp_dir,
+                args,
+                std::time::Duration::from_secs(5),
+            )
+            .expect("git command failed");
+            assert!(out.status.success(), "git {:?} failed", args);
+        };
+        run_git(&["init"]);
+        run_git(&["config", "user.email", "test@arunika.local"]);
+        run_git(&["config", "user.name", "Arunika Test"]);
+
+        let docx_v1 = arunika_docs::create_docx_from_markdown("# Title v1\n\nBody v1").unwrap();
+        let docx_v2 = arunika_docs::create_docx_from_markdown("# Title v2\n\nBody v2").unwrap();
+        let xlsx_v1 = b"PK\x03\x04xlsx_v1".to_vec();
+        let xlsx_v2 = b"PK\x03\x04xlsx_v2".to_vec();
+
+        std::fs::write(temp_dir.join("a.md"), "v1\n").unwrap();
+        std::fs::write(temp_dir.join("b_direct.xlsx"), &xlsx_v1).unwrap();
+        std::fs::write(temp_dir.join("c_direct.docx"), &docx_v1).unwrap();
+        std::fs::write(temp_dir.join("d_via_write.xlsx"), &xlsx_v1).unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-m", "init"]);
+
+        ensure_workspace_baseline(&temp_dir);
+        let baseline_after_ensure = temp_dir.join(".arunika").join("baseline").exists();
+
+        std::fs::write(temp_dir.join("b_direct.xlsx"), &xlsx_v2).unwrap();
+        std::fs::write(temp_dir.join("c_direct.docx"), &docx_v2).unwrap();
+        write_file_payload(&temp_dir, "a.md", b"v2\n").unwrap();
+        write_file_payload(&temp_dir, "d_via_write.xlsx", &xlsx_v2).unwrap();
+
+        let baseline_d_created_by_capture = temp_dir
+            .join(".arunika")
+            .join("baseline")
+            .join("d_via_write.xlsx")
+            .exists();
+        let baseline_a_created_by_capture = temp_dir
+            .join(".arunika")
+            .join("baseline")
+            .join("a.md")
+            .exists();
+        let baseline_c_exists = temp_dir
+            .join(".arunika")
+            .join("baseline")
+            .join("c_direct.docx")
+            .exists();
+
+        let before_paths: Vec<String> = compute_workspace_diffs(&temp_dir)
+            .items
+            .iter()
+            .filter_map(|v| v.get("path").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .collect();
+
+        accept_file_at(&temp_dir, "a.md", None);
+        accept_file_at(&temp_dir, "b_direct.xlsx", None);
+        let after_accept_paths: Vec<String> = compute_workspace_diffs(&temp_dir)
+            .items
+            .iter()
+            .filter_map(|v| v.get("path").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .collect();
+
+        revert_file_at(&temp_dir, "c_direct.docx", None);
+        let c_after_revert = std::fs::read(temp_dir.join("c_direct.docx")).unwrap();
+        let c_restored = c_after_revert == docx_v1;
+
+        revert_file_at(&temp_dir, "d_via_write.xlsx", None);
+        let d_after_revert = std::fs::read(temp_dir.join("d_via_write.xlsx")).unwrap();
+        let d_restored = d_after_revert == xlsx_v1;
+
+        let baseline_b_after_accept = temp_dir
+            .join(".arunika")
+            .join("baseline")
+            .join("b_direct.xlsx")
+            .exists();
+
+        println!(
+            "STEP0_GIT baseline_after_ensure={} baseline_a_created_by_capture={} baseline_d_created_by_capture={} baseline_c_exists={} baseline_b_after_accept={}",
+            baseline_after_ensure,
+            baseline_a_created_by_capture,
+            baseline_d_created_by_capture,
+            baseline_c_exists,
+            baseline_b_after_accept
+        );
+        println!(
+            "STEP0_GIT before_paths={:?} after_accept_paths={:?} c_direct_docx_restored={} d_via_write_xlsx_restored={}",
+            before_paths, after_accept_paths, c_restored, d_restored
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        assert!(
+            !after_accept_paths.contains(&"a.md".to_string()) && c_restored,
+            "expected accept to clear a.md ({:?}) and revert to restore c_direct.docx (restored={})",
+            after_accept_paths,
+            c_restored
+        );
+    }
 }
