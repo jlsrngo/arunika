@@ -620,7 +620,7 @@ impl KnowledgePage {
                             .flex_1()
                             .min_h_0()
                             .overflow_scrollbar()
-                            .on_scroll_wheel(cx.listener(|this, ev: &gpui_kit::ScrollWheelEvent, _, cx| {
+                            .on_scroll(cx.listener(|this, ev: &gpui_kit::ScrollEvent, _, cx| {
                                 if ev.modifiers.control {
                                     let dy = ev.delta.pixel_delta(px(16.)).y.as_f32();
                                     let step = if dy > 0.0 { 0.1 } else { -0.1 };

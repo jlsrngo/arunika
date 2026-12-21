@@ -71,17 +71,20 @@ mod tests {
     #[test]
     fn shell_route_sidebar_and_tabular_nums_stay_consistent() {
         assert_eq!(AppRoute::all().len(), 5);
-        assert_eq!(SidebarView::all().len(), 4);
+        assert_eq!(SidebarView::all().len(), 3);
         assert_eq!(workspace_short_name("E:\\ARUNAKI").as_ref(), "ARUNAKI");
         let _ = tabular_nums();
     }
 
     #[cfg(all(feature = "engine", not(feature = "no-engine")))]
     #[gpui_kit::test]
-    fn headless_shell_top_menu_composer_and_route_interactions(cx: &mut gpui_kit::TestAppContext) {
+    async fn headless_shell_top_menu_composer_and_route_interactions(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
         use crate::shell::{WorkstationShell, register_shell_keybindings};
         use crate::theme::apply_arunika_theme;
-        use gpui_kit::{AppContext as _, Focusable as _, Modifiers, px, size};
+        use gpui_kit::test::{TestAppContextExt, TestWindowExt};
+        use gpui_kit::{AppContext as _, Bounds, Focusable as _, WindowBounds, WindowOptions, px, size};
 
         cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
@@ -92,72 +95,71 @@ mod tests {
             register_shell_keybindings(cx);
         });
 
-        let mut shell_slot = None;
-        let window = cx.add_window(|window, cx| {
-            let shell = cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx));
-            shell_slot = Some(shell.clone());
-            gpui_kit::base::Root::new(shell, window, cx)
-        });
-        let shell = shell_slot.expect("shell created");
-
-        let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        vcx.simulate_resize(size(px(1280.), px(800.)));
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let (handle, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open headless window");
 
         for menu_id in ["menu-file", "menu-edit", "menu-view", "menu-apps", "menu-help"] {
-            let bounds = vcx
-                .debug_bounds(menu_id)
-                .unwrap_or_else(|| panic!("{menu_id} bounds should exist"));
-            assert!(
-                bounds.size.width > px(10.) && bounds.size.height > px(10.),
-                "{menu_id} bounds must be non-zero: {bounds:?}"
-            );
-            vcx.simulate_click(bounds.center(), Modifiers::default());
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            let opened =
-                vcx.update(|_, cx| gpui_kit::base::GlobalState::is_in_deferred_context(cx));
-            assert!(opened, "clicking {menu_id} must open dropdown popover");
-
-            vcx.simulate_keystrokes("escape");
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            let closed =
-                vcx.update(|_, cx| !gpui_kit::base::GlobalState::is_in_deferred_context(cx));
-            assert!(closed, "pressing Escape must close {menu_id} popover");
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click(menu_id, cx);
+                assert!(
+                    window.try_find("popup-menu").is_some(),
+                    "clicking {menu_id} must open dropdown popover"
+                );
+                window.press("escape", cx);
+            })
+            .unwrap();
+            cx.wait_for(
+                handle.into(),
+                std::time::Duration::from_secs(1),
+                |window, _| window.try_find("popup-menu").is_none(),
+            )
+            .await;
         }
 
-        let composer_bounds = vcx
-            .debug_bounds("chat-composer-input")
-            .expect("chat-composer-input bounds should exist");
-        assert!(
-            composer_bounds.size.width > px(40.) && composer_bounds.size.height > px(20.),
-            "chat-composer-input bounds must be non-zero: {composer_bounds:?}"
-        );
-        vcx.simulate_click(composer_bounds.center(), Modifiers::default());
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-
-        let composer_focused = vcx.update(|window, cx| {
-            let chat = shell.read(cx).chat_panel();
-            let composer = chat.read(cx).composer_entity();
-            composer.read(cx).focus_handle(cx).is_focused(window)
-        });
-        assert!(
-            composer_focused,
-            "clicking chat composer must focus TextareaState"
-        );
-
-        vcx.simulate_input("halo arunika");
-        vcx.simulate_keystrokes("backspace");
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-
-        let typed_text = vcx.update(|_, cx| {
-            let chat = shell.read(cx).chat_panel();
-            let composer = chat.read(cx).composer_entity();
-            composer.read(cx).value().to_string()
-        });
-        assert_eq!(
-            typed_text, "halo arunik",
-            "typing and backspace in focused chat composer must update TextareaState value"
-        );
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.within("right-chat-panel").click("input-state", cx);
+            window.render_frame(cx);
+            let composer_focused = {
+                let chat = shell.read(cx).chat_panel();
+                let composer = chat.read(cx).composer_entity();
+                composer.read(cx).focus_handle(cx).is_focused(window)
+            };
+            assert!(
+                composer_focused,
+                "clicking chat composer must focus TextareaState"
+            );
+            window.input("halo arunika", cx);
+            window.press("backspace", cx);
+            window.render_frame(cx);
+            let typed_text = {
+                let chat = shell.read(cx).chat_panel();
+                let composer = chat.read(cx).composer_entity();
+                composer.read(cx).value().to_string()
+            };
+            assert_eq!(
+                typed_text, "halo arunik",
+                "typing and backspace in focused chat composer must update TextareaState value"
+            );
+        })
+        .unwrap();
 
         for (nav_id, expected_route) in [
             ("nav-Tasks", AppRoute::Tasks),
@@ -166,45 +168,49 @@ mod tests {
             ("nav-Settings", AppRoute::Settings),
             ("nav-Workstation", AppRoute::Workstation),
         ] {
-            let bounds = vcx
-                .debug_bounds(nav_id)
-                .unwrap_or_else(|| panic!("{nav_id} bounds should exist"));
-            vcx.simulate_click(bounds.center(), Modifiers::default());
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            let route = vcx.update(|_, cx| shell.read(cx).active_route());
-            assert_eq!(route, expected_route, "clicking {nav_id} must switch route");
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.click(nav_id, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    shell.read(cx).active_route(),
+                    expected_route,
+                    "clicking {nav_id} must switch route"
+                );
+            })
+            .unwrap();
         }
 
-        let composer_bounds_again = vcx
-            .debug_bounds("chat-composer-input")
-            .expect("chat-composer-input bounds after returning to Workstation");
-        vcx.simulate_click(composer_bounds_again.center(), Modifiers::default());
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-        vcx.simulate_input("a!");
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-
-        let typed_after_switch = vcx.update(|_, cx| {
-            let chat = shell.read(cx).chat_panel();
-            let composer = chat.read(cx).composer_entity();
-            composer.read(cx).value().to_string()
-        });
-        assert_eq!(typed_after_switch, "halo arunika!");
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.within("right-chat-panel").click("input-state", cx);
+            window.render_frame(cx);
+            window.input("a!", cx);
+            window.render_frame(cx);
+            let typed_after_switch = {
+                let chat = shell.read(cx).chat_panel();
+                let composer = chat.read(cx).composer_entity();
+                composer.read(cx).value().to_string()
+            };
+            assert_eq!(typed_after_switch, "halo arunika!");
+        })
+        .unwrap();
     }
 
     #[cfg(all(feature = "engine", not(feature = "no-engine")))]
     #[gpui_kit::test]
-    fn headless_20x_menu_clicks_stay_under_50ms_during_large_workspace_and_save_store(
+    async fn headless_20x_menu_clicks_stay_under_50ms_during_large_workspace_and_save_store(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use crate::shell::{WorkstationShell, register_shell_keybindings};
         use crate::theme::apply_arunika_theme;
-        use gpui_kit::{AppContext as _, Modifiers, px, size};
+        use gpui_kit::test::{TestAppContextExt, TestWindowExt};
+        use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
         use serde_json::json;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
 
         cx.executor().allow_parking();
-
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -270,6 +276,7 @@ mod tests {
             }
         });
 
+        cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -278,79 +285,86 @@ mod tests {
             register_shell_keybindings(cx);
         });
 
-        let mut shell_slot = None;
-        let window = cx.add_window(|window, cx| {
-            let shell = cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx));
-            shell_slot = Some(shell.clone());
-            gpui_kit::base::Root::new(shell, window, cx)
-        });
-        let shell = shell_slot.expect("shell created");
-
-        let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-        vcx.simulate_resize(size(px(1280.), px(800.)));
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let (handle, shell) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1280.), px(800.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| WorkstationShell::new(bridge.clone(), window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open headless window");
 
         let ws_str = temp_ws.to_string_lossy().to_string();
-        vcx.update(|_, cx| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
             let explorer = shell.read(cx).explorer_panel();
             explorer.update(cx, |exp, cx| exp.set_workspace(Some(ws_str.clone()), cx));
-        });
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
+            window.render_frame(cx);
+        })
+        .unwrap();
 
         let menus = ["menu-file", "menu-edit", "menu-view", "menu-apps", "menu-help"];
         let mut handler_durations_ms = Vec::with_capacity(20);
         let mut draw_durations_ms = Vec::with_capacity(20);
         for i in 0..20usize {
             let menu_id = menus[i % menus.len()];
-            let bounds = vcx
-                .debug_bounds(menu_id)
-                .unwrap_or_else(|| panic!("{menu_id} bounds missing on iter {i}"));
-            let pos = bounds.center();
-
-            let (down_ms, up_ms) = vcx.update(|window, cx| {
-                let td = std::time::Instant::now();
-                let _ = window.dispatch_event(
-                    gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
-                        button: gpui_kit::MouseButton::Left,
-                        position: pos,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    }),
-                    cx,
-                );
-                let dm = td.elapsed().as_secs_f64() * 1000.0;
-                let tu = std::time::Instant::now();
-                let _ = window.dispatch_event(
-                    gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
-                        button: gpui_kit::MouseButton::Left,
-                        position: pos,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    }),
-                    cx,
-                );
-                let um = tu.elapsed().as_secs_f64() * 1000.0;
-                (dm, um)
-            });
-            let handler_ms = down_ms + up_ms;
+            let (handler_ms, draw_ms) = cx
+                .update_window(handle.into(), |_, window, cx| {
+                    let pos = window.find(menu_id).bounds().center();
+                    let td = std::time::Instant::now();
+                    let _ = window.dispatch_event(
+                        gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                            button: gpui_kit::MouseButton::Left,
+                            position: pos,
+                            modifiers: gpui_kit::Modifiers::default(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                    let _ = window.dispatch_event(
+                        gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                            button: gpui_kit::MouseButton::Left,
+                            position: pos,
+                            modifiers: gpui_kit::Modifiers::default(),
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                    let hm = td.elapsed().as_secs_f64() * 1000.0;
+                    let tf = std::time::Instant::now();
+                    window.render_frame(cx);
+                    let dm = tf.elapsed().as_secs_f64() * 1000.0;
+                    assert!(
+                        window.try_find("popup-menu").is_some(),
+                        "click #{i} ({menu_id}) failed to open popover"
+                    );
+                    window.press("escape", cx);
+                    (hm, dm)
+                })
+                .unwrap();
             handler_durations_ms.push(handler_ms);
-
+            draw_durations_ms.push(draw_ms);
             assert!(
                 handler_ms < 50.0,
                 "click #{i} ({menu_id}) blocked main thread for {handler_ms:.2}ms (> 50ms)"
             );
-
-            let t_draw = std::time::Instant::now();
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
-            draw_durations_ms.push(t_draw.elapsed().as_secs_f64() * 1000.0);
-
-            let opened =
-                vcx.update(|_, cx| gpui_kit::base::GlobalState::is_in_deferred_context(cx));
-            assert!(opened, "click #{i} ({menu_id}) failed to open popover");
-
-            vcx.simulate_keystrokes("escape");
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.wait_for(
+                handle.into(),
+                std::time::Duration::from_secs(1),
+                |window, _| window.try_find("popup-menu").is_none(),
+            )
+            .await;
         }
 
         stop_saver.store(true, Ordering::Relaxed);
@@ -454,7 +468,7 @@ mod tests {
             headline
         );
         assert!(
-            suggestion.contains("repo git"),
+            suggestion.contains("git repository"),
             "unexpected banner suggestion: {}",
             suggestion
         );

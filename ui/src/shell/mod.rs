@@ -118,6 +118,8 @@ pub struct WorkstationShell {
     about_open: bool,
     onboarding_modal: Option<Entity<MemoryOnboardingModal>>,
     workspace_settings_modal: Option<Entity<WorkspaceSettingsModal>>,
+    _event_listener: Option<gpui_kit::Task<()>>,
+    _metrics_task: Option<gpui_kit::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -436,6 +438,8 @@ impl WorkstationShell {
             about_open: false,
             onboarding_modal: None,
             workspace_settings_modal: None,
+            _event_listener: None,
+            _metrics_task: None,
             _subscriptions: vec![
                 explorer_sub,
                 search_sub,
@@ -605,7 +609,7 @@ impl WorkstationShell {
             .await
             .unwrap_or((None, 0))
         });
-        cx.spawn(async move |this, cx| {
+        self._metrics_task = Some(cx.spawn(async move |this, cx| {
             if let Ok((sessions_opt, runs)) = rx.await {
                 _ = this.update(cx, |shell, cx| {
                     shell.metrics_in_flight = false;
@@ -631,17 +635,16 @@ impl WorkstationShell {
                     }
                 });
             }
-        })
-        .detach();
+        }));
     }
 
     #[cfg(any(not(feature = "engine"), feature = "no-engine"))]
-    fn start_event_listener(&self, _cx: &mut Context<Self>) {}
+    fn start_event_listener(&mut self, _cx: &mut Context<Self>) {}
 
     #[cfg(all(feature = "engine", not(feature = "no-engine")))]
-    fn start_event_listener(&self, cx: &mut Context<Self>) {
+    fn start_event_listener(&mut self, cx: &mut Context<Self>) {
         let mut rx = self.engine.subscribe_events();
-        cx.spawn(async move |this, cx| {
+        self._event_listener = Some(cx.spawn(async move |this, cx| {
             loop {
                 match rx.recv().await {
                     Ok(evt) => {
@@ -720,8 +723,7 @@ impl WorkstationShell {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
-        })
-        .detach();
+        }));
     }
 
     pub fn active_route(&self) -> AppRoute {

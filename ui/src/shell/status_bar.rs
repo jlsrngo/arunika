@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, StyledExt as _};
 use gpui_kit::{
     App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 #[derive(Debug, Clone)]
@@ -110,8 +110,7 @@ where
                     } else {
                         cx.theme().secondary_foreground
                     };
-                    div()
-                        .id(id_str)
+                    gpui_kit::base::Button::new(id_str)
                         .debug_selector(move || selector_str.clone())
                         .h_flex()
                         .items_center()

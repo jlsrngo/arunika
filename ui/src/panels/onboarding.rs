@@ -299,7 +299,10 @@ impl MemoryOnboardingModal {
                             }
                             }
                         }
+                        #[cfg(feature = "engine")]
                         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                        #[cfg(not(feature = "engine"))]
+                        break;
                     }
                     if assistant_text.is_empty() {
                         return Err("LLM did not respond. Make sure a provider is active or click Later.".to_string());
@@ -350,7 +353,7 @@ impl MemoryOnboardingModal {
                     Ok((sid, clean_text, saved_soul, saved_user))
                 }
                 Ok(Err(e)) => Err(e),
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(format!("{e:?}")),
             };
 
             _ = cx.update_window(win_handle, |_, _, cx| {

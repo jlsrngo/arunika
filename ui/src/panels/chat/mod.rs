@@ -1405,7 +1405,7 @@ impl ChatPanel {
                         }
                     }
                     Ok(Err(e)) => Some(e),
-                    Err(e) => Some(e.to_string()),
+                    Err(e) => Some(format!("{e:?}")),
                 };
                 if let Some(err) = err_opt {
                     panel.messages.push(ChatMessageView {
