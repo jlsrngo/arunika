@@ -47,6 +47,7 @@ pub struct KnowledgePage {
     pan_offset: (f32, f32),
     drag_origin: Option<(f32, f32, f32, f32)>,
     inspector_open: bool,
+    is_sample_graph: bool,
     rebuilding: bool,
     banner: Option<(bool, SharedString)>,
     memory_snapshot: MemorySnapshot,
@@ -92,6 +93,7 @@ impl KnowledgePage {
             pan_offset: (0.0, 0.0),
             drag_origin: None,
             inspector_open: true,
+            is_sample_graph: false,
             rebuilding: false,
             banner: None,
             memory_snapshot: MemorySnapshot::default(),
@@ -139,6 +141,7 @@ impl KnowledgePage {
                 if let Ok(v) = g_res {
                     if v.get("ok").and_then(|x| x.as_bool()) == Some(true) {
                         page.graph = parse_graph_snapshot(&v);
+                        page.is_sample_graph = false;
                     } else if let Some(msg) = v.get("error").and_then(|x| x.as_str()) {
                         page.banner = Some((false, msg.to_string().into()));
                     }
@@ -150,6 +153,20 @@ impl KnowledgePage {
             });
         })
         .detach();
+    }
+
+    fn clear_sample_graph(&mut self, cx: &mut Context<Self>) {
+        self.graph = GraphSnapshot::default();
+        self.is_sample_graph = false;
+        self.selected_node_id = None;
+        self.path_start_id = None;
+        self.cluster_filter = None;
+        self.highlighted_path.clear();
+        self.affected_ids.clear();
+        self.zoom_scale = 1.0;
+        self.pan_offset = (0.0, 0.0);
+        self.banner = None;
+        cx.notify();
     }
 
     fn rebuild_graph(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -171,6 +188,7 @@ impl KnowledgePage {
                 match res {
                     Ok(v) if v.get("ok").and_then(|x| x.as_bool()) == Some(true) => {
                         page.graph = parse_graph_snapshot(&v);
+                        page.is_sample_graph = false;
                         let reparsed = v
                             .pointer("/stats/reparsed_files")
                             .and_then(|x| x.as_u64())
@@ -578,13 +596,37 @@ impl KnowledgePage {
                                             .label("Reset")
                                             .ghost()
                                             .small()
+                                            .tooltip(if self.is_sample_graph {
+                                                "Reset zoom or exit sample preview"
+                                            } else {
+                                                "Reset zoom and pan"
+                                            })
                                             .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.zoom_scale = 1.0;
-                                                this.pan_offset = (0.0, 0.0);
-                                                cx.notify();
+                                                let at_default_view = (this.zoom_scale - 1.0).abs() < 0.01
+                                                    && this.pan_offset.0.abs() < 0.5
+                                                    && this.pan_offset.1.abs() < 0.5;
+                                                if this.is_sample_graph && at_default_view {
+                                                    this.clear_sample_graph(cx);
+                                                } else {
+                                                    this.zoom_scale = 1.0;
+                                                    this.pan_offset = (0.0, 0.0);
+                                                    cx.notify();
+                                                }
                                             })),
-                                    ),
+                                    )
+                                    .when(self.is_sample_graph, |d| {
+                                        d.child(
+                                            Button::new("kg-exit-sample")
+                                                .label("Exit Sample")
+                                                .secondary()
+                                                .small()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.clear_sample_graph(cx);
+                                                })),
+                                        )
+                                    }),
                             ),
                     )
                     .child(if self.graph.nodes.is_empty() {
@@ -636,6 +678,7 @@ impl KnowledgePage {
                                             .rounded(ButtonRounded::Size(px(999.)))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.graph = build_sample_graph();
+                                                this.is_sample_graph = true;
                                                 this.pan_offset = (0.0, 0.0);
                                                 this.zoom_scale = 1.0;
                                                 this.selected_node_id = Some("n1".to_string());
@@ -1930,6 +1973,11 @@ mod tests {
                 insp.origin.y.as_f32()
             );
             assert!(window.try_find("kg-btn-affected").is_some());
+            assert!(window.try_find("kg-exit-sample").is_some());
+            window.click("kg-zoom-reset", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("kg-empty-sample").is_some());
+            assert!(window.try_find("kg-exit-sample").is_none());
         })
         .unwrap();
     }
