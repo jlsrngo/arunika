@@ -22,6 +22,7 @@ pub use selection::Selection;
 pub use store::CellStore;
 pub use style::{
     normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
+    ThemeColorRef,
 };
 pub use value::GridValue;
 pub use xlsx::{

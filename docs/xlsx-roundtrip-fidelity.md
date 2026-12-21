@@ -10,13 +10,15 @@ Referensi perilaku: Microsoft Excel (OOXML SpreadsheetML).
 - **Sebelum perbaikan murah:** 3 Terjaga, 4 Berubah, 11 Hilang.
 - **Sesudah perbaikan murah (`b43c240b`):** 9 Terjaga, 3 Berubah, 6 Hilang.
 - **Sesudah Batch 1 (`CellStyle` lengkap) & Batch 2 (impor 6 fitur OOXML):** 15 Terjaga, 3 Berubah, 0 Hilang.
-- **Sesudah lanjutan (tint tema `theme1.xml`, rich-text `<rPr>`, `SetCondFormat` `expression`):** **16 Terjaga, 2 Berubah, 0 Hilang**.
-- **Kebijakan keselamatan aktif:** `import_xlsx_bytes_with_warnings` mengembalikan daftar peringatan untuk 2 detail yang masih berubah (`array_formula`, `theme=` color yang dikonversi menjadi RGB statis), dan tool `grid_ir` **tidak menimpa file `.xlsx` yang sudah ada** secara default (menyimpan salinan `<nama>.arunika.xlsx` kecuali `overwrite: true` dikirim eksplisit).
+- **Sesudah lanjutan (tint tema `theme1.xml`, rich-text `<rPr>`, `SetCondFormat` `expression`):** 16 Terjaga, 2 Berubah, 0 Hilang.
+- **Sesudah final (`array_formula` `t="array"`/`ref` + slot dinamis `theme=`/`tint=` + `xl/theme/theme1.xml`):** **18 Terjaga, 0 Berubah, 0 Hilang**.
+- **Kebijakan keselamatan aktif:** `import_xlsx_bytes_with_warnings` mengembalikan daftar peringatan untuk fitur OOXML tingkat lanjut yang memang belum dipertahankan (`xl/vbaProject.bin` macro, `xl/pivotTables/`, `xl/media/`, `t="dataTable"`, warna `indexed=`), dan tool `grid_ir` **tidak menimpa file `.xlsx` yang sudah ada** secara default (menyimpan salinan `<nama>.arunika.xlsx` kecuali `overwrite: true` dikirim eksplisit).
 
 ## Tabel Fidelity per Fitur
 
 | Fitur (Fixture) | Awal | Pasca `b43c240b` | Terkini | Detail Hasil Round-Trip (`openpyxl`) | Peringatan Impor |
 | --- | --- | --- | --- | --- | --- |
+| `array_formula` | Berubah | Berubah | **Terjaga** | `t="array"` dan `ref="C1:C2"` terjaga penuh | — |
 | `charts` | Hilang | Hilang | **Terjaga** | `orig=2, rt=2` (`Monthly Sales` col, `Monthly Cost` line) | — |
 | `comments` | Hilang | Hilang | **Terjaga** | `orig=True, rt=True` (author `Auditor`, teks utuh) | — |
 | `conditional_formatting` | Hilang | Hilang | **Terjaga** | `orig_cf=1, rt_cf=1` (`cellIs`, `colorScale`, `expression` + `dxfs` + IR `expression`) | — |
@@ -33,10 +35,9 @@ Referensi perilaku: Microsoft Excel (OOXML SpreadsheetML).
 | `rich_text` | Hilang | Berubah | **Terjaga** | Teks dan run `<rPr>` terjaga (`Bold and Italic`) | — |
 | `sheet_protection` | Hilang | Terjaga | **Terjaga** | Tag `<sheetProtection .../>` dipertahankan | — |
 | `table` | Hilang | Hilang | **Terjaga** | `orig=1, rt=1` (`SalesTable`, `A1:C3`, `TableStyleMedium2`) | — |
-| `array_formula` | Berubah | Berubah | **Berubah** | Disimpan ulang sebagai formula biasa `'=A1:A2*B1:B2'` (bukan `t="array"`) | Ya |
-| `theme_color_fonts` | Berubah | Berubah | **Berubah** | `font=Georgia/14.0`, `bold`, `border`, dan warna visual terjaga via resolusi `theme1.xml` + tint ke RGB statis (`FF4F81BD`, `FFF7F6F0`) | Ya |
+| `theme_color_fonts` | Berubah | Berubah | **Terjaga** | `font=Georgia/14.0`, `theme=4`, `fill_theme=2/tint=0.5`, `xl/theme/theme1.xml` terjaga dinamis; RGB teresolusi tetap tersedia di `CellStyle` (`FF4F81BD`, `FFF7F6F0`) | — |
 
-> Catatan: Tidak ada lagi fitur berstatus **Hilang** di antara 18 fixture uji. `rich_text` kini menjaga format `<rPr>` penuh, `theme=` + `tint=` diresolusi sesuai spesifikasi ECMA-376 ke RGB statis dari `xl/theme/theme1.xml`, dan `GridIrAction::SetCondFormat` mendukung `kind: "expression"`. Dua fitur berstatus **Berubah** tetap memicu peringatan impor eksplisit.
+> Catatan: Seluruh **18/18** fixture uji kini berstatus **Terjaga** tanpa peringatan false-positive. Peringatan impor tetap aktif untuk fitur yang memang belum dipertahankan (`xl/vbaProject.bin`, `xl/pivotTables/`, `xl/media/`, `t="dataTable"`, warna `indexed=`), diuji oleh `detects_warnings_for_unpreserved_ooxml_parts`.
 
 ## Verifikasi Satuan Lebar Kolom
 

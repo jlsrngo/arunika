@@ -58,10 +58,21 @@ pub struct CondFormat {
     pub rule: CondFormatRule,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ThemeColorRef {
+    pub theme: u16,
+    #[serde(default)]
+    pub tint: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CellStyle {
     pub fill_hex: Option<String>,
+    #[serde(default)]
+    pub fill_theme: Option<ThemeColorRef>,
     pub font_color_hex: Option<String>,
+    #[serde(default)]
+    pub font_color_theme: Option<ThemeColorRef>,
     pub bold: bool,
     pub italic: bool,
     #[serde(default)]
@@ -77,6 +88,8 @@ pub struct CellStyle {
     pub align: Option<TextAlign>,
     pub border: Option<BorderStyle>,
     pub border_color_hex: Option<String>,
+    #[serde(default)]
+    pub border_color_theme: Option<ThemeColorRef>,
     pub num_fmt: Option<String>,
 }
 

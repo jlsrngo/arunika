@@ -1,6 +1,6 @@
 use arunika_grid::{
     export_workbook_xlsx_bytes, import_xlsx_bytes_with_warnings, CellRef, ChartType,
-    CondFormatRule, DataValidationKind, GridEngine, GridValue, RangeRef,
+    CondFormatRule, DataValidationKind, GridEngine, GridValue, RangeRef, ThemeColorRef,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -25,17 +25,10 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let bytes = std::fs::read(&path).unwrap();
         let (eng, warnings) = import_xlsx_bytes_with_warnings(&bytes).unwrap();
-        if matches!(stem, "theme_color_fonts") {
-            assert!(
-                !warnings.is_empty(),
-                "expected loss warning for fixture `{stem}`, got none"
-            );
-        } else {
-            assert!(
-                warnings.is_empty(),
-                "unexpected warning for preserved fixture `{stem}`: {warnings:?}"
-            );
-        }
+        assert!(
+            warnings.is_empty(),
+            "unexpected warning for preserved fixture `{stem}`: {warnings:?}"
+        );
         match stem {
             "defined_names" => {
                 assert_eq!(
@@ -97,9 +90,24 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
                 );
             }
             "theme_color_fonts" => {
+                assert!(eng.model.theme_xml.is_some());
                 let st = eng.model.get_style(CellRef::new(0, 0)).unwrap();
                 assert_eq!(st.font_color_hex.as_deref(), Some("4F81BD"));
+                assert_eq!(
+                    st.font_color_theme,
+                    Some(ThemeColorRef {
+                        theme: 4,
+                        tint: None
+                    })
+                );
                 assert_eq!(st.fill_hex.as_deref(), Some("F7F6F0"));
+                assert_eq!(
+                    st.fill_theme,
+                    Some(ThemeColorRef {
+                        theme: 2,
+                        tint: Some("0.5".to_string())
+                    })
+                );
             }
             _ => {}
         }
@@ -141,4 +149,26 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
     }
 
     let _ = std::fs::remove_dir_all(&out_dir);
+}
+
+#[test]
+fn detects_warnings_for_unpreserved_ooxml_parts() {
+    use std::io::Write;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default();
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><sheets><sheet name=\"S1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>").unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        z.write_all(b"<worksheet><sheetData/></worksheet>").unwrap();
+        z.start_file("xl/pivotTables/pivotTable1.xml", opts).unwrap();
+        z.write_all(b"<pivotTableDefinition/>").unwrap();
+        z.start_file("xl/vbaProject.bin", opts).unwrap();
+        z.write_all(b"stub").unwrap();
+        z.finish().unwrap();
+    }
+    let (_, warnings) = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap();
+    assert!(warnings.iter().any(|w| w.contains("Pivot tables")));
+    assert!(warnings.iter().any(|w| w.contains("VBA macros")));
 }

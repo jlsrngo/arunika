@@ -4,7 +4,9 @@ use crate::model::{
     CellComment, ChartType, DataValidation, DataValidationKind, GridChart, GridModel, GridTable,
     PageOrientation, PageSetup,
 };
-use crate::style::{BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign};
+use crate::style::{
+    BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign, ThemeColorRef,
+};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write};
@@ -32,20 +34,56 @@ struct CompiledStyles {
     dxf_ids_per_sheet: Vec<BTreeMap<usize, usize>>,
 }
 
+fn format_color_tag(
+    tag: &str,
+    hex: Option<&str>,
+    theme_ref: Option<&ThemeColorRef>,
+    default_rgb: Option<&str>,
+) -> String {
+    if let Some(tr) = theme_ref {
+        let tint_attr = tr
+            .tint
+            .as_deref()
+            .map(|t| format!(" tint=\"{}\"", xml_escape(t)))
+            .unwrap_or_default();
+        return format!("<{tag} theme=\"{}\"{tint_attr}/>", tr.theme);
+    }
+    if let Some(h) = hex {
+        return format!("<{tag} rgb=\"FF{h}\"/>");
+    }
+    if let Some(def) = default_rgb {
+        return format!("<{tag} rgb=\"{def}\"/>");
+    }
+    String::new()
+}
+
 fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     let mut num_fmts: Vec<(u32, String)> = Vec::new();
     let mut num_fmt_map: BTreeMap<String, u32> = BTreeMap::new();
 
-    type FontKey = (bool, bool, bool, Option<String>, Option<u16>, Option<String>);
-    let mut fonts: Vec<FontKey> = vec![(false, false, false, None, None, None)];
+    type FontKey = (
+        bool,
+        bool,
+        bool,
+        Option<String>,
+        Option<u16>,
+        Option<String>,
+        Option<ThemeColorRef>,
+    );
+    let mut fonts: Vec<FontKey> = vec![(false, false, false, None, None, None, None)];
     let mut font_map: BTreeMap<FontKey, usize> = BTreeMap::new();
-    font_map.insert((false, false, false, None, None, None), 0);
+    font_map.insert((false, false, false, None, None, None, None), 0);
 
-    let mut fills: Vec<Option<String>> = vec![None, Some("__gray125__".to_string())];
-    let mut fill_map: BTreeMap<String, usize> = BTreeMap::new();
+    type FillKey = (Option<String>, Option<ThemeColorRef>);
+    let mut fills: Vec<FillKey> = vec![
+        (None, None),
+        (Some("__gray125__".to_string()), None),
+    ];
+    let mut fill_map: BTreeMap<FillKey, usize> = BTreeMap::new();
 
-    let mut borders: Vec<Option<(BorderStyle, Option<String>)>> = vec![None];
-    let mut border_map: BTreeMap<(BorderStyle, Option<String>), usize> = BTreeMap::new();
+    type BorderKey = (BorderStyle, Option<String>, Option<ThemeColorRef>);
+    let mut borders: Vec<Option<BorderKey>> = vec![None];
+    let mut border_map: BTreeMap<BorderKey, usize> = BTreeMap::new();
 
     let mut xfs: Vec<(u32, usize, usize, usize, Option<TextAlign>, bool, u8)> =
         vec![(0, 0, 0, 0, None, false, 0)];
@@ -78,6 +116,7 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
                     style.font_family.clone(),
                     style.font_size,
                     style.font_color_hex.clone(),
+                    style.font_color_theme.clone(),
                 );
                 let font_id = if let Some(&id) = font_map.get(&f_key) {
                     id
@@ -88,13 +127,14 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
                     id
                 };
 
-                let fill_id = if let Some(ref hex) = style.fill_hex {
-                    if let Some(&id) = fill_map.get(hex) {
+                let fill_id = if style.fill_hex.is_some() || style.fill_theme.is_some() {
+                    let fl_key = (style.fill_hex.clone(), style.fill_theme.clone());
+                    if let Some(&id) = fill_map.get(&fl_key) {
                         id
                     } else {
                         let id = fills.len();
-                        fills.push(Some(hex.clone()));
-                        fill_map.insert(hex.clone(), id);
+                        fills.push(fl_key.clone());
+                        fill_map.insert(fl_key, id);
                         id
                     }
                 } else {
@@ -102,7 +142,11 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
                 };
 
                 let border_id = if let Some(bs) = style.border {
-                    let b_key = (bs, style.border_color_hex.clone());
+                    let b_key = (
+                        bs,
+                        style.border_color_hex.clone(),
+                        style.border_color_theme.clone(),
+                    );
                     if let Some(&id) = border_map.get(&b_key) {
                         id
                     } else {
@@ -148,7 +192,7 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     };
 
     let mut fonts_xml = format!("<fonts count=\"{}\">", fonts.len());
-    for (bold, italic, underline, family, size, color) in &fonts {
+    for (bold, italic, underline, family, size, color, color_theme) in &fonts {
         fonts_xml.push_str("<font>");
         if *bold {
             fonts_xml.push_str("<b/>");
@@ -165,23 +209,32 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
             "<sz val=\"{sz}\"/><name val=\"{}\"/>",
             xml_escape(fam)
         ));
-        if let Some(hex) = color {
-            fonts_xml.push_str(&format!("<color rgb=\"FF{hex}\"/>"));
-        }
+        fonts_xml.push_str(&format_color_tag(
+            "color",
+            color.as_deref(),
+            color_theme.as_ref(),
+            None,
+        ));
         fonts_xml.push_str("</font>");
     }
     fonts_xml.push_str("</fonts>");
 
     let mut fills_xml = format!("<fills count=\"{}\">", fills.len());
-    for fill in &fills {
-        match fill.as_deref() {
-            None => fills_xml.push_str("<fill><patternFill patternType=\"none\"/></fill>"),
-            Some("__gray125__") => {
-                fills_xml.push_str("<fill><patternFill patternType=\"gray125\"/></fill>")
-            }
-            Some(hex) => fills_xml.push_str(&format!(
-                "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{hex}\"/></patternFill></fill>"
-            )),
+    for (fill_hex, fill_theme) in &fills {
+        if fill_hex.as_deref() == Some("__gray125__") {
+            fills_xml.push_str("<fill><patternFill patternType=\"gray125\"/></fill>");
+        } else if fill_hex.is_none() && fill_theme.is_none() {
+            fills_xml.push_str("<fill><patternFill patternType=\"none\"/></fill>");
+        } else {
+            let fg = format_color_tag(
+                "fgColor",
+                fill_hex.as_deref(),
+                fill_theme.as_ref(),
+                None,
+            );
+            fills_xml.push_str(&format!(
+                "<fill><patternFill patternType=\"solid\">{fg}</patternFill></fill>"
+            ));
         }
     }
     fills_xml.push_str("</fills>");
@@ -190,16 +243,18 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     for border in &borders {
         match border {
             None => borders_xml.push_str("<border><left/><right/><top/><bottom/><diagonal/></border>"),
-            Some((bs, color_hex)) => {
+            Some((bs, color_hex, color_theme)) => {
                 let st = match bs {
                     BorderStyle::Thin => "thin",
                     BorderStyle::Medium => "medium",
                     BorderStyle::Double => "double",
                 };
-                let color_el = match color_hex {
-                    Some(hex) => format!("<color rgb=\"FF{hex}\"/>"),
-                    None => "<color rgb=\"FF000000\"/>".to_string(),
-                };
+                let color_el = format_color_tag(
+                    "color",
+                    color_hex.as_deref(),
+                    color_theme.as_ref(),
+                    Some("FF000000"),
+                );
                 borders_xml.push_str(&format!(
                     "<border><left style=\"{st}\">{color_el}</left><right style=\"{st}\">{color_el}</right><top style=\"{st}\">{color_el}</top><bottom style=\"{st}\">{color_el}</bottom><diagonal/></border>"
                 ));
@@ -765,6 +820,12 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 "<Override PartName=\"/xl/comments{cm_id}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>"
             ));
         }
+        let theme_xml = sheets.iter().find_map(|s| s.theme_xml.as_deref());
+        if theme_xml.is_some() {
+            content_types.push_str(
+                "<Override PartName=\"/xl/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>",
+            );
+        }
         content_types.push_str("</Types>");
 
         let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -822,8 +883,15 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         }
         workbook.push_str("</workbook>");
         wb_rels.push_str(&format!(
-            "<Relationship Id=\"rId{styles_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"
+            "<Relationship Id=\"rId{styles_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
         ));
+        if theme_xml.is_some() {
+            let theme_rid = styles_rid + 1;
+            wb_rels.push_str(&format!(
+                "<Relationship Id=\"rId{theme_rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"theme/theme1.xml\"/>"
+            ));
+        }
+        wb_rels.push_str("</Relationships>");
 
         let compiled = compile_styles(sheets);
 
@@ -837,6 +905,11 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         zip.write_all(wb_rels.as_bytes()).map_err(|e| e.to_string())?;
         zip.start_file("xl/styles.xml", opts).map_err(|e| e.to_string())?;
         zip.write_all(compiled.styles_xml.as_bytes()).map_err(|e| e.to_string())?;
+        if let Some(txml) = theme_xml {
+            zip.start_file("xl/theme/theme1.xml", opts)
+                .map_err(|e| e.to_string())?;
+            zip.write_all(txml.as_bytes()).map_err(|e| e.to_string())?;
+        }
 
         let mut next_table_id = 1usize;
         let mut next_drawing_id = 1usize;
@@ -1803,6 +1876,7 @@ struct ParsedFont {
     font_family: Option<String>,
     font_size: Option<u16>,
     color_hex: Option<String>,
+    color_theme: Option<ThemeColorRef>,
 }
 
 fn default_office_theme_palette() -> [String; 12] {
@@ -1955,19 +2029,31 @@ fn apply_ooxml_tint(hex: &str, tint: f64) -> String {
     format!("{rb:02X}{gb:02X}{bb:02X}")
 }
 
-fn resolve_ooxml_color(attrs: &str, theme_palette: &[String; 12]) -> Option<String> {
+fn resolve_ooxml_color_full(
+    attrs: &str,
+    theme_palette: &[String; 12],
+) -> (Option<String>, Option<ThemeColorRef>) {
     if let Some(rgb) = extract_attr(attrs, "rgb").and_then(parse_argb_hex) {
-        return Some(rgb);
+        return (Some(rgb), None);
     }
-    if let Some(idx) = extract_attr(attrs, "theme").and_then(|s| s.parse::<usize>().ok()) {
-        if let Some(base) = theme_palette.get(idx) {
-            let tint = extract_attr(attrs, "tint")
-                .and_then(|s| s.parse::<f64>().ok())
-                .unwrap_or(0.0);
-            return Some(apply_ooxml_tint(base, tint));
-        }
+    if let Some(idx) = extract_attr(attrs, "theme").and_then(|s| s.parse::<u16>().ok()) {
+        let tint_raw = extract_attr(attrs, "tint").map(|s| s.to_string());
+        let tint_f = tint_raw
+            .as_deref()
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let hex = theme_palette
+            .get(idx as usize)
+            .map(|base| apply_ooxml_tint(base, tint_f));
+        return (
+            hex,
+            Some(ThemeColorRef {
+                theme: idx,
+                tint: tint_raw,
+            }),
+        );
     }
-    None
+    (None, None)
 }
 
 fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
@@ -2002,13 +2088,14 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                     .and_then(|s| s.parse::<f32>().ok())
                     .map(|v| v.round() as u16)
             });
-            let color_hex = block
+            let (color_hex, color_theme) = block
                 .find("<color ")
                 .and_then(|pos| {
                     let tail = &block[pos..];
                     let end = tail.find('>')?;
-                    resolve_ooxml_color(&tail[..end], theme_palette)
-                });
+                    Some(resolve_ooxml_color_full(&tail[..end], theme_palette))
+                })
+                .unwrap_or((None, None));
             fonts.push(ParsedFont {
                 bold,
                 italic,
@@ -2016,31 +2103,36 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                 font_family,
                 font_size,
                 color_hex,
+                color_theme,
             });
         }
     }
 
-    let mut fills: Vec<Option<String>> = Vec::new();
+    let mut fills: Vec<(Option<String>, Option<ThemeColorRef>)> = Vec::new();
     if let Some(sec) = extract_tag_inner(xml, "fills") {
         for block in split_top_blocks(sec, "fill") {
-            let hex = if block.contains("patternType=\"solid\"") || block.contains("patternType='solid'") {
-                block.find("<fgColor ").and_then(|pos| {
-                    let tail = &block[pos..];
-                    let end = tail.find('>')?;
-                    resolve_ooxml_color(&tail[..end], theme_palette)
-                })
+            let pair = if block.contains("patternType=\"solid\"") || block.contains("patternType='solid'") {
+                block
+                    .find("<fgColor ")
+                    .and_then(|pos| {
+                        let tail = &block[pos..];
+                        let end = tail.find('>')?;
+                        Some(resolve_ooxml_color_full(&tail[..end], theme_palette))
+                    })
+                    .unwrap_or((None, None))
             } else {
-                None
+                (None, None)
             };
-            fills.push(hex);
+            fills.push(pair);
         }
     }
 
-    let mut borders: Vec<(Option<BorderStyle>, Option<String>)> = Vec::new();
+    let mut borders: Vec<(Option<BorderStyle>, Option<String>, Option<ThemeColorRef>)> = Vec::new();
     if let Some(sec) = extract_tag_inner(xml, "borders") {
         for block in split_top_blocks(sec, "border") {
             let mut bstyle = None;
             let mut bcolor = None;
+            let mut btheme = None;
             for side in ["<left ", "<right ", "<top ", "<bottom "] {
                 if let Some(pos) = block.find(side) {
                     let tail = &block[pos..];
@@ -2056,7 +2148,10 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                             if let Some(cpos) = tail.find("<color ") {
                                 let ctail = &tail[cpos..];
                                 if let Some(cend) = ctail.find('>') {
-                                    bcolor = resolve_ooxml_color(&ctail[..cend], theme_palette);
+                                    let (h, t) =
+                                        resolve_ooxml_color_full(&ctail[..cend], theme_palette);
+                                    bcolor = h;
+                                    btheme = t;
                                 }
                             }
                             if bstyle.is_some() {
@@ -2066,7 +2161,7 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                     }
                 }
             }
-            borders.push((bstyle, bcolor));
+            borders.push((bstyle, bcolor, btheme));
         }
     }
 
@@ -2091,21 +2186,24 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
                         style.font_family = font.font_family.clone();
                         style.font_size = font.font_size;
                         style.font_color_hex = font.color_hex.clone();
+                        style.font_color_theme = font.color_theme.clone();
                     }
                 }
             }
             if let Some(fill_s) = extract_attr(block, "fillId") {
                 if let Ok(fill_id) = fill_s.parse::<usize>() {
-                    if let Some(Some(hex)) = fills.get(fill_id) {
-                        style.fill_hex = Some(hex.clone());
+                    if let Some((hex, th)) = fills.get(fill_id) {
+                        style.fill_hex = hex.clone();
+                        style.fill_theme = th.clone();
                     }
                 }
             }
             if let Some(b_s) = extract_attr(block, "borderId") {
                 if let Ok(b_id) = b_s.parse::<usize>() {
-                    if let Some((bs, bc)) = borders.get(b_id) {
+                    if let Some((bs, bc, bt)) = borders.get(b_id) {
                         style.border = *bs;
                         style.border_color_hex = bc.clone();
+                        style.border_color_theme = bt.clone();
                     }
                 }
             }
@@ -2387,36 +2485,41 @@ fn populate_sheet_from_xml(
     }
 }
 
-fn has_non_default_theme_color(styles_xml: &str) -> bool {
-    if let Some(sec) = extract_tag_inner(styles_xml, "fonts") {
-        if split_top_blocks(sec, "font")
-            .into_iter()
-            .skip(1)
-            .any(|b| b.contains("theme="))
-        {
-            return true;
-        }
-    }
-    if let Some(sec) = extract_tag_inner(styles_xml, "fills") {
-        if sec.contains("theme=") {
-            return true;
-        }
-    }
-    if let Some(sec) = extract_tag_inner(styles_xml, "borders") {
-        if sec.contains("theme=") {
-            return true;
-        }
-    }
-    false
-}
-
 fn detect_xlsx_loss_warnings(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
     styles_xml: Option<&str>,
-    _sheet_xmls: &[String],
+    sheet_xmls: &[String],
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    if styles_xml.is_some_and(has_non_default_theme_color) {
-        warnings.push("Theme colors are resolved to static RGB on export.".to_string());
+    let has_entry = |a: &mut ZipArchive<Cursor<&[u8]>>, prefix: &str| -> bool {
+        (0..a.len()).any(|i| {
+            a.by_index(i)
+                .ok()
+                .map(|f| f.name().starts_with(prefix))
+                .unwrap_or(false)
+        })
+    };
+    if has_entry(archive, "xl/vbaProject.bin") {
+        warnings.push("VBA macros are not preserved on export.".to_string());
+    }
+    if has_entry(archive, "xl/pivotTables/") {
+        warnings.push("Pivot tables are not preserved on export.".to_string());
+    }
+    if has_entry(archive, "xl/media/") {
+        warnings.push("Embedded images/media are not preserved on export.".to_string());
+    }
+    if sheet_xmls.iter().any(|s| s.contains("t=\"dataTable\"")) {
+        warnings.push("Data table formulas are not preserved on export.".to_string());
+    }
+    if let Some(sxml) = styles_xml {
+        let has_indexed = ["fonts", "fills", "borders"].into_iter().any(|sec| {
+            extract_tag_inner(sxml, sec)
+                .map(|b| b.contains("indexed="))
+                .unwrap_or(false)
+        });
+        if has_indexed {
+            warnings.push("Indexed palette colors are not preserved on export.".to_string());
+        }
     }
     warnings
 }
@@ -2465,10 +2568,11 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         sheet_rels_list.push(rels);
     }
 
-    let warnings = detect_xlsx_loss_warnings(styles_xml.as_deref(), &sheet_xmls);
+    let warnings = detect_xlsx_loss_warnings(&mut archive, styles_xml.as_deref(), &sheet_xmls);
 
     let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
     eng.model.hidden = sheet_entries[0].1;
+    eng.model.theme_xml = theme_xml;
     if let Some((pa, pt)) = print_defs.get(&0) {
         eng.model.print_area = pa.clone();
         eng.model.print_titles = pt.clone();

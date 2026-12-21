@@ -236,6 +236,7 @@ pub fn apply_ir(engine: &mut GridEngine, actions: &[GridIrAction]) -> Result<Gri
                         border: *border,
                         border_color_hex,
                         num_fmt: num_fmt.clone(),
+                        ..Default::default()
                     },
                 );
             }

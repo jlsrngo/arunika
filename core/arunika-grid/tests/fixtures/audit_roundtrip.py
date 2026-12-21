@@ -83,14 +83,24 @@ def inspect_pair(orig_path: Path, rt_path: Path):
         rb = bool(rws["A1"].border and rws["A1"].border.left and rws["A1"].border.left.style)
         o_theme = of.color is not None and of.color.type == "theme"
         r_theme = rf.color is not None and rf.color.type == "theme"
-        r_rgb = rf.color.rgb if (rf.color is not None and rf.color.type == "rgb") else None
-        r_fill = rws["A1"].fill.fgColor.rgb if (rws["A1"].fill and rws["A1"].fill.fgColor and rws["A1"].fill.fgColor.type == "rgb") else None
+        o_ft = ows["A1"].fill.fgColor if (ows["A1"].fill and ows["A1"].fill.fgColor) else None
+        r_ft = rws["A1"].fill.fgColor if (rws["A1"].fill and rws["A1"].fill.fgColor) else None
+        fill_ok = (
+            o_ft is not None
+            and r_ft is not None
+            and o_ft.type == r_ft.type == "theme"
+            and o_ft.theme == r_ft.theme
+            and abs((o_ft.tint or 0.0) - (r_ft.tint or 0.0)) < 1e-6
+        )
         same_font = of.name == rf.name and of.size == rf.size
-        if same_font and o_theme == r_theme and ob == rb:
-            return ("Terjaga", f"font={rf.name}/{rf.size}, border={rb}")
+        if same_font and o_theme and r_theme and of.color.theme == rf.color.theme and fill_ok and ob == rb:
+            return (
+                "Terjaga",
+                f"font={rf.name}/{rf.size}, theme={rf.color.theme}, fill_theme={r_ft.theme}/tint={r_ft.tint}, border={rb}",
+            )
         return (
             "Berubah",
-            f"font={of.name}/{of.size}->{rf.name}/{rf.size}, theme={o_theme}->rgb({r_rgb}), fill=rgb({r_fill}), bold={rf.bold}, border={ob}->{rb}",
+            f"font={of.name}/{of.size}->{rf.name}/{rf.size}, theme={o_theme}->{r_theme}, fill_ok={fill_ok}, bold={rf.bold}, border={ob}->{rb}",
         )
     if name == "merge":
         o_m = {str(x) for x in ows.merged_cells.ranges}
