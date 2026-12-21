@@ -423,7 +423,7 @@ mod tests {
         let ws = tmp.to_string_lossy().to_string();
 
         let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../arunika-grid/tests/fixtures/generated/rich_text.xlsx");
+            .join("../arunika-grid/tests/fixtures/generated/array_formula.xlsx");
         let orig_bytes = std::fs::read(&fixture_path).unwrap();
         std::fs::write(tmp.join("original.xlsx"), &orig_bytes).unwrap();
 

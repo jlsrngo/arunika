@@ -464,10 +464,16 @@ fn build_sheet_xml(
                         xml.push_str(&format!("<c r=\"{a1}\"{s_attr} t=\"b\"><v>{v}</v></c>"));
                     }
                     GridValue::Text(t) => {
-                        let esc = xml_escape(&t);
-                        xml.push_str(&format!(
-                            "<c r=\"{a1}\"{s_attr} t=\"inlineStr\"><is><t>{esc}</t></is></c>"
-                        ));
+                        if let Some(runs_xml) = model.rich_text.get(&addr) {
+                            xml.push_str(&format!(
+                                "<c r=\"{a1}\"{s_attr} t=\"inlineStr\"><is>{runs_xml}</is></c>"
+                            ));
+                        } else {
+                            let esc = xml_escape(&t);
+                            xml.push_str(&format!(
+                                "<c r=\"{a1}\"{s_attr} t=\"inlineStr\"><is><t>{esc}</t></is></c>"
+                            ));
+                        }
                     }
                 }
             }
@@ -1063,31 +1069,26 @@ fn read_zip_text(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<
     Some(s)
 }
 
-fn parse_shared_strings(xml: &str) -> Vec<String> {
+fn parse_shared_strings(xml: &str) -> Vec<(String, Option<String>)> {
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(si_start) = rest.find("<si") {
         let after_si = &rest[si_start..];
-        let Some(si_end) = after_si.find("</si>") else {
+        let Some(gt_si) = after_si.find('>') else {
             break;
         };
-        let si_body = &after_si[..si_end];
-        let mut combined = String::new();
-        let mut t_rest = si_body;
-        while let Some(t_start) = t_rest.find("<t") {
-            let after_t = &t_rest[t_start..];
-            let Some(gt) = after_t.find('>') else {
-                break;
-            };
-            let content = &after_t[gt + 1..];
-            let Some(t_end) = content.find("</t>") else {
-                break;
-            };
-            combined.push_str(&xml_unescape(&content[..t_end]));
-            t_rest = &content[t_end + 4..];
-        }
-        out.push(combined);
-        rest = &after_si[si_end + 5..];
+        let Some(si_end) = after_si[gt_si + 1..].find("</si>") else {
+            break;
+        };
+        let si_body = &after_si[gt_si + 1..gt_si + 1 + si_end];
+        let combined = extract_all_t_runs(si_body);
+        let rich = if si_body.contains("<rPr") {
+            Some(si_body.to_string())
+        } else {
+            None
+        };
+        out.push((combined, rich));
+        rest = &after_si[gt_si + 1 + si_end + 5..];
     }
     out
 }
@@ -2129,7 +2130,7 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
 fn populate_sheet_from_xml(
     model: &mut GridModel,
     xml: &str,
-    shared: &[String],
+    shared: &[(String, Option<String>)],
     styles: &[CellStyle],
     hl_rels: &BTreeMap<String, String>,
 ) {
@@ -2309,17 +2310,24 @@ fn populate_sheet_from_xml(
                         }
                     }
                 } else if cell_type == "inlineStr" {
-                    let text = extract_tag_inner(cell_body, "is")
+                    let is_inner = extract_tag_inner(cell_body, "is");
+                    let text = is_inner
                         .map(extract_all_t_runs)
                         .unwrap_or_else(|| extract_all_t_runs(cell_body));
                     model.set_cell(addr, GridValue::from_input(&text));
+                    if let Some(runs) = is_inner.filter(|s| s.contains("<rPr")) {
+                        model.rich_text.insert(addr, runs.to_string());
+                    }
                 } else if let Some(v_body) = extract_tag_inner(cell_body, "v") {
                     let v_unesc = xml_unescape(v_body);
                     match cell_type {
                         "s" => {
                             if let Ok(idx) = v_unesc.parse::<usize>() {
-                                if let Some(s) = shared.get(idx) {
+                                if let Some((s, rich)) = shared.get(idx) {
                                     model.set_cell(addr, GridValue::from_input(s));
+                                    if let Some(runs) = rich {
+                                        model.rich_text.insert(addr, runs.clone());
+                                    }
                                 }
                             }
                         }
@@ -2378,17 +2386,11 @@ fn has_non_default_theme_color(styles_xml: &str) -> bool {
 
 fn detect_xlsx_loss_warnings(
     styles_xml: Option<&str>,
-    shared_strings_xml: Option<&str>,
     sheet_xmls: &[String],
 ) -> Vec<String> {
     let mut warnings = Vec::new();
     if sheet_xmls.iter().any(|s| s.contains("t=\"array\"")) {
         warnings.push("Array formulas may be flattened to regular formulas on export.".to_string());
-    }
-    if shared_strings_xml.is_some_and(|s| s.contains("<rPr>"))
-        || sheet_xmls.iter().any(|s| s.contains("<rPr>"))
-    {
-        warnings.push("Rich-text run formatting inside cells is flattened to plain text.".to_string());
     }
     if styles_xml.is_some_and(has_non_default_theme_color) {
         warnings.push("Theme colors are resolved to static RGB on export.".to_string());
@@ -2440,11 +2442,7 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         sheet_rels_list.push(rels);
     }
 
-    let warnings = detect_xlsx_loss_warnings(
-        styles_xml.as_deref(),
-        shared_strings_xml.as_deref(),
-        &sheet_xmls,
-    );
+    let warnings = detect_xlsx_loss_warnings(styles_xml.as_deref(), &sheet_xmls);
 
     let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
     eng.model.hidden = sheet_entries[0].1;

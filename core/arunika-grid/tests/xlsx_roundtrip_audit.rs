@@ -25,7 +25,7 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let bytes = std::fs::read(&path).unwrap();
         let (eng, warnings) = import_xlsx_bytes_with_warnings(&bytes).unwrap();
-        if matches!(stem, "array_formula" | "rich_text" | "theme_color_fonts") {
+        if matches!(stem, "array_formula" | "theme_color_fonts") {
             assert!(
                 !warnings.is_empty(),
                 "expected loss warning for fixture `{stem}`, got none"
@@ -82,6 +82,13 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
                 assert_eq!(eng.model.charts[0].chart_type, ChartType::Column);
                 assert_eq!(eng.model.charts[1].title, "Monthly Cost");
                 assert_eq!(eng.model.charts[1].chart_type, ChartType::Line);
+            }
+            "rich_text" => {
+                assert!(eng.model.rich_text.contains_key(&CellRef::new(0, 0)));
+                assert_eq!(
+                    eng.get_cell(CellRef::new(0, 0)).as_display_string(),
+                    "Bold and Italic"
+                );
             }
             "theme_color_fonts" => {
                 let st = eng.model.get_style(CellRef::new(0, 0)).unwrap();

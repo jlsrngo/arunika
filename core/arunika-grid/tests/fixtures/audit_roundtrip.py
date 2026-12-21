@@ -60,15 +60,18 @@ def inspect_pair(orig_path: Path, rt_path: Path):
         return ("Hilang", f"area={o_pa}->{r_pa}, titles={o_pt}->{r_pt}, orient={o_or}->{r_or}")
     if name == "rich_text":
         with zipfile.ZipFile(orig_path) as oz, zipfile.ZipFile(rt_path) as rz:
-            o_rich = b"<rPr>" in oz.read("xl/sharedStrings.xml") if "xl/sharedStrings.xml" in oz.namelist() else False
+            o_rich = any(
+                b"<rPr>" in oz.read(fn)
+                for fn in oz.namelist()
+                if fn == "xl/sharedStrings.xml" or fn.startswith("xl/worksheets/sheet")
+            )
             r_txt = rws["A1"].value
-            r_rich = False
-            for fn in rz.namelist():
-                if fn.startswith("xl/worksheets/sheet") and b"<rPr>" in rz.read(fn):
-                    r_rich = True
-                if fn == "xl/sharedStrings.xml" and b"<rPr>" in rz.read(fn):
-                    r_rich = True
-        if o_rich and r_rich:
+            r_rich = any(
+                b"<rPr>" in rz.read(fn)
+                for fn in rz.namelist()
+                if fn == "xl/sharedStrings.xml" or fn.startswith("xl/worksheets/sheet")
+            )
+        if o_rich and r_rich and r_txt == "Bold and Italic":
             return ("Terjaga", f"rich preserved: {r_txt!r}")
         if r_txt == "Bold and Italic":
             return ("Berubah", "teks terjaga tapi format rich-text (<rPr>) diratakan")
