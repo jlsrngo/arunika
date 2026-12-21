@@ -1,6 +1,6 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::model::GridModel;
-use crate::value::GridValue;
+use crate::value::{normalize_15_sig_digits, GridValue};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -217,10 +217,33 @@ impl ArgVal {
     }
 }
 
+fn neumaier_sum(nums: &[f64]) -> f64 {
+    let mut sum = 0.0;
+    let mut c = 0.0;
+    for &x in nums {
+        let t = sum + x;
+        if sum.abs() >= x.abs() {
+            c += (sum - t) + x;
+        } else {
+            c += (x - t) + sum;
+        }
+        sum = t;
+    }
+    sum + c
+}
+
+fn excel_num_cmp(a: f64, b: f64) -> std::cmp::Ordering {
+    let na = normalize_15_sig_digits(a);
+    let nb = normalize_15_sig_digits(b);
+    na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal)
+}
+
 fn values_equal(a: &GridValue, b: &GridValue) -> bool {
     match (a, b) {
         (GridValue::Empty, GridValue::Empty) => true,
-        (GridValue::Number(na), GridValue::Number(nb)) => (na - nb).abs() < 1e-12,
+        (GridValue::Number(na), GridValue::Number(nb)) => {
+            normalize_15_sig_digits(*na) == normalize_15_sig_digits(*nb)
+        }
         (GridValue::Bool(ba), GridValue::Bool(bb)) => ba == bb,
         _ => a
             .as_display_string()
@@ -470,12 +493,12 @@ fn compare_scalars(op: &Tok, lv: &GridValue, rv: &GridValue) -> bool {
             let a = to_num(lv);
             let b = to_num(rv);
             match op {
-                Tok::Eq => (a - b).abs() < 1e-12,
-                Tok::Ne => (a - b).abs() >= 1e-12,
-                Tok::Lt => a < b,
-                Tok::Le => a <= b,
-                Tok::Gt => a > b,
-                Tok::Ge => a >= b,
+                Tok::Eq => excel_num_cmp(a, b) == std::cmp::Ordering::Equal,
+                Tok::Ne => excel_num_cmp(a, b) != std::cmp::Ordering::Equal,
+                Tok::Lt => excel_num_cmp(a, b) == std::cmp::Ordering::Less,
+                Tok::Le => excel_num_cmp(a, b) != std::cmp::Ordering::Greater,
+                Tok::Gt => excel_num_cmp(a, b) == std::cmp::Ordering::Greater,
+                Tok::Ge => excel_num_cmp(a, b) != std::cmp::Ordering::Less,
                 _ => false,
             }
         }
@@ -761,6 +784,14 @@ impl<'a> Parser<'a> {
                     let a = left.as_number();
                     let b = right.as_number();
                     let v = if matches!(op, Tok::Plus) { a + b } else { a - b };
+                    let v = if a != 0.0
+                        && b != 0.0
+                        && v.abs() <= a.abs().max(b.abs()) * 1e-15
+                    {
+                        0.0
+                    } else {
+                        v
+                    };
                     left = ArgVal::Scalar(GridValue::Number(v));
                 }
                 _ => break,
@@ -1073,7 +1104,7 @@ impl<'a> Parser<'a> {
         match upper.as_str() {
             "SUM" => {
                 let nums = collect_nums(&args);
-                Ok(ArgVal::Scalar(GridValue::Number(nums.into_iter().sum())))
+                Ok(ArgVal::Scalar(GridValue::Number(neumaier_sum(&nums))))
             }
             "SUMPRODUCT" => {
                 if args.is_empty() {

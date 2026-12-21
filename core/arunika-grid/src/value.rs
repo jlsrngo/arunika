@@ -11,6 +11,15 @@ pub enum GridValue {
     Bool(bool),
 }
 
+pub fn normalize_15_sig_digits(n: f64) -> f64 {
+    if !n.is_finite() || n == 0.0 {
+        return 0.0;
+    }
+    let s = format!("{n:.14e}");
+    let parsed = s.parse::<f64>().unwrap_or(n);
+    if parsed == 0.0 { 0.0 } else { parsed }
+}
+
 impl GridValue {
     pub fn is_empty(&self) -> bool {
         matches!(self, GridValue::Empty)
@@ -39,10 +48,11 @@ impl GridValue {
         match self {
             GridValue::Empty => String::new(),
             GridValue::Number(n) => {
-                if n.fract() == 0.0 && n.abs() < 1e15 {
-                    format!("{}", *n as i64)
+                let norm = normalize_15_sig_digits(*n);
+                if norm.fract() == 0.0 && norm.abs() < 1e15 {
+                    format!("{}", norm as i64)
                 } else {
-                    n.to_string()
+                    norm.to_string()
                 }
             }
             GridValue::Text(s) => s.to_string(),
