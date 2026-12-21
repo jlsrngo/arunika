@@ -494,6 +494,7 @@ mod tests {
         use gpui_kit::test::{TestAppContextExt, TestWindowExt};
         use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
+        cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -600,6 +601,7 @@ mod tests {
         use gpui_kit::test::{TestAppContextExt, TestWindowExt};
         use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
+        cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -662,6 +664,7 @@ mod tests {
         use gpui_kit::test::TestWindowExt;
         use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
+        cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -725,6 +728,7 @@ mod tests {
         use gpui_kit::test::{TestAppContextExt, TestWindowExt};
         use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 
+        cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
         cx.update(|cx| {
             gpui_kit::init(cx);

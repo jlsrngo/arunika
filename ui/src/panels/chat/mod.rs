@@ -3105,6 +3105,7 @@ mod tests {
             ExternalPaths, Image, ImageFormat, WindowBounds, WindowOptions, px, size,
         };
 
+        cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -3184,6 +3185,7 @@ mod tests {
         use crate::theme::apply_arunika_theme;
         use gpui_kit::{AppContext as _, px, size};
 
+        cx.executor().allow_parking();
         let bridge = EngineBridge::in_memory();
         cx.update(|cx| {
             gpui_kit::init(cx);
