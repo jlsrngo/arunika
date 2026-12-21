@@ -63,12 +63,143 @@ fn re_md_link() -> &'static Regex {
     R.get_or_init(|| Regex::new(r"\[[^\]]+\]\(([^)#\s]+)").unwrap())
 }
 
+#[derive(Debug, Clone)]
+pub struct KnownFileEntry {
+    pub id: String,
+    pub rel: String,
+    pub file_name: String,
+    pub stem: String,
+}
+
 fn re_file_mention() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"\b([A-Za-z0-9_\-]+\.(?:rs|ts|tsx|js|jsx|py|sql|md|pdf|docx|xlsx|pptx|csv|json|toml))\b")
+        Regex::new(r"\b([A-Za-z0-9_\-]+\.(?:rs|ts|tsx|js|jsx|py|sql|md|txt|pdf|docx|xlsx|pptx|csv|json|toml))\b")
             .unwrap()
     })
+}
+
+fn is_known_file_ext(lower: &str) -> bool {
+    let Some((_, ext)) = lower.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext,
+        "rs" | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "py"
+            | "sql"
+            | "md"
+            | "txt"
+            | "pdf"
+            | "docx"
+            | "xlsx"
+            | "pptx"
+            | "csv"
+            | "json"
+            | "toml"
+    )
+}
+
+fn contains_with_boundary(haystack_lower: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(pos) = haystack_lower[start..].find(needle_lower) {
+        let abs_start = start + pos;
+        let abs_end = abs_start + needle_lower.len();
+        let before_ok = haystack_lower[..abs_start]
+            .chars()
+            .next_back()
+            .map(|c| !c.is_ascii_alphanumeric())
+            .unwrap_or(true);
+        let after_ok = haystack_lower[abs_end..]
+            .chars()
+            .next()
+            .map(|c| !c.is_ascii_alphanumeric())
+            .unwrap_or(true);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs_start + needle_lower.len().max(1);
+        if !haystack_lower.is_char_boundary(start) {
+            break;
+        }
+    }
+    false
+}
+
+fn is_specific_stem(stem_lower: &str) -> bool {
+    stem_lower.len() >= 6
+        && stem_lower
+            .chars()
+            .any(|c| c == '-' || c == '_' || c == ' ' || c.is_ascii_digit())
+}
+
+fn common_dir_depth(a_rel: &str, b_rel: &str) -> usize {
+    let a_parts: Vec<&str> = a_rel.split('/').collect();
+    let b_parts: Vec<&str> = b_rel.split('/').collect();
+    let a_dir = &a_parts[..a_parts.len().saturating_sub(1)];
+    let b_dir = &b_parts[..b_parts.len().saturating_sub(1)];
+    a_dir
+        .iter()
+        .zip(b_dir.iter())
+        .take_while(|(x, y)| x.eq_ignore_ascii_case(y))
+        .count()
+}
+
+fn extract_known_file_mentions(
+    src_fid: &str,
+    src_rel: &str,
+    text: &str,
+    known_files: &[KnownFileEntry],
+    out: &mut Vec<(String, String, String)>,
+) {
+    if known_files.is_empty() || text.is_empty() {
+        return;
+    }
+    let hay = text.to_ascii_lowercase();
+    let mut best_by_name: BTreeMap<&str, (&KnownFileEntry, usize)> = BTreeMap::new();
+    let mut stem_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for entry in known_files {
+        if !entry.stem.is_empty() {
+            *stem_counts.entry(entry.stem.as_str()).or_insert(0) += 1;
+        }
+        if entry.id == src_fid {
+            continue;
+        }
+        let depth = common_dir_depth(src_rel, &entry.rel);
+        match best_by_name.get(entry.file_name.as_str()) {
+            Some((_, prev_depth)) if *prev_depth >= depth => {}
+            _ => {
+                best_by_name.insert(entry.file_name.as_str(), (entry, depth));
+            }
+        }
+    }
+
+    let mut matched_ids: BTreeSet<String> = BTreeSet::new();
+    for (fname, (entry, _)) in best_by_name {
+        if contains_with_boundary(&hay, fname) && matched_ids.insert(entry.id.clone()) {
+            out.push((src_fid.to_string(), entry.id.clone(), "references".to_string()));
+        }
+    }
+
+    for entry in known_files {
+        if entry.id == src_fid || matched_ids.contains(&entry.id) {
+            continue;
+        }
+        let is_unique_stem = stem_counts.get(entry.stem.as_str()).copied().unwrap_or(0) == 1;
+        if is_unique_stem
+            && is_specific_stem(&entry.stem)
+            && contains_with_boundary(&hay, &entry.stem)
+            && matched_ids.insert(entry.id.clone())
+        {
+            out.push((src_fid.to_string(), entry.id.clone(), "references".to_string()));
+        }
+    }
 }
 
 fn file_node_id(rel: &str) -> String {
@@ -110,10 +241,20 @@ fn extract_document_text_lossy(path: &Path, ext: &str, bytes: &[u8]) -> String {
 }
 
 pub fn parse_file_fragment(
+    root: &Path,
+    full_path: &Path,
+    rel: &str,
+    bytes: &[u8],
+) -> ParsedFileFragment {
+    parse_file_fragment_with_known(root, full_path, rel, bytes, &[])
+}
+
+pub fn parse_file_fragment_with_known(
     _root: &Path,
     full_path: &Path,
     rel: &str,
     bytes: &[u8],
+    known_files: &[KnownFileEntry],
 ) -> ParsedFileFragment {
     let ext = full_path
         .extension()
@@ -276,6 +417,7 @@ pub fn parse_file_fragment(
             }
         }
     }
+    extract_known_file_mentions(&fid, rel, &text, known_files, &mut raw_refs);
 
     ParsedFileFragment { nodes, raw_refs }
 }
@@ -285,12 +427,14 @@ pub fn resolve_raw_refs(
     raw_refs: &[(String, String, String)],
 ) -> Vec<GraphEdge> {
     let mut id_set: BTreeSet<&str> = BTreeSet::new();
+    let mut path_by_id: BTreeMap<&str, &str> = BTreeMap::new();
     let mut by_label: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut by_stem: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut by_path: BTreeMap<String, String> = BTreeMap::new();
 
     for n in nodes {
         id_set.insert(n.id.as_str());
+        path_by_id.insert(n.id.as_str(), n.path.as_str());
         by_label
             .entry(n.label.to_lowercase())
             .or_default()
@@ -305,6 +449,18 @@ pub fn resolve_raw_refs(
             }
         }
     }
+
+    let pick_closest = |src_id: &str, candidates: &[String]| -> Option<String> {
+        let src_path = path_by_id.get(src_id).copied().unwrap_or("");
+        candidates
+            .iter()
+            .filter(|id| id.as_str() != src_id)
+            .max_by_key(|id| {
+                let target_path = path_by_id.get(id.as_str()).copied().unwrap_or("");
+                common_dir_depth(src_path, target_path)
+            })
+            .cloned()
+    };
 
     let mut edges = Vec::new();
     for (src, target_raw, kind) in raw_refs {
@@ -338,17 +494,30 @@ pub fn resolve_raw_refs(
             continue;
         }
 
-        let last_seg = clean
-            .rsplit(|c| c == '/' || c == ':' || c == '.')
-            .find(|s| !s.is_empty())
+        let file_seg = clean
+            .rsplit('/')
+            .next()
             .unwrap_or(&clean)
             .to_lowercase();
+        let last_seg = if is_known_file_ext(&file_seg) {
+            file_seg.clone()
+        } else {
+            clean
+                .rsplit(|c| c == '/' || c == ':' || c == '.')
+                .find(|s| !s.is_empty())
+                .unwrap_or(&clean)
+                .to_lowercase()
+        };
 
-        if let Some(targets) = by_label.get(&lower).or_else(|| by_label.get(&last_seg)) {
-            if let Some(first) = targets.first() {
+        if let Some(targets) = by_label
+            .get(&lower)
+            .or_else(|| by_label.get(&file_seg))
+            .or_else(|| by_label.get(&last_seg))
+        {
+            if let Some(chosen) = pick_closest(src, targets) {
                 edges.push(GraphEdge {
                     source: src.clone(),
-                    target: first.clone(),
+                    target: chosen,
                     kind: kind.clone(),
                     weight: if targets.len() == 1 { 0.95 } else { 0.65 },
                 });
@@ -368,4 +537,54 @@ pub fn resolve_raw_refs(
         }
     }
     edges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_txt_and_spaced_filename_mentions_without_false_positives() {
+        let known = vec![
+            KnownFileEntry {
+                id: "file:LIVING-MEMORY.txt".to_string(),
+                rel: "LIVING-MEMORY.txt".to_string(),
+                file_name: "living-memory.txt".to_string(),
+                stem: "living-memory".to_string(),
+            },
+            KnownFileEntry {
+                id: "file:REKAP 9-2026.xlsx".to_string(),
+                rel: "REKAP 9-2026.xlsx".to_string(),
+                file_name: "rekap 9-2026.xlsx".to_string(),
+                stem: "rekap 9-2026".to_string(),
+            },
+            KnownFileEntry {
+                id: "file:REKAP 10-2026.xlsx".to_string(),
+                rel: "REKAP 10-2026.xlsx".to_string(),
+                file_name: "rekap 10-2026.xlsx".to_string(),
+                stem: "rekap 10-2026".to_string(),
+            },
+            KnownFileEntry {
+                id: "file:ORDER.txt".to_string(),
+                rel: "ORDER.txt".to_string(),
+                file_name: "order.txt".to_string(),
+                stem: "order".to_string(),
+            },
+        ];
+        let text = "Lihat REKAP 9-2026.xlsx, ringkasan REKAP 10-2026, dan catatan di ORDER.txt. Jangan cocokkan REKAP 9-20260 atau kata order biasa.";
+        let mut out = Vec::new();
+        extract_known_file_mentions("file:LIVING-MEMORY.txt", "LIVING-MEMORY.txt", text, &known, &mut out);
+        let targets: BTreeSet<String> = out.into_iter().map(|(_, t, _)| t).collect();
+        assert!(targets.contains("file:REKAP 9-2026.xlsx"));
+        assert!(targets.contains("file:REKAP 10-2026.xlsx"));
+        assert!(targets.contains("file:ORDER.txt"));
+        assert!(!targets.contains("file:LIVING-MEMORY.txt"));
+    }
+
+    #[test]
+    fn contains_with_boundary_rejects_partial_number_suffix() {
+        assert!(contains_with_boundary("buka rekap 9-2026 hari ini", "rekap 9-2026"));
+        assert!(!contains_with_boundary("buka rekap 9-20260 hari ini", "rekap 9-2026"));
+        assert!(!contains_with_boundary("buka rekap 19-2026 hari ini", "rekap 9-2026"));
+    }
 }

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 pub const GRAPH_FILE_NAME: &str = "graph.json";
 pub const GRAPH_WIKI_FILE_NAME: &str = "graph-wiki.md";
-pub const GRAPH_SCHEMA_VERSION: u32 = 1;
+pub const GRAPH_SCHEMA_VERSION: u32 = 2;
 pub const MAX_SCAN_FILES: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,19 +109,17 @@ pub fn save_graph(workspace_dir: &str, graph: &WorkspaceGraph) -> Result<PathBuf
 }
 
 fn should_skip_dir(name: &str) -> bool {
-    matches!(
-        name,
-        ".git"
-            | ".arunika"
-            | "node_modules"
-            | "target"
-            | "dist"
-            | "build"
-            | "__pycache__"
-            | ".venv"
-            | "venv"
-            | ".next"
-    )
+    name.starts_with('.')
+        || matches!(
+            name.to_ascii_lowercase().as_str(),
+            "node_modules" | "target" | "dist" | "build" | "__pycache__" | "venv"
+        )
+}
+
+fn should_skip_file(name: &str) -> bool {
+    name.starts_with('.')
+        || name.starts_with("~$")
+        || name.to_ascii_lowercase().ends_with(".tmp")
 }
 
 fn is_supported_file(path: &Path) -> bool {
@@ -171,6 +169,10 @@ fn collect_workspace_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>, max_
                 collect_workspace_files(root, &path, out, max_files);
             }
         } else if path.is_file() && is_supported_file(&path) {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if should_skip_file(name) {
+                continue;
+            }
             if let Ok(meta) = path.metadata() {
                 if meta.len() <= 8 * 1024 * 1024 {
                     out.push(path);
@@ -244,6 +246,36 @@ pub fn build_or_update_graph(
     }
 
     let mut current_paths: BTreeSet<String> = BTreeSet::new();
+    let mut known_files: Vec<parsers::KnownFileEntry> = Vec::with_capacity(files.len());
+    for full_path in &files {
+        let rel = normalize_rel(root, full_path);
+        current_paths.insert(rel.clone());
+        let file_name = full_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&rel)
+            .to_ascii_lowercase();
+        let stem = full_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        known_files.push(parsers::KnownFileEntry {
+            id: format!("file:{}", rel),
+            rel,
+            file_name,
+            stem,
+        });
+    }
+
+    let file_set_changed = match previous.as_ref() {
+        None => true,
+        Some(pg) => {
+            pg.file_hashes.len() != current_paths.len()
+                || pg.file_hashes.keys().any(|k| !current_paths.contains(k))
+        }
+    };
+
     let mut new_hashes: BTreeMap<String, String> = BTreeMap::new();
     let mut all_nodes: Vec<GraphNode> = Vec::new();
     let mut raw_refs: Vec<(String, String, String)> = Vec::new();
@@ -253,16 +285,16 @@ pub fn build_or_update_graph(
 
     for full_path in &files {
         let rel = normalize_rel(root, full_path);
-        current_paths.insert(rel.clone());
         let Ok(bytes) = std::fs::read(full_path) else {
             continue;
         };
         let hash = sha256_hex(&bytes);
-        let unchanged = previous
-            .as_ref()
-            .and_then(|pg| pg.file_hashes.get(&rel))
-            .map(|h| h == &hash)
-            .unwrap_or(false)
+        let unchanged = !file_set_changed
+            && previous
+                .as_ref()
+                .and_then(|pg| pg.file_hashes.get(&rel))
+                .map(|h| h == &hash)
+                .unwrap_or(false)
             && prev_nodes_by_path.contains_key(&rel);
 
         new_hashes.insert(rel.clone(), hash);
@@ -276,7 +308,8 @@ pub fn build_or_update_graph(
             }
         } else {
             reparsed_files += 1;
-            let frag = parsers::parse_file_fragment(root, full_path, &rel, &bytes);
+            let frag =
+                parsers::parse_file_fragment_with_known(root, full_path, &rel, &bytes, &known_files);
             all_nodes.extend(frag.nodes);
             raw_refs.extend(frag.raw_refs);
         }
