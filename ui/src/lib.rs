@@ -73,6 +73,9 @@ mod tests {
         assert_eq!(AppRoute::all().len(), 5);
         assert_eq!(SidebarView::all().len(), 3);
         assert_eq!(workspace_short_name("E:\\ARUNAKI").as_ref(), "ARUNAKI");
+        assert_eq!(workspace_short_name("E:\\ARUNAKI\\").as_ref(), "ARUNAKI");
+        assert_eq!(workspace_short_name("/home/user/arunika").as_ref(), "arunika");
+        assert_eq!(workspace_short_name("/").as_ref(), "/");
         let _ = tabular_nums();
     }
 

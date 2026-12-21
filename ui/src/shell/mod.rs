@@ -1016,9 +1016,13 @@ impl WorkstationShell {
 }
 
 pub fn workspace_short_name(full: &str) -> SharedString {
-    std::path::Path::new(full)
-        .file_name()
-        .and_then(|n| n.to_str())
+    let trimmed = full.trim_end_matches(|c| c == '/' || c == '\\');
+    if trimmed.is_empty() {
+        return full.to_string().into();
+    }
+    trimmed
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
         .filter(|s| !s.is_empty())
         .unwrap_or(full)
         .to_string()
