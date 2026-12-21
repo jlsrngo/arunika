@@ -1133,6 +1133,221 @@ pub fn is_binary_doc_ext(path: &Path) -> bool {
     )
 }
 
+pub fn is_spreadsheet_ext(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "xlsb")
+}
+
+fn col_number_to_letter(mut col_1based: usize) -> String {
+    let mut out = String::new();
+    while col_1based > 0 {
+        let rem = (col_1based - 1) % 26;
+        out.insert(0, (b'A' + rem as u8) as char);
+        col_1based = (col_1based - 1) / 26;
+    }
+    if out.is_empty() {
+        "A".to_string()
+    } else {
+        out
+    }
+}
+
+fn extract_excel_sheet_cells(
+    path_str: &str,
+    bytes: &[u8],
+) -> std::collections::BTreeMap<String, std::collections::BTreeMap<(usize, usize), (String, String, String)>> {
+    let mut sheets = std::collections::BTreeMap::new();
+    if bytes.is_empty() || !bytes.starts_with(b"PK\x03\x04") {
+        return sheets;
+    }
+    let Ok(json_str) = arunika_docs::build_excel_map_from_bytes(path_str, bytes) else {
+        return sheets;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&json_str) else {
+        return sheets;
+    };
+    let Some(arr) = val.get("sheets").and_then(|v| v.as_array()) else {
+        return sheets;
+    };
+    for sh in arr {
+        let name = sh
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Sheet1")
+            .to_string();
+        let mut cell_map = std::collections::BTreeMap::new();
+        if let Some(cells) = sh.get("cells").and_then(|v| v.as_array()) {
+            for cell in cells {
+                let Some(cref) = cell.get("ref").and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let Some((r, c)) = arunika_docs::parse_cell_ref(cref) else {
+                    continue;
+                };
+                let txt = cell
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        cell.get("value").map(|v| {
+                            if v.is_null() {
+                                String::new()
+                            } else if let Some(s) = v.as_str() {
+                                s.to_string()
+                            } else {
+                                v.to_string()
+                            }
+                        })
+                    })
+                    .unwrap_or_default();
+                let formula = cell
+                    .get("formula")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim_start_matches('=')
+                    .to_string();
+                cell_map.insert((r, c), (cref.to_string(), txt, formula));
+            }
+        }
+        sheets.insert(name, cell_map);
+    }
+    sheets
+}
+
+pub fn build_grid_diff_from_bytes(
+    file_path: &Path,
+    before_bytes: &[u8],
+    after_bytes: &[u8],
+) -> Option<Value> {
+    if !is_spreadsheet_ext(file_path) {
+        return None;
+    }
+    let path_str = file_path.to_string_lossy().to_string();
+    let before_sheets = extract_excel_sheet_cells(&path_str, before_bytes);
+    let after_sheets = extract_excel_sheet_cells(&path_str, after_bytes);
+    if before_sheets.is_empty() && after_sheets.is_empty() {
+        return None;
+    }
+
+    let mut sheet_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for k in before_sheets.keys() {
+        sheet_names.insert(k.clone());
+    }
+    for k in after_sheets.keys() {
+        sheet_names.insert(k.clone());
+    }
+
+    let mut sheets_out = Vec::new();
+    for sname in sheet_names {
+        let bmap = before_sheets.get(&sname);
+        let amap = after_sheets.get(&sname);
+        let mut coords: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
+        if let Some(m) = bmap {
+            for k in m.keys() {
+                coords.insert(*k);
+            }
+        }
+        if let Some(m) = amap {
+            for k in m.keys() {
+                coords.insert(*k);
+            }
+        }
+
+        let mut max_col = 0usize;
+        let mut changed_rows: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+        let mut changed_cells = Vec::new();
+        let mut all_cell_diffs: std::collections::BTreeMap<
+            usize,
+            std::collections::BTreeMap<usize, Value>,
+        > = std::collections::BTreeMap::new();
+
+        for (r, c) in coords {
+            let b = bmap.and_then(|m| m.get(&(r, c)));
+            let a = amap.and_then(|m| m.get(&(r, c)));
+            let b_val = b.map(|x| x.1.as_str()).unwrap_or("");
+            let a_val = a.map(|x| x.1.as_str()).unwrap_or("");
+            let b_form = b.map(|x| x.2.as_str()).unwrap_or("");
+            let a_form = a.map(|x| x.2.as_str()).unwrap_or("");
+            let cref = a
+                .or(b)
+                .map(|x| x.0.clone())
+                .unwrap_or_else(|| format!("{}{}", col_number_to_letter(c), r));
+            let kind = match (b, a) {
+                (None, Some(_)) => "added",
+                (Some(_), None) => "removed",
+                (Some(_), Some(_)) if b_val != a_val || b_form != a_form => "modified",
+                _ => "unchanged",
+            };
+            max_col = max_col.max(c);
+            let cell_json = json!({
+                "ref": cref,
+                "row": r,
+                "col": c,
+                "before": b_val,
+                "after": a_val,
+                "before_formula": b_form,
+                "after_formula": a_form,
+                "kind": kind
+            });
+            if kind != "unchanged" {
+                changed_rows.insert(r);
+                if changed_cells.len() < 500 {
+                    changed_cells.push(cell_json.clone());
+                }
+            }
+            all_cell_diffs.entry(r).or_default().insert(c, cell_json);
+        }
+
+        if changed_cells.is_empty() {
+            continue;
+        }
+
+        let col_cap = max_col.clamp(1, 26);
+        let headers: Vec<String> = (1..=col_cap).map(col_number_to_letter).collect();
+        let mut rows_out = Vec::new();
+        for r in changed_rows.into_iter().take(100) {
+            let mut row_cells = Vec::new();
+            for c in 1..=col_cap {
+                if let Some(cj) = all_cell_diffs.get(&r).and_then(|m| m.get(&c)) {
+                    row_cells.push(cj.clone());
+                } else {
+                    row_cells.push(json!({
+                        "ref": format!("{}{}", col_number_to_letter(c), r),
+                        "row": r,
+                        "col": c,
+                        "before": "",
+                        "after": "",
+                        "before_formula": "",
+                        "after_formula": "",
+                        "kind": "unchanged"
+                    }));
+                }
+            }
+            rows_out.push(json!({
+                "row": r,
+                "cells": row_cells
+            }));
+        }
+
+        sheets_out.push(json!({
+            "name": sname,
+            "headers": headers,
+            "changed_count": changed_cells.len(),
+            "changed_cells": changed_cells,
+            "rows": rows_out
+        }));
+    }
+
+    if sheets_out.is_empty() {
+        return None;
+    }
+    Some(json!({ "sheets": sheets_out }))
+}
+
 pub fn extract_diffable_text(file_path: &Path) -> String {
     let size = file_path.metadata().map(|m| m.len()).unwrap_or(0);
     if size > MAX_DIFF_FILE_BYTES {
@@ -2055,9 +2270,10 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
                 if is_legacy_empty_new {
                     let _ = std::fs::remove_file(&bf);
                 }
-                let after = extract_diffable_text(&current_file);
+                let after_bytes = std::fs::read(&current_file).unwrap_or_default();
+                let after = extract_diffable_text_from_bytes(&current_file, &after_bytes);
                 if !after.trim().is_empty() {
-                    items.push(json!({
+                    let mut item = json!({
                         "path": rel_str,
                         "name": file_name,
                         "status": "new",
@@ -2066,7 +2282,11 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
                         "before_content": "",
                         "after_content": after,
                         "timestamp": crate::paths::now_ms(),
-                    }));
+                    });
+                    if let Some(gd) = build_grid_diff_from_bytes(&current_file, &[], &after_bytes) {
+                        item["grid_diff"] = gd;
+                    }
+                    items.push(item);
                 }
             } else if let (Ok(before_bytes), Ok(after_bytes)) =
                 (std::fs::read(&bf), std::fs::read(&current_file))
@@ -2076,7 +2296,7 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
                     let after = extract_diffable_text_from_bytes(&current_file, &after_bytes);
                     if before != after {
                         let is_new = before.trim().is_empty();
-                        items.push(json!({
+                        let mut item = json!({
                             "path": rel_str,
                             "name": file_name,
                             "status": if is_new { "new" } else { "modified" },
@@ -2085,7 +2305,13 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
                             "before_content": before,
                             "after_content": after,
                             "timestamp": crate::paths::now_ms(),
-                        }));
+                        });
+                        if let Some(gd) =
+                            build_grid_diff_from_bytes(&current_file, &before_bytes, &after_bytes)
+                        {
+                            item["grid_diff"] = gd;
+                        }
+                        items.push(item);
                     }
                 }
             }
@@ -2113,8 +2339,9 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
                 skipped_large += 1;
                 continue;
             }
-            let before = extract_diffable_text(&bf);
-            items.push(json!({
+            let before_bytes = std::fs::read(&bf).unwrap_or_default();
+            let before = extract_diffable_text_from_bytes(&bf, &before_bytes);
+            let mut item = json!({
                 "path": rel_str,
                 "name": file_name,
                 "status": "deleted",
@@ -2123,7 +2350,11 @@ fn compute_workspace_diffs_inner(base_dir: &Path) -> WorkspaceDiffReport {
                 "before_content": before,
                 "after_content": "",
                 "timestamp": crate::paths::now_ms(),
-            }));
+            });
+            if let Some(gd) = build_grid_diff_from_bytes(&bf, &before_bytes, &[]) {
+                item["grid_diff"] = gd;
+            }
+            items.push(item);
         }
         if let Ok(raw_meta) = std::fs::read_to_string(baseline_dir.join(".meta.json")) {
             if let Ok(meta_val) = serde_json::from_str::<Value>(&raw_meta) {
@@ -3469,7 +3700,26 @@ mod tests {
 
         write_file_payload_with_origin(&dir, "sheet.xlsx", &xlsx_v2, WriteOrigin::Agent).unwrap();
         write_file_payload_with_origin(&dir, "memo.docx", &docx_v2, WriteOrigin::Agent).unwrap();
-        assert_eq!(compute_workspace_diffs(&dir).items.len(), 2);
+        let diff_before_save = compute_workspace_diffs(&dir);
+        assert_eq!(diff_before_save.items.len(), 2);
+        let sheet_item = diff_before_save
+            .items
+            .iter()
+            .find(|v| v["path"] == "sheet.xlsx")
+            .unwrap();
+        let gd_cell = sheet_item
+            .pointer("/grid_diff/sheets/0/changed_cells/0")
+            .expect("grid_diff changed cell");
+        assert_eq!(gd_cell["ref"], "A1");
+        assert_eq!(gd_cell["before"], "100");
+        assert_eq!(gd_cell["after"], "200");
+        assert_eq!(gd_cell["kind"], "modified");
+        let memo_item = diff_before_save
+            .items
+            .iter()
+            .find(|v| v["path"] == "memo.docx")
+            .unwrap();
+        assert!(memo_item.get("grid_diff").is_none());
 
         write_file_payload_with_origin(&dir, "sheet.xlsx", &xlsx_v2, WriteOrigin::User).unwrap();
         write_file_payload_with_origin(&dir, "memo.docx", &docx_v2, WriteOrigin::User).unwrap();
