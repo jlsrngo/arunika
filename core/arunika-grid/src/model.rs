@@ -124,6 +124,18 @@ pub struct GridModel {
     #[serde(default)]
     pub hidden_rows: BTreeSet<u32>,
     #[serde(default)]
+    pub hidden_cols: BTreeSet<u32>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub hyperlinks: BTreeMap<CellRef, String>,
+    #[serde(default)]
+    pub sheet_protection_xml: Option<String>,
+    #[serde(default)]
+    pub print_area: Option<String>,
+    #[serde(default)]
+    pub print_titles: Option<String>,
+    #[serde(default)]
     pub spill_sources: BTreeMap<CellRef, RangeRef>,
     pub config: GridConfig,
 }
@@ -150,6 +162,12 @@ impl GridModel {
             row_heights: BTreeMap::new(),
             col_widths: BTreeMap::new(),
             hidden_rows: BTreeSet::new(),
+            hidden_cols: BTreeSet::new(),
+            hidden: false,
+            hyperlinks: BTreeMap::new(),
+            sheet_protection_xml: None,
+            print_area: None,
+            print_titles: None,
             spill_sources: BTreeMap::new(),
             config: GridConfig::default(),
         }
@@ -378,6 +396,12 @@ impl GridModel {
                 }
             }
             self.col_widths = next_widths;
+            let next_hidden_cols: BTreeSet<u32> = self
+                .hidden_cols
+                .iter()
+                .map(|&c| if c < insert_at { c } else { c + 1 })
+                .collect();
+            self.hidden_cols = next_hidden_cols;
         }
         self.col_count += 1;
     }
@@ -401,6 +425,20 @@ impl GridModel {
             }
         }
         self.col_widths = next_widths;
+        let next_hidden_cols: BTreeSet<u32> = self
+            .hidden_cols
+            .iter()
+            .filter_map(|&c| {
+                if c < index {
+                    Some(c)
+                } else if c > index {
+                    Some(c - 1)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        self.hidden_cols = next_hidden_cols;
         self.col_count -= 1;
         true
     }

@@ -1,4 +1,6 @@
-use arunika_grid::{export_workbook_xlsx_bytes, import_xlsx_bytes, GridEngine};
+use arunika_grid::{
+    export_workbook_xlsx_bytes, import_xlsx_bytes_with_warnings, GridEngine,
+};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -19,8 +21,26 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
         if path.extension().and_then(|s| s.to_str()) != Some("xlsx") {
             continue;
         }
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let bytes = std::fs::read(&path).unwrap();
-        let eng = import_xlsx_bytes(&bytes).unwrap();
+        let (eng, warnings) = import_xlsx_bytes_with_warnings(&bytes).unwrap();
+        if matches!(
+            stem,
+            "charts"
+                | "table"
+                | "comments"
+                | "conditional_formatting"
+                | "data_validation"
+                | "defined_names"
+                | "array_formula"
+                | "rich_text"
+                | "theme_color_fonts"
+        ) {
+            assert!(
+                !warnings.is_empty(),
+                "expected loss warning for fixture `{stem}`, got none"
+            );
+        }
         let rt_bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
         std::fs::write(out_dir.join(path.file_name().unwrap()), rt_bytes).unwrap();
     }

@@ -1,6 +1,8 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::engine::GridEngine;
-use crate::model::{ChartType, DataValidationKind, GridChart, GridModel, PageOrientation};
+use crate::model::{
+    ChartType, DataValidationKind, GridChart, GridModel, PageOrientation, PageSetup,
+};
 use crate::style::{BorderStyle, CellStyle, CondFormatRule, CondOperator, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -282,11 +284,29 @@ fn build_sheet_xml(
     for cell in coords {
         rows_map.entry(cell.row).or_default().push(cell.col);
     }
+    for &hr in &model.hidden_rows {
+        rows_map.entry(hr).or_default();
+    }
 
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">",
     );
+
+    if !model.hyperlinks.is_empty() {
+        let hl_base = model.tables.len()
+            + if model.charts.is_empty() { 0 } else { 1 }
+            + if model.comments.is_empty() { 0 } else { 1 };
+        xml.push_str("<hyperlinks>");
+        for (hl_idx, cell) in model.hyperlinks.keys().enumerate() {
+            let rid = hl_base + hl_idx + 1;
+            xml.push_str(&format!(
+                "<hyperlink ref=\"{}\" r:id=\"rId{rid}\"/>",
+                cell.a1()
+            ));
+        }
+        xml.push_str("</hyperlinks>");
+    }
 
     if let Some(ps) = &model.page_setup {
         if ps.fit_to_width.is_some() || ps.fit_to_height.is_some() {
@@ -314,14 +334,27 @@ fn build_sheet_xml(
         ));
     }
 
-    if !model.col_widths.is_empty() {
+    if !model.col_widths.is_empty() || !model.hidden_cols.is_empty() {
+        let mut col_indices: BTreeSet<u32> = model.col_widths.keys().copied().collect();
+        col_indices.extend(model.hidden_cols.iter().copied());
         xml.push_str("<cols>");
-        for (&col_idx, &px) in &model.col_widths {
+        for col_idx in col_indices {
             let col_num = col_idx + 1;
-            let width_chars = (px / 7.5).max(4.0);
-            xml.push_str(&format!(
-                "<col min=\"{col_num}\" max=\"{col_num}\" width=\"{width_chars:.2}\" customWidth=\"1\"/>"
-            ));
+            let hidden_attr = if model.hidden_cols.contains(&col_idx) {
+                " hidden=\"1\""
+            } else {
+                ""
+            };
+            if let Some(&px) = model.col_widths.get(&col_idx) {
+                let width_chars = (((px - 5.0) / 7.0).max(1.0) * 100.0 + 0.5).floor() / 100.0;
+                xml.push_str(&format!(
+                    "<col min=\"{col_num}\" max=\"{col_num}\" width=\"{width_chars:.2}\" customWidth=\"1\"{hidden_attr}/>"
+                ));
+            } else {
+                xml.push_str(&format!(
+                    "<col min=\"{col_num}\" max=\"{col_num}\" width=\"9.14\"{hidden_attr}/>"
+                ));
+            }
         }
         xml.push_str("</cols>");
     }
@@ -329,11 +362,18 @@ fn build_sheet_xml(
     xml.push_str("<sheetData>");
     for (r, cols) in rows_map {
         let row_num = r + 1;
+        let hidden_attr = if model.hidden_rows.contains(&r) {
+            " hidden=\"1\""
+        } else {
+            ""
+        };
         if let Some(&px) = model.row_heights.get(&r) {
             let pt = (px * 0.75).max(12.0);
-            xml.push_str(&format!("<row r=\"{row_num}\" ht=\"{pt:.2}\" customHeight=\"1\">"));
+            xml.push_str(&format!(
+                "<row r=\"{row_num}\" ht=\"{pt:.2}\" customHeight=\"1\"{hidden_attr}>"
+            ));
         } else {
-            xml.push_str(&format!("<row r=\"{row_num}\">"));
+            xml.push_str(&format!("<row r=\"{row_num}\"{hidden_attr}>"));
         }
         for c in cols {
             let addr = CellRef::new(r, c);
@@ -388,6 +428,10 @@ fn build_sheet_xml(
         xml.push_str("</row>");
     }
     xml.push_str("</sheetData>");
+
+    if let Some(prot) = &model.sheet_protection_xml {
+        xml.push_str(prot);
+    }
 
     if let Some(af) = model.auto_filter {
         xml.push_str(&format!("<autoFilter ref=\"{}\"/>", af.a1()));
@@ -489,6 +533,21 @@ fn build_sheet_xml(
             }
         }
         xml.push_str("</dataValidations>");
+    }
+
+    if !model.hyperlinks.is_empty() {
+        let hl_base = model.tables.len()
+            + if model.charts.is_empty() { 0 } else { 1 }
+            + if model.comments.is_empty() { 0 } else { 1 };
+        xml.push_str("<hyperlinks>");
+        for (hl_idx, cell) in model.hyperlinks.keys().enumerate() {
+            let rid = hl_base + hl_idx + 1;
+            xml.push_str(&format!(
+                "<hyperlink ref=\"{}\" r:id=\"rId{rid}\"/>",
+                cell.a1()
+            ));
+        }
+        xml.push_str("</hyperlinks>");
     }
 
     if let Some(ps) = &model.page_setup {
@@ -648,8 +707,9 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         for (idx, sheet) in sheets.iter().enumerate() {
             let id = idx + 1;
             let sheet_name = xml_escape(&sheet.name);
+            let state_attr = if sheet.hidden { " state=\"hidden\"" } else { "" };
             workbook.push_str(&format!(
-                "<sheet name=\"{sheet_name}\" sheetId=\"{id}\" r:id=\"rId{id}\"/>"
+                "<sheet name=\"{sheet_name}\" sheetId=\"{id}\"{state_attr} r:id=\"rId{id}\"/>"
             ));
             wb_rels.push_str(&format!(
                 "<Relationship Id=\"rId{id}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{id}.xml\"/>"
@@ -658,13 +718,25 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
         let styles_rid = sheets.len() + 1;
         workbook.push_str("</sheets>");
         let mut defined_names_xml = String::new();
-        for sheet in sheets {
+        for (idx, sheet) in sheets.iter().enumerate() {
             let safe_sheet = xml_escape(&sheet.name.replace('\'', "''"));
             for (name, range) in &sheet.named_ranges {
                 let n_esc = xml_escape(name);
                 let ref_str = format!("'{safe_sheet}'!{}", range.a1());
                 defined_names_xml.push_str(&format!(
                     "<definedName name=\"{n_esc}\">{ref_str}</definedName>"
+                ));
+            }
+            if let Some(pa) = &sheet.print_area {
+                defined_names_xml.push_str(&format!(
+                    "<definedName name=\"_xlnm.Print_Area\" localSheetId=\"{idx}\">{}</definedName>",
+                    xml_escape(pa)
+                ));
+            }
+            if let Some(pt) = &sheet.print_titles {
+                defined_names_xml.push_str(&format!(
+                    "<definedName name=\"_xlnm.Print_Titles\" localSheetId=\"{idx}\">{}</definedName>",
+                    xml_escape(pt)
                 ));
             }
         }
@@ -704,7 +776,11 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                 .map_err(|e| e.to_string())?;
             zip.write_all(sheet_xml.as_bytes()).map_err(|e| e.to_string())?;
 
-            if !sheet.tables.is_empty() || !sheet.charts.is_empty() || !sheet.comments.is_empty() {
+            if !sheet.tables.is_empty()
+                || !sheet.charts.is_empty()
+                || !sheet.comments.is_empty()
+                || !sheet.hyperlinks.is_empty()
+            {
                 let mut sheet_rels = String::from(
                     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
@@ -857,6 +933,19 @@ pub fn export_workbook_xlsx_bytes(sheets: &[&GridModel]) -> Result<Vec<u8>, Stri
                     zip.write_all(cm_xml.as_bytes()).map_err(|e| e.to_string())?;
                 }
 
+                if !sheet.hyperlinks.is_empty() {
+                    let hl_base = sheet.tables.len()
+                        + if sheet.charts.is_empty() { 0 } else { 1 }
+                        + if sheet.comments.is_empty() { 0 } else { 1 };
+                    for (hl_idx, url) in sheet.hyperlinks.values().enumerate() {
+                        let rid = hl_base + hl_idx + 1;
+                        let u_esc = xml_escape(url);
+                        sheet_rels.push_str(&format!(
+                            "<Relationship Id=\"rId{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink\" Target=\"{u_esc}\" TargetMode=\"External\"/>"
+                        ));
+                    }
+                }
+
                 sheet_rels.push_str("</Relationships>");
                 zip.start_file(format!("xl/worksheets/_rels/sheet{id}.xml.rels"), opts)
                     .map_err(|e| e.to_string())?;
@@ -941,8 +1030,8 @@ fn parse_shared_strings(xml: &str) -> Vec<String> {
     out
 }
 
-fn parse_sheet_names(workbook_xml: &str) -> Vec<String> {
-    let mut names = Vec::new();
+fn parse_sheet_entries(workbook_xml: &str) -> Vec<(String, bool)> {
+    let mut entries = Vec::new();
     let mut rest = workbook_xml;
     while let Some(pos) = rest.find("<sheet ") {
         let after = &rest[pos..];
@@ -951,14 +1040,84 @@ fn parse_sheet_names(workbook_xml: &str) -> Vec<String> {
         };
         let tag = &after[..end];
         if let Some(name) = extract_attr(tag, "name") {
-            names.push(xml_unescape(name));
+            let state = extract_attr(tag, "state").unwrap_or("visible");
+            let hidden = state == "hidden" || state == "veryHidden";
+            entries.push((xml_unescape(name), hidden));
         }
         rest = &after[end + 1..];
     }
-    if names.is_empty() {
-        names.push("Sheet1".to_string());
+    if entries.is_empty() {
+        entries.push(("Sheet1".to_string(), false));
     }
-    names
+    entries
+}
+
+fn parse_print_defined_names(workbook_xml: &str) -> BTreeMap<usize, (Option<String>, Option<String>)> {
+    let mut out: BTreeMap<usize, (Option<String>, Option<String>)> = BTreeMap::new();
+    let Some(sec) = extract_tag_inner(workbook_xml, "definedNames") else {
+        return out;
+    };
+    for block in split_top_blocks(sec, "definedName") {
+        let Some(name) = extract_attr(block, "name") else {
+            continue;
+        };
+        let Some(local_idx) = extract_attr(block, "localSheetId").and_then(|s| s.parse::<usize>().ok()) else {
+            continue;
+        };
+        let Some(gt) = block.find('>') else {
+            continue;
+        };
+        let Some(close) = block[gt + 1..].find("</definedName>") else {
+            continue;
+        };
+        let val = xml_unescape(block[gt + 1..gt + 1 + close].trim());
+        let entry = out.entry(local_idx).or_insert((None, None));
+        if name == "_xlnm.Print_Area" {
+            entry.0 = Some(val);
+        } else if name == "_xlnm.Print_Titles" {
+            entry.1 = Some(val);
+        }
+    }
+    out
+}
+
+fn parse_external_hyperlink_rels(rels_xml: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for block in split_top_blocks(rels_xml, "Relationship") {
+        let is_hl = extract_attr(block, "Type")
+            .map(|t| t.ends_with("/hyperlink"))
+            .unwrap_or(false);
+        if !is_hl {
+            continue;
+        }
+        if let (Some(id), Some(target)) = (extract_attr(block, "Id"), extract_attr(block, "Target")) {
+            out.insert(id.to_string(), xml_unescape(target));
+        }
+    }
+    out
+}
+
+fn extract_all_t_runs(xml: &str) -> String {
+    let mut combined = String::new();
+    let mut t_rest = xml;
+    while let Some(t_start) = t_rest.find("<t") {
+        let after_t = &t_rest[t_start..];
+        let next_b = after_t.as_bytes().get(2).copied();
+        if !matches!(next_b, Some(b'>') | Some(b' ')) {
+            t_rest = &after_t[2..];
+            continue;
+        }
+        let Some(gt) = after_t.find('>') else {
+            break;
+        };
+        let content = &after_t[gt + 1..];
+        let Some(t_end) = content.find("</t>") else {
+            break;
+        };
+        combined.push_str(&xml_unescape(&content[..t_end]));
+        t_rest = &content[t_end + 4..];
+    }
+    combined
 }
 
 fn parse_argb_hex(raw: &str) -> Option<String> {
@@ -984,6 +1143,17 @@ fn builtin_num_fmt(id: u32) -> Option<String> {
         11 => "0.00E+00",
         14 => "yyyy-mm-dd",
         15 => "d-mmm-yy",
+        16 => "d-mmm",
+        17 => "mmm-yy",
+        18 => "h:mm AM/PM",
+        19 => "h:mm:ss AM/PM",
+        20 => "h:mm",
+        21 => "h:mm:ss",
+        22 => "m/d/yy h:mm",
+        37 => "#,##0 ;(#,##0)",
+        38 => "#,##0 ;[Red](#,##0)",
+        39 => "#,##0.00_);(#,##0.00)",
+        40 => "#,##0.00;[Red](#,##0.00)",
         44 => "$#,##0.00",
         _ => return None,
     };
@@ -1076,6 +1246,40 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
         }
     }
 
+    let mut borders: Vec<(Option<BorderStyle>, Option<String>)> = Vec::new();
+    if let Some(sec) = extract_tag_inner(xml, "borders") {
+        for block in split_top_blocks(sec, "border") {
+            let mut bstyle = None;
+            let mut bcolor = None;
+            for side in ["<left ", "<right ", "<top ", "<bottom "] {
+                if let Some(pos) = block.find(side) {
+                    let tail = &block[pos..];
+                    if let Some(gt) = tail.find('>') {
+                        let open = &tail[..gt];
+                        if let Some(st) = extract_attr(open, "style") {
+                            bstyle = match st {
+                                "medium" | "thick" => Some(BorderStyle::Medium),
+                                "none" => None,
+                                _ => Some(BorderStyle::Thin),
+                            };
+                            if let Some(cpos) = tail.find("<color ") {
+                                let ctail = &tail[cpos..];
+                                if let Some(cend) = ctail.find('>') {
+                                    bcolor = extract_attr(&ctail[..cend], "rgb")
+                                        .and_then(parse_argb_hex);
+                                }
+                            }
+                            if bstyle.is_some() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            borders.push((bstyle, bcolor));
+        }
+    }
+
     let mut out = Vec::new();
     if let Some(sec) = extract_tag_inner(xml, "cellXfs") {
         for block in split_top_blocks(sec, "xf") {
@@ -1104,6 +1308,14 @@ fn parse_styles_xml(xml: &str) -> Vec<CellStyle> {
                     }
                 }
             }
+            if let Some(b_s) = extract_attr(block, "borderId") {
+                if let Ok(b_id) = b_s.parse::<usize>() {
+                    if let Some((bs, bc)) = borders.get(b_id) {
+                        style.border = *bs;
+                        style.border_color_hex = bc.clone();
+                    }
+                }
+            }
             if let Some(pos) = block.find("<alignment ") {
                 let tail = &block[pos..];
                 if let Some(end) = tail.find('>') {
@@ -1128,7 +1340,50 @@ fn populate_sheet_from_xml(
     xml: &str,
     shared: &[String],
     styles: &[CellStyle],
+    hl_rels: &BTreeMap<String, String>,
 ) {
+    if let Some(ps_pos) = xml.find("<pageSetup ") {
+        let after = &xml[ps_pos..];
+        if let Some(end) = after.find('>') {
+            let tag = &after[..end];
+            let orientation = match extract_attr(tag, "orientation") {
+                Some("landscape") => PageOrientation::Landscape,
+                _ => PageOrientation::Portrait,
+            };
+            let paper_size = extract_attr(tag, "paperSize").and_then(|s| s.parse::<u32>().ok());
+            let fit_to_width = extract_attr(tag, "fitToWidth").and_then(|s| s.parse::<u32>().ok());
+            let fit_to_height = extract_attr(tag, "fitToHeight").and_then(|s| s.parse::<u32>().ok());
+            model.page_setup = Some(PageSetup {
+                orientation,
+                fit_to_width,
+                fit_to_height,
+                paper_size,
+            });
+        }
+    }
+
+    if let Some(prot_pos) = xml.find("<sheetProtection ") {
+        let after = &xml[prot_pos..];
+        if let Some(end) = after.find("/>") {
+            model.sheet_protection_xml = Some(after[..end + 2].to_string());
+        } else if let Some(end) = after.find('>') {
+            let mut tag = after[..end].to_string();
+            tag.push_str("/>");
+            model.sheet_protection_xml = Some(tag);
+        }
+    }
+
+    if let Some(hl_sec) = extract_tag_inner(xml, "hyperlinks") {
+        for block in split_top_blocks(hl_sec, "hyperlink") {
+            if let (Some(r_str), Some(rid)) =
+                (extract_attr(block, "ref"), extract_attr(block, "r:id"))
+            {
+                if let (Some(addr), Some(url)) = (CellRef::parse(r_str), hl_rels.get(rid)) {
+                    model.hyperlinks.insert(addr, url.clone());
+                }
+            }
+        }
+    }
     if let Some(pane_pos) = xml.find("<pane ") {
         let after = &xml[pane_pos..];
         if let Some(end) = after.find('>') {
@@ -1168,15 +1423,24 @@ fn populate_sheet_from_xml(
             break;
         };
         let tag = &after[..end];
-        if let (Some(min_s), Some(w_s)) = (extract_attr(tag, "min"), extract_attr(tag, "width")) {
-            if let (Ok(min_c), Ok(w)) = (min_s.parse::<u32>(), w_s.parse::<f32>()) {
+        if let Some(min_s) = extract_attr(tag, "min") {
+            if let Ok(min_c) = min_s.parse::<u32>() {
                 let max_c = extract_attr(tag, "max")
                     .and_then(|s| s.parse::<u32>().ok())
                     .unwrap_or(min_c)
                     .min(min_c + 64);
+                let is_hidden = matches!(extract_attr(tag, "hidden"), Some("1") | Some("true"));
+                let width_px = extract_attr(tag, "width")
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .map(|w| w * 7.0 + 5.0);
                 for c in min_c..=max_c {
                     if c >= 1 {
-                        model.resize_column(c - 1, w * 7.5);
+                        if let Some(px) = width_px {
+                            model.resize_column(c - 1, px);
+                        }
+                        if is_hidden {
+                            model.hidden_cols.insert(c - 1);
+                        }
                     }
                 }
             }
@@ -1191,10 +1455,15 @@ fn populate_sheet_from_xml(
             break;
         };
         let tag = &after[..end];
-        if let (Some(r_s), Some(ht_s)) = (extract_attr(tag, "r"), extract_attr(tag, "ht")) {
-            if let (Ok(r_num), Ok(ht)) = (r_s.parse::<u32>(), ht_s.parse::<f32>()) {
+        if let Some(r_s) = extract_attr(tag, "r") {
+            if let Ok(r_num) = r_s.parse::<u32>() {
                 if r_num >= 1 {
-                    model.resize_row(r_num - 1, ht * 1.333);
+                    if let Some(ht) = extract_attr(tag, "ht").and_then(|s| s.parse::<f32>().ok()) {
+                        model.resize_row(r_num - 1, ht * 1.333);
+                    }
+                    if matches!(extract_attr(tag, "hidden"), Some("1") | Some("true")) {
+                        model.hidden_rows.insert(r_num - 1);
+                    }
                 }
             }
         }
@@ -1245,9 +1514,10 @@ fn populate_sheet_from_xml(
                         }
                     }
                 } else if cell_type == "inlineStr" {
-                    if let Some(t_body) = extract_tag_inner(cell_body, "t") {
-                        model.set_cell(addr, GridValue::from_input(&xml_unescape(t_body)));
-                    }
+                    let text = extract_tag_inner(cell_body, "is")
+                        .map(extract_all_t_runs)
+                        .unwrap_or_else(|| extract_all_t_runs(cell_body));
+                    model.set_cell(addr, GridValue::from_input(&text));
                 } else if let Some(v_body) = extract_tag_inner(cell_body, "v") {
                     let v_unesc = xml_unescape(v_body);
                     match cell_type {
@@ -1288,38 +1558,149 @@ fn populate_sheet_from_xml(
     }
 }
 
-pub fn import_xlsx_bytes(bytes: &[u8]) -> Result<GridEngine, String> {
+fn detect_xlsx_loss_warnings(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    workbook_xml: &str,
+    styles_xml: Option<&str>,
+    shared_strings_xml: Option<&str>,
+    sheet_xmls: &[String],
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let has_entry = |a: &mut ZipArchive<Cursor<&[u8]>>, prefix: &str| -> bool {
+        (0..a.len()).any(|i| {
+            a.by_index(i)
+                .ok()
+                .map(|f| f.name().starts_with(prefix))
+                .unwrap_or(false)
+        })
+    };
+
+    if let Some(dn_sec) = extract_tag_inner(workbook_xml, "definedNames") {
+        let has_user_dn = split_top_blocks(dn_sec, "definedName").into_iter().any(|b| {
+            let n = extract_attr(b, "name").unwrap_or("");
+            !n.starts_with("_xlnm.Print_")
+        });
+        if has_user_dn {
+            warnings.push("Defined names (named ranges) may be lost on export.".to_string());
+        }
+    }
+    if has_entry(archive, "xl/tables/") {
+        warnings.push("Excel tables (ListObject) are not preserved on export.".to_string());
+    }
+    if has_entry(archive, "xl/charts/") || has_entry(archive, "xl/drawings/") {
+        warnings.push("Charts and drawings are not preserved on export.".to_string());
+    }
+    if has_entry(archive, "xl/comments") {
+        warnings.push("Cell comments are not preserved on export.".to_string());
+    }
+    if sheet_xmls
+        .iter()
+        .any(|s| s.contains("<conditionalFormatting"))
+    {
+        warnings.push("Conditional formatting rules are not preserved on export.".to_string());
+    }
+    if sheet_xmls.iter().any(|s| s.contains("<dataValidation")) {
+        warnings.push("Data validation rules are not preserved on export.".to_string());
+    }
+    if sheet_xmls.iter().any(|s| s.contains("t=\"array\"")) {
+        warnings.push("Array formulas may be flattened to regular formulas on export.".to_string());
+    }
+    if shared_strings_xml.is_some_and(|s| s.contains("<rPr>"))
+        || sheet_xmls.iter().any(|s| s.contains("<rPr>"))
+    {
+        warnings.push("Rich-text run formatting inside cells is flattened to plain text.".to_string());
+    }
+    if styles_xml.is_some_and(|s| s.contains("theme=")) {
+        warnings.push("Theme colors and custom font family/size are not preserved on export.".to_string());
+    }
+    warnings
+}
+
+pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<String>), String> {
     let cursor = Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor).map_err(|e| format!("[CHECK] invalid xlsx zip: {e}"))?;
 
     let workbook_xml = read_zip_text(&mut archive, "xl/workbook.xml")
         .ok_or_else(|| "[CHECK] missing xl/workbook.xml".to_string())?;
-    let sheet_names = parse_sheet_names(&workbook_xml);
+    let sheet_entries = parse_sheet_entries(&workbook_xml);
+    let print_defs = parse_print_defined_names(&workbook_xml);
 
-    let shared_strings = read_zip_text(&mut archive, "xl/sharedStrings.xml")
-        .map(|s| parse_shared_strings(&s))
+    let shared_strings_xml = read_zip_text(&mut archive, "xl/sharedStrings.xml");
+    let shared_strings = shared_strings_xml
+        .as_deref()
+        .map(parse_shared_strings)
         .unwrap_or_default();
 
-    let styles = read_zip_text(&mut archive, "xl/styles.xml")
-        .map(|s| parse_styles_xml(&s))
+    let styles_xml = read_zip_text(&mut archive, "xl/styles.xml");
+    let styles = styles_xml
+        .as_deref()
+        .map(parse_styles_xml)
         .unwrap_or_default();
 
-    let mut eng = GridEngine::new(&sheet_names[0], 20, 8);
-    if let Some(xml) = read_zip_text(&mut archive, "xl/worksheets/sheet1.xml") {
-        populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings, &styles);
+    let mut sheet_xmls = Vec::with_capacity(sheet_entries.len());
+    let mut sheet_hl_rels = Vec::with_capacity(sheet_entries.len());
+    for idx in 0..sheet_entries.len() {
+        let sheet_num = idx + 1;
+        let xml = read_zip_text(&mut archive, &format!("xl/worksheets/sheet{sheet_num}.xml"))
+            .unwrap_or_default();
+        let hl_rels = read_zip_text(
+            &mut archive,
+            &format!("xl/worksheets/_rels/sheet{sheet_num}.xml.rels"),
+        )
+        .map(|s| parse_external_hyperlink_rels(&s))
+        .unwrap_or_default();
+        sheet_xmls.push(xml);
+        sheet_hl_rels.push(hl_rels);
     }
 
-    for (idx, name) in sheet_names.iter().enumerate().skip(1) {
-        let sheet_num = idx + 1;
+    let warnings = detect_xlsx_loss_warnings(
+        &mut archive,
+        &workbook_xml,
+        styles_xml.as_deref(),
+        shared_strings_xml.as_deref(),
+        &sheet_xmls,
+    );
+
+    let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
+    eng.model.hidden = sheet_entries[0].1;
+    if let Some((pa, pt)) = print_defs.get(&0) {
+        eng.model.print_area = pa.clone();
+        eng.model.print_titles = pt.clone();
+    }
+    if !sheet_xmls[0].is_empty() {
+        populate_sheet_from_xml(
+            &mut eng.model,
+            &sheet_xmls[0],
+            &shared_strings,
+            &styles,
+            &sheet_hl_rels[0],
+        );
+    }
+
+    for (idx, (name, hidden)) in sheet_entries.iter().enumerate().skip(1) {
         eng.add_sheet(name, 20, 8);
-        if let Some(xml) = read_zip_text(&mut archive, &format!("xl/worksheets/sheet{sheet_num}.xml"))
-        {
-            populate_sheet_from_xml(&mut eng.model, &xml, &shared_strings, &styles);
+        eng.model.hidden = *hidden;
+        if let Some((pa, pt)) = print_defs.get(&idx) {
+            eng.model.print_area = pa.clone();
+            eng.model.print_titles = pt.clone();
+        }
+        if !sheet_xmls[idx].is_empty() {
+            populate_sheet_from_xml(
+                &mut eng.model,
+                &sheet_xmls[idx],
+                &shared_strings,
+                &styles,
+                &sheet_hl_rels[idx],
+            );
         }
     }
 
-    if sheet_names.len() > 1 {
-        let _ = eng.switch_sheet(&sheet_names[0]);
+    if sheet_entries.len() > 1 {
+        let _ = eng.switch_sheet(&sheet_entries[0].0);
     }
-    Ok(eng)
+    Ok((eng, warnings))
+}
+
+pub fn import_xlsx_bytes(bytes: &[u8]) -> Result<GridEngine, String> {
+    import_xlsx_bytes_with_warnings(bytes).map(|(eng, _)| eng)
 }

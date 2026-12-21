@@ -24,7 +24,10 @@ pub use style::{
     normalize_hex_rgb, BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign,
 };
 pub use value::GridValue;
-pub use xlsx::{export_workbook_xlsx_bytes, export_xlsx_bytes, import_xlsx_bytes};
+pub use xlsx::{
+    export_workbook_xlsx_bytes, export_xlsx_bytes, import_xlsx_bytes,
+    import_xlsx_bytes_with_warnings,
+};
 
 #[cfg(test)]
 mod tests {
