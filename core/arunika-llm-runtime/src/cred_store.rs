@@ -3,7 +3,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -45,6 +45,8 @@ pub struct CredentialStore {
     pub version: u32,
     #[serde(default)]
     pub entries: HashMap<String, CredentialEntry>,
+    #[serde(default)]
+    pub signed_out: BTreeSet<String>,
 }
 
 fn default_version() -> u32 {
@@ -58,18 +60,39 @@ fn cred_file_path() -> PathBuf {
 }
 
 fn load_store_from_disk() -> CredentialStore {
-    let path = cred_file_path();
+    load_store_from_path(&cred_file_path())
+}
+
+fn load_store_from_path(path: &std::path::Path) -> CredentialStore {
     let mut entries = HashMap::new();
-    if let Ok(raw) = std::fs::read_to_string(&path) {
+    let mut signed_out = BTreeSet::new();
+    if let Ok(raw) = std::fs::read_to_string(path) {
         let trimmed = raw.trim_start_matches('\u{feff}');
         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
+            if let Some(arr) = val
+                .get("signedOut")
+                .or_else(|| val.get("signed_out"))
+                .and_then(|v| v.as_array())
+            {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        let s = s.trim();
+                        if !s.is_empty() {
+                            signed_out.insert(s.to_string());
+                        }
+                    }
+                }
+            }
             let map_opt = val
                 .get("entries")
                 .and_then(|e| e.as_object())
                 .or_else(|| val.as_object());
             if let Some(map) = map_opt {
                 for (k, v) in map {
-                    if k == "version" || k == "entries" {
+                    if k == "version" || k == "entries" || k == "signedOut" || k == "signed_out" {
+                        continue;
+                    }
+                    if signed_out.contains(k) {
                         continue;
                     }
                     if let Ok(mut entry) = serde_json::from_value::<CredentialEntry>(v.clone()) {
@@ -87,13 +110,17 @@ fn load_store_from_disk() -> CredentialStore {
     CredentialStore {
         version: 1,
         entries,
+        signed_out,
     }
 }
 
 fn save_store_to_disk(store: &CredentialStore) {
-    let path = cred_file_path();
+    save_store_to_path(&cred_file_path(), store);
+}
+
+fn save_store_to_path(path: &std::path::Path, store: &CredentialStore) {
     let mut root_map = serde_json::Map::new();
-    if let Ok(raw) = std::fs::read_to_string(&path) {
+    if let Ok(raw) = std::fs::read_to_string(path) {
         let trimmed = raw.trim_start_matches('\u{feff}');
         if let Ok(Value::Object(existing)) = serde_json::from_str::<Value>(trimmed) {
             if !existing.contains_key("entries") {
@@ -101,6 +128,8 @@ fn save_store_to_disk(store: &CredentialStore) {
             }
         }
     }
+
+    root_map.retain(|k, _| store.entries.contains_key(k));
 
     for (k, entry) in &store.entries {
         let mut obj = root_map
@@ -159,6 +188,21 @@ fn save_store_to_disk(store: &CredentialStore) {
         root_map.insert(k.clone(), Value::Object(obj));
     }
 
+    if store.signed_out.is_empty() {
+        root_map.remove("signedOut");
+    } else {
+        root_map.insert(
+            "signedOut".to_string(),
+            Value::Array(
+                store
+                    .signed_out
+                    .iter()
+                    .map(|s| Value::String(s.clone()))
+                    .collect(),
+            ),
+        );
+    }
+
     if let Ok(raw) = serde_json::to_string_pretty(&Value::Object(root_map)) {
         let _ = std::fs::write(path, raw);
     }
@@ -179,6 +223,7 @@ pub fn get_credential(source: &str) -> Option<CredentialEntry> {
 
 pub fn set_credential(entry: CredentialEntry) {
     with_store(|store| {
+        store.signed_out.remove(&entry.source);
         store.entries.insert(entry.source.clone(), entry);
         save_store_to_disk(store);
     });
@@ -187,11 +232,24 @@ pub fn set_credential(entry: CredentialEntry) {
 pub fn remove_credential(source: &str) -> bool {
     with_store(|store| {
         let removed = store.entries.remove(source).is_some();
-        if removed {
+        let marked = store.signed_out.insert(source.to_string());
+        if removed || marked {
             save_store_to_disk(store);
         }
-        removed
+        removed || marked
     })
+}
+
+pub fn clear_signed_out(source: &str) {
+    with_store(|store| {
+        if store.signed_out.remove(source) {
+            save_store_to_disk(store);
+        }
+    });
+}
+
+pub fn is_signed_out(source: &str) -> bool {
+    with_store(|store| store.signed_out.contains(source))
 }
 
 pub fn get_all_credentials() -> HashMap<String, CredentialEntry> {
@@ -577,6 +635,10 @@ pub fn harvest_all() -> HashMap<String, bool> {
         with_store(|store| {
             let mut changed = false;
             for (name, func) in harvesters {
+                if store.signed_out.contains(name) {
+                    results.insert(name.to_string(), false);
+                    continue;
+                }
                 if let Some(harvested) = func() {
                     let should_update = match store.entries.get(name) {
                         None => true,
@@ -613,6 +675,9 @@ pub fn harvest_all() -> HashMap<String, bool> {
 }
 
 pub async fn ensure_fresh_credential(source: &str) -> Option<CredentialEntry> {
+    if is_signed_out(source) {
+        return None;
+    }
     let mut entry = get_credential(source);
     if entry.is_none() {
         let _ = tokio::task::spawn_blocking(harvest_all).await;
@@ -1786,4 +1851,42 @@ pub async fn fetch_live_quotas_list() -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_store_deletes_removed_credentials_and_persists_signed_out() {
+        let dir =
+            std::env::temp_dir().join(format!("arunika_cred_signout_{}", arunika_contracts::paths::now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("local-cli-credentials.json");
+
+        let mut store = CredentialStore::default();
+        store.entries.insert(
+            "antigravity".to_string(),
+            CredentialEntry {
+                source: "antigravity".to_string(),
+                access_token: "tok_test_1".to_string(),
+                ..Default::default()
+            },
+        );
+        save_store_to_path(&path, &store);
+        assert!(load_store_from_path(&path).entries.contains_key("antigravity"));
+
+        store.entries.remove("antigravity");
+        store.signed_out.insert("antigravity".to_string());
+        save_store_to_path(&path, &store);
+
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(raw.get("antigravity").is_none());
+        let reloaded = load_store_from_path(&path);
+        assert!(!reloaded.entries.contains_key("antigravity"));
+        assert!(reloaded.signed_out.contains("antigravity"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1,10 +1,10 @@
 use super::config::{read_arunika_config, write_arunika_config};
 use crate::bridge::LOCAL_CLI_BRIDGE_PORT;
 use crate::cred_store::{
-    decode_jwt_payload, ensure_fresh_credential, fetch_all_quotas, fetch_live_quotas_list,
-    get_all_credentials, get_credential, get_oauth_status, harvest_all, refresh_credential_source,
-    register_local_cli_to_config, remove_credential, set_credential, start_oauth_session,
-    CredentialEntry,
+    clear_signed_out, decode_jwt_payload, ensure_fresh_credential, fetch_all_quotas,
+    fetch_live_quotas_list, get_all_credentials, get_credential, get_oauth_status, harvest_all,
+    refresh_credential_source, register_local_cli_to_config, remove_credential, set_credential,
+    start_oauth_session, CredentialEntry,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -936,13 +936,16 @@ pub async fn handle_local_cli_login(Json(body): Json<Value>) -> Response {
             .into_response();
         }
         "claude" | "codex" | "opencode-terminal" | "antigravity-cli" => {
-            let cmd_str = match target {
-                "claude" => "claude",
-                "codex" => "codex",
-                "opencode-terminal" => "opencode auth login",
-                "antigravity-cli" => "agy login",
-                _ => "cmd",
+            let (source_key, cmd_str) = match target {
+                "claude" => ("claude", "claude"),
+                "codex" => ("codex", "codex"),
+                "opencode-terminal" => ("opencode", "opencode auth login"),
+                "antigravity-cli" => ("antigravity", "agy login"),
+                _ => ("", "cmd"),
             };
+            if !source_key.is_empty() {
+                clear_signed_out(source_key);
+            }
             #[cfg(windows)]
             {
                 let _ = std::process::Command::new("cmd")
@@ -1095,6 +1098,7 @@ pub async fn handle_local_cli_signin(Json(body): Json<Value>) -> Response {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    clear_signed_out(&source);
     harvest_all();
     if let Some(c) = get_credential(&source) {
         if let Some(refreshed) = refresh_credential_source(&source, &c).await {
@@ -1180,6 +1184,9 @@ pub async fn handle_local_cli_refresh(Json(body): Json<Value>) -> Response {
         }
     }
 
+    if let Some(t) = target {
+        clear_signed_out(t);
+    }
     harvest_all();
     let creds = get_all_credentials();
     let mut results = serde_json::Map::new();
