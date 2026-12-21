@@ -470,7 +470,7 @@ impl KnowledgePage {
         let node_h = (46.0 * zoom).clamp(32.0, 64.0);
         let is_dragging = self.drag_origin.is_some();
 
-        let edge_segments: Vec<((f32, f32), (f32, f32), gpui_kit::Hsla, f32)> = self
+        let edge_segments: Vec<((f32, f32), (f32, f32), gpui_kit::Hsla, f32, bool)> = self
             .graph
             .edges
             .iter()
@@ -484,6 +484,7 @@ impl KnowledgePage {
                     .map(|s| s == e.source || s == e.target)
                     .unwrap_or(false);
                 let is_aff = affected_ids.contains(&e.source) || affected_ids.contains(&e.target);
+                let is_inferred = e.confidence == "inferred";
                 let (color, width) = if is_path {
                     (cx.theme().success, 2.4)
                 } else if is_sel {
@@ -493,7 +494,7 @@ impl KnowledgePage {
                 } else {
                     (cx.theme().border.opacity(0.8), 1.0)
                 };
-                Some((p0, p1, color, width))
+                Some((p0, p1, color, width, is_inferred))
             })
             .collect();
 
@@ -766,10 +767,26 @@ impl KnowledgePage {
                                     move |_, bounds, window, _| {
                                         let ox = bounds.origin.x.as_f32();
                                         let oy = bounds.origin.y.as_f32();
-                                        for (p0, p1, color, width) in &edge_segments {
+                                        for (p0, p1, color, width, is_inferred) in &edge_segments {
                                             let mut pb = PathBuilder::stroke(px(*width));
-                                            pb.move_to(point(px(ox + p0.0), px(oy + p0.1)));
-                                            pb.line_to(point(px(ox + p1.0), px(oy + p1.1)));
+                                            if *is_inferred {
+                                                let dx = p1.0 - p0.0;
+                                                let dy = p1.1 - p0.1;
+                                                let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+                                                let step = 10.0_f32;
+                                                let dash = 5.0_f32;
+                                                let mut d = 0.0_f32;
+                                                while d < dist {
+                                                    let t0 = d / dist;
+                                                    let t1 = (d + dash).min(dist) / dist;
+                                                    pb.move_to(point(px(ox + p0.0 + dx * t0), px(oy + p0.1 + dy * t0)));
+                                                    pb.line_to(point(px(ox + p0.0 + dx * t1), px(oy + p0.1 + dy * t1)));
+                                                    d += step;
+                                                }
+                                            } else {
+                                                pb.move_to(point(px(ox + p0.0), px(oy + p0.1)));
+                                                pb.line_to(point(px(ox + p1.0), px(oy + p1.1)));
+                                            }
                                             if let Ok(path) = pb.build() {
                                                 window.paint_path(path, *color);
                                             }
@@ -796,9 +813,9 @@ impl KnowledgePage {
                                 };
                                 let nid = node.id.clone();
                                 let short_label: SharedString = node
-                                    .label
+                                    .effective_label()
                                     .chars()
-                                    .take(24)
+                                    .take(28)
                                     .collect::<String>()
                                     .into();
                                 let kind_badge = node.kind.clone();
@@ -963,6 +980,35 @@ impl KnowledgePage {
                                 )
                                 .to_string(),
                             ),
+                    )
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .px_2p5()
+                            .py_2()
+                            .rounded_lg()
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_size(px(10.5))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "Solid = extracted · Dashed = inferred · algo: {}",
+                                if self.graph.meta.cluster_algo.is_empty() {
+                                    "folder"
+                                } else {
+                                    &self.graph.meta.cluster_algo
+                                }
+                            ))
+                            .child("Origin: parser / resolver / llm / manual")
+                            .child(format!(
+                                "Orphans: {} ({}%) · Ambiguous: {} · Truncated: {}",
+                                self.graph.meta.orphan_count,
+                                self.graph.meta.orphan_pct,
+                                self.graph.meta.ambiguous_calls,
+                                self.graph.meta.truncated
+                            )),
                     );
 
                 if let Some(node) = selected_node {
@@ -1072,12 +1118,12 @@ impl KnowledgePage {
                                         .map(|n| n.label.clone())
                                         .unwrap_or_else(|| e.source.clone());
                                     let rel = relation_label(&e.kind);
+                                    let conf_tag = format!("{} · {}", e.confidence, e.origin);
+                                    let ev_text = e.evidence.clone();
                                     div()
                                         .id(("kg-in", ix))
-                                        .h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap_2()
+                                        .v_flex()
+                                        .gap_1()
                                         .px_2p5()
                                         .py_1p5()
                                         .rounded_lg()
@@ -1092,23 +1138,40 @@ impl KnowledgePage {
                                         }))
                                         .child(
                                             div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(11.))
-                                                .text_color(cx.theme().foreground)
-                                                .child(label),
+                                                .h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_size(px(11.))
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(label),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .px_2()
+                                                        .py_0p5()
+                                                        .rounded_full()
+                                                        .bg(cx.theme().secondary)
+                                                        .text_size(px(10.))
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(rel),
+                                                ),
                                         )
                                         .child(
                                             div()
-                                                .flex_shrink_0()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_full()
-                                                .bg(cx.theme().secondary)
-                                                .text_size(px(10.))
+                                                .text_size(px(9.5))
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child(rel),
+                                                .truncate()
+                                                .child(match ev_text {
+                                                    Some(ev) if !ev.is_empty() => format!("{conf_tag} · \"{ev}\""),
+                                                    _ => conf_tag,
+                                                }),
                                         )
                                 })),
                         )
