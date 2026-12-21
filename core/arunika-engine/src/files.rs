@@ -2260,7 +2260,7 @@ pub(crate) fn revert_file_at(
     let baseline_file = baseline_root.join(&file_rel);
     let new_marker = baseline_root.join(format!("{}.__new__", file_rel));
     let is_valid_baseline = contains_path(&baseline_root, &baseline_file);
-    let bak_file = base_dir.join(format!("{}.bak", file_rel));
+    let is_binary = is_binary_doc_ext(&target_file);
 
     let is_empty_baseline = is_valid_baseline
         && baseline_file.exists()
@@ -2271,23 +2271,19 @@ pub(crate) fn revert_file_at(
         }
         let _ = std::fs::remove_file(&new_marker);
         let _ = std::fs::remove_file(&baseline_file);
-        if bak_file.exists() {
-            let _ = std::fs::remove_file(&bak_file);
-        }
         remove_document_change(&file_rel);
+        record_history_event(base_dir, &file_rel, "revert", false, None, None, None);
         crate::session::message::emit_event(
             &base_dir.to_string_lossy(),
             "file.edited",
-            json!({ "file": file_rel, "reverted": true, "deleted": true }),
+            json!({ "file": file_rel, "reverted": true, "deleted": true, "origin": "revert" }),
         );
         return (file_rel, true);
     }
 
     let restored_bytes = if is_valid_baseline && baseline_file.exists() {
         std::fs::read(&baseline_file).ok()
-    } else if bak_file.exists() {
-        std::fs::read(&bak_file).ok()
-    } else {
+    } else if !is_binary {
         let store = DOCUMENT_CHANGES.get_or_init(|| Mutex::new(HashMap::new()));
         let before_from_store = if let Ok(lock) = store.lock() {
             lock.get(&file_rel)
@@ -2296,17 +2292,16 @@ pub(crate) fn revert_file_at(
         } else {
             None
         };
-        before_from_store.or_else(|| {
-            if !is_binary_doc_ext(&target_file) {
-                fallback_before.map(|s| s.as_bytes().to_vec())
-            } else {
-                None
-            }
-        })
+        before_from_store.or_else(|| fallback_before.map(|s| s.as_bytes().to_vec()))
+    } else {
+        None
     };
 
     if let Some(bytes) = restored_bytes {
         if contains_path(base_dir, &target_file) {
+            if let Some(parent) = target_file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
             let _ = std::fs::write(&target_file, &bytes);
             if is_valid_baseline && !baseline_file.exists() {
                 if let Some(parent) = baseline_file.parent() {
@@ -2315,14 +2310,20 @@ pub(crate) fn revert_file_at(
                 let _ = std::fs::write(&baseline_file, &bytes);
             }
         }
-        if bak_file.exists() {
-            let _ = std::fs::remove_file(&bak_file);
-        }
         remove_document_change(&file_rel);
+        record_history_event(
+            base_dir,
+            &file_rel,
+            "revert",
+            false,
+            None,
+            Some(&bytes),
+            None,
+        );
         crate::session::message::emit_event(
             &base_dir.to_string_lossy(),
             "file.edited",
-            json!({ "file": file_rel, "reverted": true }),
+            json!({ "file": file_rel, "reverted": true, "origin": "revert" }),
         );
     } else {
         remove_document_change(&file_rel);
@@ -2376,31 +2377,27 @@ pub(crate) fn accept_file_at(
     if !is_binary_doc_ext(&target_file) {
         if let Some(content) = optional_content {
             if !content.is_empty() && contains_path(base_dir, &target_file) {
+                if let Some(parent) = target_file.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
                 let _ = std::fs::write(&target_file, content);
             }
         }
     }
 
-    let baseline_root = base_dir.join(".arunika").join("baseline");
-    let baseline_file = baseline_root.join(&file_rel);
-    let new_marker = baseline_root.join(format!("{}.__new__", file_rel));
-    if contains_path(&baseline_root, &baseline_file) {
-        let _ = std::fs::remove_file(&new_marker);
-        if target_file.exists() {
-            if let Some(parent) = baseline_file.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::copy(&target_file, &baseline_file);
-        } else if baseline_file.exists() {
-            let _ = std::fs::remove_file(&baseline_file);
-        }
-    }
-    let bak_file = base_dir.join(format!("{}.bak", file_rel));
-    if bak_file.exists() {
-        let _ = std::fs::remove_file(&bak_file);
-    }
-    remove_document_change(&file_rel);
-    file_rel
+    let outcome = checkpoint_file_at(base_dir, &file_rel, "accept", None, None, None);
+    crate::session::message::emit_event(
+        &base_dir.to_string_lossy(),
+        "file.edited",
+        json!({
+            "file": outcome.path,
+            "origin": "accept",
+            "checkpointed": outcome.checkpointed,
+            "had_pending_agent_change": outcome.had_pending_agent_change,
+            "undo_snapshot": outcome.undo_snapshot
+        }),
+    );
+    outcome.path
 }
 
 async fn handle_accept(
