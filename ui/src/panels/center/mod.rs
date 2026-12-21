@@ -14,7 +14,9 @@ use crate::viewers::word::WordViewer;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::label::Label;
 use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
+use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
@@ -906,12 +908,10 @@ impl Render for CenterPanel {
                         )
                         .when_some(badge, |d, b| {
                             d.child(
-                                div()
-                                    .px_2()
-                                    .py(px(1.))
-                                    .rounded_md()
-                                    .bg(cx.theme().secondary)
-                                    .text_color(cx.theme().secondary_foreground)
+                                Tag::secondary()
+                                    .small()
+                                    .rounded_full()
+                                    .text_size(px(11.))
                                     .child(b),
                             )
                         }),
@@ -1052,35 +1052,30 @@ impl Render for CenterPanel {
                                                     .items_center()
                                                     .gap_2()
                                                     .child(
-                                                        div()
+                                                        Label::new(tab.title.clone())
                                                             .text_xs()
                                                             .font_semibold()
-                                                            .text_color(cx.theme().foreground)
-                                                            .child(tab.title.clone()),
+                                                            .text_color(cx.theme().foreground),
                                                     )
+                                                    .child(if is_new {
+                                                        Tag::secondary()
+                                                    } else {
+                                                        Tag::primary()
+                                                    }
+                                                    .small()
+                                                    .w(px(18.))
+                                                    .h(px(18.))
+                                                    .px_0()
+                                                    .py_0()
+                                                    .justify_center()
+                                                    .rounded_full()
+                                                    .text_size(px(11.))
+                                                    .child(if is_new { "N" } else { "M" }))
                                                     .child(
-                                                        div()
-                                                            .px_1()
-                                                            .rounded_sm()
-                                                            .bg(if is_new {
-                                                                cx.theme().secondary
-                                                            } else {
-                                                                cx.theme().primary
-                                                            })
-                                                            .text_size(px(11.))
-                                                            .text_color(if is_new {
-                                                                cx.theme().foreground
-                                                            } else {
-                                                                cx.theme().primary_foreground
-                                                            })
-                                                            .child(if is_new { "N" } else { "M" }),
-                                                    )
-                                                    .child(
-                                                        div()
+                                                        Label::new(format!("{} {}", added_str, del_str))
                                                             .text_size(px(11.))
                                                             .font_features(tabular_nums())
-                                                            .text_color(cx.theme().secondary_foreground)
-                                                            .child(format!("{} {}", added_str, del_str)),
+                                                            .text_color(cx.theme().secondary_foreground),
                                                     ),
                                             )
                                             .child(
