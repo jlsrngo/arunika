@@ -1526,7 +1526,8 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(panel.read(cx).tabs.len(), 2);
 
-            let pos = window.find(("ctab", 0usize)).bounds().center();
+            let close_bounds = window.find(("ctab-x", 0usize)).bounds();
+            let pos = gpui_kit::point(close_bounds.left() - px(16.), close_bounds.center().y);
             let _ = window.dispatch_event(
                 PlatformInput::MouseDown(MouseDownEvent {
                     button: MouseButton::Middle,

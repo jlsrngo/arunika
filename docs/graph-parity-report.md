@@ -35,6 +35,7 @@ Platform verifikasi: Windows (PowerShell 5.1, `cargo test` profil debug)
 | `275583dd` | `feat(engine): debounce graph refresh on file watch/open and expose graph config/export routes (Item 6, Item 10)` |
 | `49f3c980` | `feat(ui): render inferred dashed edges, origin/evidence metadata, and health stats in Knowledge graph (Item 10)` |
 | `de8ee0ba` | `fix(ui): resolve center discard borrow and complete Knowledge outgoing metadata and HTML export button (Item 10)` |
+| `2b0deae8` | `feat(graph): add Tier 2 grammars, mixes_in edges, in-place refresh triggers, and semantic LLM UI/API` |
 
 ## 3. Metrik Sebelum → Sesudah
 
@@ -89,7 +90,7 @@ Platform verifikasi: Windows (PowerShell 5.1, `cargo test` profil debug)
 | `cargo test -p arunika-llm-runtime --lib graph_context_tests` | **1 passed, 0 failed** |
 | `cargo test -p arunika-engine --lib graph_api::` | **1 passed, 0 failed** |
 | `cargo test -p arunika-engine --lib session::watcher::` | **1 passed, 0 failed** |
-| `cargo test -p arunika-ui --lib --no-default-features --features no-engine` | **61 passed, 1 failed** (kegagalan pra-eksis pada `panels::center::tests::middle_click_on_tab_closes_only_target_tab` dari `52f0493d`, di luar cakupan graph) |
+| `cargo test -p arunika-ui --lib --no-default-features --features no-engine` | **62 passed, 0 failed** |
 
 Catatan lingkungan: pengujian dilakukan di Windows, bukan Linux (tidak ada kendala GTK). Full `cargo test --workspace` tidak dijalankan sesuai aturan pengujian terfokus per crate.
 
@@ -119,6 +120,5 @@ Catatan lingkungan: pengujian dilakukan di Windows, bukan Linux (tidak ada kenda
 - **Yang sengaja tidak diadopsi dari Graphify:** server MCP lokal/hosted, instalasi skill/hook untuk asisten lain, transkripsi audio/video, introspeksi PostgreSQL, Terraform, dan Leiden penuh (diganti Louvain + pemecahan komponen terhubung). Alasan: di luar fungsi dasar atau Arunika sudah memanggil tool secara in-process.
 
 ## 8. Butir yang Sebagian / Dilewati beserta Penyebabnya
-Seluruh tindak lanjut sebelumnya (grammar Tier 2, pemisahan relasi `mixes_in`, trigger refresh watcher edit in-place / write / UI Save, serta rute LLM semantik + toggle/pratinjau UI Pengaturan Ruang Kerja) **telah diselesaikan** pada commit tindak lanjut di branch `feat/graph-parity`.
+Seluruh tindak lanjut sebelumnya (grammar Tier 2, pemisahan relasi `mixes_in`, trigger refresh watcher edit in-place / write / UI Save, rute LLM semantik + toggle/pratinjau UI Pengaturan Ruang Kerja, serta tes UI `panels::center::tests::middle_click_on_tab_closes_only_target_tab`) **telah diselesaikan** di branch `feat/graph-parity`.
 Sisa yang belum terukur: kualitas ekstraksi LLM nyata dengan API key aktif, benchmark build `--release` (waktu bersih & ukuran binary sebelum vs sesudah `tree-sitter`), dan pengujian skala 1000–5000 berkas nyata.
-Temuan di luar cakupan: tes pra-eksis `panels::center::tests::middle_click_on_tab_closes_only_target_tab` (dari `52f0493d`) gagal karena selector `NamedInteger("ctab", 0)` terdaftar sebagai nested path, bukan leaf ID.
