@@ -7,6 +7,7 @@ use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -39,6 +40,7 @@ pub struct HistoryPage {
     rename_input: Entity<InputState>,
     confirm_delete_all: bool,
     confirm_delete_empty: bool,
+    deleting: bool,
     banner: Option<(bool, SharedString)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -67,6 +69,7 @@ impl HistoryPage {
             rename_input,
             confirm_delete_all: false,
             confirm_delete_empty: false,
+            deleting: false,
             banner: None,
             _subscriptions: vec![search_sub],
         };
@@ -182,19 +185,20 @@ impl HistoryPage {
     }
 
     fn delete_all_sessions(&mut self, cx: &mut Context<Self>) {
+        if self.deleting {
+            return;
+        }
+        self.deleting = true;
+        cx.notify();
         let eng = self.engine.clone();
         let ids: Vec<String> = self.sessions.iter().map(|s| s.id.clone()).collect();
-        let rx = self.engine.spawn_blocking(move || {
-            let mut removed = 0usize;
-            for sid in ids {
-                eng.engine().delete_session(&sid);
-                removed += 1;
-            }
-            removed
-        });
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().delete_sessions(&ids));
         cx.spawn(async move |this, cx| {
             let removed = rx.await.unwrap_or(0);
             let _ = this.update(cx, |page, cx| {
+                page.deleting = false;
                 page.confirm_delete_all = false;
                 page.confirm_delete_empty = false;
                 page.banner = Some((true, format!("Deleted {} sessions.", removed).into()));
@@ -205,6 +209,11 @@ impl HistoryPage {
     }
 
     fn delete_empty_sessions(&mut self, cx: &mut Context<Self>) {
+        if self.deleting {
+            return;
+        }
+        self.deleting = true;
+        cx.notify();
         let eng = self.engine.clone();
         let ids: Vec<String> = self
             .sessions
@@ -212,17 +221,13 @@ impl HistoryPage {
             .filter(|s| s.message_count == 0)
             .map(|s| s.id.clone())
             .collect();
-        let rx = self.engine.spawn_blocking(move || {
-            let mut removed = 0usize;
-            for sid in ids {
-                eng.engine().delete_session(&sid);
-                removed += 1;
-            }
-            removed
-        });
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().delete_sessions(&ids));
         cx.spawn(async move |this, cx| {
             let removed = rx.await.unwrap_or(0);
             let _ = this.update(cx, |page, cx| {
+                page.deleting = false;
                 page.confirm_delete_empty = false;
                 page.banner = Some((true, format!("Deleted {} empty sessions.", removed).into()));
                 page.refresh(cx);
@@ -383,6 +388,7 @@ impl Render for HistoryPage {
                                         .label("Cancel")
                                         .ghost()
                                         .small()
+                                        .disabled(self.deleting)
                                         .rounded(ButtonRounded::Size(px(999.)))
                                         .px_3p5()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -392,9 +398,14 @@ impl Render for HistoryPage {
                                 )
                                 .child(
                                     Button::new("hist-delete-all-confirm")
-                                        .label("Confirm Delete All")
+                                        .label(if self.deleting {
+                                            "Deleting..."
+                                        } else {
+                                            "Confirm Delete All"
+                                        })
                                         .danger()
                                         .small()
+                                        .disabled(self.deleting)
                                         .rounded(ButtonRounded::Size(px(999.)))
                                         .px_3p5()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -434,6 +445,7 @@ impl Render for HistoryPage {
                                         .label("Cancel")
                                         .ghost()
                                         .small()
+                                        .disabled(self.deleting)
                                         .rounded(ButtonRounded::Size(px(999.)))
                                         .px_3p5()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -443,9 +455,14 @@ impl Render for HistoryPage {
                                 )
                                 .child(
                                     Button::new("hist-delete-empty-confirm")
-                                        .label("Confirm Delete Empty")
+                                        .label(if self.deleting {
+                                            "Deleting..."
+                                        } else {
+                                            "Confirm Delete Empty"
+                                        })
                                         .danger()
                                         .small()
+                                        .disabled(self.deleting)
                                         .rounded(ButtonRounded::Size(px(999.)))
                                         .px_3p5()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -910,5 +927,108 @@ impl Render for HistoryPage {
                     }),
                 ),
             )
+    }
+}
+
+#[cfg(all(test, feature = "engine", not(feature = "no-engine")))]
+mod tests {
+    use super::HistoryPage;
+    use crate::engine_bridge::EngineBridge;
+    use crate::theme::apply_arunika_theme;
+    use arunika_engine::api::CreateSessionOptions;
+    use gpui_kit::test::{TestAppContextExt, TestWindowExt};
+    use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+    use serde_json::json;
+
+    #[gpui_kit::test]
+    async fn confirm_delete_empty_button_clicks_and_removes_empty_sessions(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let bridge = EngineBridge::in_memory();
+        let mut empty_ids = Vec::new();
+        for i in 0..3 {
+            let s = bridge.engine().create_session(CreateSessionOptions {
+                title: Some(format!("Empty {i}")),
+                ..Default::default()
+            });
+            empty_ids.push(s["id"].as_str().unwrap().to_string());
+        }
+        let active = bridge.engine().create_session(CreateSessionOptions {
+            title: Some("Active".to_string()),
+            ..Default::default()
+        });
+        let active_id = active["id"].as_str().unwrap().to_string();
+        bridge.engine().session_state.with_store(|store| {
+            store.messages.insert(
+                active_id.clone(),
+                vec![json!({
+                    "info": { "id": "msg_1", "role": "user", "sessionID": active_id },
+                    "parts": [{ "type": "text", "text": "hello" }]
+                })],
+            );
+        });
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::base::set_popups_beyond_window(false, cx);
+            apply_arunika_theme(cx);
+        });
+
+        let (handle, page) = cx
+            .update(|cx| {
+                let b = bridge.clone();
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(1024.), px(720.)),
+                        ))),
+                        ..Default::default()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| {
+                            let p = HistoryPage::new(b, window, cx);
+                            p.refresh(cx);
+                            p
+                        })
+                    },
+                )
+            })
+            .await
+            .expect("open history window");
+
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_secs(2),
+            |_, cx| page.read(cx).sessions.len() == 4,
+        )
+        .await;
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("hist-delete-empty-req", cx);
+            window.render_frame(cx);
+            assert!(page.read(cx).confirm_delete_empty);
+            window.click("hist-delete-empty-confirm", cx);
+        })
+        .unwrap();
+
+        cx.wait_for(
+            handle.into(),
+            std::time::Duration::from_secs(2),
+            |_, cx| {
+                !page.read(cx).confirm_delete_empty
+                    && !page.read(cx).deleting
+                    && page.read(cx).sessions.len() == 1
+            },
+        )
+        .await;
+
+        for id in &empty_ids {
+            assert!(bridge.engine().get_session(id).is_none());
+        }
+        assert!(bridge.engine().get_session(&active_id).is_some());
     }
 }

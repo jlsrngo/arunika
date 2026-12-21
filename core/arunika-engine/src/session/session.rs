@@ -202,6 +202,11 @@ impl EngineSessionState {
             .unwrap_or_default()
     }
 
+    #[cfg(test)]
+    pub fn flushed_save_version(&self) -> u64 {
+        self.flushed_version.load(Ordering::SeqCst)
+    }
+
     pub fn session_ancestor_ids(&self, session_id: &str) -> Vec<String> {
         self.with_store(|store| {
             let mut ancestors = Vec::new();

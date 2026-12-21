@@ -262,6 +262,29 @@ impl EngineRuntime {
         });
     }
 
+    pub fn delete_sessions(&self, session_ids: &[String]) -> usize {
+        if session_ids.is_empty() {
+            return 0;
+        }
+        for sid in session_ids {
+            self.permissions.clear_session_rules(sid);
+        }
+        self.session_state.with_store(|store| {
+            let mut removed = 0usize;
+            for sid in session_ids {
+                let had_sess = store.sessions.remove(sid).is_some();
+                let had_msgs = store.messages.remove(sid).is_some();
+                if had_sess || had_msgs {
+                    removed += 1;
+                }
+            }
+            if removed > 0 {
+                self.session_state.save_store(store);
+            }
+            removed
+        })
+    }
+
     pub fn fork_session(&self, session_id: &str, message_id: Option<&str>) -> Option<Value> {
         self.session_state.with_store(|store| {
             let orig = store.sessions.get(session_id).cloned()?;
@@ -883,6 +906,53 @@ mod tests {
 
         rt.delete_session(&sid);
         assert!(rt.get_session(&sid).is_none());
+    }
+
+    #[test]
+    fn delete_sessions_batches_removal_into_single_store_save() {
+        let store_path =
+            std::env::temp_dir().join(format!("arunika_batch_delete_{}.json", now_ms()));
+        let _ = std::fs::remove_file(&store_path);
+        let session_state =
+            std::sync::Arc::new(crate::session::session::EngineSessionState::with_store_file(
+                store_path.clone(),
+            ));
+        let rt = EngineRuntime::with_state(session_state.clone());
+
+        let mut ids = Vec::new();
+        for i in 0..10 {
+            let s = rt.create_session(CreateSessionOptions {
+                title: Some(format!("Empty {i}")),
+                ..Default::default()
+            });
+            ids.push(s["id"].as_str().unwrap().to_string());
+        }
+        let keep = rt.create_session(CreateSessionOptions {
+            title: Some("Keep".to_string()),
+            ..Default::default()
+        });
+        let keep_id = keep["id"].as_str().unwrap().to_string();
+
+        let saves_before = session_state.flushed_save_version();
+        let removed = rt.delete_sessions(&ids);
+        let saves_after = session_state.flushed_save_version();
+
+        assert_eq!(removed, 10);
+        assert_eq!(saves_after - saves_before, 1);
+        for id in &ids {
+            assert!(rt.get_session(id).is_none());
+        }
+        assert!(rt.get_session(&keep_id).is_some());
+
+        let removed_again = rt.delete_sessions(&ids);
+        assert_eq!(removed_again, 0);
+        assert_eq!(session_state.flushed_save_version(), saves_after);
+
+        let _ = std::fs::remove_file(&store_path);
+        let _ = std::fs::remove_file(store_path.with_file_name(format!(
+            "{}.bak",
+            store_path.file_name().unwrap().to_string_lossy()
+        )));
     }
 
     #[test]

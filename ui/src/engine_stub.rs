@@ -219,6 +219,9 @@ impl EngineRuntime {
         })
     }
     pub fn delete_session(&self, _id: &str) {}
+    pub fn delete_sessions(&self, _ids: &[String]) -> usize {
+        0
+    }
     pub fn rename_session(&self, id: &str, title: &str) -> Option<Value> {
         Some(json!({ "id": id, "title": title }))
     }
