@@ -298,7 +298,7 @@ fn embedded_image_media_passes_through_xlsx_roundtrip() {
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(eng.model.embedded_images.len(), 1);
     assert_eq!(eng.model.embedded_images[0].media_ext, "png");
-    assert_eq!(eng.model.embedded_images[0].bytes, png_bytes);
+    assert_eq!(eng.model.embedded_images[0].bytes.as_ref(), png_bytes.as_slice());
 
     let rt = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
     let mut arch = zip::ZipArchive::new(std::io::Cursor::new(rt)).unwrap();
@@ -435,4 +435,39 @@ fn pivot_table_and_cache_pass_through_with_refresh_on_load() {
     let mut s1_rels = String::new();
     arch.by_name("xl/worksheets/_rels/sheet1.xml.rels").unwrap().read_to_string(&mut s1_rels).unwrap();
     assert!(s1_rels.contains("relationships/pivotTable"));
+}
+
+#[test]
+fn arc_heavy_blobs_share_allocations_on_clone_and_zip_bomb_is_rejected() {
+    use std::io::Write;
+    let mut eng = GridEngine::new("Heavy", 5, 3);
+    eng.model.vba_project_bin = Some(std::sync::Arc::from(vec![1u8; 4096]));
+    eng.model.theme_xml = Some(std::sync::Arc::from("<a:theme/>"));
+    let cloned = eng.model.clone();
+    assert!(std::sync::Arc::ptr_eq(
+        eng.model.vba_project_bin.as_ref().unwrap(),
+        cloned.vba_project_bin.as_ref().unwrap()
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        eng.model.theme_xml.as_ref().unwrap(),
+        cloned.theme_xml.as_ref().unwrap()
+    ));
+
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::FileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .large_file(true);
+        z.start_file("xl/workbook.xml", opts).unwrap();
+        z.write_all(b"<workbook><sheets><sheet name=\"S1\" sheetId=\"1\"/></sheets></workbook>").unwrap();
+        z.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+        let chunk = vec![b' '; 1024 * 1024];
+        for _ in 0..65 {
+            z.write_all(&chunk).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let err = import_xlsx_bytes_with_warnings(&buf.into_inner()).unwrap_err();
+    assert!(err.contains("exceeds safe size limit"), "got: {err}");
 }

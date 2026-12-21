@@ -5,6 +5,7 @@ use crate::style::{CellStyle, CondFormat};
 use crate::value::GridValue;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridConfig {
@@ -83,7 +84,7 @@ pub struct GridChart {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawZipPart {
     pub path: String,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<[u8]>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +99,7 @@ pub struct PivotPackage {
 pub struct EmbeddedImage {
     pub anchor_xml: String,
     pub media_ext: String,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<[u8]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,15 +166,15 @@ pub struct GridModel {
     #[serde(default)]
     pub data_table_formulas: BTreeMap<CellRef, String>,
     #[serde(default)]
-    pub theme_xml: Option<String>,
+    pub theme_xml: Option<Arc<str>>,
     #[serde(default)]
-    pub vba_project_bin: Option<Vec<u8>>,
+    pub vba_project_bin: Option<Arc<[u8]>>,
     #[serde(default)]
     pub workbook_code_name: Option<String>,
     #[serde(default)]
     pub sheet_code_name: Option<String>,
     #[serde(default)]
-    pub pivot_package: Option<PivotPackage>,
+    pub pivot_package: Option<Arc<PivotPackage>>,
     #[serde(default)]
     pub spill_sources: BTreeMap<CellRef, RangeRef>,
     pub config: GridConfig,

@@ -10,8 +10,37 @@ use crate::style::{
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write};
+use std::sync::Arc;
 use zip::write::FileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+const MAX_ZIP_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+
+fn validate_zip_uncompressed_limit(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<(), String> {
+    let mut total: u64 = 0;
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("[CHECK] invalid xlsx entry: {e}"))?;
+        let sz = entry.size();
+        if sz > MAX_ZIP_ENTRY_BYTES {
+            return Err(format!(
+                "[CHECK] xlsx entry `{}` exceeds safe size limit ({} bytes)",
+                entry.name(),
+                MAX_ZIP_ENTRY_BYTES
+            ));
+        }
+        total = total.saturating_add(sz);
+        if total > MAX_ZIP_TOTAL_BYTES {
+            return Err(format!(
+                "[CHECK] xlsx archive exceeds safe uncompressed size limit ({} bytes)",
+                MAX_ZIP_TOTAL_BYTES
+            ));
+        }
+    }
+    Ok(())
+}
 
 fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -1340,9 +1369,12 @@ fn extract_tag_inner<'a>(xml: &'a str, tag_name: &str) -> Option<&'a str> {
 }
 
 fn read_zip_text(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
-    let mut file = archive.by_name(name).ok()?;
+    let file = archive.by_name(name).ok()?;
     let mut s = String::new();
-    file.read_to_string(&mut s).ok()?;
+    let n = file.take(MAX_ZIP_ENTRY_BYTES + 1).read_to_string(&mut s).ok()?;
+    if n as u64 > MAX_ZIP_ENTRY_BYTES {
+        return None;
+    }
     Some(s)
 }
 
@@ -1901,9 +1933,12 @@ fn parse_chart_xml(
 }
 
 fn read_zip_bytes(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<Vec<u8>> {
-    let mut file = archive.by_name(name).ok()?;
+    let file = archive.by_name(name).ok()?;
     let mut buf = Vec::new();
-    file.read_to_end(&mut buf).ok()?;
+    let n = file.take(MAX_ZIP_ENTRY_BYTES + 1).read_to_end(&mut buf).ok()?;
+    if n as u64 > MAX_ZIP_ENTRY_BYTES {
+        return None;
+    }
     Some(buf)
 }
 
@@ -1994,7 +2029,7 @@ fn load_images_from_drawings(
                 images.push(EmbeddedImage {
                     anchor_xml,
                     media_ext,
-                    bytes,
+                    bytes: Arc::from(bytes),
                 });
             }
         }
@@ -3042,7 +3077,10 @@ fn load_pivot_package(
             } else {
                 raw
             };
-            parts.push(RawZipPart { path, bytes });
+            parts.push(RawZipPart {
+                path,
+                bytes: Arc::from(bytes),
+            });
         }
     }
     let workbook_pivot_caches_xml = workbook_xml.find("<pivotCaches").and_then(|start| {
@@ -3100,6 +3138,7 @@ fn detect_xlsx_loss_warnings(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Vec<Str
 pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<String>), String> {
     let cursor = Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor).map_err(|e| format!("[CHECK] invalid xlsx zip: {e}"))?;
+    validate_zip_uncompressed_limit(&mut archive)?;
 
     let workbook_xml = read_zip_text(&mut archive, "xl/workbook.xml")
         .ok_or_else(|| "[CHECK] missing xl/workbook.xml".to_string())?;
@@ -3152,10 +3191,10 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
 
     let mut eng = GridEngine::new(&sheet_entries[0].0, 20, 8);
     eng.model.hidden = sheet_entries[0].1;
-    eng.model.theme_xml = theme_xml;
-    eng.model.vba_project_bin = vba_project_bin;
+    eng.model.theme_xml = theme_xml.map(Arc::from);
+    eng.model.vba_project_bin = vba_project_bin.map(Arc::from);
     eng.model.workbook_code_name = workbook_code_name;
-    eng.model.pivot_package = pivot_package;
+    eng.model.pivot_package = pivot_package.map(Arc::new);
     if let Some((pa, pt)) = print_defs.get(&0) {
         eng.model.print_area = pa.clone();
         eng.model.print_titles = pt.clone();
