@@ -315,4 +315,32 @@ mod tests {
         assert_eq!(st.border_color_hex.as_deref(), Some("112233"));
         assert_eq!(st.align, Some(TextAlign::Right));
     }
+
+    #[test]
+    fn topo_recalculate_converges_reverse_chain_ranges_and_detects_cycles() {
+        let mut eng = GridEngine::new("Topo", 10, 4);
+        eng.model.formulas.insert(CellRef::new(0, 0), "B1+1".to_string());
+        eng.model.formulas.insert(CellRef::new(0, 1), "C1+1".to_string());
+        eng.model.formulas.insert(CellRef::new(0, 2), "D1+1".to_string());
+        eng.model.formulas.insert(CellRef::new(0, 3), "E1+1".to_string());
+        eng.model.formulas.insert(CellRef::new(0, 4), "F1+1".to_string());
+        eng.model.cells.set(CellRef::new(0, 5), GridValue::Number(10.0));
+        eng.model.recalculate();
+        assert_eq!(eng.get_cell(CellRef::new(0, 0)), GridValue::Number(15.0));
+
+        let mut rng_eng = GridEngine::new("RangeTopo", 6, 4);
+        rng_eng.model.formulas.insert(CellRef::new(0, 0), "SUM(B1:B3)".to_string());
+        rng_eng.model.formulas.insert(CellRef::new(1, 1), "C2*2".to_string());
+        rng_eng.model.cells.set(CellRef::new(1, 2), GridValue::Number(5.0));
+        rng_eng.model.cells.set(CellRef::new(0, 1), GridValue::Number(3.0));
+        rng_eng.model.recalculate();
+        assert_eq!(rng_eng.get_cell(CellRef::new(0, 0)), GridValue::Number(13.0));
+
+        let mut cyc = GridEngine::new("Cycle", 4, 2);
+        cyc.model.formulas.insert(CellRef::new(0, 0), "B1+1".to_string());
+        cyc.model.formulas.insert(CellRef::new(0, 1), "A1+1".to_string());
+        cyc.model.recalculate();
+        assert_eq!(cyc.get_cell(CellRef::new(0, 0)).as_display_string(), "#CIRC!");
+        assert_eq!(cyc.get_cell(CellRef::new(0, 1)).as_display_string(), "#CIRC!");
+    }
 }

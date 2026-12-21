@@ -344,12 +344,17 @@ impl GridModel {
     }
 
     pub fn recalculate(&mut self) {
-        let keys: Vec<CellRef> = self.formulas.keys().copied().collect();
-        for addr in keys {
+        let (order, cycles) = crate::calc::topo_sort_formulas(self);
+        for addr in order {
             if let Some(expr) = self.formulas.get(&addr).cloned() {
                 let evaluated = eval_formula_array(self, &expr);
                 self.apply_eval_result(addr, evaluated);
             }
+        }
+        for addr in cycles {
+            self.clear_spill_from(addr);
+            self.cells
+                .set(addr, GridValue::Text(Arc::from("#CIRC!")));
         }
     }
 

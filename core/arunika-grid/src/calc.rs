@@ -2217,3 +2217,126 @@ pub fn eval_formula_in_workbook(
         Err(err) => GridValue::Text(Arc::from(err)),
     }
 }
+
+fn collect_formula_deps(expr: &str, model: &GridModel) -> (Vec<CellRef>, Vec<RangeRef>) {
+    let Ok(tokens) = tokenize(expr) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut cells = Vec::new();
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let prev_bang = i > 0 && tokens[i - 1] == Tok::Bang;
+        match &tokens[i] {
+            Tok::Ident(name) => {
+                if i + 1 < tokens.len() && tokens[i + 1] == Tok::LParen {
+                    i += 1;
+                    continue;
+                }
+                if i + 1 < tokens.len() && tokens[i + 1] == Tok::Bang {
+                    i += 2;
+                    continue;
+                }
+                if prev_bang {
+                    i += 1;
+                    continue;
+                }
+                if i + 2 < tokens.len() && tokens[i + 1] == Tok::Colon {
+                    if let Tok::Ident(end_name) = &tokens[i + 2] {
+                        let start_clean = name.replace('$', "");
+                        let end_clean = end_name.replace('$', "");
+                        if let Some(r) = RangeRef::parse(&format!("{start_clean}:{end_clean}")) {
+                            ranges.push(r);
+                            i += 3;
+                            continue;
+                        }
+                    }
+                }
+                let clean = name.replace('$', "");
+                if let Some(addr) = CellRef::parse(&clean) {
+                    cells.push(addr);
+                } else if let Some((_, nr)) = model
+                    .named_ranges
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                {
+                    ranges.push(*nr);
+                }
+            }
+            Tok::QuotedIdent(_) => {
+                if i + 1 < tokens.len() && tokens[i + 1] == Tok::Bang {
+                    i += 2;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    (cells, ranges)
+}
+
+pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let formula_keys: Vec<CellRef> = model.formulas.keys().copied().collect();
+    if formula_keys.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let formula_set: BTreeSet<CellRef> = formula_keys.iter().copied().collect();
+    let mut indegree: BTreeMap<CellRef, usize> = formula_keys.iter().map(|&k| (k, 0)).collect();
+    let mut dependents: BTreeMap<CellRef, Vec<CellRef>> = BTreeMap::new();
+
+    for &node in &formula_keys {
+        let Some(expr) = model.formulas.get(&node) else {
+            continue;
+        };
+        let (cell_deps, range_deps) = collect_formula_deps(expr, model);
+        let mut unique_deps: BTreeSet<CellRef> = BTreeSet::new();
+        for c in cell_deps {
+            if formula_set.contains(&c) {
+                unique_deps.insert(c);
+            }
+        }
+        if !range_deps.is_empty() {
+            for &cand in &formula_keys {
+                if range_deps.iter().any(|r| r.contains(cand)) {
+                    unique_deps.insert(cand);
+                }
+            }
+        }
+        indegree.insert(node, unique_deps.len());
+        for dep in unique_deps {
+            dependents.entry(dep).or_default().push(node);
+        }
+    }
+
+    let mut ready: BTreeSet<CellRef> = indegree
+        .iter()
+        .filter(|(_, &deg)| deg == 0)
+        .map(|(&k, _)| k)
+        .collect();
+    let mut order = Vec::with_capacity(formula_keys.len());
+
+    while let Some(&node) = ready.first() {
+        ready.remove(&node);
+        order.push(node);
+        if let Some(children) = dependents.get(&node) {
+            for &child in children {
+                if let Some(deg) = indegree.get_mut(&child) {
+                    *deg = deg.saturating_sub(1);
+                    if *deg == 0 {
+                        ready.insert(child);
+                    }
+                }
+            }
+        }
+    }
+
+    let visited: BTreeSet<CellRef> = order.iter().copied().collect();
+    let cycles: Vec<CellRef> = formula_keys
+        .into_iter()
+        .filter(|k| !visited.contains(k))
+        .collect();
+    (order, cycles)
+}

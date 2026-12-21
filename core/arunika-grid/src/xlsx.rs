@@ -2926,22 +2926,7 @@ fn eval_formula_cell_with_substitutions(
         tmp.formulas.remove(addr);
         tmp.cells.set(*addr, val.clone());
     }
-    let keys: Vec<CellRef> = tmp.formulas.keys().copied().collect();
-    for _ in 0..4 {
-        let mut changed = false;
-        for addr in &keys {
-            if let Some(expr) = tmp.formulas.get(addr).cloned() {
-                let next = crate::calc::eval_formula(&tmp, &expr);
-                if tmp.get_cell(*addr) != next {
-                    tmp.cells.set(*addr, next);
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    tmp.recalculate();
     Some(tmp.get_cell(formula_cell))
 }
 
