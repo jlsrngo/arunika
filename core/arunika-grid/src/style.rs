@@ -44,6 +44,12 @@ pub enum CondFormatRule {
         mid_hex: Option<String>,
         max_hex: String,
     },
+    Expression {
+        formula: String,
+        fill_hex: Option<String>,
+        font_color_hex: Option<String>,
+        bold: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

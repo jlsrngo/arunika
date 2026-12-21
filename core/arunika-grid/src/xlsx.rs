@@ -4,7 +4,7 @@ use crate::model::{
     CellComment, ChartType, DataValidation, DataValidationKind, GridChart, GridModel, GridTable,
     PageOrientation, PageSetup,
 };
-use crate::style::{BorderStyle, CellStyle, CondFormatRule, CondOperator, TextAlign};
+use crate::style::{BorderStyle, CellStyle, CondFormat, CondFormatRule, CondOperator, TextAlign};
 use crate::value::GridValue;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Write};
@@ -249,17 +249,26 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     for model in sheets {
         let mut dxf_ids: BTreeMap<usize, usize> = BTreeMap::new();
         for (cf_idx, cf) in model.cond_formats.iter().enumerate() {
-            if let CondFormatRule::CellIs {
-                fill_hex,
-                font_color_hex,
-                bold,
-                ..
-            } = &cf.rule
-            {
+            let dxf_fields = match &cf.rule {
+                CondFormatRule::CellIs {
+                    fill_hex,
+                    font_color_hex,
+                    bold,
+                    ..
+                }
+                | CondFormatRule::Expression {
+                    fill_hex,
+                    font_color_hex,
+                    bold,
+                    ..
+                } => Some((fill_hex, font_color_hex, *bold)),
+                _ => None,
+            };
+            if let Some((fill_hex, font_color_hex, bold)) = dxf_fields {
                 let mut dxf = String::from("<dxf>");
-                if *bold || font_color_hex.is_some() {
+                if bold || font_color_hex.is_some() {
                     dxf.push_str("<font>");
-                    if *bold {
+                    if bold {
                         dxf.push_str("<b/>");
                     }
                     if let Some(hex) = font_color_hex {
@@ -269,7 +278,7 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
                 }
                 if let Some(hex) = fill_hex {
                     dxf.push_str(&format!(
-                        "<fill><patternFill patternType=\"solid\"><bgColor rgb=\"FF{hex}\"/></patternFill></fill>"
+                        "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{hex}\"/><bgColor rgb=\"FF{hex}\"/></patternFill></fill>"
                     ));
                 }
                 dxf.push_str("</dxf>");
@@ -483,56 +492,71 @@ fn build_sheet_xml(
         xml.push_str("</mergeCells>");
     }
 
+    let mut cf_groups: Vec<(RangeRef, Vec<(usize, &CondFormatRule)>)> = Vec::new();
     for (cf_idx, cf) in model.cond_formats.iter().enumerate() {
-        let priority = cf_idx + 1;
-        xml.push_str(&format!(
-            "<conditionalFormatting sqref=\"{}\">",
-            cf.range.a1()
-        ));
-        match &cf.rule {
-            CondFormatRule::CellIs {
-                operator, formula, ..
-            } => {
-                let op_str = match operator {
-                    CondOperator::Gt => "greaterThan",
-                    CondOperator::Lt => "lessThan",
-                    CondOperator::Ge => "greaterThanOrEqual",
-                    CondOperator::Le => "lessThanOrEqual",
-                    CondOperator::Eq => "equal",
-                    CondOperator::Ne => "notEqual",
-                };
-                let dxf_id = dxf_ids.get(&cf_idx).copied().unwrap_or(0);
-                let f_esc = xml_escape(formula);
-                xml.push_str(&format!(
-                    "<cfRule type=\"cellIs\" dxfId=\"{dxf_id}\" priority=\"{priority}\" operator=\"{op_str}\"><formula>{f_esc}</formula></cfRule>"
-                ));
-            }
-            CondFormatRule::DataBar { color_hex } => {
-                xml.push_str(&format!(
-                    "<cfRule type=\"dataBar\" priority=\"{priority}\"><dataBar><cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FF{color_hex}\"/></dataBar></cfRule>"
-                ));
-            }
-            CondFormatRule::ColorScale {
-                min_hex,
-                mid_hex,
-                max_hex,
-            } => {
-                xml.push_str(&format!(
-                    "<cfRule type=\"colorScale\" priority=\"{priority}\"><colorScale><cfvo type=\"min\"/>"
-                ));
-                if mid_hex.is_some() {
-                    xml.push_str("<cfvo type=\"percentile\" val=\"50\"/>");
+        if let Some((_, rules)) = cf_groups.iter_mut().find(|(r, _)| *r == cf.range) {
+            rules.push((cf_idx, &cf.rule));
+        } else {
+            cf_groups.push((cf.range, vec![(cf_idx, &cf.rule)]));
+        }
+    }
+    let mut priority = 1usize;
+    for (range, rules) in cf_groups {
+        xml.push_str(&format!("<conditionalFormatting sqref=\"{}\">", range.a1()));
+        for (cf_idx, rule) in rules {
+            match rule {
+                CondFormatRule::CellIs {
+                    operator, formula, ..
+                } => {
+                    let op_str = match operator {
+                        CondOperator::Gt => "greaterThan",
+                        CondOperator::Lt => "lessThan",
+                        CondOperator::Ge => "greaterThanOrEqual",
+                        CondOperator::Le => "lessThanOrEqual",
+                        CondOperator::Eq => "equal",
+                        CondOperator::Ne => "notEqual",
+                    };
+                    let dxf_id = dxf_ids.get(&cf_idx).copied().unwrap_or(0);
+                    let f_esc = xml_escape(formula);
+                    xml.push_str(&format!(
+                        "<cfRule type=\"cellIs\" dxfId=\"{dxf_id}\" priority=\"{priority}\" operator=\"{op_str}\"><formula>{f_esc}</formula></cfRule>"
+                    ));
                 }
-                xml.push_str(&format!(
-                    "<cfvo type=\"max\"/><color rgb=\"FF{min_hex}\"/>"
-                ));
-                if let Some(mid) = mid_hex {
-                    xml.push_str(&format!("<color rgb=\"FF{mid}\"/>"));
+                CondFormatRule::Expression { formula, .. } => {
+                    let dxf_id = dxf_ids.get(&cf_idx).copied().unwrap_or(0);
+                    let f_esc = xml_escape(formula);
+                    xml.push_str(&format!(
+                        "<cfRule type=\"expression\" dxfId=\"{dxf_id}\" priority=\"{priority}\"><formula>{f_esc}</formula></cfRule>"
+                    ));
                 }
-                xml.push_str(&format!(
-                    "<color rgb=\"FF{max_hex}\"/></colorScale></cfRule>"
-                ));
+                CondFormatRule::DataBar { color_hex } => {
+                    xml.push_str(&format!(
+                        "<cfRule type=\"dataBar\" priority=\"{priority}\"><dataBar><cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FF{color_hex}\"/></dataBar></cfRule>"
+                    ));
+                }
+                CondFormatRule::ColorScale {
+                    min_hex,
+                    mid_hex,
+                    max_hex,
+                } => {
+                    xml.push_str(&format!(
+                        "<cfRule type=\"colorScale\" priority=\"{priority}\"><colorScale><cfvo type=\"min\"/>"
+                    ));
+                    if mid_hex.is_some() {
+                        xml.push_str("<cfvo type=\"percentile\" val=\"50\"/>");
+                    }
+                    xml.push_str(&format!(
+                        "<cfvo type=\"max\"/><color rgb=\"FF{min_hex}\"/>"
+                    ));
+                    if let Some(mid) = mid_hex {
+                        xml.push_str(&format!("<color rgb=\"FF{mid}\"/>"));
+                    }
+                    xml.push_str(&format!(
+                        "<color rgb=\"FF{max_hex}\"/></colorScale></cfRule>"
+                    ));
+                }
             }
+            priority += 1;
         }
         xml.push_str("</conditionalFormatting>");
     }
@@ -1296,6 +1320,342 @@ fn parse_data_validations_xml(sheet_xml: &str) -> Vec<DataValidation> {
     out
 }
 
+#[derive(Clone, Default)]
+struct ParsedDxf {
+    fill_hex: Option<String>,
+    font_color_hex: Option<String>,
+    bold: bool,
+}
+
+fn parse_dxfs_xml(styles_xml: &str) -> Vec<ParsedDxf> {
+    let mut out = Vec::new();
+    let Some(sec) = extract_tag_inner(styles_xml, "dxfs") else {
+        return out;
+    };
+    for block in split_top_blocks(sec, "dxf") {
+        let mut dxf = ParsedDxf::default();
+        if let Some(font) = extract_tag_inner(block, "font") {
+            dxf.bold = font.contains("<b/") || font.contains("<b>") || font.contains("<b ");
+            dxf.font_color_hex = font.find("<color ").and_then(|pos| {
+                let tail = &font[pos..];
+                let end = tail.find('>')?;
+                extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+            });
+        }
+        if let Some(fill) = extract_tag_inner(block, "fill") {
+            let fg = fill.find("<fgColor ").and_then(|pos| {
+                let tail = &fill[pos..];
+                let end = tail.find('>')?;
+                extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+            });
+            let bg = fill.find("<bgColor ").and_then(|pos| {
+                let tail = &fill[pos..];
+                let end = tail.find('>')?;
+                extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+            });
+            dxf.fill_hex = fg.or(bg);
+        }
+        out.push(dxf);
+    }
+    out
+}
+
+fn parse_cond_formats_xml(sheet_xml: &str, dxfs: &[ParsedDxf]) -> Vec<CondFormat> {
+    let mut out = Vec::new();
+    for cf_block in split_top_blocks(sheet_xml, "conditionalFormatting") {
+        let Some(sqref) = extract_attr(cf_block, "sqref") else {
+            continue;
+        };
+        let ranges: Vec<RangeRef> = sqref
+            .split_whitespace()
+            .filter_map(RangeRef::parse)
+            .collect();
+        if ranges.is_empty() {
+            continue;
+        }
+        for rule_block in split_top_blocks(cf_block, "cfRule") {
+            let rtype = extract_attr(rule_block, "type").unwrap_or("");
+            let dxf = extract_attr(rule_block, "dxfId")
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|i| dxfs.get(i));
+            let rule = match rtype {
+                "cellIs" => {
+                    let operator = match extract_attr(rule_block, "operator").unwrap_or("") {
+                        "greaterThan" => CondOperator::Gt,
+                        "lessThan" => CondOperator::Lt,
+                        "greaterThanOrEqual" => CondOperator::Ge,
+                        "lessThanOrEqual" => CondOperator::Le,
+                        "equal" => CondOperator::Eq,
+                        "notEqual" => CondOperator::Ne,
+                        _ => continue,
+                    };
+                    let formula = extract_tag_inner(rule_block, "formula")
+                        .map(xml_unescape)
+                        .unwrap_or_default();
+                    CondFormatRule::CellIs {
+                        operator,
+                        formula,
+                        fill_hex: dxf.and_then(|d| d.fill_hex.clone()),
+                        font_color_hex: dxf.and_then(|d| d.font_color_hex.clone()),
+                        bold: dxf.map(|d| d.bold).unwrap_or(false),
+                    }
+                }
+                "expression" => {
+                    let formula = extract_tag_inner(rule_block, "formula")
+                        .map(xml_unescape)
+                        .unwrap_or_default();
+                    CondFormatRule::Expression {
+                        formula,
+                        fill_hex: dxf.and_then(|d| d.fill_hex.clone()),
+                        font_color_hex: dxf.and_then(|d| d.font_color_hex.clone()),
+                        bold: dxf.map(|d| d.bold).unwrap_or(false),
+                    }
+                }
+                "dataBar" => {
+                    let color_hex = rule_block
+                        .find("<color ")
+                        .and_then(|pos| {
+                            let tail = &rule_block[pos..];
+                            let end = tail.find('>')?;
+                            extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+                        })
+                        .unwrap_or_else(|| "638EC6".to_string());
+                    CondFormatRule::DataBar { color_hex }
+                }
+                "colorScale" => {
+                    let mut colors = Vec::new();
+                    let mut crest = rule_block;
+                    while let Some(pos) = crest.find("<color ") {
+                        let tail = &crest[pos..];
+                        let Some(end) = tail.find('>') else {
+                            break;
+                        };
+                        if let Some(hex) =
+                            extract_attr(&tail[..end], "rgb").and_then(parse_argb_hex)
+                        {
+                            colors.push(hex);
+                        }
+                        crest = &tail[end + 1..];
+                    }
+                    if colors.len() >= 3 {
+                        CondFormatRule::ColorScale {
+                            min_hex: colors[0].clone(),
+                            mid_hex: Some(colors[1].clone()),
+                            max_hex: colors[2].clone(),
+                        }
+                    } else if colors.len() == 2 {
+                        CondFormatRule::ColorScale {
+                            min_hex: colors[0].clone(),
+                            mid_hex: None,
+                            max_hex: colors[1].clone(),
+                        }
+                    } else {
+                        continue;
+                    }
+                }
+                _ => continue,
+            };
+            for range in &ranges {
+                out.push(CondFormat {
+                    range: *range,
+                    rule: rule.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn extract_local_tag_inner<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    for prefix in ["", "c:", "xdr:", "a:"] {
+        let full = format!("{prefix}{tag}");
+        if let Some(inner) = extract_tag_inner(xml, &full) {
+            return Some(inner);
+        }
+    }
+    None
+}
+
+fn split_local_blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for prefix in ["", "xdr:", "c:"] {
+        let full = format!("{prefix}{tag}");
+        let blocks = split_top_blocks(xml, &full);
+        if !blocks.is_empty() {
+            out.extend(blocks);
+        }
+    }
+    out
+}
+
+fn parse_drawing_rels(rels_xml: &str, drawing_dir: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for block in split_top_blocks(rels_xml, "Relationship") {
+        let is_chart = extract_attr(block, "Type")
+            .map(|t| t.ends_with("/chart"))
+            .unwrap_or(false);
+        if !is_chart {
+            continue;
+        }
+        if let (Some(id), Some(target)) = (extract_attr(block, "Id"), extract_attr(block, "Target"))
+        {
+            out.insert(
+                id.to_string(),
+                resolve_rel_target(drawing_dir, &xml_unescape(target)),
+            );
+        }
+    }
+    out
+}
+
+fn parse_chart_anchors(drawing_xml: &str) -> Vec<(String, CellRef)> {
+    let mut out = Vec::new();
+    for tag in ["oneCellAnchor", "twoCellAnchor"] {
+        for block in split_local_blocks(drawing_xml, tag) {
+            let anchor_cell = extract_local_tag_inner(block, "from")
+                .map(|from| {
+                    let col = extract_local_tag_inner(from, "col")
+                        .and_then(|s| s.trim().parse::<u32>().ok())
+                        .unwrap_or(0);
+                    let row = extract_local_tag_inner(from, "row")
+                        .and_then(|s| s.trim().parse::<u32>().ok())
+                        .unwrap_or(0);
+                    CellRef::new(row, col)
+                })
+                .unwrap_or_else(|| CellRef::new(0, 4));
+            let chart_rid = block
+                .find("<c:chart ")
+                .or_else(|| block.find("<chart "))
+                .and_then(|pos| {
+                    let tail = &block[pos..];
+                    let end = tail.find('>')?;
+                    extract_attr(&tail[..end], "r:id").map(|s| s.to_string())
+                });
+            if let Some(rid) = chart_rid {
+                out.push((rid, anchor_cell));
+            }
+        }
+    }
+    out
+}
+
+fn parse_chart_xml(
+    chart_xml: &str,
+    anchor_cell: CellRef,
+    sheet_entries: &[(String, bool)],
+) -> Option<GridChart> {
+    let title = extract_local_tag_inner(chart_xml, "title")
+        .map(extract_all_t_runs)
+        .unwrap_or_default();
+    let title = if title.is_empty() {
+        extract_local_tag_inner(chart_xml, "title")
+            .map(|t| {
+                let mut combined = String::new();
+                let mut rest = t;
+                while let Some(pos) = rest.find("<a:t") {
+                    let after = &rest[pos..];
+                    let Some(gt) = after.find('>') else {
+                        break;
+                    };
+                    let content = &after[gt + 1..];
+                    let Some(end) = content.find("</a:t>") else {
+                        break;
+                    };
+                    combined.push_str(&xml_unescape(&content[..end]));
+                    rest = &content[end + 6..];
+                }
+                combined
+            })
+            .unwrap_or_default()
+    } else {
+        title
+    };
+
+    let (chart_type, plot_body) = if let Some(b) = extract_local_tag_inner(chart_xml, "barChart") {
+        let is_bar = b
+            .find("barDir")
+            .and_then(|pos| {
+                let tail = &b[pos..];
+                let end = tail.find('>')?;
+                extract_attr(&tail[..end], "val")
+            })
+            .map(|v| v == "bar")
+            .unwrap_or(false);
+        (
+            if is_bar {
+                ChartType::Bar
+            } else {
+                ChartType::Column
+            },
+            b,
+        )
+    } else if let Some(l) = extract_local_tag_inner(chart_xml, "lineChart") {
+        (ChartType::Line, l)
+    } else if let Some(p) = extract_local_tag_inner(chart_xml, "pieChart") {
+        (ChartType::Pie, p)
+    } else {
+        return None;
+    };
+
+    let val_range = extract_local_tag_inner(plot_body, "val")
+        .and_then(|v| extract_local_tag_inner(v, "f"))
+        .map(xml_unescape)
+        .and_then(|f| parse_sheet_qualified_range(&f, sheet_entries))
+        .map(|(_, r)| r)?;
+
+    let cat_range = extract_local_tag_inner(plot_body, "cat")
+        .and_then(|c| extract_local_tag_inner(c, "f"))
+        .map(xml_unescape)
+        .and_then(|f| parse_sheet_qualified_range(&f, sheet_entries))
+        .map(|(_, r)| r)
+        .unwrap_or(val_range);
+
+    Some(GridChart {
+        title,
+        chart_type,
+        categories_range: cat_range,
+        values_range: val_range,
+        anchor_cell,
+    })
+}
+
+fn load_charts_from_drawings(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    drawing_paths: &[String],
+    sheet_entries: &[(String, bool)],
+) -> Vec<GridChart> {
+    let mut charts = Vec::new();
+    for draw_path in drawing_paths {
+        let Some(draw_xml) = read_zip_text(archive, draw_path) else {
+            continue;
+        };
+        let (draw_dir, draw_file) = match draw_path.rfind('/') {
+            Some(pos) => (&draw_path[..pos], &draw_path[pos + 1..]),
+            None => ("", draw_path.as_str()),
+        };
+        let rels_path = if draw_dir.is_empty() {
+            format!("_rels/{draw_file}.rels")
+        } else {
+            format!("{draw_dir}/_rels/{draw_file}.rels")
+        };
+        let chart_rels = read_zip_text(archive, &rels_path)
+            .map(|s| parse_drawing_rels(&s, draw_dir))
+            .unwrap_or_default();
+        for (rid, anchor) in parse_chart_anchors(&draw_xml) {
+            let Some(chart_path) = chart_rels.get(&rid) else {
+                continue;
+            };
+            let Some(chart_xml) = read_zip_text(archive, chart_path) else {
+                continue;
+            };
+            if let Some(chart) = parse_chart_xml(&chart_xml, anchor, sheet_entries) {
+                charts.push(chart);
+            }
+        }
+    }
+    charts
+}
+
 fn parse_table_xml(xml: &str) -> Option<GridTable> {
     let start = xml.find("<table ")?;
     let after = &xml[start..];
@@ -1908,6 +2268,10 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
         .as_deref()
         .map(parse_styles_xml)
         .unwrap_or_default();
+    let dxfs = styles_xml
+        .as_deref()
+        .map(parse_dxfs_xml)
+        .unwrap_or_default();
 
     let mut sheet_xmls = Vec::with_capacity(sheet_entries.len());
     let mut sheet_rels_list = Vec::with_capacity(sheet_entries.len());
@@ -1956,7 +2320,14 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
             }
         }
     }
+    let charts0 = load_charts_from_drawings(&mut archive, &sheet_rels_list[0].drawings, &sheet_entries);
+    if !charts0.is_empty() {
+        eng.model.charts.extend(charts0);
+    }
     if !sheet_xmls[0].is_empty() {
+        eng.model
+            .cond_formats
+            .extend(parse_cond_formats_xml(&sheet_xmls[0], &dxfs));
         populate_sheet_from_xml(
             &mut eng.model,
             &sheet_xmls[0],
@@ -1990,7 +2361,15 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
                 }
             }
         }
+        let charts_i =
+            load_charts_from_drawings(&mut archive, &sheet_rels_list[idx].drawings, &sheet_entries);
+        if !charts_i.is_empty() {
+            eng.model.charts.extend(charts_i);
+        }
         if !sheet_xmls[idx].is_empty() {
+            eng.model
+                .cond_formats
+                .extend(parse_cond_formats_xml(&sheet_xmls[idx], &dxfs));
             populate_sheet_from_xml(
                 &mut eng.model,
                 &sheet_xmls[idx],
