@@ -422,20 +422,10 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         let ws = tmp.to_string_lossy().to_string();
 
-        let create_res = execute_grid_ir(
-            &ws,
-            &json!({
-                "id": "safety-src",
-                "name": "Report",
-                "actions": [
-                    { "op": "set_range", "start": "A1", "values": [["Label", "Val"], ["Rev", "100"]] },
-                    { "op": "add_chart", "title": "Rev", "chart_type": "column", "categories_range": "A2:A2", "values_range": "B2:B2", "anchor_cell": "D1" }
-                ],
-                "output_path": "original.xlsx"
-            }),
-        );
-        assert_eq!(create_res["ok"], true);
-        let orig_bytes = std::fs::read(tmp.join("original.xlsx")).unwrap();
+        let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../arunika-grid/tests/fixtures/generated/rich_text.xlsx");
+        let orig_bytes = std::fs::read(&fixture_path).unwrap();
+        std::fs::write(tmp.join("original.xlsx"), &orig_bytes).unwrap();
 
         let safe_save = execute_grid_ir(
             &ws,

@@ -1,5 +1,6 @@
 use arunika_grid::{
-    export_workbook_xlsx_bytes, import_xlsx_bytes_with_warnings, GridEngine,
+    export_workbook_xlsx_bytes, import_xlsx_bytes_with_warnings, CellRef, ChartType,
+    CondFormatRule, DataValidationKind, GridEngine, GridValue, RangeRef,
 };
 use std::path::PathBuf;
 use std::process::Command;
@@ -24,22 +25,65 @@ fn xlsx_roundtrip_fidelity_and_col_width_report() {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let bytes = std::fs::read(&path).unwrap();
         let (eng, warnings) = import_xlsx_bytes_with_warnings(&bytes).unwrap();
-        if matches!(
-            stem,
-            "charts"
-                | "table"
-                | "comments"
-                | "conditional_formatting"
-                | "data_validation"
-                | "defined_names"
-                | "array_formula"
-                | "rich_text"
-                | "theme_color_fonts"
-        ) {
+        if matches!(stem, "array_formula" | "rich_text" | "theme_color_fonts") {
             assert!(
                 !warnings.is_empty(),
                 "expected loss warning for fixture `{stem}`, got none"
             );
+        } else {
+            assert!(
+                warnings.is_empty(),
+                "unexpected warning for preserved fixture `{stem}`: {warnings:?}"
+            );
+        }
+        match stem {
+            "defined_names" => {
+                assert_eq!(
+                    eng.model.named_ranges.get("MyRange"),
+                    Some(&RangeRef::parse("A1:A2").unwrap())
+                );
+                assert_eq!(eng.get_cell(CellRef::new(0, 1)), GridValue::Number(30.0));
+            }
+            "comments" => {
+                let cm = eng.model.comments.get(&CellRef::new(0, 0)).unwrap();
+                assert_eq!(cm.author, "Auditor");
+                assert_eq!(cm.text, "Check Q4 accrual");
+            }
+            "data_validation" => {
+                assert_eq!(eng.model.validations.len(), 2);
+                assert_eq!(eng.model.validations[0].kind, DataValidationKind::List);
+                assert_eq!(eng.model.validations[1].kind, DataValidationKind::Whole);
+                assert_eq!(eng.model.validations[1].formula2.as_deref(), Some("100"));
+            }
+            "table" => {
+                assert_eq!(eng.model.tables.len(), 1);
+                assert_eq!(eng.model.tables[0].name, "SalesTable");
+                assert_eq!(eng.model.tables[0].range, RangeRef::parse("A1:C3").unwrap());
+                assert!(eng.model.tables[0].banded_rows);
+            }
+            "conditional_formatting" => {
+                assert_eq!(eng.model.cond_formats.len(), 3);
+                assert!(matches!(
+                    &eng.model.cond_formats[0].rule,
+                    CondFormatRule::CellIs { .. }
+                ));
+                assert!(matches!(
+                    &eng.model.cond_formats[1].rule,
+                    CondFormatRule::ColorScale { .. }
+                ));
+                assert!(matches!(
+                    &eng.model.cond_formats[2].rule,
+                    CondFormatRule::Expression { .. }
+                ));
+            }
+            "charts" => {
+                assert_eq!(eng.model.charts.len(), 2);
+                assert_eq!(eng.model.charts[0].title, "Monthly Sales");
+                assert_eq!(eng.model.charts[0].chart_type, ChartType::Column);
+                assert_eq!(eng.model.charts[1].title, "Monthly Cost");
+                assert_eq!(eng.model.charts[1].chart_type, ChartType::Line);
+            }
+            _ => {}
         }
         let rt_bytes = export_workbook_xlsx_bytes(&eng.all_sheets()).unwrap();
         std::fs::write(out_dir.join(path.file_name().unwrap()), rt_bytes).unwrap();

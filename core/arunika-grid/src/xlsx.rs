@@ -2189,50 +2189,35 @@ fn populate_sheet_from_xml(
     }
 }
 
+fn has_non_default_theme_color(styles_xml: &str) -> bool {
+    if let Some(sec) = extract_tag_inner(styles_xml, "fonts") {
+        if split_top_blocks(sec, "font")
+            .into_iter()
+            .skip(1)
+            .any(|b| b.contains("theme="))
+        {
+            return true;
+        }
+    }
+    if let Some(sec) = extract_tag_inner(styles_xml, "fills") {
+        if sec.contains("theme=") {
+            return true;
+        }
+    }
+    if let Some(sec) = extract_tag_inner(styles_xml, "borders") {
+        if sec.contains("theme=") {
+            return true;
+        }
+    }
+    false
+}
+
 fn detect_xlsx_loss_warnings(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
-    workbook_xml: &str,
     styles_xml: Option<&str>,
     shared_strings_xml: Option<&str>,
     sheet_xmls: &[String],
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    let has_entry = |a: &mut ZipArchive<Cursor<&[u8]>>, prefix: &str| -> bool {
-        (0..a.len()).any(|i| {
-            a.by_index(i)
-                .ok()
-                .map(|f| f.name().starts_with(prefix))
-                .unwrap_or(false)
-        })
-    };
-
-    if let Some(dn_sec) = extract_tag_inner(workbook_xml, "definedNames") {
-        let has_user_dn = split_top_blocks(dn_sec, "definedName").into_iter().any(|b| {
-            let n = extract_attr(b, "name").unwrap_or("");
-            !n.starts_with("_xlnm.Print_")
-        });
-        if has_user_dn {
-            warnings.push("Defined names (named ranges) may be lost on export.".to_string());
-        }
-    }
-    if has_entry(archive, "xl/tables/") {
-        warnings.push("Excel tables (ListObject) are not preserved on export.".to_string());
-    }
-    if has_entry(archive, "xl/charts/") || has_entry(archive, "xl/drawings/") {
-        warnings.push("Charts and drawings are not preserved on export.".to_string());
-    }
-    if has_entry(archive, "xl/comments") {
-        warnings.push("Cell comments are not preserved on export.".to_string());
-    }
-    if sheet_xmls
-        .iter()
-        .any(|s| s.contains("<conditionalFormatting"))
-    {
-        warnings.push("Conditional formatting rules are not preserved on export.".to_string());
-    }
-    if sheet_xmls.iter().any(|s| s.contains("<dataValidation")) {
-        warnings.push("Data validation rules are not preserved on export.".to_string());
-    }
     if sheet_xmls.iter().any(|s| s.contains("t=\"array\"")) {
         warnings.push("Array formulas may be flattened to regular formulas on export.".to_string());
     }
@@ -2241,8 +2226,8 @@ fn detect_xlsx_loss_warnings(
     {
         warnings.push("Rich-text run formatting inside cells is flattened to plain text.".to_string());
     }
-    if styles_xml.is_some_and(|s| s.contains("theme=")) {
-        warnings.push("Theme colors and custom font family/size are not preserved on export.".to_string());
+    if styles_xml.is_some_and(has_non_default_theme_color) {
+        warnings.push("Theme colors are not preserved on export.".to_string());
     }
     warnings
 }
@@ -2290,8 +2275,6 @@ pub fn import_xlsx_bytes_with_warnings(bytes: &[u8]) -> Result<(GridEngine, Vec<
     }
 
     let warnings = detect_xlsx_loss_warnings(
-        &mut archive,
-        &workbook_xml,
         styles_xml.as_deref(),
         shared_strings_xml.as_deref(),
         &sheet_xmls,
