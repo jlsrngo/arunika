@@ -513,6 +513,49 @@ fn cmp_values_excel(a: &GridValue, b: &GridValue, descending: bool) -> std::cmp:
     }
 }
 
+fn today_excel_serial() -> i64 {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct SystemTimeWin {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        unsafe extern "system" {
+            fn GetLocalTime(st: *mut SystemTimeWin);
+        }
+        let mut st = SystemTimeWin {
+            year: 1970,
+            month: 1,
+            day_of_week: 0,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe {
+            GetLocalTime(&mut st);
+        }
+        if let Some(serial) =
+            crate::numfmt::ymd_to_excel_serial(st.year as i32, st.month as i64, st.day as i64)
+        {
+            return serial;
+        }
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    secs.div_euclid(86_400) + 25_569
+}
+
 fn slice_eq(a: &[GridValue], b: &[GridValue]) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| values_equal(x, y))
 }
@@ -1396,11 +1439,7 @@ impl<'a> Parser<'a> {
                 Ok(ArgVal::Scalar(GridValue::Text(Arc::from(s))))
             }
             "TODAY" => {
-                let secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                let serial = secs.div_euclid(86_400) + 25_569;
+                let serial = today_excel_serial();
                 Ok(ArgVal::Scalar(GridValue::Number(serial as f64)))
             }
             "DATE" => {
