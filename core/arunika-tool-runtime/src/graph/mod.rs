@@ -1,8 +1,12 @@
 pub mod analysis;
 #[cfg(feature = "graph-ast")]
 pub mod ast;
+pub mod config;
+pub mod export;
+pub mod louvain;
 pub mod parsers;
 pub mod resolve;
+pub mod semantic;
 pub mod tools;
 
 use arunika_contracts::memory::workspace_arunika_dir;
@@ -17,7 +21,7 @@ pub const GRAPH_CACHE_DIR_NAME: &str = "graph-cache";
 pub const GRAPH_WIKI_FILE_NAME: &str = "graph-wiki.md";
 pub const GRAPH_SCHEMA_VERSION: u32 = 2;
 pub const ARUNIKA_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const MAX_SCAN_FILES: usize = 400;
+pub const MAX_SCAN_FILES: usize = config::DEFAULT_MAX_FILES;
 
 fn default_arunika_version() -> String {
     ARUNIKA_VERSION.to_string()
@@ -566,9 +570,16 @@ pub fn build_or_update_graph(
         load_graph(workspace_dir)
     };
 
+    let cfg = config::load_graph_config(workspace_dir);
+    let max_files = cfg.max_files.clamp(1, config::HARD_MAX_FILES);
     let ignore = arunika_contracts::ignore::WorkspaceIgnore::load(root);
     let mut files = Vec::new();
-    collect_workspace_files(root, root, &ignore, &mut files, MAX_SCAN_FILES);
+    let mut scan_truncated = false;
+    collect_workspace_files(root, root, &ignore, &mut files, max_files + 1);
+    if files.len() > max_files {
+        files.truncate(max_files);
+        scan_truncated = true;
+    }
 
     let mut current_paths: BTreeSet<String> = BTreeSet::new();
     let mut known_files: Vec<parsers::KnownFileEntry> = Vec::with_capacity(files.len());
@@ -705,6 +716,7 @@ pub fn build_or_update_graph(
     edges.extend(ast_resolved.edges);
     edges.extend(all_rationale_edges);
     edges.extend(build_same_series_edges(&all_nodes));
+    load_manual_knowledge_into_graph(workspace_dir, &mut all_nodes, &mut edges);
     disambiguate_node_labels(&mut all_nodes);
 
     let mut edge_seen: BTreeSet<(String, String, String)> = BTreeSet::new();
@@ -713,8 +725,18 @@ pub fn build_or_update_graph(
             && edge_seen.insert((e.source.clone(), e.target.clone(), e.kind.clone()))
     });
 
-    analysis::finalize_graph_analysis(&mut all_nodes, &mut edges, workspace_dir)
-        .map(|(clusters, god_nodes, orphan_nodes, summary_report)| {
+    let mut cluster_algo_used = String::new();
+    analysis::finalize_graph_analysis_with_algo(
+        &mut all_nodes,
+        &mut edges,
+        workspace_dir,
+        &cfg.cluster_algo,
+        scan_truncated,
+        &skipped_files,
+        ambiguous_calls,
+        &mut cluster_algo_used,
+    )
+    .map(|(clusters, god_nodes, orphan_nodes, summary_report)| {
             let orphan_count = all_nodes.iter().filter(|n| n.degree == 0).count();
             let orphan_pct = if all_nodes.is_empty() {
                 0
@@ -734,16 +756,18 @@ pub fn build_or_update_graph(
                 orphan_nodes,
                 summary_report,
                 meta: GraphMetaStats {
-                    max_files: MAX_SCAN_FILES,
+                    truncated: scan_truncated,
+                    max_files,
                     skipped_files,
                     ambiguous_calls,
                     orphan_count,
                     orphan_pct,
-                    cluster_algo: "folder".to_string(),
-                    ..Default::default()
+                    cluster_algo: cluster_algo_used,
                 },
             };
             let _ = save_graph(workspace_dir, &graph);
+            let _ = export::export_graph_report(workspace_dir, &graph);
+            let _ = export::export_graph_html(workspace_dir, &graph);
             let stats = BuildStats {
                 total_files: files.len(),
                 reparsed_files,
@@ -755,6 +779,80 @@ pub fn build_or_update_graph(
             };
             (graph, stats)
         })
+}
+
+pub fn load_manual_knowledge_into_graph(
+    workspace_dir: &str,
+    nodes: &mut Vec<GraphNode>,
+    edges: &mut Vec<GraphEdge>,
+) {
+    let kpath = workspace_arunika_dir(workspace_dir).join("knowledge.json");
+    let Ok(raw) = std::fs::read_to_string(kpath) else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let mut active_ids = BTreeSet::new();
+    if let Some(arr) = parsed.get("nodes").and_then(|v| v.as_array()) {
+        for n in arr {
+            let id = n.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if id.is_empty() || id == "main-ai-node" || id == "arunika-rulebook" {
+                continue;
+            }
+            if n.get("type").and_then(|v| v.as_str()) == Some("rules") {
+                continue;
+            }
+            if !n.get("active").and_then(|v| v.as_bool()).unwrap_or(true) {
+                continue;
+            }
+            let title = n.get("title").and_then(|v| v.as_str()).unwrap_or("Untitled");
+            let content = n.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let nid = format!("note:{id}");
+            active_ids.insert(id.to_string());
+            nodes.push(GraphNode {
+                id: nid,
+                label: title.to_string(),
+                display_label: title.to_string(),
+                kind: "note".to_string(),
+                path: format!(".arunika/knowledge.json#{id}"),
+                line: 1,
+                cluster: 0,
+                summary: content.chars().take(160).collect(),
+                degree: 0,
+            });
+        }
+    }
+    if let Some(arr) = parsed.get("edges").and_then(|v| v.as_array()) {
+        for e in arr {
+            let src = e
+                .get("sourceId")
+                .or_else(|| e.get("source"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let dst = e
+                .get("targetId")
+                .or_else(|| e.get("target"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if active_ids.contains(src) && active_ids.contains(dst) {
+                let rel = e
+                    .get("label")
+                    .or_else(|| e.get("relation"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("relates_to");
+                edges.push(GraphEdge::with_meta(
+                    format!("note:{src}"),
+                    format!("note:{dst}"),
+                    rel.to_string(),
+                    1.0,
+                    EdgeConfidence::Extracted,
+                    EdgeOrigin::Manual,
+                    Some("manual knowledge edge".to_string()),
+                ));
+            }
+        }
+    }
 }
 
 pub fn export_graph_wiki(workspace_dir: &str, graph: &WorkspaceGraph) -> Result<PathBuf, String> {

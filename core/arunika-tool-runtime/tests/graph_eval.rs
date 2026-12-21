@@ -17,13 +17,14 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
     }
 }
 
-fn build_eval_workspace() -> PathBuf {
+fn build_eval_workspace(tag: &str) -> PathBuf {
     let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join("graph-eval");
     let temp = std::env::temp_dir().join(format!(
-        "arunika-graph-eval-{}",
+        "arunika-graph-eval-{}-{}",
+        tag,
         arunika_contracts::paths::now_ms()
     ));
     let _ = std::fs::remove_dir_all(&temp);
@@ -119,7 +120,7 @@ fn graph_eval_metrics_report() {
         .join("tests")
         .join("fixtures")
         .join("graph-eval");
-    let ws = build_eval_workspace();
+    let ws = build_eval_workspace("base");
     let ws_str = ws.to_string_lossy().to_string();
 
     let t0 = std::time::Instant::now();
@@ -243,5 +244,102 @@ fn graph_eval_metrics_report() {
     );
 
     assert!(graph.nodes.len() >= 20);
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn graph_eval_semantic_stub_improves_doc_recall_and_reduces_orphans() {
+    use arunika_tool_runtime::graph::semantic::run_semantic_extraction;
+    let ws = build_eval_workspace("semantic");
+    let ws_str = ws.to_string_lossy().to_string();
+    let (mut graph, _) = build_or_update_graph(&ws_str, true).unwrap();
+    let before_orphans = graph.nodes.iter().filter(|n| n.degree == 0 && n.id.starts_with("file:")).count();
+
+    let mut docs = Vec::new();
+    for n in &graph.nodes {
+        if n.id.starts_with("file:docs/") {
+            let full = ws.join(&n.path);
+            let ext = full.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+            let p_str = full.to_string_lossy();
+            let text = match ext.as_str() {
+                "docx" => arunika_docs::build_word_map(&p_str).unwrap_or_default(),
+                "xlsx" => arunika_docs::build_excel_map(&p_str).unwrap_or_default(),
+                _ => std::fs::read_to_string(&full).unwrap_or_default(),
+            };
+            docs.push((n.id.clone(), text));
+        }
+    }
+
+    let patterns = [
+        ("vendor", "PT Maju Jaya"),
+        ("vendor", "Maju Jaya, PT"),
+        ("vendor", "CV Sumber Makmur"),
+        ("vendor", "Sumber Makmur CV"),
+        ("vendor", "PT Nusantara Karya"),
+        ("vendor", "Nusantara Karya, PT"),
+        ("document_no", "INV-2026-101"),
+        ("document_no", "INV-2026-102"),
+        ("document_no", "INV-2026-103"),
+        ("account", "5101-PRINT"),
+        ("account", "5102-LOG"),
+        ("account", "5103-MAINT"),
+    ];
+
+    let sem = run_semantic_extraction(&ws_str, true, &docs, |chunk| {
+        let mut ents = Vec::new();
+        for (kind, name) in patterns {
+            if chunk.contains(name) {
+                ents.push(serde_json::json!({ "type": kind, "name": name, "evidence": name }));
+            }
+        }
+        Ok(serde_json::json!({ "entities": ents, "relations": [] }).to_string())
+    });
+
+    graph.nodes.extend(sem.nodes);
+    graph.edges.extend(sem.edges);
+    let mut dummy_algo = String::new();
+    let _ = arunika_tool_runtime::graph::analysis::finalize_graph_analysis_with_algo(
+        &mut graph.nodes,
+        &mut graph.edges,
+        &ws_str,
+        "auto",
+        false,
+        &[],
+        0,
+        &mut dummy_algo,
+    )
+    .unwrap();
+    let after_orphans = graph.nodes.iter().filter(|n| n.degree == 0 && n.id.starts_with("file:")).count();
+
+    let fixture_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("graph-eval");
+    let q_raw = std::fs::read_to_string(fixture_root.join("questions.json")).unwrap();
+    let questions: Vec<Value> = serde_json::from_str(&q_raw).unwrap();
+    let mut doc_hits = 0usize;
+    let mut doc_total = 0usize;
+    for q in questions.iter().filter(|q| q["group"] == "doc") {
+        let query = q["args"]["query"].as_str().unwrap();
+        let top_k = q["top_k"].as_u64().unwrap_or(5) as usize;
+        let expected_paths: Vec<&str> = q["expected"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        let (hits, sub_nodes, _, _) = arunika_tool_runtime::graph::analysis::query_subgraph(&graph, query, top_k, 2, 4000);
+        let mut got_paths: BTreeSet<String> = hits.iter().map(|h| h.path.clone()).collect();
+        for sn in &sub_nodes {
+            if sn.id.starts_with("file:") {
+                got_paths.insert(sn.path.clone());
+            }
+        }
+        doc_hits += expected_paths.iter().filter(|ep| got_paths.contains(**ep)).count();
+        doc_total += expected_paths.len();
+    }
+    let doc_recall = doc_hits as f64 / doc_total.max(1) as f64;
+    println!(
+        "SEMANTIC_EVAL before_doc_orphans={before_orphans} after_doc_orphans={after_orphans} sem_entities={} sem_edges={} doc_recall@k={doc_recall:.3} ({doc_hits}/{doc_total})",
+        graph.nodes.iter().filter(|n| n.kind == "entity").count(),
+        graph.edges.iter().filter(|e| e.origin == arunika_tool_runtime::graph::EdgeOrigin::Llm).count()
+    );
+    assert!(after_orphans <= before_orphans);
+    assert!(doc_recall > 0.5, "expected semantic doc recall > 0.5, got {doc_recall:.3}");
     let _ = std::fs::remove_dir_all(&ws);
 }

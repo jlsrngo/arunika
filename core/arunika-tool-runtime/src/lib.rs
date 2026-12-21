@@ -682,7 +682,15 @@ async fn execute_tool_call_inner(
         "todowrite" | "todo" => todo::execute_todowrite(host, session_id, workspace_dir, arguments),
         "memory" | "memory_write" => memory::execute_memory(workspace_dir, arguments),
         "memory_search" => memory::execute_memory_search(workspace_dir, arguments),
-        "graph_query" | "graph_path" | "graph_affected" | "graph_explain" | "graph_report" => {
+        "graph_query"
+        | "graph_lookup"
+        | "graph_neighbors"
+        | "graph_god_nodes"
+        | "graph_stats"
+        | "graph_path"
+        | "graph_affected"
+        | "graph_explain"
+        | "graph_report" => {
             graph::tools::execute_graph_tool(name, workspace_dir, arguments)
         }
         "websearch" => websearch::execute_websearch(arguments).await,

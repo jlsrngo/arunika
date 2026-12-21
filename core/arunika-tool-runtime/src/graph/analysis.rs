@@ -36,10 +36,32 @@ pub fn finalize_graph_analysis(
     edges: &mut [GraphEdge],
     workspace_dir: &str,
 ) -> Result<(Vec<GraphCluster>, Vec<String>, Vec<String>, String), String> {
+    let mut used = String::new();
+    finalize_graph_analysis_with_algo(nodes, edges, workspace_dir, "auto", false, &[], 0, &mut used)
+}
+
+pub fn finalize_graph_analysis_with_algo(
+    nodes: &mut [GraphNode],
+    edges: &mut [GraphEdge],
+    workspace_dir: &str,
+    algo_pref: &str,
+    truncated: bool,
+    skipped_files: &[String],
+    ambiguous_calls: usize,
+    algo_used: &mut String,
+) -> Result<(Vec<GraphCluster>, Vec<String>, Vec<String>, String), String> {
+    *algo_used = "folder".to_string();
     if nodes.is_empty() {
-        let report = format!(
-            "# Knowledge Graph Summary\n\nWorkspace `{}` has no indexed nodes yet.",
-            workspace_dir
+        let report = super::export::build_graph_report_markdown(
+            workspace_dir,
+            nodes,
+            edges,
+            &[],
+            &[],
+            &[],
+            truncated,
+            skipped_files,
+            ambiguous_calls,
         );
         return Ok((Vec::new(), Vec::new(), Vec::new(), report));
     }
@@ -101,6 +123,41 @@ pub fn finalize_graph_analysis(
                 node_cluster[i] = best;
             }
         }
+    }
+
+    let folder_comm_snapshot: Vec<usize> = node_cluster
+        .iter()
+        .map(|&c| if c == usize::MAX { nodes.len() } else { c })
+        .collect();
+    let use_louvain = if edges.is_empty() {
+        false
+    } else if algo_pref == "louvain" {
+        true
+    } else if algo_pref == "folder" {
+        false
+    } else {
+        let t0 = std::time::Instant::now();
+        let (l_comm, q_l) = super::louvain::louvain_communities(nodes.len(), &id_to_idx, edges);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let q_f = super::louvain::folder_modularity(nodes.len(), &id_to_idx, edges, &folder_comm_snapshot);
+        if q_l >= q_f + 0.05 && elapsed_ms < 200.0 {
+            for (i, cid) in l_comm.into_iter().enumerate() {
+                if node_cluster[i] != usize::MAX {
+                    node_cluster[i] = cid;
+                }
+            }
+            *algo_used = "louvain".to_string();
+        }
+        false
+    };
+    if use_louvain {
+        let (l_comm, _) = super::louvain::louvain_communities(nodes.len(), &id_to_idx, edges);
+        for (i, cid) in l_comm.into_iter().enumerate() {
+            if node_cluster[i] != usize::MAX {
+                node_cluster[i] = cid;
+            }
+        }
+        *algo_used = "louvain".to_string();
     }
 
     let mut remap: BTreeMap<usize, usize> = BTreeMap::new();
@@ -206,35 +263,220 @@ pub fn finalize_graph_analysis(
         .map(|n| n.path.clone())
         .collect();
 
-    let mut report = String::new();
-    report.push_str("# Knowledge Graph Summary\n\n");
-    report.push_str(&format!(
-        "- **Workspace:** `{}`\n- **Nodes:** {} | **Edges:** {} | **Clusters:** {}\n",
+    let report = super::export::build_graph_report_markdown(
         workspace_dir,
-        nodes.len(),
-        edges.len(),
-        clusters.len()
-    ));
-    if !god_nodes.is_empty() {
-        report.push_str("\n## Key Hubs (God Nodes)\n");
-        for g in &god_nodes {
-            report.push_str(&format!("- `{}`\n", g));
-        }
+        nodes,
+        edges,
+        &clusters,
+        &god_nodes,
+        &orphan_nodes,
+        truncated,
+        skipped_files,
+        ambiguous_calls,
+    );
+
+    Ok((clusters, god_nodes, orphan_nodes, report))
+}
+
+pub fn find_candidates<'a>(graph: &'a WorkspaceGraph, query: &str) -> Vec<&'a GraphNode> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
     }
-    if !clusters.is_empty() {
-        report.push_str("\n## Main Clusters\n");
-        for c in clusters.iter().take(8) {
-            report.push_str(&format!("- **{}** ({} nodes): {}\n", c.label, c.node_count, c.top_nodes.join(", ")));
-        }
+    let exact_id: Vec<&GraphNode> = graph.nodes.iter().filter(|n| n.id.to_lowercase() == q).collect();
+    if !exact_id.is_empty() {
+        return exact_id;
     }
-    if !orphan_nodes.is_empty() {
-        report.push_str("\n## Unconnected Files\n");
-        for o in orphan_nodes.iter().take(8) {
-            report.push_str(&format!("- `{}`\n", o));
+    let exact_path: Vec<&GraphNode> = graph
+        .nodes
+        .iter()
+        .filter(|n| n.path.to_lowercase() == q && n.id.starts_with("file:"))
+        .collect();
+    if !exact_path.is_empty() {
+        return exact_path;
+    }
+    let exact_any_path: Vec<&GraphNode> = graph.nodes.iter().filter(|n| n.path.to_lowercase() == q).collect();
+    if !exact_any_path.is_empty() {
+        return exact_any_path;
+    }
+    let exact_label: Vec<&GraphNode> = graph
+        .nodes
+        .iter()
+        .filter(|n| n.label.to_lowercase() == q || n.effective_label().to_lowercase() == q)
+        .collect();
+    if !exact_label.is_empty() {
+        return exact_label;
+    }
+    graph
+        .nodes
+        .iter()
+        .filter(|n| n.label.to_lowercase().contains(&q) || n.path.to_lowercase().contains(&q))
+        .collect()
+}
+
+pub fn query_subgraph(
+    graph: &WorkspaceGraph,
+    query: &str,
+    limit: usize,
+    depth: usize,
+    budget_chars: usize,
+) -> (Vec<GraphQueryHit>, Vec<GraphNode>, Vec<GraphEdge>, bool) {
+    let hits = query_graph(graph, query, limit);
+    let mut visited: BTreeSet<String> = hits.iter().map(|h| h.id.clone()).collect();
+    let mut frontier: Vec<String> = visited.iter().cloned().collect();
+    for _ in 0..depth.min(3) {
+        let mut next = Vec::new();
+        for cur in &frontier {
+            for e in &graph.edges {
+                let nb = if &e.source == cur {
+                    Some(&e.target)
+                } else if &e.target == cur {
+                    Some(&e.source)
+                } else {
+                    None
+                };
+                if let Some(id) = nb {
+                    if visited.insert(id.clone()) {
+                        next.push(id.clone());
+                    }
+                }
+            }
+        }
+        frontier = next;
+        if visited.len() >= 40 {
+            break;
         }
     }
 
-    Ok((clusters, god_nodes, orphan_nodes, report))
+    let mut used = hits.len() * 64 + 64;
+    let mut truncated = false;
+    let mut sub_nodes = Vec::new();
+    let mut kept_ids = BTreeSet::new();
+    let node_budget = (budget_chars * 65) / 100;
+    for id in &visited {
+        if let Some(n) = graph.nodes.iter().find(|n| &n.id == id) {
+            let cost = n.id.len() + n.effective_label().len() + n.path.len() + n.kind.len() + 48;
+            if !sub_nodes.is_empty() && used + cost > node_budget {
+                truncated = true;
+                break;
+            }
+            used += cost;
+            kept_ids.insert(n.id.clone());
+            sub_nodes.push(n.clone());
+        }
+    }
+    let mut sub_edges = Vec::new();
+    for e in &graph.edges {
+        if kept_ids.contains(&e.source) && kept_ids.contains(&e.target) {
+            let cost = e.source.len() + e.target.len() + e.kind.len() + 36;
+            if used + cost > budget_chars {
+                truncated = true;
+                break;
+            }
+            used += cost;
+            sub_edges.push(e.clone());
+        }
+    }
+    (hits, sub_nodes, sub_edges, truncated)
+}
+
+fn is_test_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("/tests/")
+        || lower.starts_with("tests/")
+        || lower.contains("_test.")
+        || lower.contains(".test.")
+        || lower.contains("/test_")
+        || lower.starts_with("test_")
+}
+
+pub fn lookup_nodes(
+    graph: &WorkspaceGraph,
+    kind: &str,
+    target: &str,
+) -> Result<serde_json::Value, serde_json::Value> {
+    let cands = find_candidates(graph, target);
+    if cands.is_empty() {
+        return Err(serde_json::json!({ "ok": false, "error": format!("Node not found: {target}") }));
+    }
+    if cands.len() > 1 {
+        let list: Vec<serde_json::Value> = cands
+            .iter()
+            .take(10)
+            .map(|n| serde_json::json!({ "id": n.id, "label": n.effective_label(), "path": n.path, "kind": n.kind }))
+            .collect();
+        return Ok(serde_json::json!({ "ok": false, "ambiguous": true, "candidates": list }));
+    }
+    let node = cands[0];
+    let node_by_id: BTreeMap<&str, &GraphNode> = graph.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let k = kind.trim().to_ascii_lowercase();
+    match k.as_str() {
+        "def" => Ok(serde_json::json!({
+            "ok": true,
+            "kind": "def",
+            "node": node,
+        })),
+        "callers" => {
+            let items: Vec<serde_json::Value> = graph
+                .edges
+                .iter()
+                .filter(|e| e.target == node.id && e.kind == "calls")
+                .filter_map(|e| {
+                    let src = node_by_id.get(e.source.as_str())?;
+                    Some(serde_json::json!({ "id": src.id, "label": src.effective_label(), "path": src.path, "line": src.line, "confidence": e.confidence.as_str(), "evidence": e.evidence }))
+                })
+                .collect();
+            Ok(serde_json::json!({ "ok": true, "kind": "callers", "target": node.effective_label(), "results": items }))
+        }
+        "callees" => {
+            let items: Vec<serde_json::Value> = graph
+                .edges
+                .iter()
+                .filter(|e| e.source == node.id && e.kind == "calls")
+                .filter_map(|e| {
+                    let dst = node_by_id.get(e.target.as_str())?;
+                    Some(serde_json::json!({ "id": dst.id, "label": dst.effective_label(), "path": dst.path, "line": dst.line, "confidence": e.confidence.as_str(), "evidence": e.evidence }))
+                })
+                .collect();
+            Ok(serde_json::json!({ "ok": true, "kind": "callees", "target": node.effective_label(), "results": items }))
+        }
+        "importers" => {
+            let items: Vec<serde_json::Value> = graph
+                .edges
+                .iter()
+                .filter(|e| e.target == node.id && e.kind == "imports")
+                .filter_map(|e| {
+                    let src = node_by_id.get(e.source.as_str())?;
+                    Some(serde_json::json!({ "id": src.id, "label": src.effective_label(), "path": src.path, "confidence": e.confidence.as_str(), "evidence": e.evidence }))
+                })
+                .collect();
+            Ok(serde_json::json!({ "ok": true, "kind": "importers", "target": node.effective_label(), "results": items }))
+        }
+        "outline" => {
+            let items: Vec<serde_json::Value> = graph
+                .nodes
+                .iter()
+                .filter(|n| n.path == node.path && n.id != node.id)
+                .map(|n| serde_json::json!({ "id": n.id, "label": n.effective_label(), "kind": n.kind, "line": n.line }))
+                .collect();
+            Ok(serde_json::json!({ "ok": true, "kind": "outline", "path": node.path, "results": items }))
+        }
+        "tests" => {
+            let items: Vec<serde_json::Value> = graph
+                .edges
+                .iter()
+                .filter(|e| e.target == node.id)
+                .filter_map(|e| {
+                    let src = node_by_id.get(e.source.as_str())?;
+                    is_test_path(&src.path).then(|| {
+                        serde_json::json!({ "id": src.id, "label": src.effective_label(), "path": src.path, "line": src.line, "relation": e.kind })
+                    })
+                })
+                .collect();
+            Ok(serde_json::json!({ "ok": true, "kind": "tests", "target": node.effective_label(), "results": items }))
+        }
+        _ => Err(serde_json::json!({ "ok": false, "error": format!("Unsupported lookup kind: {kind}") })),
+    }
 }
 
 fn find_node_id(graph: &WorkspaceGraph, query: &str) -> Option<String> {
