@@ -539,6 +539,7 @@ dependencies = [
  "arunika-pdf",
  "arunika-word",
  "gpui-kit",
+ "rust-i18n",
  "serde",
  "serde_json",
  "tokio",
