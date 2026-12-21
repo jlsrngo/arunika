@@ -67,6 +67,12 @@ pub struct CliQuotaWindow {
     pub label: String,
     pub remaining: f64,
     pub exhausted: bool,
+    pub used: f64,
+    pub total: f64,
+    pub remaining_value: f64,
+    pub unit: String,
+    pub unlimited: bool,
+    pub reset_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +90,8 @@ pub struct CliSourceItem {
     pub expired: bool,
     pub account_email: String,
     pub quota_summary: String,
+    pub plan: String,
+    pub quota_message: String,
     pub expires_at: Option<u64>,
     pub has_refresh_token: bool,
     pub quota_windows: Vec<CliQuotaWindow>,
@@ -360,7 +368,20 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 Vec::new()
             };
             let default_model = models.first().cloned().unwrap_or_default();
-            let quota_summary = format_quota_summary(entry.and_then(|e| e.get("quota")));
+            let quota_obj = entry.and_then(|e| e.get("quota"));
+            let quota_summary = format_quota_summary(quota_obj);
+            let plan = quota_obj
+                .and_then(|q| q.get("plan"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let quota_message = quota_obj
+                .and_then(|q| q.get("message"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let expires_at = entry
                 .and_then(|e| e.get("expiresAt"))
                 .and_then(|v| v.as_u64());
@@ -368,7 +389,7 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 .and_then(|e| e.get("hasRefreshToken"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let quota_windows = parse_windows_from_quota_value(entry.and_then(|e| e.get("quota")));
+            let quota_windows = parse_windows_from_quota_value(quota_obj);
             CliSourceItem {
                 id: (*id).to_string(),
                 display_name: (*name).to_string(),
@@ -383,12 +404,71 @@ pub fn parse_cli_sources(val: &Value) -> Vec<CliSourceItem> {
                 expired,
                 account_email,
                 quota_summary,
+                plan,
+                quota_message,
                 expires_at,
                 has_refresh_token,
                 quota_windows,
             }
         })
         .collect()
+}
+
+fn parse_quota_window(w: &Value) -> CliQuotaWindow {
+    let label = w
+        .get("displayName")
+        .or_else(|| w.get("label"))
+        .or_else(|| w.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("Usage")
+        .to_string();
+    let remaining = w
+        .get("remainingPercentage")
+        .or_else(|| w.get("remainingPercent"))
+        .or_else(|| w.get("remaining_percent"))
+        .or_else(|| w.get("remaining"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+        .clamp(0.0, 100.0);
+    let total = w.get("total").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let used = w.get("used").and_then(|v| v.as_f64()).unwrap_or_else(|| {
+        if total > 0.0 {
+            (total * (100.0 - remaining) / 100.0).max(0.0)
+        } else {
+            (100.0 - remaining).max(0.0)
+        }
+    });
+    let remaining_value = w
+        .get("remainingValue")
+        .and_then(|v| v.as_f64())
+        .unwrap_or_else(|| (total - used).max(0.0));
+    let unit = w
+        .get("unit")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let unlimited = w.get("unlimited").and_then(|v| v.as_bool()).unwrap_or(false);
+    let reset_at = w
+        .get("resetAt")
+        .or_else(|| w.get("resetsAt"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let exhausted = w
+        .get("exhausted")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(!unlimited && remaining <= 0.0);
+    CliQuotaWindow {
+        label,
+        remaining,
+        exhausted,
+        used,
+        total,
+        remaining_value,
+        unit,
+        unlimited,
+        reset_at,
+    }
 }
 
 fn parse_windows_from_quota_value(quota: Option<&Value>) -> Vec<CliQuotaWindow> {
@@ -398,28 +478,7 @@ fn parse_windows_from_quota_value(quota: Option<&Value>) -> Vec<CliQuotaWindow> 
     let mut out = Vec::new();
     if let Some(arr) = q.get("windows").and_then(|v| v.as_array()) {
         for w in arr {
-            let label = w
-                .get("label")
-                .or_else(|| w.get("name"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("Usage")
-                .to_string();
-            let remaining = w
-                .get("remaining")
-                .or_else(|| w.get("remainingPercent"))
-                .or_else(|| w.get("remaining_percent"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0)
-                .clamp(0.0, 100.0);
-            let exhausted = w
-                .get("exhausted")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(remaining <= 0.0);
-            out.push(CliQuotaWindow {
-                label,
-                remaining,
-                exhausted,
-            });
+            out.push(parse_quota_window(w));
         }
     }
     out
@@ -439,30 +498,179 @@ pub fn parse_cli_quota_buckets(
         let mut windows = Vec::new();
         if let Some(buckets) = entry.get("buckets").and_then(|v| v.as_array()) {
             for b in buckets {
-                let label = b
-                    .get("label")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Usage")
-                    .to_string();
-                let remaining = b
-                    .get("remaining")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0)
-                    .clamp(0.0, 100.0);
-                let exhausted = b
-                    .get("exhausted")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(remaining <= 0.0);
-                windows.push(CliQuotaWindow {
-                    label,
-                    remaining,
-                    exhausted,
-                });
+                windows.push(parse_quota_window(b));
             }
         }
         map.insert(provider.to_string(), windows);
     }
     map
+}
+
+pub fn apply_cli_quota_meta(sources: &mut [CliSourceItem], val: &Value) {
+    let Some(list) = val.get("data").and_then(|v| v.as_array()) else {
+        return;
+    };
+    for entry in list {
+        let Some(provider) = entry.get("provider").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if let Some(src) = sources.iter_mut().find(|s| s.id == provider) {
+            if let Some(plan) = entry.get("plan").and_then(|v| v.as_str()) {
+                let trimmed = plan.trim();
+                if !trimmed.is_empty() {
+                    src.plan = trimmed.to_string();
+                }
+            }
+            if let Some(msg) = entry.get("message").and_then(|v| v.as_str()) {
+                src.quota_message = msg.trim().to_string();
+            } else if entry.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                src.quota_message.clear();
+            }
+        }
+    }
+}
+
+pub fn quota_severity(remaining_pct: f64) -> &'static str {
+    if remaining_pct > 70.0 {
+        "ok"
+    } else if remaining_pct >= 30.0 {
+        "warn"
+    } else {
+        "danger"
+    }
+}
+
+pub fn format_quota_number(v: f64) -> String {
+    let rounded = (v * 100.0).round() / 100.0;
+    let is_int = (rounded - rounded.round()).abs() < 1e-6;
+    let raw = if is_int {
+        format!("{:.0}", rounded.round())
+    } else {
+        let s = format!("{:.2}", rounded);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    let (int_part, frac_part) = match raw.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (raw.as_str(), None),
+    };
+    let neg = int_part.starts_with('-');
+    let digits = int_part.trim_start_matches('-');
+    let mut out = String::new();
+    for (idx, ch) in digits.chars().rev().enumerate() {
+        if idx > 0 && idx % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if neg {
+        out.push('-');
+    }
+    let formatted_int: String = out.chars().rev().collect();
+    match frac_part {
+        Some(f) if !f.is_empty() => format!("{}.{}", formatted_int, f),
+        _ => formatted_int,
+    }
+}
+
+pub fn format_quota_usage_line(w: &CliQuotaWindow) -> String {
+    if w.unlimited {
+        return format!("{} used · Unlimited", format_quota_number(w.used));
+    }
+    let total_str = if w.total > 0.0 {
+        format_quota_number(w.total)
+    } else {
+        "∞".to_string()
+    };
+    if w.unit.is_empty() {
+        format!("{} / {}", format_quota_number(w.used), total_str)
+    } else if w.unit == "%" {
+        format!("{} / {}%", format_quota_number(w.used), total_str)
+    } else {
+        format!(
+            "{} / {} {}",
+            format_quota_number(w.used),
+            total_str,
+            w.unit
+        )
+    }
+}
+
+pub fn parse_iso_utc_ms(iso: &str) -> Option<u64> {
+    let s = iso.trim();
+    if s.len() < 19 {
+        return None;
+    }
+    let year: i64 = s.get(0..4)?.parse().ok()?;
+    let month: u64 = s.get(5..7)?.parse().ok()?;
+    let day: u64 = s.get(8..10)?.parse().ok()?;
+    let hour: u64 = s.get(11..13)?.parse().ok()?;
+    let min: u64 = s.get(14..16)?.parse().ok()?;
+    let sec: u64 = s.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m_adj = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m_adj + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + (doe as i64) - 719_468;
+    if days < 0 {
+        return None;
+    }
+    let secs = (days as i64) * 86_400 + (hour * 3600 + min * 60 + sec) as i64;
+    Some((secs as u64) * 1000)
+}
+
+pub fn format_quota_countdown_ms(reset_ms: u64, now_ms: u64) -> String {
+    if reset_ms <= now_ms {
+        return "Resetting soon".to_string();
+    }
+    let diff_mins = (reset_ms - now_ms) / 60_000;
+    let days = diff_mins / 1440;
+    let hours = (diff_mins % 1440) / 60;
+    let mins = diff_mins % 60;
+    if days > 0 {
+        format!("{}d {}h", days, hours)
+    } else if hours > 0 {
+        format!("{}h {}m", hours, mins)
+    } else {
+        format!("{}m", mins.max(1))
+    }
+}
+
+pub fn format_quota_reset_label(reset_at: Option<&str>, now_ms: u64) -> String {
+    let Some(raw) = reset_at.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let Some(reset_ms) = parse_iso_utc_ms(raw) else {
+        return raw.to_string();
+    };
+    let countdown = format_quota_countdown_ms(reset_ms, now_ms);
+    let secs = (reset_ms / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400) as u64;
+    let hour24 = sod / 3600;
+    let min = (sod % 3600) / 60;
+    let ampm = if hour24 >= 12 { "PM" } else { "AM" };
+    let hour12 = match hour24 % 12 {
+        0 => 12,
+        h => h,
+    };
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mon_str = MONTHS.get((m as usize).saturating_sub(1)).copied().unwrap_or("Jan");
+    format!("Resets in {} ({} {}, {}:{:02} {} UTC)", countdown, mon_str, d, hour12, min, ampm)
 }
 
 pub fn format_expiry_date(ms: u64) -> String {
@@ -1023,16 +1231,48 @@ mod tests {
             "data": [{
                 "provider": "kiro",
                 "ok": true,
+                "plan": "Kiro Free",
                 "buckets": [{
-                    "label": "Credit (49/50)",
-                    "remaining": 98,
+                    "label": "Credits",
+                    "used": 12.5,
+                    "total": 50.0,
+                    "remainingValue": 37.5,
+                    "remainingPercentage": 75.0,
+                    "remaining": 75,
+                    "unit": "credits",
+                    "resetAt": "2026-12-25T14:30:00Z",
                     "exhausted": false
                 }]
             }]
         }));
         assert_eq!(quotas.get("kiro").unwrap().len(), 1);
-        assert_eq!(quotas["kiro"][0].label, "Credit (49/50)");
-        assert_eq!(quotas["kiro"][0].remaining, 98.0);
+        let kw = &quotas["kiro"][0];
+        assert_eq!(kw.label, "Credits");
+        assert_eq!(kw.remaining, 75.0);
+        assert_eq!(format_quota_usage_line(kw), "12.5 / 50 credits");
+        assert_eq!(quota_severity(75.0), "ok");
+        assert_eq!(quota_severity(50.0), "warn");
+        assert_eq!(quota_severity(10.0), "danger");
+        assert_eq!(format_quota_number(1000.0), "1,000");
+        assert_eq!(
+            format_quota_reset_label(Some("2026-12-25T14:30:00Z"), parse_iso_utc_ms("2026-12-25T12:15:00Z").unwrap()),
+            "Resets in 2h 15m (Dec 25, 2:30 PM UTC)"
+        );
+        let mut mutable_clis = clis.clone();
+        apply_cli_quota_meta(
+            &mut mutable_clis,
+            &json!({
+                "data": [{
+                    "provider": "kiro",
+                    "ok": false,
+                    "plan": "Kiro Pro",
+                    "message": "Usage API unavailable"
+                }]
+            }),
+        );
+        let kiro_after = mutable_clis.iter().find(|c| c.id == "kiro").unwrap();
+        assert_eq!(kiro_after.plan, "Kiro Pro");
+        assert_eq!(kiro_after.quota_message, "Usage API unavailable");
         assert_eq!(format_expiry_date(1_797_638_400_000), "19/12/2026");
     }
 

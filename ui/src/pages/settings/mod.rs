@@ -18,9 +18,10 @@ use gpui_kit::{
 };
 use model::{
     AccountProfile, CliQuotaWindow, CliSourceItem, MessagingStatusInfo, OfficeAutomationPrefs,
-    PosStatusInfo, ProviderItem, SettingsTab, automation_prefs_patch, format_cli_model_label,
-    format_expiry_date, is_free_model, model_family_tag, parse_automation_prefs,
-    parse_cli_quota_buckets, parse_cli_sources, parse_providers_list, provider_presets,
+    PosStatusInfo, ProviderItem, SettingsTab, apply_cli_quota_meta, automation_prefs_patch,
+    format_cli_model_label, format_expiry_date, format_quota_reset_label, format_quota_usage_line,
+    is_free_model, model_family_tag, parse_automation_prefs, parse_cli_quota_buckets,
+    parse_cli_sources, parse_providers_list, provider_presets, quota_severity,
 };
 use serde_json::{Value, json};
 
@@ -293,6 +294,7 @@ impl SettingsPage {
                     }
                     if let Ok(q) = quota_res {
                         page.cli_quotas = parse_cli_quota_buckets(&q);
+                        apply_cli_quota_meta(&mut page.cli_sources, &q);
                     }
                     cx.notify();
                 });
@@ -1124,7 +1126,7 @@ impl SettingsPage {
                 return;
             }
 
-            if matches!(target.as_str(), "codex" | "claude" | "kiro") {
+            if matches!(target.as_str(), "antigravity" | "codex" | "claude" | "kiro" | "opencode") {
                 let start_res = engine
                     .dispatch_json(
                         "POST",
@@ -1195,6 +1197,7 @@ impl SettingsPage {
                                     }
                                     if let Ok(q) = quota_res {
                                         page.cli_quotas = parse_cli_quota_buckets(&q);
+                                        apply_cli_quota_meta(&mut page.cli_sources, &q);
                                     }
                                     page.set_banner(
                                         true,
@@ -1296,6 +1299,7 @@ impl SettingsPage {
                 }
                 if let Ok(q) = quota_res {
                     page.cli_quotas = parse_cli_quota_buckets(&q);
+                    apply_cli_quota_meta(&mut page.cli_sources, &q);
                 }
                 match action_res {
                     Ok(v) => {
@@ -1331,6 +1335,7 @@ impl SettingsPage {
                 match quota_res {
                     Ok(q) => {
                         page.cli_quotas = parse_cli_quota_buckets(&q);
+                        apply_cli_quota_meta(&mut page.cli_sources, &q);
                         page.set_banner(true, "Rate limit windows refreshed.", cx);
                     }
                     Err(e) => page.set_banner(false, e, cx),
@@ -3369,10 +3374,30 @@ impl SettingsPage {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child("Rate Limit Windows"),
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(cx.theme().foreground)
+                                            .child("Rate Limit Windows"),
+                                    )
+                                    .when(!cli.plan.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .px_2()
+                                                .py(px(1.))
+                                                .rounded_full()
+                                                .bg(cx.theme().secondary)
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .text_size(px(10.))
+                                                .text_color(cx.theme().secondary_foreground)
+                                                .child(cli.plan.clone()),
+                                        )
+                                    }),
                             )
                             .child(
                                 Button::new(SharedString::from(format!(
@@ -3392,60 +3417,110 @@ impl SettingsPage {
                     );
 
                 if windows.is_empty() {
+                    let empty_msg = if !cli.quota_message.is_empty() {
+                        cli.quota_message.clone()
+                    } else if cli.connected {
+                        "No quota windows reported yet. Click refresh to check.".to_string()
+                    } else {
+                        "Sign in to view live rate limit windows.".to_string()
+                    };
                     drawer = drawer.child(
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(if cli.connected {
-                                "No quota windows reported yet. Click refresh to check."
-                            } else {
-                                "Sign in to view live rate limit windows."
-                            }),
+                            .child(empty_msg),
                     );
                 } else {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
                     for w in &windows {
                         let pct = w.remaining.clamp(0.0, 100.0);
-                        let fill_pct = pct / 100.0;
+                        let fill_pct = if w.unlimited { 1.0 } else { pct / 100.0 };
+                        let severity = if w.unlimited {
+                            "ok"
+                        } else {
+                            quota_severity(pct)
+                        };
+                        let bar_color = match severity {
+                            "ok" => gpui_kit::rgb(0x22c55e).into(),
+                            "warn" => gpui_kit::rgb(0xf59e0b).into(),
+                            _ => cx.theme().danger,
+                        };
+                        let usage_line = format_quota_usage_line(w);
+                        let reset_label = format_quota_reset_label(w.reset_at.as_deref(), now_ms);
+                        let right_pct = if w.unlimited {
+                            "Unlimited".to_string()
+                        } else {
+                            format!("{:.0}%", pct)
+                        };
                         drawer = drawer.child(
                             div()
                                 .v_flex()
-                                .gap_1p5()
+                                .gap_1()
+                                .p_2p5()
+                                .rounded_lg()
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().border)
                                 .child(
                                     div()
                                         .h_flex()
                                         .items_center()
                                         .justify_between()
+                                        .gap_2()
                                         .text_xs()
-                                        .font_features(tabular_nums())
                                         .child(
                                             div()
-                                                .text_color(cx.theme().secondary_foreground)
+                                                .font_medium()
+                                                .text_color(cx.theme().foreground)
+                                                .truncate()
                                                 .child(w.label.clone()),
                                         )
-                                        .child(
-                                            div()
-                                                .font_semibold()
-                                                .text_color(cx.theme().foreground)
-                                                .child(format!("{:.0}%", pct)),
-                                        ),
+                                        .when(!reset_label.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .text_size(px(10.))
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .font_features(tabular_nums())
+                                                    .flex_shrink_0()
+                                                    .child(reset_label),
+                                            )
+                                        }),
                                 )
                                 .child(
                                     div()
                                         .w_full()
                                         .h(px(6.))
                                         .rounded_full()
-                                        .bg(cx.theme().secondary)
+                                        .bg(cx.theme().background)
                                         .overflow_hidden()
                                         .child(
                                             div()
                                                 .h_full()
                                                 .w(gpui_kit::relative(fill_pct as f32))
                                                 .rounded_full()
-                                                .bg(if w.exhausted {
-                                                    cx.theme().danger
-                                                } else {
-                                                    cx.theme().foreground
-                                                }),
+                                                .bg(bar_color),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .text_size(px(11.))
+                                        .font_features(tabular_nums())
+                                        .child(
+                                            div()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(usage_line),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_semibold()
+                                                .text_color(bar_color)
+                                                .child(right_pct),
                                         ),
                                 ),
                         );
