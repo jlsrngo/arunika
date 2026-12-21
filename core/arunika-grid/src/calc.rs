@@ -1201,6 +1201,76 @@ impl<'a> Parser<'a> {
                     .ok_or_else(|| "#NUM!".to_string())?;
                 Ok(ArgVal::Scalar(GridValue::Number(serial as f64)))
             }
+            "TEXTJOIN" => {
+                if args.len() < 3 {
+                    return Err("#VALUE!".to_string());
+                }
+                let delim = args[0].clone().into_scalar().as_display_string();
+                let ignore_empty = to_bool(&args[1].clone().into_scalar());
+                let mut parts = Vec::new();
+                for item in &args[2..] {
+                    for v in item.flat_vals() {
+                        if let GridValue::Text(s) = &v {
+                            if s.starts_with('#') {
+                                return Err(s.to_string());
+                            }
+                        }
+                        let s = v.as_display_string();
+                        if ignore_empty && s.is_empty() {
+                            continue;
+                        }
+                        parts.push(s);
+                    }
+                }
+                Ok(ArgVal::Scalar(GridValue::Text(Arc::from(
+                    parts.join(&delim),
+                ))))
+            }
+            "SWITCH" => {
+                if args.len() < 3 {
+                    return Err("#VALUE!".to_string());
+                }
+                let expr = args[0].clone().into_scalar();
+                let rest = &args[1..];
+                let mut i = 0;
+                while i + 1 < rest.len() {
+                    let cand = rest[i].clone().into_scalar();
+                    if values_equal(&expr, &cand) {
+                        return Ok(rest[i + 1].clone());
+                    }
+                    i += 2;
+                }
+                if rest.len() % 2 == 1 {
+                    return Ok(rest[rest.len() - 1].clone());
+                }
+                Err("#N/A".to_string())
+            }
+            "MINIFS" | "MAXIFS" => {
+                let Some(target_arg) = args.first() else {
+                    return Err("#VALUE!".to_string());
+                };
+                if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+                    return Err("#VALUE!".to_string());
+                }
+                let matched = collect_multi_criteria_indices(Some(target_arg), &args[1..])?;
+                let vals = target_arg.flat_vals();
+                let mut best: Option<f64> = None;
+                for idx in matched {
+                    if let Some(GridValue::Number(n)) = vals.get(idx) {
+                        best = Some(match best {
+                            None => *n,
+                            Some(cur) => {
+                                if upper == "MINIFS" {
+                                    cur.min(*n)
+                                } else {
+                                    cur.max(*n)
+                                }
+                            }
+                        });
+                    }
+                }
+                Ok(ArgVal::Scalar(GridValue::Number(best.unwrap_or(0.0))))
+            }
             "TEXT" => {
                 let val = args
                     .first()
@@ -1429,6 +1499,47 @@ impl<'a> Parser<'a> {
                 }
                 let idx = (row_1 as usize - 1) * (*cols) + (col_1 as usize - 1);
                 Ok(ArgVal::Scalar(vals.get(idx).cloned().unwrap_or(GridValue::Empty)))
+            }
+            "HLOOKUP" => {
+                let needle = args
+                    .first()
+                    .map(|a| a.clone().into_scalar())
+                    .unwrap_or(GridValue::Empty);
+                let Some(ArgVal::Range { vals, rows, cols }) = args.get(1) else {
+                    return Err("#VALUE!".to_string());
+                };
+                let row_idx = args.get(2).map(|a| a.as_number() as isize).unwrap_or(1);
+                if row_idx < 1 || row_idx as usize > *rows {
+                    return Err("#REF!".to_string());
+                }
+                let exact = args
+                    .get(3)
+                    .map(|a| !to_bool(&a.clone().into_scalar()))
+                    .unwrap_or(false);
+                if exact {
+                    for c in 0..*cols {
+                        if values_equal(&vals[c], &needle) {
+                            let res_idx = (row_idx as usize - 1) * (*cols) + c;
+                            return Ok(ArgVal::Scalar(vals[res_idx].clone()));
+                        }
+                    }
+                    Err("#N/A".to_string())
+                } else {
+                    let target = to_num(&needle);
+                    let mut best_col: Option<usize> = None;
+                    for c in 0..*cols {
+                        if to_num(&vals[c]) <= target {
+                            best_col = Some(c);
+                        }
+                    }
+                    match best_col {
+                        Some(c) => {
+                            let res_idx = (row_idx as usize - 1) * (*cols) + c;
+                            Ok(ArgVal::Scalar(vals[res_idx].clone()))
+                        }
+                        None => Err("#N/A".to_string()),
+                    }
+                }
             }
             "VLOOKUP" => {
                 let needle = args
