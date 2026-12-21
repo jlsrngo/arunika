@@ -566,14 +566,14 @@ impl CenterPanel {
         }
     }
 
-    fn tab_icon(&self, tab: &CenterTabItem) -> Icon {
+    fn tab_icon(&self, tab: &CenterTabItem, fallback: gpui_kit::Hsla) -> Icon {
+        let name = tab.path.as_deref().unwrap_or(tab.title.as_ref());
         match tab.kind {
-            TabKind::Diff => Icon::new(AssetIcon::GitPullRequest),
-            TabKind::Canvas => Icon::new(IconName::BookOpen),
-            TabKind::Grid => Icon::new(IconName::ChartPie),
-            TabKind::Word | TabKind::Pdf => Icon::new(IconName::FileText),
-            TabKind::Deck => Icon::new(IconName::LayoutDashboard),
-            TabKind::File => Icon::new(IconName::File),
+            TabKind::Diff => Icon::new(AssetIcon::GitPullRequest).text_color(fallback),
+            TabKind::Canvas => Icon::new(IconName::BookOpen).text_color(gpui_kit::rgb(0x38bdf8)),
+            TabKind::Grid | TabKind::Word | TabKind::Pdf | TabKind::Deck | TabKind::File => {
+                crate::assets::file_icon(name, "", fallback)
+            }
         }
     }
 }
@@ -620,7 +620,7 @@ impl Render for CenterPanel {
                                     let tid_sel = tab.id.clone();
                                     let tid_mid = tab.id.clone();
                                     let tid_cls = tab.id.clone();
-                                    let icon = self.tab_icon(tab);
+                                    let icon = self.tab_icon(tab, cx.theme().muted_foreground);
 
                                     div()
                                         .id(("ctab", ix))

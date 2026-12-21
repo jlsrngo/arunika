@@ -519,8 +519,13 @@ impl Render for SourceControlPanel {
                                                             .min_w_0()
                                                             .flex_1()
                                                             .child(
-                                                                Icon::new(IconName::FileText)
-                                                                    .size_3(),
+                                                                crate::assets::file_icon(
+                                                                    item.file_name.as_ref(),
+                                                                    "",
+                                                                    cx.theme().muted_foreground,
+                                                                )
+                                                                .size_3()
+                                                                .flex_shrink_0(),
                                                             )
                                                             .child(
                                                                 div()

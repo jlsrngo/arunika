@@ -429,14 +429,24 @@ impl ExplorerPanel {
 
     fn render_tree_row(&self, row: &FlatTreeRow, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let is_selected = self.selected_path.as_deref() == Some(row.path.as_str());
-        let icon = if row.is_dir {
-            if row.is_expanded {
+        let item_icon = if row.is_dir {
+            let folder_icon = if row.is_expanded {
                 IconName::FolderOpen
             } else {
                 IconName::FolderClosed
-            }
+            };
+            Icon::new(folder_icon)
+                .size_3()
+                .flex_shrink_0()
+                .text_color(gpui_kit::rgb(crate::assets::FOLDER_ICON_COLOR))
         } else {
-            IconName::FileText
+            crate::assets::file_icon(
+                row.name.as_ref(),
+                row.ext.as_ref(),
+                cx.theme().muted_foreground,
+            )
+            .size_3()
+            .flex_shrink_0()
         };
         let chevron = if row.is_dir {
             Some(if row.is_expanded {
@@ -475,15 +485,7 @@ impl ExplorerPanel {
                 )
             })
             .when(!row.is_dir, |this| this.child(div().w(px(12.)).flex_shrink_0()))
-            .child(
-                Icon::new(icon)
-                    .size_3()
-                    .text_color(if row.is_dir {
-                        cx.theme().secondary_foreground
-                    } else {
-                        cx.theme().muted_foreground
-                    }),
-            )
+            .child(item_icon)
             .child(
                 div()
                     .flex_1()

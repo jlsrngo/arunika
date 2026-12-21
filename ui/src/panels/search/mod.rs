@@ -382,7 +382,15 @@ impl Render for WorkspaceSearchPanel {
                                                                 .gap_1()
                                                                 .min_w_0()
                                                                 .child(Icon::new(chev).size_3())
-                                                                .child(Icon::new(IconName::FileText).size_3())
+                                                                .child(
+                                                                    crate::assets::file_icon(
+                                                                        file_name.as_ref(),
+                                                                        "",
+                                                                        cx.theme().muted_foreground,
+                                                                    )
+                                                                    .size_3()
+                                                                    .flex_shrink_0(),
+                                                                )
                                                                 .child(
                                                                     div()
                                                                         .text_xs()
@@ -781,7 +789,15 @@ impl Render for QuickOpenModal {
                                                                             .items_center()
                                                                             .gap_2()
                                                                             .min_w_0()
-                                                                            .child(Icon::new(IconName::FileText).size_3())
+                                                                            .child(
+                                                                                crate::assets::file_icon(
+                                                                                    item.name.as_ref(),
+                                                                                    "",
+                                                                                    cx.theme().muted_foreground,
+                                                                                )
+                                                                                .size_3()
+                                                                                .flex_shrink_0(),
+                                                                            )
                                                                             .child(
                                                                                 div()
                                                                                     .text_xs()
