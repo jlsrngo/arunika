@@ -254,6 +254,60 @@ impl CenterPanel {
         cx.notify();
     }
 
+    pub fn open_doc_file(
+        &mut self,
+        path: String,
+        name: String,
+        kind: TabKind,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(kind, TabKind::Grid | TabKind::Word | TabKind::Deck | TabKind::Pdf) {
+            return;
+        }
+        let tab_id = format!("file:{}", path.replace('\\', "/").to_lowercase());
+        let title: SharedString = name.into();
+        if !self.tabs.iter().any(|t| t.id == tab_id) {
+            self.tabs.push(CenterTabItem {
+                id: tab_id.clone(),
+                kind,
+                title: title.clone(),
+                path: Some(path.clone()),
+                content: String::new(),
+                original_content: String::new(),
+                before_content: String::new(),
+                after_content: String::new(),
+                diff_rows: Vec::new(),
+                diff_added: 0,
+                diff_deleted: 0,
+                grid_diff: None,
+                dirty: false,
+                line_count: 1,
+            });
+        }
+        let eng = self.engine.clone();
+        let full_path = self.resolve_abs_path(&path);
+        match kind {
+            TabKind::Grid => {
+                let viewer = cx.new(|cx| GridViewer::new(eng, full_path, title, cx));
+                self.grid_viewers.insert(tab_id.clone(), viewer);
+            }
+            TabKind::Word => {
+                let viewer = cx.new(|cx| WordViewer::new(eng, full_path, title, cx));
+                self.word_viewers.insert(tab_id.clone(), viewer);
+            }
+            TabKind::Deck => {
+                let viewer = cx.new(|cx| DeckViewer::new(eng, full_path, title, cx));
+                self.deck_viewers.insert(tab_id.clone(), viewer);
+            }
+            TabKind::Pdf => {
+                let viewer = cx.new(|cx| PdfViewer::new(eng, full_path, title, cx));
+                self.pdf_viewers.insert(tab_id.clone(), viewer);
+            }
+            _ => return,
+        }
+        self.select_tab(tab_id, cx);
+    }
+
     pub fn open_app_workspace(&mut self, kind: TabKind, cx: &mut Context<Self>) {
         let (tab_id, title_str) = match kind {
             TabKind::Grid => ("app:grid", rust_i18n::t!("workspace.center.untitled_grid").to_string()),

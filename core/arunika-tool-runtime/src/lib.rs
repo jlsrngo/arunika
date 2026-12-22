@@ -724,10 +724,26 @@ async fn execute_tool_call_inner(
         "excel_com" | "word_com" | "ppt_com" => {
             doc_com::execute_doc_com(host, session_id, name, workspace_dir, arguments).await
         }
-        "grid_ir" => grid::execute_grid_ir(workspace_dir, arguments),
-        "word_ir" => word::execute_word_ir(workspace_dir, arguments),
-        "deck_ir" => deck::execute_deck_ir(workspace_dir, arguments),
-        "pdf_ir" => pdf::execute_pdf_ir(workspace_dir, arguments),
+        "grid_ir" | "word_ir" | "deck_ir" | "pdf_ir" => {
+            let res = match name {
+                "grid_ir" => grid::execute_grid_ir(workspace_dir, arguments),
+                "word_ir" => word::execute_word_ir(workspace_dir, arguments),
+                "deck_ir" => deck::execute_deck_ir(workspace_dir, arguments),
+                _ => pdf::execute_pdf_ir(workspace_dir, arguments),
+            };
+            if let Some(out) = res
+                .get("output_path")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+            {
+                host.event_sink().emit(
+                    workspace_dir,
+                    "file.edited",
+                    json!({ "file": out, "sessionID": session_id }),
+                );
+            }
+            res
+        }
         "arunikazen_search_product" | "zen_search_product" | "pos_search_product" => {
             zen::execute_search_product(arguments).await
         }
@@ -901,6 +917,31 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&ws_a);
         let _ = std::fs::remove_dir_all(&ws_b);
+    }
+
+    #[tokio::test]
+    async fn word_ir_emits_file_edited_when_writing_output_path() {
+        let host = Arc::new(RecordingToolHost::new());
+        let ws = std::env::temp_dir().join(format!("arunika_word_evt_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(&ws).unwrap();
+        let ws_str = ws.to_string_lossy().to_string();
+
+        let args = json!({
+            "id": "doc_test_1",
+            "mode": "create",
+            "title": "Surat",
+            "ops": [{ "op": "append_paragraph", "text": "Halo" }],
+            "output_path": "Surat.docx"
+        });
+        let res = execute_tool_call(host.as_ref(), "ses_test", "msg_1", "call_1", "word_ir", &args, &ws_str).await;
+        assert_eq!(res.get("ok").and_then(|v| v.as_bool()), Some(true), "{res}");
+        assert!(ws.join("Surat.docx").exists());
+        assert_eq!(
+            host.recorded_events(),
+            vec![(ws_str, "file.edited".to_string())]
+        );
+        let _ = std::fs::remove_dir_all(&ws);
     }
 
     #[tokio::test]

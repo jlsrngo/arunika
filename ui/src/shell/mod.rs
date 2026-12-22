@@ -773,6 +773,7 @@ impl WorkstationShell {
                             || evt_type.starts_with("message.")
                             || evt_type.starts_with("question.")
                             || evt_type.starts_with("permission.")
+                            || evt_type == "open_document_app"
                         {
                             let evt_owned = evt_type.to_string();
                             let evt_props = evt
@@ -802,6 +803,8 @@ impl WorkstationShell {
                                         shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
                                     }
                                     if evt_owned == "open_document_app" {
+                                        shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
+                                        shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
                                         let app = evt_props
                                             .get("app")
                                             .and_then(|v| v.as_str())
@@ -822,9 +825,32 @@ impl WorkstationShell {
                                             }
                                             _ => None,
                                         };
+                                        let doc_path = evt_props
+                                            .get("path")
+                                            .and_then(|v| v.as_str())
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                            .map(|s| s.to_string());
+                                        let doc_title = evt_props
+                                            .get("title")
+                                            .and_then(|v| v.as_str())
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty())
+                                            .map(|s| s.to_string());
                                         if let Some(k) = kind {
                                             shell.center_panel.update(cx, |cp, cx| {
-                                                cp.open_app_workspace(k, cx);
+                                                if let Some(path) = doc_path {
+                                                    let title = doc_title.unwrap_or_else(|| {
+                                                        std::path::Path::new(&path)
+                                                            .file_name()
+                                                            .and_then(|n| n.to_str())
+                                                            .unwrap_or(&path)
+                                                            .to_string()
+                                                    });
+                                                    cp.open_doc_file(path, title, k, cx);
+                                                } else {
+                                                    cp.open_app_workspace(k, cx);
+                                                }
                                             });
                                         }
                                     }
