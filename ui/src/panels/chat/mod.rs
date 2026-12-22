@@ -22,7 +22,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
     PathPromptOptions, Pixels, Render, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, canvas,
-    div, fill, point, prelude::FluentBuilder as _, px, size,
+    div, point, prelude::FluentBuilder as _, px, size,
 };
 use std::f32::consts::TAU;
 use model::{
@@ -254,104 +254,34 @@ impl RenderOnce for ContextRingTrigger {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct SquareCollisionState {
-    seg: usize,
-    traveller: Option<(f32, f32)>,
-    edge_progress: f32,
-    hit_corner: Option<(usize, f32, f32, f32)>,
-}
+const DOT_RING_ARMS: usize = 2;
+const DOT_RING_DOTS_PER_ARM: usize = 9;
+const DOT_RING_SWEEP: f32 = 4.2;
 
-fn square_collision_state(delta: f32) -> SquareCollisionState {
-    let corners: [(f32, f32); 4] = [
-        (0.0, 0.0),
-        (1.0, 0.0),
-        (1.0, 1.0),
-        (0.0, 1.0),
-    ];
-    let dirs: [(f32, f32); 4] = [
-        (1.0, 0.0),
-        (0.0, 1.0),
-        (-1.0, 0.0),
-        (0.0, -1.0),
-    ];
-    let wrapped = delta.clamp(0.0, 1.0) * 4.0;
-    let seg = (wrapped.floor() as usize).min(3);
-    let p = (wrapped - seg as f32).clamp(0.0, 1.0);
-    let from = corners[seg];
-    let to_idx = (seg + 1) % 4;
-    let to = corners[to_idx];
-    let travel_end = 0.72f32;
-    if p < travel_end {
-        let u = (p / travel_end).clamp(0.0, 1.0);
-        let e = u * u * (3.0 - 2.0 * u);
-        let tx = from.0 + (to.0 - from.0) * e;
-        let ty = from.1 + (to.1 - from.1) * e;
-        SquareCollisionState {
-            seg,
-            traveller: Some((tx, ty)),
-            edge_progress: e,
-            hit_corner: None,
-        }
-    } else {
-        let k = ((p - travel_end) / (1.0 - travel_end)).clamp(0.0, 1.0);
-        let recoil = (k * std::f32::consts::PI).sin();
-        let d = dirs[seg];
-        SquareCollisionState {
-            seg,
-            traveller: None,
-            edge_progress: 1.0,
-            hit_corner: Some((to_idx, d.0 * recoil, d.1 * recoil, recoil)),
+fn dot_ring_dots(delta: f32) -> Vec<(f32, f32, f32)> {
+    let spin = delta.clamp(0.0, 1.0) * TAU;
+    let mut dots = Vec::with_capacity(DOT_RING_ARMS * DOT_RING_DOTS_PER_ARM);
+    for arm in 0..DOT_RING_ARMS {
+        let base = spin + arm as f32 * std::f32::consts::PI;
+        for i in 0..DOT_RING_DOTS_PER_ARM {
+            let t = i as f32 / (DOT_RING_DOTS_PER_ARM - 1) as f32;
+            let angle = base + t * DOT_RING_SWEEP;
+            let orbit = 0.46 + t * 0.22;
+            let radius = 0.055 + t.powf(1.45) * 0.165;
+            dots.push((angle.cos() * orbit, angle.sin() * orbit, radius));
         }
     }
-}
-
-fn paint_square_edge(
-    bounds: &Bounds<Pixels>,
-    a: (f32, f32),
-    b: (f32, f32),
-    thickness: f32,
-    color: Hsla,
-    window: &mut Window,
-) {
-    let x0 = bounds.origin.x.as_f32() + a.0;
-    let y0 = bounds.origin.y.as_f32() + a.1;
-    let x1 = bounds.origin.x.as_f32() + b.0;
-    let y1 = bounds.origin.y.as_f32() + b.1;
-    let left = x0.min(x1) - thickness * 0.5;
-    let top = y0.min(y1) - thickness * 0.5;
-    let width = (x1 - x0).abs() + thickness;
-    let height = (y1 - y0).abs() + thickness;
-    window.paint_quad(fill(
-        Bounds::new(point(px(left), px(top)), size(px(width), px(height))),
-        color,
-    ));
-}
-
-fn paint_square_node(
-    bounds: &Bounds<Pixels>,
-    center: (f32, f32),
-    node_size: f32,
-    color: Hsla,
-    window: &mut Window,
-) {
-    let half = node_size * 0.5;
-    let x = bounds.origin.x.as_f32() + center.0 - half;
-    let y = bounds.origin.y.as_f32() + center.1 - half;
-    window.paint_quad(fill(
-        Bounds::new(point(px(x), px(y)), size(px(node_size), px(node_size))),
-        color,
-    ));
+    dots
 }
 
 #[derive(IntoElement)]
-struct SquareCollisionLoader {
+struct DotRingLoader {
     id: ElementId,
     color: Hsla,
     box_size: f32,
 }
 
-impl SquareCollisionLoader {
+impl DotRingLoader {
     fn new(id: impl Into<ElementId>, color: Hsla, box_size: f32) -> Self {
         Self {
             id: id.into(),
@@ -361,7 +291,7 @@ impl SquareCollisionLoader {
     }
 }
 
-impl RenderOnce for SquareCollisionLoader {
+impl RenderOnce for DotRingLoader {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let color = self.color;
         let box_size = self.box_size;
@@ -371,83 +301,33 @@ impl RenderOnce for SquareCollisionLoader {
             .flex_shrink_0()
             .with_animation(
                 self.id,
-                Animation::new(std::time::Duration::from_millis(2200)).repeat(),
+                Animation::new(std::time::Duration::from_millis(1500)).repeat(),
                 move |this, delta| {
-                    let st = square_collision_state(delta);
+                    let dots = dot_ring_dots(delta);
                     this.child(
                         canvas(
                             move |bounds: Bounds<Pixels>, _, _| bounds,
                             move |_, bounds, window, _| {
-                                let w = bounds.size.width.as_f32();
-                                let h = bounds.size.height.as_f32();
-                                let pad = 2.6f32;
-                                let span_x = (w - pad * 2.0).max(1.0);
-                                let span_y = (h - pad * 2.0).max(1.0);
-                                let pts: [(f32, f32); 4] = [
-                                    (pad, pad),
-                                    (pad + span_x, pad),
-                                    (pad + span_x, pad + span_y),
-                                    (pad, pad + span_y),
-                                ];
-                                for i in 0..4 {
-                                    let j = (i + 1) % 4;
-                                    let alpha = if i < st.seg {
-                                        0.52
-                                    } else {
-                                        0.18
-                                    };
-                                    paint_square_edge(
-                                        &bounds,
-                                        pts[i],
-                                        pts[j],
-                                        1.0,
-                                        color.opacity(alpha),
-                                        window,
+                                let half = bounds.size.width.min(bounds.size.height).as_f32() * 0.5;
+                                let center_x = bounds.origin.x.as_f32() + bounds.size.width.as_f32() * 0.5;
+                                let center_y = bounds.origin.y.as_f32() + bounds.size.height.as_f32() * 0.5;
+                                for (dx, dy, dr) in dots.iter().copied() {
+                                    let radius = (dr * half).max(0.35);
+                                    let cx = center_x + dx * half;
+                                    let cy = center_y + dy * half;
+                                    let dot_bounds = Bounds::new(
+                                        point(px(cx - radius), px(cy - radius)),
+                                        size(px(radius * 2.0), px(radius * 2.0)),
                                     );
-                                }
-                                let active_from = pts[st.seg];
-                                let active_to = pts[(st.seg + 1) % 4];
-                                let active_end = (
-                                    active_from.0 + (active_to.0 - active_from.0) * st.edge_progress,
-                                    active_from.1 + (active_to.1 - active_from.1) * st.edge_progress,
-                                );
-                                paint_square_edge(
-                                    &bounds,
-                                    active_from,
-                                    active_end,
-                                    1.2,
-                                    color.opacity(0.92),
-                                    window,
-                                );
-                                for i in 0..4 {
-                                    if let Some((hit_idx, dx, dy, recoil)) = st.hit_corner {
-                                        if i == hit_idx {
-                                            let bumped = (
-                                                pts[i].0 + dx * 1.15,
-                                                pts[i].1 + dy * 1.15,
-                                            );
-                                            paint_square_node(
-                                                &bounds,
-                                                bumped,
-                                                2.8 + recoil * 0.9,
-                                                color,
-                                                window,
-                                            );
-                                            continue;
-                                        }
-                                    }
-                                    let node_alpha = if i <= st.seg { 0.82 } else { 0.44 };
-                                    paint_square_node(
-                                        &bounds,
-                                        pts[i],
-                                        2.5,
-                                        color.opacity(node_alpha),
-                                        window,
-                                    );
-                                }
-                                if let Some((tx, ty)) = st.traveller {
-                                    let pos = (pad + tx * span_x, pad + ty * span_y);
-                                    paint_square_node(&bounds, pos, 3.0, color, window);
+                                    RingArc::new()
+                                        .inner_radius(0.0)
+                                        .outer_radius(radius)
+                                        .paint(
+                                            &ArcData::new(&(), 0, 100., 0., TAU),
+                                            color,
+                                            &dot_bounds,
+                                            window,
+                                        );
                                 }
                             },
                         )
@@ -1956,10 +1836,10 @@ impl Render for ChatPanel {
                                 .py_1p5()
                                 .text_size(px(12.))
                                 .text_color(cx.theme().muted_foreground)
-                                .child(SquareCollisionLoader::new(
-                                    "chat-square-loader",
+                                .child(DotRingLoader::new(
+                                    "chat-dot-ring-loader",
                                     cx.theme().foreground,
-                                    14.,
+                                    16.,
                                 ))
                                 .child(
                                     div()
@@ -3261,30 +3141,19 @@ mod tests {
     }
 
     #[test]
-    fn square_collision_state_travels_and_recoils_around_all_four_corners() {
-        let s0 = super::square_collision_state(0.0);
-        assert_eq!(s0.seg, 0);
-        assert_eq!(s0.traveller, Some((0.0, 0.0)));
-        assert!(s0.hit_corner.is_none());
-
-        let s_hit = super::square_collision_state(0.215);
-        assert_eq!(s_hit.seg, 0);
-        assert!(s_hit.traveller.is_none());
-        let (hit_idx, dx, dy, recoil) = s_hit.hit_corner.expect("collision recoil");
-        assert_eq!(hit_idx, 1);
-        assert!(dx > 0.0);
-        assert_eq!(dy, 0.0);
-        assert!(recoil > 0.0 && recoil <= 1.0);
-
-        let s2 = super::square_collision_state(0.5);
-        assert_eq!(s2.seg, 2);
-        assert_eq!(s2.traveller, Some((1.0, 1.0)));
-
-        let s_end = super::square_collision_state(0.99);
-        assert_eq!(s_end.seg, 3);
-        let (hit_end, _, dy_end, _) = s_end.hit_corner.expect("last corner hit");
-        assert_eq!(hit_end, 0);
-        assert!(dy_end < 0.0);
+    fn dot_ring_loader_rotates_and_stays_within_bounds() {
+        let a = super::dot_ring_dots(0.0);
+        let b = super::dot_ring_dots(0.25);
+        assert_eq!(a.len(), super::DOT_RING_ARMS * super::DOT_RING_DOTS_PER_ARM);
+        for (dx, dy, r) in &a {
+            assert!((dx * dx + dy * dy).sqrt() + r <= 1.0);
+            assert!(*r > 0.0);
+        }
+        let moved = a
+            .iter()
+            .zip(b.iter())
+            .any(|(l, r)| (l.0 - r.0).abs() > 0.01 || (l.1 - r.1).abs() > 0.01);
+        assert!(moved);
     }
 
     #[test]
