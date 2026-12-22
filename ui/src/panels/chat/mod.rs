@@ -29,7 +29,7 @@ use model::{
     ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem, PendingQuestionItem,
     SlashSuggestion, builtin_slash_commands, detect_at_mention_query, detect_slash_query,
     format_duration_label, load_model_choices_from_settings, parse_pending_permissions,
-    parse_pending_questions, parse_ui_messages, merge_slash_commands,
+    parse_pending_questions, parse_ui_messages, merge_slash_commands, try_eval_arithmetic,
 };
 use serde_json::json;
 
@@ -1116,6 +1116,41 @@ impl ChatPanel {
         if text.is_empty() && self.attached_files.is_empty() {
             return;
         }
+
+        if self.attached_files.is_empty() {
+            if let Some(result) = try_eval_arithmetic(&text) {
+                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.mention_query = None;
+                self.slash_query = None;
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                self.messages.push(ChatMessageView {
+                    id: format!("calc-{}", stamp),
+                    role: ChatRole::User,
+                    content: text.clone().into(),
+                    reasoning: None,
+                    steps: Vec::new(),
+                    files: Vec::new(),
+                    time_label: None,
+                    duration_ms: None,
+                });
+                self.messages.push(ChatMessageView {
+                    id: format!("calc-result-{}", stamp),
+                    role: ChatRole::Assistant,
+                    content: result.into(),
+                    reasoning: None,
+                    steps: Vec::new(),
+                    files: Vec::new(),
+                    time_label: None,
+                    duration_ms: Some(0),
+                });
+                cx.notify();
+                return;
+            }
+        }
+
         self.composer.update(cx, |c, cx| c.set_value("", window, cx));
         self.mention_query = None;
         self.slash_query = None;

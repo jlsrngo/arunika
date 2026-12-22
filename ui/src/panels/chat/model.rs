@@ -2,6 +2,144 @@ use crate::engine_api::permission::PermissionRequest;
 use gpui_kit::SharedString;
 use serde_json::Value;
 
+pub fn try_eval_arithmetic(input: &str) -> Option<String> {
+    let bytes = input.trim().as_bytes();
+    if bytes.is_empty() || bytes.len() > 200 {
+        return None;
+    }
+    let mut parser = ArithParser {
+        bytes,
+        pos: 0,
+        has_binary_op: false,
+    };
+    let val = parser.parse_expr()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() || !parser.has_binary_op || !val.is_finite() {
+        return None;
+    }
+    Some(format_arith_result(val))
+}
+
+struct ArithParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    has_binary_op: bool,
+}
+
+impl<'a> ArithParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn parse_expr(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_term()?;
+        loop {
+            self.skip_ws();
+            let op = match self.peek() {
+                Some(b'+') => b'+',
+                Some(b'-') => b'-',
+                _ => break,
+            };
+            self.pos += 1;
+            self.has_binary_op = true;
+            let rhs = self.parse_term()?;
+            lhs = if op == b'+' { lhs + rhs } else { lhs - rhs };
+        }
+        Some(lhs)
+    }
+
+    fn parse_term(&mut self) -> Option<f64> {
+        let mut lhs = self.parse_unary()?;
+        loop {
+            self.skip_ws();
+            let op = match self.peek() {
+                Some(b'*') => b'*',
+                Some(b'/') => b'/',
+                _ => break,
+            };
+            self.pos += 1;
+            self.has_binary_op = true;
+            let rhs = self.parse_unary()?;
+            lhs = if op == b'*' {
+                lhs * rhs
+            } else if rhs != 0.0 {
+                lhs / rhs
+            } else {
+                return None;
+            };
+        }
+        Some(lhs)
+    }
+
+    fn parse_unary(&mut self) -> Option<f64> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'+') => {
+                self.pos += 1;
+                self.parse_unary()
+            }
+            Some(b'-') => {
+                self.pos += 1;
+                Some(-self.parse_unary()?)
+            }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Option<f64> {
+        self.skip_ws();
+        if self.peek() == Some(b'(') {
+            self.pos += 1;
+            let val = self.parse_expr()?;
+            self.skip_ws();
+            if self.peek() != Some(b')') {
+                return None;
+            }
+            self.pos += 1;
+            return Some(val);
+        }
+        let start = self.pos;
+        let mut has_digit = false;
+        let mut has_dot = false;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_digit() {
+                has_digit = true;
+                self.pos += 1;
+            } else if b == b'.' && !has_dot {
+                has_dot = true;
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if !has_digit {
+            return None;
+        }
+        std::str::from_utf8(&self.bytes[start..self.pos])
+            .ok()?
+            .parse::<f64>()
+            .ok()
+    }
+}
+
+fn format_arith_result(value: f64) -> String {
+    let normalized = if value.abs() < 1e-12 { 0.0 } else { value };
+    if normalized.fract() == 0.0 && normalized.abs() < 1e15 {
+        return format!("{:.0}", normalized);
+    }
+    let formatted = format!("{:.12}", normalized);
+    formatted
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatRole {
     User,
@@ -739,5 +877,24 @@ mod tests {
             vec!["thinking", "compact", "grill-me", "new", "search-section", "clear", "review"]
         );
         assert_eq!(merged[0].description.as_ref(), "Collapse thinking");
+    }
+
+    #[test]
+    fn try_eval_arithmetic_basic_ops() {
+        assert_eq!(try_eval_arithmetic("1+1"), Some("2".to_string()));
+        assert_eq!(try_eval_arithmetic("5 - 3"), Some("2".to_string()));
+        assert_eq!(try_eval_arithmetic("4*7"), Some("28".to_string()));
+        assert_eq!(try_eval_arithmetic("10 / 2"), Some("5".to_string()));
+        assert_eq!(try_eval_arithmetic("2 / 1"), Some("2".to_string()));
+        assert_eq!(try_eval_arithmetic("7.5 + 2.5"), Some("10".to_string()));
+        assert_eq!(try_eval_arithmetic("0.1 + 0.2"), Some("0.3".to_string()));
+        assert_eq!(try_eval_arithmetic("1+2+3"), Some("6".to_string()));
+        assert_eq!(try_eval_arithmetic("2 + 3 * 4"), Some("14".to_string()));
+        assert_eq!(try_eval_arithmetic("(2 + 3) * 4"), Some("20".to_string()));
+        assert_eq!(try_eval_arithmetic("-5 + 3"), Some("-2".to_string()));
+        assert_eq!(try_eval_arithmetic("10/0"), None);
+        assert_eq!(try_eval_arithmetic("42"), None);
+        assert_eq!(try_eval_arithmetic("hello"), None);
+        assert_eq!(try_eval_arithmetic("1 + foo"), None);
     }
 }
