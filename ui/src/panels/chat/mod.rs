@@ -1595,37 +1595,44 @@ impl Render for ChatPanel {
                             })
                             .when(show_thinking, |d| {
                                 d.when_some(msg.reasoning.clone(), |d2, r| {
+                                    let thought_label: SharedString = match msg.duration_ms {
+                                        Some(ms) => rust_i18n::t!(
+                                            "chat.thought_for",
+                                            duration = format_duration_label(ms)
+                                        )
+                                        .to_string()
+                                        .into(),
+                                        None => rust_i18n::t!("chat.thinking").to_string().into(),
+                                    };
                                     d2.child(
                                         div()
                                             .v_flex()
                                             .w_full()
-                                            .p_2()
-                                            .gap_1()
-                                            .rounded_lg()
-                                            .border_1()
+                                            .min_w_0()
+                                            .py_0p5()
+                                            .pl_2p5()
+                                            .gap_4()
+                                            .border_l_2()
                                             .border_color(cx.theme().border)
-                                            .bg(cx.theme().tab_bar)
+                                            .font_family(cx.theme().mono_font_family.clone())
                                             .child(
                                                 div()
                                                     .h_flex()
                                                     .items_center()
-                                                    .gap_1p5()
-                                                    .text_size(px(11.))
+                                                    .text_size(px(12.))
+                                                    .line_height(px(18.))
                                                     .font_semibold()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(
-                                                        Icon::new(AssetIcon::Brain)
-                                                            .size_3()
-                                                            .flex_shrink_0()
-                                                            .text_color(cx.theme().muted_foreground),
-                                                    )
-                                                    .child(rust_i18n::t!("chat.thinking").to_string()),
+                                                    .text_color(cx.theme().warning)
+                                                    .child(thought_label),
                                             )
                                             .child(
-                                                TextView::markdown(("chat-rsn", ix), r)
-                                                    .selectable(true)
-                                                    .text_size(px(11.))
-                                                    .text_color(cx.theme().muted_foreground),
+                                                div()
+                                                    .w_full()
+                                                    .min_w_0()
+                                                    .text_size(px(12.))
+                                                    .line_height(px(18.))
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(r),
                                             ),
                                     )
                                 })

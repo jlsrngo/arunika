@@ -21,6 +21,9 @@ chat:
   thinking:
     en: Thinking
     id: Pemikiran
+  thought_for:
+    en: "Thought: %{duration}"
+    id: "Pemikiran: %{duration}"
   collapse_thinking:
     en: Collapse thinking
     id: Sembunyikan pemikiran
