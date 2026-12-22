@@ -1,18 +1,20 @@
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use arunika_grid::{
-    BorderStyle, CellRef, GridEngine, GridValue, TextAlign, col_to_letters,
-    import_xlsx_bytes_with_warnings,
+    BorderStyle, CellRef, GridEngine, GridModel, GridValue, TextAlign, col_to_letters,
+    export_workbook_xlsx_bytes, import_xlsx_bytes_with_warnings,
 };
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::{
     ScrollableElement as _, Scrollbar, ScrollbarHandle as _, ScrollbarMode,
 };
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
-    div, point, prelude::FluentBuilder as _, px, uniform_list,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    UniformListScrollHandle, Window, div, point, prelude::FluentBuilder as _, px, uniform_list,
 };
 use std::ops::Range;
 use std::path::Path;
@@ -47,6 +49,7 @@ pub struct LoadedSheet {
 pub struct LoadedWorkbook {
     pub sheets: Vec<LoadedSheet>,
     pub warnings: Vec<String>,
+    pub engine: GridEngine,
 }
 
 fn parse_hex_u32(hex: &str) -> Option<u32> {
@@ -66,10 +69,18 @@ pub struct GridViewer {
     engine: EngineBridge,
     file_path: String,
     title: SharedString,
+    workbook: Option<GridEngine>,
     sheets: Vec<LoadedSheet>,
     warnings: Vec<String>,
     active_sheet: usize,
     selected_cell: Option<(u32, u32)>,
+    editing: bool,
+    dirty: bool,
+    saving: bool,
+    save_status: Option<(bool, String)>,
+    edit_cell: Option<(u32, u32)>,
+    edit_input: Option<Entity<InputState>>,
+    _edit_sub: Option<Subscription>,
     h_scroll: ScrollHandle,
     v_scroll: UniformListScrollHandle,
     loading: bool,
@@ -87,10 +98,18 @@ impl GridViewer {
             engine,
             file_path,
             title,
+            workbook: None,
             sheets: Vec::new(),
             warnings: Vec::new(),
             active_sheet: 0,
             selected_cell: None,
+            editing: false,
+            dirty: false,
+            saving: false,
+            save_status: None,
+            edit_cell: None,
+            edit_input: None,
+            _edit_sub: None,
             h_scroll: ScrollHandle::new(),
             v_scroll: UniformListScrollHandle::new(),
             loading: true,
@@ -107,6 +126,7 @@ impl GridViewer {
     ) -> Self {
         let rows = 30u32;
         let cols = 10u32;
+        let eng = GridEngine::new("Sheet1", rows, cols);
         let headers = (0..cols).map(col_to_letters).collect();
         let cells = (0..rows)
             .map(|_| vec![LoadedCell::default(); cols as usize])
@@ -115,6 +135,7 @@ impl GridViewer {
             engine,
             file_path: String::new(),
             title,
+            workbook: Some(eng),
             sheets: vec![LoadedSheet {
                 name: "Sheet1".to_string(),
                 rows,
@@ -126,6 +147,13 @@ impl GridViewer {
             warnings: Vec::new(),
             active_sheet: 0,
             selected_cell: Some((0, 0)),
+            editing: true,
+            dirty: false,
+            saving: false,
+            save_status: None,
+            edit_cell: None,
+            edit_input: None,
+            _edit_sub: None,
             h_scroll: ScrollHandle::new(),
             v_scroll: UniformListScrollHandle::new(),
             loading: false,
@@ -145,18 +173,169 @@ impl GridViewer {
             if let Ok(res) = rx.await {
                 let _ = this.update(cx, |v, cx| {
                     v.loading = false;
+                    v.dirty = false;
+                    v.save_status = None;
+                    v.edit_cell = None;
                     match res {
                         Ok(wb) => {
                             v.sheets = wb.sheets;
                             v.warnings = wb.warnings;
+                            v.workbook = Some(wb.engine);
                             v.active_sheet = 0;
                             v.selected_cell = None;
                             v.error_msg = None;
                         }
                         Err(e) => {
+                            v.workbook = None;
                             v.sheets.clear();
                             v.warnings.clear();
                             v.error_msg = Some(e);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn ensure_edit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(existing) = &self.edit_input {
+            return existing.clone();
+        }
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let sub = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            match event {
+                InputEvent::Change => {
+                    if let (Some((r, c)), Some(inp)) = (this.edit_cell, this.edit_input.as_ref()) {
+                        let current = this.raw_cell_input(r, c);
+                        let val = inp.read(cx).value().to_string();
+                        if val != current {
+                            this.dirty = true;
+                            this.save_status = None;
+                            cx.notify();
+                        }
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    if let Some((r, c)) = this.edit_cell {
+                        this.commit_active_edit(cx);
+                        let max_r = this
+                            .sheets
+                            .get(this.active_sheet)
+                            .map(|s| s.rows.saturating_sub(1))
+                            .unwrap_or(r);
+                        let next_r = (r + 1).min(max_r);
+                        this.begin_cell_edit(next_r, c, window, cx);
+                    }
+                }
+                _ => {}
+            }
+        });
+        self.edit_input = Some(input.clone());
+        self._edit_sub = Some(sub);
+        input
+    }
+
+    fn raw_cell_input(&self, r: u32, c: u32) -> String {
+        let Some(sheet) = self.sheets.get(self.active_sheet) else {
+            return String::new();
+        };
+        let addr = CellRef::new(r, c);
+        if let Some((_, f)) = sheet.formulas.iter().find(|(a, _)| *a == addr) {
+            return format!("={}", f);
+        }
+        sheet
+            .cells
+            .get(r as usize)
+            .and_then(|row| row.get(c as usize))
+            .map(|cell| cell.text.clone())
+            .unwrap_or_default()
+    }
+
+    fn commit_active_edit(&mut self, cx: &mut Context<Self>) {
+        let Some((r, c)) = self.edit_cell else {
+            return;
+        };
+        let Some(inp) = self.edit_input.as_ref() else {
+            return;
+        };
+        let new_val = inp.read(cx).value().to_string();
+        let prev_val = self.raw_cell_input(r, c);
+        if new_val == prev_val {
+            return;
+        }
+        if let Some(eng) = self.workbook.as_mut() {
+            let min_cols = self
+                .sheets
+                .get(self.active_sheet)
+                .map(|s| s.cols)
+                .unwrap_or(8);
+            let min_rows = self
+                .sheets
+                .get(self.active_sheet)
+                .map(|s| s.rows)
+                .unwrap_or(1);
+            if let Some(updated) =
+                apply_grid_cell_edit(eng, self.active_sheet, r, c, &new_val, min_rows, min_cols)
+            {
+                if let Some(slot) = self.sheets.get_mut(self.active_sheet) {
+                    *slot = updated;
+                }
+                self.dirty = true;
+                self.save_status = None;
+            }
+        }
+    }
+
+    fn begin_cell_edit(&mut self, r: u32, c: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.edit_cell.is_some() && self.edit_cell != Some((r, c)) {
+            self.commit_active_edit(cx);
+        }
+        self.selected_cell = Some((r, c));
+        self.edit_cell = Some((r, c));
+        let val = self.raw_cell_input(r, c);
+        let inp = self.ensure_edit_input(window, cx);
+        inp.update(cx, |st, cx| {
+            st.set_value(val, window, cx);
+            st.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.file_path.is_empty() || self.saving {
+            return;
+        }
+        self.commit_active_edit(cx);
+        let Some(eng) = self.workbook.clone() else {
+            return;
+        };
+        let path = self.file_path.clone();
+        let active_sheet = self.active_sheet;
+        self.saving = true;
+        self.save_status = None;
+        cx.notify();
+        let rx = self
+            .engine
+            .spawn_blocking(move || save_grid_to_path(&eng, active_sheet, &path));
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |v, cx| {
+                    v.saving = false;
+                    match res {
+                        Ok(()) => {
+                            v.dirty = false;
+                            v.save_status = Some((
+                                true,
+                                rust_i18n::t!("viewers.common.saved").to_string(),
+                            ));
+                        }
+                        Err(err) => {
+                            v.save_status = Some((
+                                false,
+                                rust_i18n::t!("viewers.common.save_error", err = err).to_string(),
+                            ));
                         }
                     }
                     cx.notify();
@@ -210,7 +389,77 @@ pub fn load_grid_bytes_with_warnings(
     Ok(LoadedWorkbook {
         sheets: extract_sheets(&eng),
         warnings,
+        engine: eng,
     })
+}
+
+fn switch_engine_sheet_index(eng: &mut GridEngine, index: usize) -> bool {
+    if eng.active_sheet == index {
+        return true;
+    }
+    let Some(name) = eng.all_sheets().get(index).map(|s| s.name.clone()) else {
+        return false;
+    };
+    eng.switch_sheet(&name).is_ok()
+}
+
+pub fn apply_grid_cell_edit(
+    eng: &mut GridEngine,
+    sheet_idx: usize,
+    row: u32,
+    col: u32,
+    raw: &str,
+    min_rows: u32,
+    min_cols: u32,
+) -> Option<LoadedSheet> {
+    if !switch_engine_sheet_index(eng, sheet_idx) {
+        return None;
+    }
+    let needed_rows = (row + 1).max(min_rows);
+    let needed_cols = (col + 1).max(min_cols);
+    if eng.model.row_count < needed_rows {
+        eng.model.row_count = needed_rows;
+    }
+    if eng.model.col_count < needed_cols {
+        eng.model.col_count = needed_cols;
+    }
+    eng.set_cell(CellRef::new(row, col), GridValue::from_input(raw));
+    eng.recalc_workbook();
+    Some(extract_single_sheet(&eng.model, min_rows, min_cols))
+}
+
+pub fn save_grid_to_path(eng: &GridEngine, active_sheet: usize, path: &str) -> Result<(), String> {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let bytes = if ext == "csv" || ext == "tsv" {
+        let sheets = eng.all_sheets();
+        let sheet = sheets
+            .get(active_sheet)
+            .or_else(|| sheets.first())
+            .ok_or_else(|| "No sheet available".to_string())?;
+        let text = if ext == "tsv" {
+            let max_r = sheet.cells.iter().map(|(c, _)| c.row).max().unwrap_or(0);
+            let max_c = sheet.cells.iter().map(|(c, _)| c.col).max().unwrap_or(0);
+            (0..=max_r)
+                .map(|r| {
+                    (0..=max_c)
+                        .map(|c| sheet.get_cell(CellRef::new(r, c)).as_display_string())
+                        .collect::<Vec<_>>()
+                        .join("\t")
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            sheet.to_csv()
+        };
+        text.into_bytes()
+    } else {
+        export_workbook_xlsx_bytes(&eng.all_sheets())?
+    };
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
 pub fn load_grid_file(path: &str) -> Result<Vec<LoadedSheet>, String> {
@@ -283,73 +532,77 @@ fn parse_csv_rows(text: &str, delim: char) -> Vec<Vec<String>> {
     rows
 }
 
+fn extract_single_sheet(model: &GridModel, min_rows: u32, min_cols: u32) -> LoadedSheet {
+    let max_used_row = model
+        .cells
+        .iter()
+        .map(|(a, _)| a.row + 1)
+        .max()
+        .unwrap_or(1)
+        .min(model.row_count.max(1))
+        .max(min_rows);
+    let max_used_col = model
+        .cells
+        .iter()
+        .map(|(a, _)| a.col + 1)
+        .max()
+        .unwrap_or(1)
+        .min(model.col_count.max(1))
+        .max(8)
+        .max(min_cols);
+
+    let rows = max_used_row.min(5000);
+    let cols = max_used_col.min(64);
+    let headers = (0..cols).map(col_to_letters).collect();
+    let mut grid_rows = Vec::with_capacity(rows as usize);
+
+    for r in 0..rows {
+        let mut row_vec = Vec::with_capacity(cols as usize);
+        for c in 0..cols {
+            let addr = CellRef::new(r, c);
+            let display = model.display_cell(addr);
+            let numeric = matches!(model.get_cell(addr), GridValue::Number(_));
+            let style = model.styles.get(&addr);
+            row_vec.push(LoadedCell {
+                text: display,
+                is_num: numeric,
+                bold: style.is_some_and(|s| s.bold),
+                italic: style.is_some_and(|s| s.italic),
+                underline: style.is_some_and(|s| s.underline),
+                fill_rgb: style.and_then(|s| s.fill_hex.as_deref()).and_then(parse_hex_u32),
+                font_rgb: style
+                    .and_then(|s| s.font_color_hex.as_deref())
+                    .and_then(parse_hex_u32),
+                align: style.and_then(|s| s.align),
+                double_bottom: style.is_some_and(|s| s.border == Some(BorderStyle::Double)),
+                font_size: style.and_then(|s| s.font_size),
+                indent: style.map(|s| s.indent).unwrap_or(0),
+                wrap_text: style.is_some_and(|s| s.wrap_text),
+            });
+        }
+        grid_rows.push(row_vec);
+    }
+
+    let formulas = model
+        .formulas
+        .iter()
+        .map(|(k, v)| (*k, v.clone()))
+        .collect();
+
+    LoadedSheet {
+        name: model.name.clone(),
+        rows,
+        cols,
+        headers,
+        cells: grid_rows,
+        formulas,
+    }
+}
+
 fn extract_sheets(eng: &GridEngine) -> Vec<LoadedSheet> {
     eng.all_sheets()
         .into_iter()
-        .map(|model| {
-            let max_used_row = model
-                .cells
-                .iter()
-                .map(|(a, _)| a.row + 1)
-                .max()
-                .unwrap_or(1)
-                .min(model.row_count.max(1));
-            let max_used_col = model
-                .cells
-                .iter()
-                .map(|(a, _)| a.col + 1)
-                .max()
-                .unwrap_or(1)
-                .min(model.col_count.max(1))
-                .max(8);
-
-            let rows = max_used_row.min(5000);
-            let cols = max_used_col.min(64);
-            let headers = (0..cols).map(col_to_letters).collect();
-            let mut grid_rows = Vec::with_capacity(rows as usize);
-
-            for r in 0..rows {
-                let mut row_vec = Vec::with_capacity(cols as usize);
-                for c in 0..cols {
-                    let addr = CellRef::new(r, c);
-                    let display = model.display_cell(addr);
-                    let numeric = matches!(model.get_cell(addr), GridValue::Number(_));
-                    let style = model.styles.get(&addr);
-                    row_vec.push(LoadedCell {
-                        text: display,
-                        is_num: numeric,
-                        bold: style.is_some_and(|s| s.bold),
-                        italic: style.is_some_and(|s| s.italic),
-                        underline: style.is_some_and(|s| s.underline),
-                        fill_rgb: style.and_then(|s| s.fill_hex.as_deref()).and_then(parse_hex_u32),
-                        font_rgb: style
-                            .and_then(|s| s.font_color_hex.as_deref())
-                            .and_then(parse_hex_u32),
-                        align: style.and_then(|s| s.align),
-                        double_bottom: style.is_some_and(|s| s.border == Some(BorderStyle::Double)),
-                        font_size: style.and_then(|s| s.font_size),
-                        indent: style.map(|s| s.indent).unwrap_or(0),
-                        wrap_text: style.is_some_and(|s| s.wrap_text),
-                    });
-                }
-                grid_rows.push(row_vec);
-            }
-
-            let formulas = model
-                .formulas
-                .iter()
-                .map(|(k, v)| (*k, v.clone()))
-                .collect();
-
-            LoadedSheet {
-                name: model.name.clone(),
-                rows,
-                cols,
-                headers,
-                cells: grid_rows,
-                formulas,
-            }
-        })
+        .map(|model| extract_single_sheet(model, 1, 8))
         .collect()
 }
 
@@ -404,8 +657,16 @@ impl Render for GridViewer {
                                 .border_1()
                                 .border_color(cx.theme().border)
                                 .text_size(px(10.0))
-                                .text_color(cx.theme().muted_foreground)
-                                .child(if self.file_path.is_empty() {
+                                .text_color(if self.dirty {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().muted_foreground
+                                })
+                                .child(if self.dirty {
+                                    rust_i18n::t!("viewers.common.unsaved").to_string()
+                                } else if self.editing {
+                                    rust_i18n::t!("viewers.common.editing").to_string()
+                                } else if self.file_path.is_empty() {
                                     rust_i18n::t!("viewers.grid.blank_sheet").to_string()
                                 } else {
                                     rust_i18n::t!("viewers.common.read_only").to_string()
@@ -475,7 +736,60 @@ impl Render for GridViewer {
                                 )
                             })
                         })
-                        .when(!self.file_path.is_empty(), |bar| {
+                        .when_some(self.save_status.as_ref(), |bar, (ok, msg)| {
+                            bar.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if *ok {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().danger
+                                    })
+                                    .child(msg.clone()),
+                            )
+                        })
+                        .when(self.editing && !self.file_path.is_empty(), |bar| {
+                            let btn = Button::new("grid-save")
+                                .icon(Icon::new(AssetIcon::Save).xsmall())
+                                .label(rust_i18n::t!("viewers.common.save").to_string())
+                                .xsmall()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save(cx);
+                                }));
+                            bar.child(if self.dirty { btn.primary() } else { btn.secondary() })
+                        })
+                        .child(
+                            Button::new("grid-toggle-edit")
+                                .icon(if self.editing {
+                                    Icon::new(IconName::Eye).xsmall()
+                                } else {
+                                    Icon::new(AssetIcon::Pencil).xsmall()
+                                })
+                                .label(if self.editing {
+                                    rust_i18n::t!("viewers.common.view").to_string()
+                                } else {
+                                    rust_i18n::t!("viewers.common.edit").to_string()
+                                })
+                                .secondary()
+                                .xsmall()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if this.editing {
+                                        this.commit_active_edit(cx);
+                                        this.edit_cell = None;
+                                        this.editing = false;
+                                    } else {
+                                        this.editing = true;
+                                        if let Some((r, c)) = this.selected_cell {
+                                            this.begin_cell_edit(r, c, window, cx);
+                                            return;
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .when(!self.file_path.is_empty() && !self.editing, |bar| {
                             bar.child(
                                 Button::new("grid-reload")
                                     .icon(Icon::new(IconName::RefreshCw).xsmall())
@@ -601,6 +915,9 @@ impl Render for GridViewer {
         }
 
         let sheet_cells = sheet.cells.clone();
+        let is_editing = self.editing;
+        let edit_cell = self.edit_cell;
+        let edit_input = self.edit_input.clone();
         let v_scroll_for_list = self.v_scroll.clone();
         let v_scroll_for_bar = self.v_scroll.clone();
         let h_scroll_for_div = self.h_scroll.clone();
@@ -694,6 +1011,12 @@ impl Render for GridViewer {
                                                                 .font_rgb
                                                                 .map(|rgb| gpui_kit::rgb(rgb).into())
                                                                 .unwrap_or(cx.theme().foreground);
+                                                            let is_cell_input = is_editing
+                                                                && edit_cell
+                                                                    == Some((
+                                                                        r_idx as u32,
+                                                                        c_idx as u32,
+                                                                    ));
                                                             let cell_el = div()
                                                                 .id(SharedString::from(format!(
                                                                     "gv-c-{}-{}",
@@ -704,28 +1027,72 @@ impl Render for GridViewer {
                                                                 .h_full()
                                                                 .h_flex()
                                                                 .items_center()
-                                                                .when(justify == Some(true), |d| d.justify_end())
-                                                                .when(justify.is_none(), |d| d.justify_center())
-                                                                .px_2()
-                                                                .when(cell.indent > 0, |d| {
-                                                                    d.pl(px(8.0 + cell.indent as f32 * 10.0))
-                                                                })
+                                                                .when(
+                                                                    !is_cell_input
+                                                                        && justify == Some(true),
+                                                                    |d| d.justify_end(),
+                                                                )
+                                                                .when(
+                                                                    !is_cell_input
+                                                                        && justify.is_none(),
+                                                                    |d| d.justify_center(),
+                                                                )
+                                                                .when(!is_cell_input, |d| d.px_2())
+                                                                .when(
+                                                                    !is_cell_input
+                                                                        && cell.indent > 0,
+                                                                    |d| {
+                                                                        d.pl(px(8.0
+                                                                            + cell.indent as f32
+                                                                                * 10.0))
+                                                                    },
+                                                                )
                                                                 .border_r_1()
                                                                 .border_color(if is_sel {
                                                                     cx.theme().primary
                                                                 } else {
                                                                     cx.theme().border
                                                                 })
+                                                                .when(is_cell_input, |d| {
+                                                                    d.border_1()
+                                                                        .border_color(
+                                                                            cx.theme().primary,
+                                                                        )
+                                                                        .bg(cx.theme().background)
+                                                                })
                                                                 .when(cell.double_bottom, |d| {
                                                                     d.border_b_2().border_color(cx.theme().foreground)
                                                                 })
-                                                                .when_some(bg_color, |d, c| d.bg(c))
+                                                                .when(!is_cell_input, |d| {
+                                                                    d.when_some(bg_color, |d, c| d.bg(c))
+                                                                })
                                                                 .cursor_pointer()
-                                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                                    this.selected_cell =
-                                                                        Some((r_idx as u32, c_idx as u32));
-                                                                    cx.notify();
-                                                                }))
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, window, cx| {
+                                                                        if this.editing {
+                                                                            if this.edit_cell
+                                                                                != Some((
+                                                                                    r_idx as u32,
+                                                                                    c_idx as u32,
+                                                                                ))
+                                                                            {
+                                                                                this.begin_cell_edit(
+                                                                                    r_idx as u32,
+                                                                                    c_idx as u32,
+                                                                                    window,
+                                                                                    cx,
+                                                                                );
+                                                                            }
+                                                                        } else {
+                                                                            this.selected_cell =
+                                                                                Some((
+                                                                                    r_idx as u32,
+                                                                                    c_idx as u32,
+                                                                                ));
+                                                                            cx.notify();
+                                                                        }
+                                                                    },
+                                                                ))
                                                                 .text_xs()
                                                                 .when_some(cell.font_size, |d, sz| {
                                                                     d.text_size(px(sz.clamp(9, 18) as f32))
@@ -735,8 +1102,24 @@ impl Render for GridViewer {
                                                                 .when(cell.underline, |d| d.underline())
                                                                 .when(cell.is_num, |d| d.font_features(tabular_nums()))
                                                                 .text_color(fg_color)
-                                                                .when(!cell.wrap_text, |d| d.truncate())
-                                                                .child(cell.text);
+                                                                .when(!is_cell_input && !cell.wrap_text, |d| d.truncate());
+                                                            let cell_el = if is_cell_input {
+                                                                if let Some(inp) =
+                                                                    edit_input.as_ref()
+                                                                {
+                                                                    cell_el.child(
+                                                                        Input::new(inp)
+                                                                            .appearance(false)
+                                                                            .bordered(false)
+                                                                            .xsmall()
+                                                                            .w_full(),
+                                                                    )
+                                                                } else {
+                                                                    cell_el.child(cell.text)
+                                                                }
+                                                            } else {
+                                                                cell_el.child(cell.text)
+                                                            };
                                                             row_el = row_el.child(cell_el);
                                                         }
                                                         out.push(row_el);
@@ -799,6 +1182,8 @@ impl Render for GridViewer {
                         })
                         .xsmall()
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            this.commit_active_edit(cx);
+                            this.edit_cell = None;
                             this.active_sheet = idx;
                             this.selected_cell = None;
                             this.h_scroll.set_offset(point(px(0.0), px(0.0)));
@@ -861,5 +1246,26 @@ mod tests {
         assert_eq!(c2.font_size, Some(13));
         assert_eq!(c2.indent, 2);
         assert_eq!(wb.sheets[0].formulas.len(), 1);
+    }
+
+    #[test]
+    fn grid_viewer_edits_and_saves_xlsx_roundtrip() {
+        let mut eng = GridEngine::new("Data", 4, 3);
+        eng.set_cell(CellRef::new(0, 0), GridValue::from_input("Item"));
+        eng.set_cell(CellRef::new(1, 0), GridValue::from_input("Pen"));
+        eng.set_cell(CellRef::new(1, 1), GridValue::from_input("10"));
+        eng.set_cell(CellRef::new(1, 2), GridValue::from_input("=B2*3"));
+
+        let updated = apply_grid_cell_edit(&mut eng, 0, 1, 1, "25", 4, 8).unwrap();
+        assert_eq!(updated.cells[1][1].text, "25");
+        assert_eq!(updated.cells[1][2].text, "75");
+
+        let tmp = std::env::temp_dir().join(format!("arunika_grid_edit_{}.xlsx", std::process::id()));
+        let tmp_str = tmp.to_string_lossy().to_string();
+        save_grid_to_path(&eng, 0, &tmp_str).unwrap();
+        let reloaded = load_grid_file_with_warnings(&tmp_str).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(reloaded.sheets[0].cells[1][1].text, "25");
+        assert_eq!(reloaded.sheets[0].cells[1][2].text, "75");
     }
 }

@@ -1,16 +1,30 @@
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use arunika_word::{
-    Align, Block, ListKind, Paragraph, Table, WordDocument, import_docx_bytes,
+    Align, Block, ListKind, Paragraph, Run, Table, WordDocument, export_docx_bytes,
+    import_docx_bytes,
 };
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
-    Context, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordEditTarget {
+    Para(usize),
+    TableCell {
+        block: usize,
+        row: usize,
+        col: usize,
+    },
+}
 
 #[derive(Debug, Clone)]
 pub struct WordViewerSummary {
@@ -27,6 +41,13 @@ pub struct WordViewer {
     file_path: String,
     title: SharedString,
     loaded: Option<WordViewerSummary>,
+    editing: bool,
+    dirty: bool,
+    saving: bool,
+    save_status: Option<(bool, String)>,
+    edit_target: Option<WordEditTarget>,
+    edit_input: Option<Entity<InputState>>,
+    _edit_sub: Option<Subscription>,
     loading: bool,
     error_msg: Option<String>,
 }
@@ -43,6 +64,13 @@ impl WordViewer {
             file_path,
             title,
             loaded: None,
+            editing: false,
+            dirty: false,
+            saving: false,
+            save_status: None,
+            edit_target: None,
+            edit_input: None,
+            _edit_sub: None,
             loading: true,
             error_msg: None,
         };
@@ -72,6 +100,13 @@ impl WordViewer {
             file_path: String::new(),
             title,
             loaded: Some(summary),
+            editing: true,
+            dirty: false,
+            saving: false,
+            save_status: None,
+            edit_target: None,
+            edit_input: None,
+            _edit_sub: None,
             loading: false,
             error_msg: None,
         }
@@ -87,6 +122,9 @@ impl WordViewer {
             if let Ok(res) = rx.await {
                 let _ = this.update(cx, |v, cx| {
                     v.loading = false;
+                    v.dirty = false;
+                    v.save_status = None;
+                    v.edit_target = None;
                     match res {
                         Ok(summary) => {
                             v.loaded = Some(summary);
@@ -103,6 +141,195 @@ impl WordViewer {
         })
         .detach();
     }
+
+    fn ensure_edit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        if let Some(existing) = &self.edit_input {
+            return existing.clone();
+        }
+        let input = cx.new(|cx| InputState::new(window, cx));
+        let sub = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
+            match event {
+                InputEvent::Change => {
+                    if let (Some(target), Some(inp)) = (this.edit_target, this.edit_input.as_ref()) {
+                        let current = this.target_text(target);
+                        let val = inp.read(cx).value().to_string();
+                        if val != current {
+                            this.dirty = true;
+                            this.save_status = None;
+                            cx.notify();
+                        }
+                    }
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.commit_active_edit(cx);
+                    this.edit_target = None;
+                    cx.notify();
+                }
+                _ => {}
+            }
+        });
+        self.edit_input = Some(input.clone());
+        self._edit_sub = Some(sub);
+        input
+    }
+
+    fn target_text(&self, target: WordEditTarget) -> String {
+        let Some(info) = &self.loaded else {
+            return String::new();
+        };
+        read_word_target_text(&info.doc, target)
+    }
+
+    fn commit_active_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.edit_target else {
+            return;
+        };
+        let Some(inp) = self.edit_input.as_ref() else {
+            return;
+        };
+        let new_val = inp.read(cx).value().to_string();
+        let prev_val = self.target_text(target);
+        if new_val == prev_val {
+            return;
+        }
+        if let Some(info) = self.loaded.as_mut() {
+            if apply_word_edit(&mut info.doc, target, &new_val) {
+                info.words = info.doc.word_count();
+                info.paragraphs = info.doc.paragraph_count();
+                info.tables = info.doc.table_count();
+                self.dirty = true;
+                self.save_status = None;
+            }
+        }
+    }
+
+    fn begin_target_edit(
+        &mut self,
+        target: WordEditTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_target.is_some() && self.edit_target != Some(target) {
+            self.commit_active_edit(cx);
+        }
+        self.edit_target = Some(target);
+        let val = self.target_text(target);
+        let inp = self.ensure_edit_input(window, cx);
+        inp.update(cx, |st, cx| {
+            st.set_value(val, window, cx);
+            st.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.file_path.is_empty() || self.saving {
+            return;
+        }
+        self.commit_active_edit(cx);
+        let Some(info) = &self.loaded else {
+            return;
+        };
+        let doc = info.doc.clone();
+        let path = self.file_path.clone();
+        self.saving = true;
+        self.save_status = None;
+        cx.notify();
+        let rx = self
+            .engine
+            .spawn_blocking(move || save_word_to_path(&doc, &path));
+        cx.spawn(async move |this, cx| {
+            if let Ok(res) = rx.await {
+                let _ = this.update(cx, |v, cx| {
+                    v.saving = false;
+                    match res {
+                        Ok(()) => {
+                            v.dirty = false;
+                            v.save_status = Some((
+                                true,
+                                rust_i18n::t!("viewers.common.saved").to_string(),
+                            ));
+                        }
+                        Err(err) => {
+                            v.save_status = Some((
+                                false,
+                                rust_i18n::t!("viewers.common.save_error", err = err).to_string(),
+                            ));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+fn set_paragraph_text(para: &mut Paragraph, text: &str) {
+    if let Some(first) = para.runs.first_mut() {
+        first.text = text.to_string();
+        para.runs.truncate(1);
+    } else {
+        para.runs.push(Run::plain(text));
+    }
+}
+
+pub fn read_word_target_text(doc: &WordDocument, target: WordEditTarget) -> String {
+    match target {
+        WordEditTarget::Para(bi) => match doc.blocks.get(bi) {
+            Some(Block::Para(p)) => p.text(),
+            _ => String::new(),
+        },
+        WordEditTarget::TableCell { block, row, col } => match doc.blocks.get(block) {
+            Some(Block::Table(t)) => t
+                .rows
+                .get(row)
+                .and_then(|r| r.cells.get(col))
+                .map(|c| c.text())
+                .unwrap_or_default(),
+            _ => String::new(),
+        },
+    }
+}
+
+pub fn apply_word_edit(doc: &mut WordDocument, target: WordEditTarget, text: &str) -> bool {
+    match target {
+        WordEditTarget::Para(bi) => {
+            if let Some(Block::Para(p)) = doc.blocks.get_mut(bi) {
+                set_paragraph_text(p, text);
+                return true;
+            }
+            false
+        }
+        WordEditTarget::TableCell { block, row, col } => {
+            let Some(Block::Table(t)) = doc.blocks.get_mut(block) else {
+                return false;
+            };
+            let Some(cell) = t.rows.get_mut(row).and_then(|r| r.cells.get_mut(col)) else {
+                return false;
+            };
+            if let Some(Block::Para(p)) = cell.blocks.iter_mut().find(|b| matches!(b, Block::Para(_))) {
+                set_paragraph_text(p, text);
+            } else {
+                cell.blocks.push(Block::Para(Paragraph::with_text(text)));
+            }
+            true
+        }
+    }
+}
+
+pub fn save_word_to_path(doc: &WordDocument, path: &str) -> Result<(), String> {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let bytes = if ext == "docx" {
+        export_docx_bytes(doc)?
+    } else {
+        doc.plain_text().into_bytes()
+    };
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
 }
 
 pub fn load_word_file(path: &str) -> Result<WordViewerSummary, String> {
@@ -144,11 +371,41 @@ pub fn load_word_bytes(bytes: &[u8], fallback_title: &str) -> Result<WordViewerS
     })
 }
 
-fn render_paragraph(para: &Paragraph, list_index: usize, cx: &gpui_kit::App) -> impl IntoElement {
+fn render_paragraph(
+    para: &Paragraph,
+    block_idx: usize,
+    list_index: usize,
+    editing: bool,
+    edit_target: Option<WordEditTarget>,
+    edit_input: Option<&Entity<InputState>>,
+    cx: &mut Context<WordViewer>,
+) -> impl IntoElement {
     let style_id = para.props.style_id.as_deref().unwrap_or("");
     let is_h1 = style_id.eq_ignore_ascii_case("Heading1") || style_id == "1";
     let is_h2 = style_id.eq_ignore_ascii_case("Heading2") || style_id == "2";
     let is_h3 = style_id.eq_ignore_ascii_case("Heading3") || style_id == "3";
+
+    let target = WordEditTarget::Para(block_idx);
+    if editing && edit_target == Some(target) {
+        if let Some(inp) = edit_input {
+            return div()
+                .id(SharedString::from(format!("wv-p-edit-{}", block_idx)))
+                .w_full()
+                .px_2()
+                .py_1()
+                .rounded(px(4.0))
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().primary)
+                .child(
+                    Input::new(inp)
+                        .appearance(false)
+                        .bordered(false)
+                        .small()
+                        .w_full(),
+                );
+        }
+    }
 
     let text = para.text();
     let has_bold = para.runs.iter().any(|r| r.props.bold);
@@ -164,12 +421,22 @@ fn render_paragraph(para: &Paragraph, list_index: usize, cx: &gpui_kit::App) -> 
     };
 
     let mut el = div()
+        .id(SharedString::from(format!("wv-p-{}", block_idx)))
         .w_full()
         .when(para.props.align == Align::Center, |d| d.text_center())
         .when(para.props.align == Align::Right, |d| d.text_right())
         .when(para.props.list_kind.is_some(), |d| d.pl_4())
         .when(para.props.border_bottom, |d| {
             d.pb_2().border_b_1().border_color(cx.theme().border)
+        })
+        .when(editing, |d| {
+            d.rounded(px(4.0))
+                .px_1()
+                .cursor_pointer()
+                .hover(|s| s.bg(cx.theme().background))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.begin_target_edit(target, window, cx);
+                }))
         });
 
     if is_h1 {
@@ -195,7 +462,7 @@ fn render_paragraph(para: &Paragraph, list_index: usize, cx: &gpui_kit::App) -> 
             .text_color(cx.theme().foreground)
             .child(display);
     } else if display.trim().is_empty() {
-        el = el.h(px(10.0));
+        el = el.h(px(if editing { 20.0 } else { 10.0 }));
     } else {
         el = el
             .text_sm()
@@ -206,7 +473,14 @@ fn render_paragraph(para: &Paragraph, list_index: usize, cx: &gpui_kit::App) -> 
     el
 }
 
-fn render_table(table: &Table, cx: &gpui_kit::App) -> impl IntoElement {
+fn render_table(
+    table: &Table,
+    block_idx: usize,
+    editing: bool,
+    edit_target: Option<WordEditTarget>,
+    edit_input: Option<&Entity<InputState>>,
+    cx: &mut Context<WordViewer>,
+) -> impl IntoElement {
     let mut wrap = div()
         .v_flex()
         .w_full()
@@ -226,19 +500,56 @@ fn render_table(table: &Table, cx: &gpui_kit::App) -> impl IntoElement {
             });
 
         for (c_idx, cell) in row.cells.iter().enumerate() {
+            let target = WordEditTarget::TableCell {
+                block: block_idx,
+                row: r_idx,
+                col: c_idx,
+            };
+            let is_cell_edit = editing && edit_target == Some(target);
             let txt = cell.text();
-            r_div = r_div.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .px_3()
-                    .py_2()
-                    .when(c_idx > 0, |d| d.border_l_1().border_color(cx.theme().border))
-                    .text_xs()
-                    .when(is_hdr, |d| d.font_semibold())
-                    .text_color(cx.theme().foreground)
-                    .child(txt),
-            );
+            let cell_el = div()
+                .id(SharedString::from(format!(
+                    "wv-t-{}-{}-{}",
+                    block_idx, r_idx, c_idx
+                )))
+                .flex_1()
+                .min_w_0()
+                .px_3()
+                .py_2()
+                .when(c_idx > 0, |d| d.border_l_1().border_color(cx.theme().border))
+                .when(is_cell_edit, |d| {
+                    d.px_1()
+                        .py_1()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().primary)
+                })
+                .when(editing && !is_cell_edit, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().background))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.begin_target_edit(target, window, cx);
+                        }))
+                })
+                .text_xs()
+                .when(is_hdr, |d| d.font_semibold())
+                .text_color(cx.theme().foreground);
+            let cell_el = if is_cell_edit {
+                if let Some(inp) = edit_input {
+                    cell_el.child(
+                        Input::new(inp)
+                            .appearance(false)
+                            .bordered(false)
+                            .xsmall()
+                            .w_full(),
+                    )
+                } else {
+                    cell_el.child(txt)
+                }
+            } else {
+                cell_el.child(txt)
+            };
+            r_div = r_div.child(cell_el);
         }
         wrap = wrap.child(r_div);
     }
@@ -293,8 +604,16 @@ impl Render for WordViewer {
                                 .border_1()
                                 .border_color(cx.theme().border)
                                 .text_size(px(10.0))
-                                .text_color(cx.theme().muted_foreground)
-                                .child(if self.file_path.is_empty() {
+                                .text_color(if self.dirty {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().muted_foreground
+                                })
+                                .child(if self.dirty {
+                                    rust_i18n::t!("viewers.common.unsaved").to_string()
+                                } else if self.editing {
+                                    rust_i18n::t!("viewers.common.editing").to_string()
+                                } else if self.file_path.is_empty() {
                                     rust_i18n::t!("viewers.word.blank_doc").to_string()
                                 } else {
                                     rust_i18n::t!("viewers.common.read_only").to_string()
@@ -318,17 +637,72 @@ impl Render for WordViewer {
                             )
                         }),
                 )
-                .when(!self.file_path.is_empty(), |bar| {
-                    bar.child(
-                        Button::new("word-reload")
-                            .icon(Icon::new(IconName::RefreshCw).xsmall())
-                            .ghost()
-                            .xsmall()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.reload(cx);
-                            })),
-                    )
-                }),
+                .child(
+                    div()
+                        .h_flex()
+                        .items_center()
+                        .gap_1()
+                        .when_some(self.save_status.as_ref(), |bar, (ok, msg)| {
+                            bar.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if *ok {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().danger
+                                    })
+                                    .child(msg.clone()),
+                            )
+                        })
+                        .when(self.editing && !self.file_path.is_empty(), |bar| {
+                            let btn = Button::new("word-save")
+                                .icon(Icon::new(AssetIcon::Save).xsmall())
+                                .label(rust_i18n::t!("viewers.common.save").to_string())
+                                .xsmall()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save(cx);
+                                }));
+                            bar.child(if self.dirty { btn.primary() } else { btn.secondary() })
+                        })
+                        .child(
+                            Button::new("word-toggle-edit")
+                                .icon(if self.editing {
+                                    Icon::new(IconName::Eye).xsmall()
+                                } else {
+                                    Icon::new(AssetIcon::Pencil).xsmall()
+                                })
+                                .label(if self.editing {
+                                    rust_i18n::t!("viewers.common.view").to_string()
+                                } else {
+                                    rust_i18n::t!("viewers.common.edit").to_string()
+                                })
+                                .secondary()
+                                .xsmall()
+                                .rounded(ButtonRounded::Size(px(999.)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.editing {
+                                        this.commit_active_edit(cx);
+                                        this.edit_target = None;
+                                        this.editing = false;
+                                    } else {
+                                        this.editing = true;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .when(!self.file_path.is_empty() && !self.editing, |bar| {
+                            bar.child(
+                                Button::new("word-reload")
+                                    .icon(Icon::new(IconName::RefreshCw).xsmall())
+                                    .ghost()
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reload(cx);
+                                    })),
+                            )
+                        }),
+                ),
         );
 
         if self.loading {
@@ -369,9 +743,12 @@ impl Render for WordViewer {
             );
         }
 
-        let Some(info) = &self.loaded else {
+        let Some(info) = self.loaded.clone() else {
             return root;
         };
+        let is_editing = self.editing;
+        let edit_target = self.edit_target;
+        let edit_input = self.edit_input.clone();
 
         let mut paper = div()
             .v_flex()
@@ -412,7 +789,7 @@ impl Render for WordViewer {
         }
 
         let mut numbered_idx = 0usize;
-        for block in &info.doc.blocks {
+        for (block_idx, block) in info.doc.blocks.iter().enumerate() {
             match block {
                 Block::Para(p) => {
                     if p.props.list_kind == Some(ListKind::Numbered) {
@@ -420,11 +797,26 @@ impl Render for WordViewer {
                     } else {
                         numbered_idx = 0;
                     }
-                    paper = paper.child(render_paragraph(p, numbered_idx, cx));
+                    paper = paper.child(render_paragraph(
+                        p,
+                        block_idx,
+                        numbered_idx,
+                        is_editing,
+                        edit_target,
+                        edit_input.as_ref(),
+                        cx,
+                    ));
                 }
                 Block::Table(t) => {
                     numbered_idx = 0;
-                    paper = paper.child(render_table(t, cx));
+                    paper = paper.child(render_table(
+                        t,
+                        block_idx,
+                        is_editing,
+                        edit_target,
+                        edit_input.as_ref(),
+                        cx,
+                    ));
                 }
                 Block::PageBreak | Block::SectionBreak(_) => {
                     numbered_idx = 0;
@@ -671,5 +1063,52 @@ mod tests {
         assert_eq!(loaded.title, "Compliance Memo");
         assert_eq!(loaded.tables, 1);
         assert!(loaded.words >= 7);
+    }
+
+    #[test]
+    fn word_viewer_edits_and_saves_docx_roundtrip() {
+        let mut eng = WordEngine::new("Surat");
+        eng.add_heading(1, "Penawaran");
+        eng.add_paragraph(
+            vec![Run::plain("Harga awal Rp 100.000")],
+            ParaProps::default(),
+            None,
+        );
+        eng.append_table_from_strings(
+            vec![
+                vec!["Item".to_string(), "Qty".to_string()],
+                vec!["Kursi".to_string(), "2".to_string()],
+            ],
+            true,
+        );
+
+        assert!(apply_word_edit(&mut eng.doc, WordEditTarget::Para(1), "Harga baru Rp 150.000"));
+        assert!(apply_word_edit(
+            &mut eng.doc,
+            WordEditTarget::TableCell {
+                block: 2,
+                row: 1,
+                col: 1,
+            },
+            "5",
+        ));
+
+        let tmp = std::env::temp_dir().join(format!("arunika_word_edit_{}.docx", std::process::id()));
+        let tmp_str = tmp.to_string_lossy().to_string();
+        save_word_to_path(&eng.doc, &tmp_str).unwrap();
+        let reloaded = load_word_file(&tmp_str).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(read_word_target_text(&reloaded.doc, WordEditTarget::Para(1)), "Harga baru Rp 150.000");
+        assert_eq!(
+            read_word_target_text(
+                &reloaded.doc,
+                WordEditTarget::TableCell {
+                    block: 2,
+                    row: 1,
+                    col: 1,
+                },
+            ),
+            "5"
+        );
     }
 }

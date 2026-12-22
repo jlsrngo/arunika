@@ -4,6 +4,27 @@ viewers:
     read_only:
       en: Read-Only
       id: Hanya Baca
+    editing:
+      en: Editing
+      id: Mengedit
+    unsaved:
+      en: Unsaved
+      id: Belum Disimpan
+    edit:
+      en: Edit
+      id: Edit
+    view:
+      en: View
+      id: Lihat
+    save:
+      en: Save
+      id: Simpan
+    saved:
+      en: Saved
+      id: Tersimpan
+    save_error:
+      en: "Save failed: %{err}"
+      id: "Gagal menyimpan: %{err}"
     prev:
       en: Prev
       id: Sebelumnya
