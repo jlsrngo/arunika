@@ -12,6 +12,9 @@ ws_settings:
   tab_pairing:
     en: Pairing & Remote
     id: Penautan & Jarak Jauh
+  tab_shortcuts:
+    en: Shortcuts
+    id: Pintasan
   general:
     busy_heading:
       en: When sending a message while Arunika is busy
@@ -351,3 +354,68 @@ ws_settings:
     disable_fail:
       en: "Failed to disable remote access: %{err}"
       id: "Gagal menonaktifkan akses jarak jauh: %{err}"
+  shortcuts:
+    heading:
+      en: Keyboard Shortcuts
+      id: Pintasan Keyboard
+    desc:
+      en: Click a shortcut badge, then press a new key combination. Press Esc to cancel.
+      id: Klik badge pintasan, lalu tekan kombinasi tombol baru. Tekan Esc untuk batal.
+    press_keys:
+      en: Press keys...
+      id: Tekan tombol...
+    reset:
+      en: Reset to default
+      id: Kembalikan bawaan
+    reset_all:
+      en: Reset All
+      id: Reset Semua
+    saved:
+      en: "Shortcut updated: %{key}"
+      id: "Pintasan diperbarui: %{key}"
+    reset_ok:
+      en: Shortcut reset to default.
+      id: Pintasan dikembalikan ke bawaan.
+    reset_all_ok:
+      en: All shortcuts reset to defaults.
+      id: Semua pintasan dikembalikan ke bawaan.
+    conflict:
+      en: "Shortcut %{key} is already used by %{action}."
+      id: "Pintasan %{key} sudah dipakai oleh %{action}."
+    actions:
+      new_session:
+        en: New Session
+        id: Sesi Baru
+      open_folder:
+        en: Open Folder
+        id: Buka Folder
+      navigate_settings:
+        en: Open Settings
+        id: Buka Pengaturan
+      toggle_left_panel:
+        en: Toggle Left Panel
+        id: Tampilkan/Sembunyikan Panel Kiri
+      toggle_right_panel:
+        en: Toggle Right Panel
+        id: Tampilkan/Sembunyikan Panel Kanan
+      toggle_theme:
+        en: Toggle Theme
+        id: Ganti Tema
+      toggle_word_wrap:
+        en: Toggle Word Wrap
+        id: Bungkus Baris
+      toggle_fullscreen:
+        en: Toggle Fullscreen
+        id: Layar Penuh
+      quick_open_files:
+        en: Quick Open Files
+        id: Buka Cepat Berkas
+      quick_open_sessions:
+        en: Quick Open Sessions
+        id: Buka Cepat Sesi
+      workspace_search:
+        en: Search Workspace
+        id: Cari di Ruang Kerja
+      save_active_tab:
+        en: Save Active Tab
+        id: Simpan Tab Aktif

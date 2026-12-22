@@ -65,20 +65,90 @@ actions!(
     ]
 );
 
+#[derive(Debug, Clone, Copy)]
+pub struct ShortcutSpec {
+    pub id: &'static str,
+    pub default_key: &'static str,
+}
+
+pub const EDITABLE_SHORTCUTS: [ShortcutSpec; 12] = [
+    ShortcutSpec { id: "new_session", default_key: "ctrl-n" },
+    ShortcutSpec { id: "open_folder", default_key: "ctrl-o" },
+    ShortcutSpec { id: "navigate_settings", default_key: "ctrl-," },
+    ShortcutSpec { id: "toggle_left_panel", default_key: "ctrl-b" },
+    ShortcutSpec { id: "toggle_right_panel", default_key: "ctrl-j" },
+    ShortcutSpec { id: "toggle_theme", default_key: "ctrl-shift-l" },
+    ShortcutSpec { id: "toggle_word_wrap", default_key: "alt-z" },
+    ShortcutSpec { id: "toggle_fullscreen", default_key: "f11" },
+    ShortcutSpec { id: "quick_open_files", default_key: "ctrl-p" },
+    ShortcutSpec { id: "quick_open_sessions", default_key: "ctrl-k" },
+    ShortcutSpec { id: "workspace_search", default_key: "ctrl-shift-f" },
+    ShortcutSpec { id: "save_active_tab", default_key: "ctrl-s" },
+];
+
+fn shortcut_action(id: &str) -> Option<Box<dyn gpui_kit::Action>> {
+    match id {
+        "new_session" => Some(Box::new(NewSession)),
+        "open_folder" => Some(Box::new(OpenFolder)),
+        "navigate_settings" => Some(Box::new(NavigateSettings)),
+        "toggle_left_panel" => Some(Box::new(ToggleLeftPanel)),
+        "toggle_right_panel" => Some(Box::new(ToggleRightPanel)),
+        "toggle_theme" => Some(Box::new(ToggleTheme)),
+        "toggle_word_wrap" => Some(Box::new(ToggleWordWrap)),
+        "toggle_fullscreen" => Some(Box::new(ToggleFullscreen)),
+        "quick_open_files" => Some(Box::new(OpenQuickOpenFiles)),
+        "quick_open_sessions" => Some(Box::new(OpenQuickOpenSessions)),
+        "workspace_search" => Some(Box::new(OpenWorkspaceSearch)),
+        "save_active_tab" => Some(Box::new(SaveActiveTab)),
+        _ => None,
+    }
+}
+
+pub fn apply_shell_keybindings(
+    cx: &mut App,
+    overrides: &std::collections::BTreeMap<String, String>,
+) {
+    let editable_names: Vec<&'static str> = EDITABLE_SHORTCUTS
+        .iter()
+        .filter_map(|spec| shortcut_action(spec.id).map(|a| a.name()))
+        .collect();
+    let kept: Vec<KeyBinding> = {
+        let km = cx.key_bindings();
+        let km_ref = km.borrow();
+        km_ref
+            .bindings()
+            .filter(|b| !editable_names.contains(&b.action().name()))
+            .cloned()
+            .collect()
+    };
+    let mut new_bindings = Vec::with_capacity(EDITABLE_SHORTCUTS.len());
+    for spec in EDITABLE_SHORTCUTS {
+        let Some(action) = shortcut_action(spec.id) else {
+            continue;
+        };
+        let key = overrides
+            .get(spec.id)
+            .map(|s| s.as_str())
+            .unwrap_or(spec.default_key);
+        let binding = KeyBinding::load(key, action.boxed_clone(), None, false, None, cx)
+            .or_else(|_| KeyBinding::load(spec.default_key, action, None, false, None, cx));
+        if let Ok(b) = binding {
+            new_bindings.push(b);
+        }
+    }
+    {
+        let km = cx.key_bindings();
+        let mut km_mut = km.borrow_mut();
+        km_mut.clear();
+        km_mut.add_bindings(kept);
+    }
+    cx.bind_keys(new_bindings);
+}
+
 pub fn register_shell_keybindings(cx: &mut App) {
+    let overrides = crate::ui_state::load_shortcuts();
+    apply_shell_keybindings(cx, &overrides);
     cx.bind_keys([
-        KeyBinding::new("ctrl-n", NewSession, None),
-        KeyBinding::new("ctrl-o", OpenFolder, None),
-        KeyBinding::new("ctrl-,", NavigateSettings, None),
-        KeyBinding::new("ctrl-b", ToggleLeftPanel, None),
-        KeyBinding::new("ctrl-j", ToggleRightPanel, None),
-        KeyBinding::new("ctrl-shift-l", ToggleTheme, None),
-        KeyBinding::new("alt-z", ToggleWordWrap, None),
-        KeyBinding::new("f11", ToggleFullscreen, None),
-        KeyBinding::new("ctrl-p", OpenQuickOpenFiles, None),
-        KeyBinding::new("ctrl-k", OpenQuickOpenSessions, None),
-        KeyBinding::new("ctrl-shift-f", OpenWorkspaceSearch, None),
-        KeyBinding::new("ctrl-s", SaveActiveTab, None),
         KeyBinding::new("escape", DismissOverlay, Some("QuickOpen")),
         KeyBinding::new("up", QuickOpenMoveUp, Some("QuickOpen")),
         KeyBinding::new("down", QuickOpenMoveDown, Some("QuickOpen")),

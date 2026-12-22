@@ -1,7 +1,12 @@
 pub mod mcp_model;
 
-use crate::components::rounded_input_box;
+use crate::components::{icon_pill_button, rounded_input_box};
 use crate::engine_bridge::EngineBridge;
+use crate::shell::{EDITABLE_SHORTCUTS, apply_shell_keybindings};
+use crate::ui_state::{
+    find_shortcut_conflict, format_shortcut_binding, format_shortcut_display, load_shortcuts,
+    save_shortcuts,
+};
 use crate::pages::settings::model::{
     DEFAULT_PAIRING_TTL_SECS, MAX_PAIRING_ATTEMPTS, PairedDeviceItem, PairingChallengeItem,
     RemoteAccessStatusItem, default_pairing_scopes, format_pairing_countdown,
@@ -22,7 +27,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use mcp_model::{
     DEFAULT_MCP_TIMEOUT_MS, McpResourceItem, McpServerConfigItem, McpServerItem, McpToolItem,
@@ -32,7 +37,7 @@ use mcp_model::{
     validate_mcp_form, validate_mcp_server_name,
 };
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
@@ -48,6 +53,7 @@ enum WorkspaceSettingsTab {
     General,
     Mcp,
     Pairing,
+    Shortcuts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +107,9 @@ pub struct WorkspaceSettingsModal {
     remote_status: Option<RemoteAccessStatusItem>,
     remote_disable_confirm: bool,
     remote_busy: bool,
+    shortcut_overrides: BTreeMap<String, String>,
+    recording_shortcut_id: Option<&'static str>,
+    _shortcut_interceptor: Subscription,
 }
 
 fn config_path_for_workspace(workspace_dir: &str) -> Option<PathBuf> {
@@ -164,6 +173,46 @@ impl WorkspaceSettingsModal {
         cx: &mut Context<Self>,
     ) -> Self {
         let busy_turn_mode = load_busy_turn_mode(&workspace_dir);
+        let shortcut_overrides = load_shortcuts();
+        let weak = cx.entity().downgrade();
+        let shortcut_interceptor = cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(entity) = weak.upgrade() else {
+                return;
+            };
+            let Some(target_id) = entity.read(cx).recording_shortcut_id else {
+                return;
+            };
+            window.prevent_default();
+            cx.stop_propagation();
+            let ks = &event.keystroke;
+            if ks.key.eq_ignore_ascii_case("escape")
+                && !ks.modifiers.control
+                && !ks.modifiers.alt
+                && !ks.modifiers.shift
+                && !ks.modifiers.platform
+            {
+                entity.update(cx, |this, cx| {
+                    this.recording_shortcut_id = None;
+                    cx.notify();
+                });
+                return;
+            }
+            let Some(binding) = format_shortcut_binding(
+                &ks.key,
+                ks.modifiers.control,
+                ks.modifiers.alt,
+                ks.modifiers.shift,
+                ks.modifiers.platform,
+            ) else {
+                return;
+            };
+            let updated = entity.update(cx, |this, cx| {
+                this.record_shortcut(target_id, binding, cx)
+            });
+            if let Some(overrides) = updated {
+                apply_shell_keybindings(cx, &overrides);
+            }
+        });
         let mut modal = Self {
             engine,
             workspace_dir,
@@ -220,6 +269,9 @@ impl WorkspaceSettingsModal {
             remote_status: None,
             remote_disable_confirm: false,
             remote_busy: false,
+            shortcut_overrides,
+            recording_shortcut_id: None,
+            _shortcut_interceptor: shortcut_interceptor,
         };
         if !modal.workspace_dir.trim().is_empty() {
             modal.load_graph_semantic_state(cx);
@@ -2927,6 +2979,221 @@ impl WorkspaceSettingsModal {
     fn render_input_box(state: &Entity<InputState>, cx: &gpui_kit::App) -> impl IntoElement {
         rounded_input_box(state, cx).h(px(38.))
     }
+
+    fn shortcut_label(id: &str) -> String {
+        rust_i18n::t!(format!("ws_settings.shortcuts.actions.{}", id)).to_string()
+    }
+
+    fn record_shortcut(
+        &mut self,
+        target_id: &'static str,
+        binding: String,
+        cx: &mut Context<Self>,
+    ) -> Option<BTreeMap<String, String>> {
+        self.recording_shortcut_id = None;
+        let specs: Vec<(&str, &str)> = EDITABLE_SHORTCUTS
+            .iter()
+            .map(|s| (s.id, s.default_key))
+            .collect();
+        if let Some(conflict_id) =
+            find_shortcut_conflict(target_id, &binding, &specs, &self.shortcut_overrides)
+        {
+            self.status_message = Some((
+                false,
+                rust_i18n::t!(
+                    "ws_settings.shortcuts.conflict",
+                    key = format_shortcut_display(&binding),
+                    action = Self::shortcut_label(&conflict_id)
+                )
+                .to_string()
+                .into(),
+            ));
+            cx.notify();
+            return None;
+        }
+        let default_key = EDITABLE_SHORTCUTS
+            .iter()
+            .find(|s| s.id == target_id)
+            .map(|s| s.default_key);
+        if default_key.is_some_and(|d| d.eq_ignore_ascii_case(&binding)) {
+            self.shortcut_overrides.remove(target_id);
+        } else {
+            self.shortcut_overrides
+                .insert(target_id.to_string(), binding.clone());
+        }
+        save_shortcuts(&self.shortcut_overrides);
+        self.status_message = Some((
+            true,
+            rust_i18n::t!(
+                "ws_settings.shortcuts.saved",
+                key = format_shortcut_display(&binding)
+            )
+            .to_string()
+            .into(),
+        ));
+        cx.notify();
+        Some(self.shortcut_overrides.clone())
+    }
+
+    fn render_shortcuts_tab(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_overrides = !self.shortcut_overrides.is_empty();
+        div()
+            .v_flex()
+            .w_full()
+            .gap_3()
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .v_flex()
+                            .gap_0p5()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(cx.theme().foreground)
+                                    .child(rust_i18n::t!("ws_settings.shortcuts.heading").to_string()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(rust_i18n::t!("ws_settings.shortcuts.desc").to_string()),
+                            ),
+                    )
+                    .child(
+                        Button::new("ws-shortcuts-reset-all")
+                            .label(rust_i18n::t!("ws_settings.shortcuts.reset_all").to_string())
+                            .secondary()
+                            .xsmall()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .disabled(!has_overrides)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.recording_shortcut_id = None;
+                                this.shortcut_overrides.clear();
+                                save_shortcuts(&this.shortcut_overrides);
+                                let empty = BTreeMap::new();
+                                cx.defer(move |cx| {
+                                    apply_shell_keybindings(cx, &empty);
+                                });
+                                this.status_message = Some((
+                                    true,
+                                    rust_i18n::t!("ws_settings.shortcuts.reset_all_ok")
+                                        .to_string()
+                                        .into(),
+                                ));
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .children(EDITABLE_SHORTCUTS.into_iter().map(|spec| {
+                        let is_recording = self.recording_shortcut_id == Some(spec.id);
+                        let is_custom = self.shortcut_overrides.contains_key(spec.id);
+                        let effective = self
+                            .shortcut_overrides
+                            .get(spec.id)
+                            .map(|s| s.as_str())
+                            .unwrap_or(spec.default_key);
+                        let badge_label = if is_recording {
+                            rust_i18n::t!("ws_settings.shortcuts.press_keys").to_string()
+                        } else {
+                            format_shortcut_display(effective)
+                        };
+                        let id_rec = spec.id;
+                        let id_rst = spec.id;
+                        let btn = Button::new(SharedString::from(format!("ws-shortcut-{}", spec.id)))
+                            .label(badge_label)
+                            .xsmall()
+                            .rounded(ButtonRounded::Size(px(999.)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.recording_shortcut_id = if this.recording_shortcut_id == Some(id_rec) {
+                                    None
+                                } else {
+                                    Some(id_rec)
+                                };
+                                this.status_message = None;
+                                cx.notify();
+                            }));
+                        let btn = if is_recording {
+                            btn.primary()
+                        } else if is_custom {
+                            btn.secondary()
+                        } else {
+                            btn.outline()
+                        };
+                        div()
+                            .h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .rounded_lg()
+                            .bg(cx.theme().background)
+                            .border_1()
+                            .border_color(if is_recording {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().border
+                            })
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_medium()
+                                    .text_color(cx.theme().foreground)
+                                    .child(Self::shortcut_label(spec.id)),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(btn)
+                                    .when(is_custom, |row| {
+                                        row.child(
+                                            icon_pill_button(
+                                                SharedString::from(format!(
+                                                    "ws-shortcut-reset-{}",
+                                                    spec.id
+                                                )),
+                                                IconName::Undo2,
+                                                rust_i18n::t!("ws_settings.shortcuts.reset")
+                                                    .to_string(),
+                                            )
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.recording_shortcut_id = None;
+                                                this.shortcut_overrides.remove(id_rst);
+                                                save_shortcuts(&this.shortcut_overrides);
+                                                let overrides = this.shortcut_overrides.clone();
+                                                cx.defer(move |cx| {
+                                                    apply_shell_keybindings(cx, &overrides);
+                                                });
+                                                this.status_message = Some((
+                                                    true,
+                                                    rust_i18n::t!("ws_settings.shortcuts.reset_ok")
+                                                        .to_string()
+                                                        .into(),
+                                                ));
+                                                cx.notify();
+                                            })),
+                                        )
+                                    }),
+                            )
+                    })),
+            )
+    }
 }
 
 impl Render for WorkspaceSettingsModal {
@@ -2954,6 +3221,12 @@ impl Render for WorkspaceSettingsModal {
                 "Pairing & Remote",
                 rust_i18n::t!("ws_settings.tab_pairing").to_string(),
                 Icon::new(AssetIcon::Link),
+            ),
+            (
+                WorkspaceSettingsTab::Shortcuts,
+                "Shortcuts",
+                rust_i18n::t!("ws_settings.tab_shortcuts").to_string(),
+                Icon::new(AssetIcon::SlidersHorizontal),
             ),
         ];
 
@@ -2994,6 +3267,7 @@ impl Render for WorkspaceSettingsModal {
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.active_tab = tab;
+                        this.recording_shortcut_id = None;
                         this.status_message = None;
                         if tab == WorkspaceSettingsTab::Mcp && this.mcp_state == McpLoadState::Idle {
                             this.load_mcp(cx);
@@ -3084,6 +3358,9 @@ impl Render for WorkspaceSettingsModal {
                                 }
                                 WorkspaceSettingsTab::Pairing => {
                                     self.render_pairing_tab(cx).into_any_element()
+                                }
+                                WorkspaceSettingsTab::Shortcuts => {
+                                    self.render_shortcuts_tab(cx).into_any_element()
                                 }
                             }),
                     ),
