@@ -379,6 +379,7 @@ pub struct ChatPanel {
     popup_scroll: ScrollHandle,
     messages_scroll: ScrollHandle,
     show_scroll_bottom: bool,
+    pending_scroll_bottom: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -455,6 +456,7 @@ impl ChatPanel {
             popup_scroll: ScrollHandle::new(),
             messages_scroll: ScrollHandle::new(),
             show_scroll_bottom: false,
+            pending_scroll_bottom: false,
             _subscriptions: vec![sub],
         };
         panel.refresh_models(cx);
@@ -736,6 +738,8 @@ impl ChatPanel {
                 self.composer.update(cx, |c, cx| c.set_value("", window, cx));
                 self.mention_query = None;
                 self.slash_query = None;
+                self.pending_scroll_bottom = true;
+                self.show_scroll_bottom = false;
                 cx.notify();
                 true
             }
@@ -1207,6 +1211,8 @@ impl ChatPanel {
                     time_label: None,
                     duration_ms: Some(0),
                 });
+                self.pending_scroll_bottom = true;
+                self.show_scroll_bottom = false;
                 cx.notify();
                 return;
             }
@@ -1267,6 +1273,8 @@ impl ChatPanel {
             time_label: None,
             duration_ms: None,
         });
+        self.pending_scroll_bottom = true;
+        self.show_scroll_bottom = false;
         cx.notify();
 
         let eng = self.engine.clone();
@@ -2100,11 +2108,23 @@ impl Render for ChatPanel {
                                 let scroll = self.messages_scroll.clone();
                                 let weak = cx.entity().downgrade();
                                 let prev = self.show_scroll_bottom;
+                                let pending_scroll = self.pending_scroll_bottom;
                                 move |_, _, _, cx| {
-                                    let next = should_show_scroll_to_bottom(
-                                        f32::from(scroll.offset().y),
-                                        f32::from(scroll.max_offset().y),
-                                    );
+                                    let offset_y = f32::from(scroll.offset().y);
+                                    let max_y = f32::from(scroll.max_offset().y).max(0.0);
+                                    if pending_scroll {
+                                        let weak = weak.clone();
+                                        cx.defer(move |cx| {
+                                            _ = weak.update(cx, |panel, cx| {
+                                                panel.messages_scroll.set_offset(point(px(0.), px(-max_y)));
+                                                panel.pending_scroll_bottom = false;
+                                                panel.show_scroll_bottom = false;
+                                                cx.notify();
+                                            });
+                                        });
+                                        return;
+                                    }
+                                    let next = should_show_scroll_to_bottom(offset_y, max_y);
                                     if next != prev {
                                         let weak = weak.clone();
                                         cx.defer(move |cx| {
