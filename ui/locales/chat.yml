@@ -148,6 +148,18 @@ chat:
     clear:
       en: Clear current conversation
       id: Bersihkan percakapan saat ini
+    calc_disable:
+      en: Disable instant arithmetic calculation
+      id: Nonaktifkan hitung aritmatika otomatis
+    calc_enable:
+      en: Enable instant arithmetic calculation
+      id: Aktifkan hitung aritmatika otomatis
+    calc_status_on:
+      en: Instant arithmetic enabled
+      id: Hitung aritmatika otomatis diaktifkan
+    calc_status_off:
+      en: Instant arithmetic disabled
+      id: Hitung aritmatika otomatis dinonaktifkan
 onboarding:
   title:
     en: Meet Arunika (SOUL & USER)

@@ -354,6 +354,7 @@ pub struct ChatPanel {
     model_menu_open: bool,
     effort_index: usize,
     show_thinking: bool,
+    calc_enabled: bool,
     expanded_work_groups: std::collections::HashSet<String>,
     expanded_steps: std::collections::HashSet<String>,
     is_streaming: bool,
@@ -427,6 +428,7 @@ impl ChatPanel {
             model_menu_open: false,
             effort_index: 1,
             show_thinking: true,
+            calc_enabled: true,
             expanded_work_groups: std::collections::HashSet::new(),
             expanded_steps: std::collections::HashSet::new(),
             is_streaming: false,
@@ -441,7 +443,7 @@ impl ChatPanel {
             context_menu_open: false,
             todo_summary: None,
             workspace_files: Vec::new(),
-            slash_commands: builtin_slash_commands(true),
+            slash_commands: builtin_slash_commands(true, true),
             attached_files: Vec::new(),
             composer,
             mention_query: None,
@@ -665,6 +667,21 @@ impl ChatPanel {
         }
     }
 
+    fn sync_calc_slash_label(&mut self) {
+        let desc: SharedString = if self.calc_enabled {
+            rust_i18n::t!("chat.slash.calc_disable").to_string().into()
+        } else {
+            rust_i18n::t!("chat.slash.calc_enable").to_string().into()
+        };
+        if let Some(cmd) = self
+            .slash_commands
+            .iter_mut()
+            .find(|c| c.name.eq_ignore_ascii_case("calc"))
+        {
+            cmd.description = desc;
+        }
+    }
+
     fn execute_slash_command(
         &mut self,
         raw_name: &str,
@@ -676,6 +693,34 @@ impl ChatPanel {
             "thinking" => {
                 self.show_thinking = !self.show_thinking;
                 self.sync_thinking_slash_label();
+                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.mention_query = None;
+                self.slash_query = None;
+                cx.notify();
+                true
+            }
+            "calc" => {
+                self.calc_enabled = !self.calc_enabled;
+                self.sync_calc_slash_label();
+                let status_key = if self.calc_enabled {
+                    "chat.slash.calc_status_on"
+                } else {
+                    "chat.slash.calc_status_off"
+                };
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                self.messages.push(ChatMessageView {
+                    id: format!("calc-toggle-{}", stamp),
+                    role: ChatRole::Assistant,
+                    content: rust_i18n::t!(status_key).to_string().into(),
+                    reasoning: None,
+                    steps: Vec::new(),
+                    files: Vec::new(),
+                    time_label: None,
+                    duration_ms: None,
+                });
                 self.composer.update(cx, |c, cx| c.set_value("", window, cx));
                 self.mention_query = None;
                 self.slash_query = None;
@@ -829,7 +874,11 @@ impl ChatPanel {
             if let Ok((sessions, files, cmds)) = rx.await {
                 _ = this.update(cx, |panel, cx| {
                     panel.workspace_files = files;
-                    panel.slash_commands = merge_slash_commands(panel.show_thinking, cmds);
+                    panel.slash_commands = merge_slash_commands(
+                        panel.show_thinking,
+                        panel.calc_enabled,
+                        cmds,
+                    );
                     if panel.active_session_id.is_none() {
                         if let Some(first) = sessions.first() {
                             panel.active_session_id =
@@ -1117,7 +1166,7 @@ impl ChatPanel {
             return;
         }
 
-        if self.attached_files.is_empty() {
+        if self.attached_files.is_empty() && self.calc_enabled {
             if let Some(result) = try_eval_arithmetic(&text) {
                 self.composer.update(cx, |c, cx| c.set_value("", window, cx));
                 self.mention_query = None;

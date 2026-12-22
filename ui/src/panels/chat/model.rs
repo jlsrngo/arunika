@@ -216,7 +216,7 @@ pub fn format_duration_label(ms: u64) -> String {
     }
 }
 
-pub fn builtin_slash_commands(show_thinking: bool) -> Vec<SlashSuggestion> {
+pub fn builtin_slash_commands(show_thinking: bool, calc_enabled: bool) -> Vec<SlashSuggestion> {
     vec![
         SlashSuggestion {
             name: "thinking".to_string(),
@@ -224,6 +224,14 @@ pub fn builtin_slash_commands(show_thinking: bool) -> Vec<SlashSuggestion> {
                 rust_i18n::t!("chat.collapse_thinking").to_string().into()
             } else {
                 rust_i18n::t!("chat.expand_thinking").to_string().into()
+            },
+        },
+        SlashSuggestion {
+            name: "calc".to_string(),
+            description: if calc_enabled {
+                rust_i18n::t!("chat.slash.calc_disable").to_string().into()
+            } else {
+                rust_i18n::t!("chat.slash.calc_enable").to_string().into()
             },
         },
         SlashSuggestion {
@@ -251,9 +259,10 @@ pub fn builtin_slash_commands(show_thinking: bool) -> Vec<SlashSuggestion> {
 
 pub fn merge_slash_commands(
     show_thinking: bool,
+    calc_enabled: bool,
     engine_cmds: Vec<SlashSuggestion>,
 ) -> Vec<SlashSuggestion> {
-    let mut out = builtin_slash_commands(show_thinking);
+    let mut out = builtin_slash_commands(show_thinking, calc_enabled);
     for cmd in engine_cmds {
         if !out
             .iter()
@@ -860,6 +869,7 @@ mod tests {
 
         let merged = merge_slash_commands(
             true,
+            true,
             vec![
                 SlashSuggestion {
                     name: "compact".to_string(),
@@ -874,9 +884,12 @@ mod tests {
         let names: Vec<&str> = merged.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
             names,
-            vec!["thinking", "compact", "grill-me", "new", "search-section", "clear", "review"]
+            vec!["thinking", "calc", "compact", "grill-me", "new", "search-section", "clear", "review"]
         );
         assert_eq!(merged[0].description.as_ref(), "Collapse thinking");
+        assert_eq!(merged[1].description.as_ref(), "Disable instant arithmetic calculation");
+        let disabled = builtin_slash_commands(true, false);
+        assert_eq!(disabled[1].description.as_ref(), "Enable instant arithmetic calculation");
     }
 
     #[test]
