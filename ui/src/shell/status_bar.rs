@@ -51,129 +51,184 @@ where
     } else {
         status.workspace_label.clone()
     };
+    let lang_label: SharedString = if status.lang_mode.is_empty() {
+        rust_i18n::t!("shell.status.plain_text").to_string().into()
+    } else {
+        status.lang_mode.clone()
+    };
+    let wrap_label: SharedString = if status.word_wrap {
+        rust_i18n::t!("shell.status.wrap").to_string().into()
+    } else {
+        rust_i18n::t!("shell.status.no_wrap").to_string().into()
+    };
+    let cursor_label = format!("Ln {}, Col {}", status.cursor_line, status.cursor_col);
+    let diff_label = status.diff_count.to_string();
 
     div()
-        .h_flex()
+        .v_flex()
         .w_full()
-        .h(px(56.))
-        .px_4()
-        .items_center()
-        .justify_between()
         .flex_shrink_0()
-        .bg(cx.theme().tab_bar)
-        .border_t_1()
-        .border_color(cx.theme().border)
-        .text_xs()
+        .when(active_route == AppRoute::Workstation, |this| {
+            this.child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .h(px(24.))
+                    .px_4()
+                    .items_center()
+                    .justify_between()
+                    .bg(cx.theme().tab_bar)
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .text_size(px(11.))
+                    .text_color(cx.theme().secondary_foreground)
+                    .font_features(tabular_nums())
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(Icon::new(IconName::TriangleAlert).size(px(12.)))
+                            .child(diff_label),
+                    )
+                    .child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap_3p5()
+                            .child(cursor_label)
+                            .child("Spaces: 4")
+                            .child("UTF-8")
+                            .child("CRLF")
+                            .child(wrap_label)
+                            .child(lang_label),
+                    ),
+            )
+        })
         .child(
             div()
                 .h_flex()
-                .flex_1()
-                .min_w_0()
+                .w_full()
+                .h(px(56.))
+                .px_4()
                 .items_center()
-                .justify_start()
-                .child(
-                    div()
-                        .h_flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(36.))
-                        .px_3p5()
-                        .rounded_full()
-                        .bg(cx.theme().secondary)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .text_xs()
-                        .text_color(cx.theme().secondary_foreground)
-                        .max_w(px(190.))
-                        .child(Icon::new(IconName::Folder).size_3())
-                        .child(div().truncate().child(ws_label)),
-                ),
-        )
-        .child(
-            div()
-                .h_flex()
+                .justify_between()
                 .flex_shrink_0()
-                .items_center()
-                .gap_2()
-                .p_1p5()
-                .rounded_full()
-                .bg(cx.theme().sidebar)
-                .border_1()
+                .bg(cx.theme().tab_bar)
+                .border_t_1()
                 .border_color(cx.theme().border)
-                .children(AppRoute::all().into_iter().map(|route| {
-                    let is_active = route == active_route;
-                    let on_select = on_select_route.clone();
-                    let id_str: SharedString = format!("nav-{}", route.id_key()).into();
-                    let selector_str = id_str.to_string();
-                    let icon_color = if is_active {
-                        cx.theme().foreground
-                    } else {
-                        cx.theme().muted_foreground
-                    };
-                    let text_color = if is_active {
-                        cx.theme().foreground
-                    } else {
-                        cx.theme().secondary_foreground
-                    };
-                    gpui_kit::base::Button::new(id_str)
-                        .debug_selector(move || selector_str.clone())
-                        .h_flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(34.))
-                        .px_3p5()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .when(is_active, |d| {
-                            d.bg(cx.theme().secondary)
-                                .border_1()
-                                .border_color(cx.theme().input)
-                                .font_semibold()
-                        })
-                        .when(!is_active, |d| {
-                            d.hover(|s| {
-                                s.bg(cx.theme().list_hover)
-                                    .text_color(cx.theme().foreground)
-                            })
-                        })
-                        .text_xs()
-                        .text_color(text_color)
-                        .on_click(move |_, window, cx| on_select(route, window, cx))
-                        .child(
-                            Icon::new(route.icon())
-                                .size(px(14.))
-                                .text_color(icon_color),
-                        )
-                        .child(route.label())
-                })),
-        )
-        .child(
-            div()
-                .h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .justify_end()
+                .text_xs()
                 .child(
                     div()
                         .h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .justify_start()
+                        .child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .h(px(36.))
+                                .px_3p5()
+                                .rounded_full()
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .text_xs()
+                                .text_color(cx.theme().secondary_foreground)
+                                .max_w(px(190.))
+                                .child(Icon::new(IconName::Folder).size_3())
+                                .child(div().truncate().child(ws_label)),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_shrink_0()
                         .items_center()
                         .gap_2()
-                        .h(px(36.))
-                        .px_3p5()
+                        .p_1p5()
                         .rounded_full()
-                        .bg(cx.theme().secondary)
+                        .bg(cx.theme().sidebar)
                         .border_1()
                         .border_color(cx.theme().border)
-                        .text_xs()
-                        .text_color(cx.theme().secondary_foreground)
-                        .font_features(tabular_nums())
+                        .children(AppRoute::all().into_iter().map(|route| {
+                            let is_active = route == active_route;
+                            let on_select = on_select_route.clone();
+                            let id_str: SharedString = format!("nav-{}", route.id_key()).into();
+                            let selector_str = id_str.to_string();
+                            let icon_color = if is_active {
+                                cx.theme().foreground
+                            } else {
+                                cx.theme().muted_foreground
+                            };
+                            let text_color = if is_active {
+                                cx.theme().foreground
+                            } else {
+                                cx.theme().secondary_foreground
+                            };
+                            gpui_kit::base::Button::new(id_str)
+                                .debug_selector(move || selector_str.clone())
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .h(px(34.))
+                                .px_3p5()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .when(is_active, |d| {
+                                    d.bg(cx.theme().secondary)
+                                        .border_1()
+                                        .border_color(cx.theme().input)
+                                        .font_semibold()
+                                })
+                                .when(!is_active, |d| {
+                                    d.hover(|s| {
+                                        s.bg(cx.theme().list_hover)
+                                            .text_color(cx.theme().foreground)
+                                    })
+                                })
+                                .text_xs()
+                                .text_color(text_color)
+                                .on_click(move |_, window, cx| on_select(route, window, cx))
+                                .child(
+                                    Icon::new(route.icon())
+                                        .size(px(14.))
+                                        .text_color(icon_color),
+                                )
+                                .child(route.label())
+                        })),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .justify_end()
                         .child(
-                            Icon::new(AssetIcon::Wifi)
-                                .size(px(14.))
-                                .text_color(cx.theme().secondary_foreground),
-                        )
-                        .child(run_text),
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap_2()
+                                .h(px(36.))
+                                .px_3p5()
+                                .rounded_full()
+                                .bg(cx.theme().secondary)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .text_xs()
+                                .text_color(cx.theme().secondary_foreground)
+                                .font_features(tabular_nums())
+                                .child(
+                                    Icon::new(AssetIcon::Wifi)
+                                        .size(px(14.))
+                                        .text_color(cx.theme().secondary_foreground),
+                                )
+                                .child(run_text),
+                        ),
                 ),
         )
 }

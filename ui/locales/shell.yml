@@ -70,6 +70,12 @@ shell:
     diff_prefix:
       en: "Diff: %{name}"
       id: "Perbedaan: %{name}"
+    wrap:
+      en: Wrap
+      id: Bungkus
+    no_wrap:
+      en: No Wrap
+      id: Tanpa Bungkus
   menu:
     file:
       en: File
