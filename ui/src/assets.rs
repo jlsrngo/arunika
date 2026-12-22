@@ -27,8 +27,8 @@ gpui_kit::assets::icon_assets!(
         Presentation,
         Table2,
         FileType,
-        FileSpreadsheet,
-        FileBraces,
+        Braces,
+        FilePen,
         FileCog,
         FileTerminal,
         FileImage,
@@ -167,17 +167,20 @@ pub fn file_icon_spec(name: &str, ext: &str) -> (AssetIcon, Option<u32>) {
     };
 
     match derived_ext.as_str() {
-        "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "csv" | "tsv" => {
-            (AssetIcon::FileSpreadsheet, Some(0x22c55e))
+        "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "csv" | "tsv" | "numbers" => {
+            (AssetIcon::Table2, Some(0x22c55e))
         }
-        "docx" | "doc" | "odt" | "rtf" => (AssetIcon::FileText, Some(0x3b82f6)),
+        "docx" | "doc" | "odt" | "rtf" => (AssetIcon::FilePen, Some(0x3b82f6)),
         "pptx" | "ppt" | "odp" => (AssetIcon::Presentation, Some(0xf97316)),
         "pdf" => (AssetIcon::FileType, Some(0xef4444)),
-        "md" | "mdx" => (AssetIcon::BookOpen, Some(0x38bdf8)),
-        "json" | "jsonc" | "jsonl" => (AssetIcon::FileBraces, Some(0xeab308)),
-        "toml" | "yaml" | "yml" | "ini" | "conf" | "cfg" | "xml" | "env" => {
+        "md" | "mdx" | "epub" => (AssetIcon::BookOpen, Some(0x38bdf8)),
+        "json" | "jsonc" | "json5" | "jsonl" | "ndjson" | "geojson" => {
+            (AssetIcon::Braces, Some(0xeab308))
+        }
+        "toml" | "yaml" | "yml" | "ini" | "conf" | "cfg" | "env" => {
             (AssetIcon::FileCog, Some(0xa855f7))
         }
+        "xml" => (AssetIcon::FileCode, Some(0xf97316)),
         "rs" => (AssetIcon::FileCode, Some(0xea580c)),
         "ts" | "tsx" | "mts" | "cts" => (AssetIcon::FileCode, Some(0x3178c6)),
         "js" | "jsx" | "mjs" | "cjs" => (AssetIcon::FileCode, Some(0xfacc15)),
@@ -227,7 +230,7 @@ mod tests {
     fn file_icon_spec_maps_distinct_icons_and_colors() {
         assert_eq!(
             file_icon_spec("REKAP 9-2026.xlsx", "xlsx"),
-            (AssetIcon::FileSpreadsheet, Some(0x22c55e))
+            (AssetIcon::Table2, Some(0x22c55e))
         );
         assert_eq!(
             file_icon_spec("ORDER.txt", ""),
@@ -235,7 +238,7 @@ mod tests {
         );
         assert_eq!(
             file_icon_spec("notes.DOCX", ".DOCX"),
-            (AssetIcon::FileText, Some(0x3b82f6))
+            (AssetIcon::FilePen, Some(0x3b82f6))
         );
         assert_eq!(
             file_icon_spec("report.pdf", ""),
@@ -255,7 +258,19 @@ mod tests {
         );
         assert_eq!(
             file_icon_spec("data.json", ""),
-            (AssetIcon::FileBraces, Some(0xeab308))
+            (AssetIcon::Braces, Some(0xeab308))
+        );
+        assert_ne!(
+            file_icon_spec("data.json", "").0,
+            file_icon_spec("ORDER.txt", "").0
+        );
+        assert_ne!(
+            file_icon_spec("REKAP 9-2026.xlsx", "").0,
+            file_icon_spec("ORDER.txt", "").0
+        );
+        assert_ne!(
+            file_icon_spec("data.json", "").0,
+            file_icon_spec("REKAP 9-2026.xlsx", "").0
         );
         assert_eq!(
             file_icon_spec("Cargo.lock", ""),

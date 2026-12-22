@@ -2050,14 +2050,17 @@ impl Render for ChatPanel {
                                 p.insert_suggestion(&token, window, cx);
                             }))
                             .child(
-                                Icon::new(IconName::File)
-                                    .size_3p5()
-                                    .flex_shrink_0()
-                                    .text_color(if is_active {
+                                crate::assets::file_icon(
+                                    &file_name,
+                                    "",
+                                    if is_active {
                                         cx.theme().foreground
                                     } else {
                                         cx.theme().muted_foreground
-                                    }),
+                                    },
+                                )
+                                .size_3p5()
+                                .flex_shrink_0(),
                             )
                             .child(
                                 div()
