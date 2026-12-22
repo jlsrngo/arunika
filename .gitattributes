@@ -36,3 +36,5 @@ scripts/*.cjs linguist-language=JavaScript linguist-detectable=true
 # Shell & OS native automation
 *.sh linguist-detectable=true
 *.ps1 linguist-detectable=true
+
+Cargo.lock text eol=lf
