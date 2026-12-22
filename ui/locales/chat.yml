@@ -132,6 +132,9 @@ chat:
   send_message:
     en: Send Message
     id: Kirim Pesan
+  scroll_to_bottom:
+    en: Scroll to bottom
+    id: Gulir ke bawah
   slash:
     compact:
       en: "Smart compaction: summarize history & free context"

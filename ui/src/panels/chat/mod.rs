@@ -29,7 +29,8 @@ use model::{
     ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem, PendingQuestionItem,
     SlashSuggestion, builtin_slash_commands, detect_at_mention_query, detect_slash_query,
     format_duration_label, load_model_choices_from_settings, parse_pending_permissions,
-    parse_pending_questions, parse_ui_messages, merge_slash_commands, try_eval_arithmetic,
+    parse_pending_questions, parse_ui_messages, merge_slash_commands,
+    should_show_scroll_to_bottom, try_eval_arithmetic,
 };
 use serde_json::json;
 
@@ -376,6 +377,8 @@ pub struct ChatPanel {
     slash_query: Option<String>,
     popup_selected_index: usize,
     popup_scroll: ScrollHandle,
+    messages_scroll: ScrollHandle,
+    show_scroll_bottom: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -450,6 +453,8 @@ impl ChatPanel {
             slash_query: None,
             popup_selected_index: 0,
             popup_scroll: ScrollHandle::new(),
+            messages_scroll: ScrollHandle::new(),
+            show_scroll_bottom: false,
             _subscriptions: vec![sub],
         };
         panel.refresh_models(cx);
@@ -650,6 +655,13 @@ impl ChatPanel {
         self.stream_ticker_gen = self.stream_ticker_gen.wrapping_add(1);
         self.stream_started_at = None;
         self.stream_elapsed_secs = 0;
+    }
+
+    fn scroll_messages_to_bottom(&mut self, cx: &mut Context<Self>) {
+        let max_y = f32::from(self.messages_scroll.max_offset().y).max(0.0);
+        self.messages_scroll.set_offset(point(px(0.), px(-max_y)));
+        self.show_scroll_bottom = false;
+        cx.notify();
     }
 
     fn sync_thinking_slash_label(&mut self) {
@@ -1572,15 +1584,21 @@ impl Render for ChatPanel {
             })
             .child(
                 div()
-                    .id("chat-message-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
-                    .pl_3()
-                    .pr_6()
-                    .py_3()
-                    .v_flex()
-                    .gap_2()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("chat-message-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.messages_scroll)
+                            .pl_3()
+                            .pr_6()
+                            .py_3()
+                            .v_flex()
+                            .gap_2()
                     .when(self.messages.is_empty(), |this| {
                         this.child(
                             div()
@@ -2073,6 +2091,60 @@ impl Render for ChatPanel {
                                     ),
                             )
                     })),
+                    )
+                    .vertical_scrollbar(&self.messages_scroll)
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            {
+                                let scroll = self.messages_scroll.clone();
+                                let weak = cx.entity().downgrade();
+                                let prev = self.show_scroll_bottom;
+                                move |_, _, _, cx| {
+                                    let next = should_show_scroll_to_bottom(
+                                        f32::from(scroll.offset().y),
+                                        f32::from(scroll.max_offset().y),
+                                    );
+                                    if next != prev {
+                                        let weak = weak.clone();
+                                        cx.defer(move |cx| {
+                                            _ = weak.update(cx, |panel, cx| {
+                                                if panel.show_scroll_bottom != next {
+                                                    panel.show_scroll_bottom = next;
+                                                    cx.notify();
+                                                }
+                                            });
+                                        });
+                                    }
+                                }
+                            },
+                        )
+                        .absolute()
+                        .w(px(0.))
+                        .h(px(0.)),
+                    )
+                    .when(self.show_scroll_bottom, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .bottom(px(12.))
+                                .right(px(14.))
+                                .child(
+                                    Button::new("chat-scroll-to-bottom")
+                                        .icon(Icon::new(IconName::ArrowDown).size_4())
+                                        .secondary()
+                                        .outline()
+                                        .rounded(ButtonRounded::Size(px(999.)))
+                                        .w(px(30.))
+                                        .h(px(30.))
+                                        .p_0()
+                                        .tooltip(rust_i18n::t!("chat.scroll_to_bottom").to_string())
+                                        .on_click(cx.listener(|panel, _, _, cx| {
+                                            panel.scroll_messages_to_bottom(cx);
+                                        })),
+                                ),
+                        )
+                    }),
             )
             .when(!self.queued_prompts.is_empty(), |this| {
                 this.child(

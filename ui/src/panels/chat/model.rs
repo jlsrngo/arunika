@@ -2,6 +2,12 @@ use crate::engine_api::permission::PermissionRequest;
 use gpui_kit::SharedString;
 use serde_json::Value;
 
+pub const SCROLL_TO_BOTTOM_THRESHOLD: f32 = 160.0;
+
+pub fn should_show_scroll_to_bottom(offset_y: f32, max_offset_y: f32) -> bool {
+    max_offset_y > 0.0 && (max_offset_y + offset_y) > SCROLL_TO_BOTTOM_THRESHOLD
+}
+
 pub fn try_eval_arithmetic(input: &str) -> Option<String> {
     let bytes = input.trim().as_bytes();
     if bytes.is_empty() || bytes.len() > 200 {
@@ -909,5 +915,15 @@ mod tests {
         assert_eq!(try_eval_arithmetic("42"), None);
         assert_eq!(try_eval_arithmetic("hello"), None);
         assert_eq!(try_eval_arithmetic("1 + foo"), None);
+    }
+
+    #[test]
+    fn should_show_scroll_to_bottom_respects_threshold() {
+        assert!(!should_show_scroll_to_bottom(0.0, 0.0));
+        assert!(!should_show_scroll_to_bottom(-500.0, 500.0));
+        assert!(!should_show_scroll_to_bottom(-400.0, 500.0));
+        assert!(!should_show_scroll_to_bottom(-340.0, 500.0));
+        assert!(should_show_scroll_to_bottom(-339.0, 500.0));
+        assert!(should_show_scroll_to_bottom(0.0, 500.0));
     }
 }
