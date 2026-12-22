@@ -1685,6 +1685,34 @@ impl Render for ChatPanel {
                             .border_color(cx.theme().border)
                             .when(is_user, |d| d.items_end())
                             .when(!is_user, |d| d.items_start())
+                            .when(!display_text.is_empty(), |d| {
+                                if !is_user && !is_error {
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .text_size(px(13.))
+                                            .text_color(cx.theme().foreground)
+                                            .child(
+                                                TextView::markdown(("chat-md", ix), display_text)
+                                                    .selectable(true),
+                                            ),
+                                    )
+                                } else {
+                                    d.child(
+                                        div()
+                                            .w_full()
+                                            .when(is_user, |t| t.text_right())
+                                            .text_size(if is_error { px(11.) } else { px(13.) })
+                                            .text_color(if is_error {
+                                                cx.theme().danger
+                                            } else {
+                                                cx.theme().foreground
+                                            })
+                                            .child(display_text),
+                                    )
+                                }
+                            })
                             .when(show_thinking, |d| {
                                 d.when_some(msg.reasoning.clone(), |d2, r| {
                                     d2.child(
@@ -1856,34 +1884,6 @@ impl Render for ChatPanel {
                                             )
                                         }),
                                 )
-                            })
-                            .when(!display_text.is_empty(), |d| {
-                                if !is_user && !is_error {
-                                    d.child(
-                                        div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .text_size(px(13.))
-                                            .text_color(cx.theme().foreground)
-                                            .child(
-                                                TextView::markdown(("chat-md", ix), display_text)
-                                                    .selectable(true),
-                                            ),
-                                    )
-                                } else {
-                                    d.child(
-                                        div()
-                                            .w_full()
-                                            .when(is_user, |t| t.text_right())
-                                            .text_size(if is_error { px(11.) } else { px(13.) })
-                                            .text_color(if is_error {
-                                                cx.theme().danger
-                                            } else {
-                                                cx.theme().foreground
-                                            })
-                                            .child(display_text),
-                                    )
-                                }
                             })
                             .when(show_footer, |d| {
                                 d.child(
