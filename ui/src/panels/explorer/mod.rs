@@ -504,7 +504,7 @@ impl Render for ExplorerPanel {
         let ws_section_title: SharedString = self
             .workspace_root
             .as_deref()
-            .map(|r| crate::shell::workspace_short_name(r).to_uppercase())
+            .map(|r| crate::shell::workspace_short_name(r))
             .unwrap_or_default()
             .into();
         let has_selected = self.selected_path.is_some();
@@ -544,7 +544,7 @@ impl Render for ExplorerPanel {
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
-                                    .child(rust_i18n::t!("workspace.explorer.title").to_string().to_uppercase()),
+                                    .child(rust_i18n::t!("workspace.explorer.title").to_string()),
                             ),
                     )
                     .child(
