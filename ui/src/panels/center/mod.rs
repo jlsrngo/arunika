@@ -1,6 +1,7 @@
 pub mod model;
 
 use crate::assets::arunika_logo;
+use crate::components::icon_pill_button;
 use crate::engine_bridge::EngineBridge;
 use crate::panels::explorer::model::RecentCanvasItem;
 use crate::panels::source_control::model::{
@@ -1081,38 +1082,42 @@ impl Render for CenterPanel {
                                             .child(
                                                 div()
                                                     .h_flex()
-                                                    .gap_1()
+                                                    .gap_1p5()
                                                     .child(
-                                                        Button::new("diff-revert")
-                                                            .icon(IconName::Undo2)
-                                                            .label(rust_i18n::t!("workspace.center.discard_changes").to_string())
-                                                            .danger()
-                                                            .xsmall()
-                                                            .on_click(cx.listener(
-                                                                move |_, _, _, cx| {
-                                                                    cx.emit(
-                                                                        CenterPanelEvent::RevertDiff(
-                                                                            fpath_rev.clone(),
-                                                                        ),
-                                                                    );
-                                                                },
-                                                            )),
+                                                        icon_pill_button(
+                                                            "diff-revert",
+                                                            IconName::Undo2,
+                                                            rust_i18n::t!("workspace.center.discard_changes").to_string(),
+                                                        )
+                                                        .danger()
+                                                        .xsmall()
+                                                        .on_click(cx.listener(
+                                                            move |_, _, _, cx| {
+                                                                cx.emit(
+                                                                    CenterPanelEvent::RevertDiff(
+                                                                        fpath_rev.clone(),
+                                                                    ),
+                                                                );
+                                                            },
+                                                        )),
                                                     )
                                                     .child(
-                                                        Button::new("diff-accept")
-                                                            .icon(IconName::Check)
-                                                            .label(rust_i18n::t!("workspace.center.accept_save").to_string())
-                                                            .primary()
-                                                            .xsmall()
-                                                            .on_click(cx.listener(
-                                                                move |_, _, _, cx| {
-                                                                    cx.emit(
-                                                                        CenterPanelEvent::AcceptDiff(
-                                                                            fpath_acc.clone(),
-                                                                        ),
-                                                                    );
-                                                                },
-                                                            )),
+                                                        icon_pill_button(
+                                                            "diff-accept",
+                                                            IconName::Check,
+                                                            rust_i18n::t!("workspace.center.accept_save").to_string(),
+                                                        )
+                                                        .primary()
+                                                        .xsmall()
+                                                        .on_click(cx.listener(
+                                                            move |_, _, _, cx| {
+                                                                cx.emit(
+                                                                    CenterPanelEvent::AcceptDiff(
+                                                                        fpath_acc.clone(),
+                                                                    ),
+                                                                );
+                                                            },
+                                                        )),
                                                     ),
                                             ),
                                     )
