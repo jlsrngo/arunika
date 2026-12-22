@@ -140,7 +140,7 @@ pub struct CenterTabItem {
 
 impl CenterTabItem {
     pub fn is_text_editor(&self) -> bool {
-        matches!(self.kind, TabKind::File | TabKind::Canvas)
+        matches!(self.kind, TabKind::File)
     }
 }
 

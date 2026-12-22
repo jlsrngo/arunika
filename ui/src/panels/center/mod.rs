@@ -18,6 +18,7 @@ use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, EventEmitter, InteractiveElement as _,
@@ -366,7 +367,7 @@ impl CenterPanel {
     pub fn open_canvas(
         &mut self,
         item: RecentCanvasItem,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let tab_id = format!("canvas:{}", item.id);
@@ -381,7 +382,7 @@ impl CenterPanel {
             title: item.title.into(),
             path: None,
             content: item.content.clone(),
-            original_content: item.content.clone(),
+            original_content: item.content,
             before_content: String::new(),
             after_content: String::new(),
             diff_rows: Vec::new(),
@@ -391,7 +392,6 @@ impl CenterPanel {
             dirty: false,
             line_count,
         });
-        self.ensure_editor(&tab_id, &item.content, true, window, cx);
         self.active_tab_id = Some(tab_id);
         self.emit_active_changed(cx);
         cx.notify();
@@ -1031,14 +1031,36 @@ impl Render for CenterPanel {
                                     )
                                 }),
                         ),
+                        Some(tab) if tab.kind == TabKind::Canvas => this.child(
+                            div()
+                                .id("canvas-markdown-scroll")
+                                .size_full()
+                                .overflow_y_scrollbar()
+                                .px_6()
+                                .py_5()
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .max_w(px(960.))
+                                        .mx_auto()
+                                        .text_size(px(13.))
+                                        .text_color(cx.theme().foreground)
+                                        .child(
+                                            TextView::markdown(
+                                                SharedString::from(tab.id.clone()),
+                                                tab.content.clone(),
+                                            )
+                                            .selectable(true),
+                                        ),
+                                ),
+                        ),
                         Some(tab) if tab.is_text_editor() => {
                             if let Some(ed) = self.editor_states.get(&tab.id) {
                                 this.child(
                                     Editor::new(ed)
                                         .h(relative(1.0))
                                         .appearance(false)
-                                        .bordered(false)
-                                        .readonly(tab.kind == TabKind::Canvas),
+                                        .bordered(false),
                                 )
                             } else {
                                 this
