@@ -648,7 +648,7 @@ impl Render for ExplorerPanel {
                                 .h_flex()
                                 .flex_shrink_0()
                                 .items_center()
-                                .gap_0p5()
+                                .gap_1()
                                 .child(
                                     Button::new("exp-new-file")
                                         .icon(AssetIcon::FilePlus)
