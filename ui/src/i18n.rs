@@ -33,30 +33,7 @@ pub fn set_locale(locale: &str) -> &'static str {
 }
 
 fn locale_file_path() -> Option<PathBuf> {
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        let trimmed = local.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed).join("arunika").join("ui-locale"));
-        }
-    }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed).join("arunika").join("ui-locale"));
-        }
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let trimmed = home.trim();
-        if !trimmed.is_empty() {
-            return Some(
-                PathBuf::from(trimmed)
-                    .join(".config")
-                    .join("arunika")
-                    .join("ui-locale"),
-            );
-        }
-    }
-    None
+    crate::ui_state::state_file_path("ui-locale")
 }
 
 pub fn load_persisted_locale() -> &'static str {

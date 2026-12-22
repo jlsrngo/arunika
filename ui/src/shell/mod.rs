@@ -133,7 +133,7 @@ impl WorkstationShell {
         let (dock_area, dock_skin) = DockSkin::dock_area("arunika-workstation", Some(1), window, cx);
         dock_skin.set_toggle_button_visible(true, cx);
 
-        let initial_ws: Option<String> = None;
+        let initial_ws: Option<String> = crate::ui_state::load_last_workspace();
         let explorer = cx.new(|cx| ExplorerPanel::new(engine.clone(), initial_ws.clone(), window, cx));
         let search_panel =
             cx.new(|cx| WorkspaceSearchPanel::new(engine.clone(), initial_ws.clone(), window, cx));
@@ -1217,7 +1217,7 @@ impl Render for WorkstationShell {
                 shell.explorer.update(cx, |exp, cx| exp.pick_folder_native(cx));
             }))
             .on_action(cx.listener(|shell, _: &CloseFolder, _, cx| {
-                shell.explorer.update(cx, |exp, cx| exp.set_workspace(None, cx));
+                shell.explorer.update(cx, |exp, cx| exp.set_workspace_remembered(None, cx));
             }))
             .on_action(cx.listener(|_, _: &ExitWindow, window, _| {
                 window.remove_window();

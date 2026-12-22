@@ -133,6 +133,11 @@ impl ExplorerPanel {
         cx.emit(ExplorerEvent::WorkspaceChanged(root));
     }
 
+    pub fn set_workspace_remembered(&mut self, root: Option<String>, cx: &mut Context<Self>) {
+        crate::ui_state::save_last_workspace(root.as_deref());
+        self.set_workspace(root, cx);
+    }
+
     pub fn set_recent_canvases(&mut self, items: Vec<RecentCanvasItem>, cx: &mut Context<Self>) {
         if self.recent_canvases != items {
             self.recent_canvases = items;
@@ -273,7 +278,7 @@ impl ExplorerPanel {
         match mode {
             PromptMode::ConnectFolder => {
                 self.prompt_mode = None;
-                self.set_workspace(Some(val), cx);
+                self.set_workspace_remembered(Some(val), cx);
             }
             PromptMode::NewFile { base_dir } => {
                 let target = Path::new(&base_dir).join(&val).to_string_lossy().to_string();
@@ -419,7 +424,7 @@ impl ExplorerPanel {
                 if let Some(first) = paths.into_iter().next() {
                     let chosen = first.to_string_lossy().to_string();
                     _ = this.update(cx, |panel, cx| {
-                        panel.set_workspace(Some(chosen), cx);
+                        panel.set_workspace_remembered(Some(chosen), cx);
                     });
                 }
             }
@@ -561,7 +566,7 @@ impl Render for ExplorerPanel {
                                         .xsmall()
                                         .tooltip(rust_i18n::t!("workspace.explorer.close_folder").to_string())
                                         .on_click(cx.listener(|panel, _, _, cx| {
-                                            panel.set_workspace(None, cx);
+                                            panel.set_workspace_remembered(None, cx);
                                         })),
                                 )
                             })
