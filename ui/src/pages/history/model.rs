@@ -29,6 +29,84 @@ impl HistoryFilterTab {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HistoryDateFilter {
+    #[default]
+    All,
+    Today,
+    Yesterday,
+    EarlierThisWeek,
+    EarlierThisMonth,
+    Older,
+}
+
+impl HistoryDateFilter {
+    pub const ALL_OPTIONS: [HistoryDateFilter; 6] = [
+        HistoryDateFilter::All,
+        HistoryDateFilter::Today,
+        HistoryDateFilter::Yesterday,
+        HistoryDateFilter::EarlierThisWeek,
+        HistoryDateFilter::EarlierThisMonth,
+        HistoryDateFilter::Older,
+    ];
+
+    pub fn label(self) -> String {
+        match self {
+            HistoryDateFilter::All => rust_i18n::t!("history.date_all").to_string(),
+            HistoryDateFilter::Today => rust_i18n::t!("history.date_today").to_string(),
+            HistoryDateFilter::Yesterday => rust_i18n::t!("history.date_yesterday").to_string(),
+            HistoryDateFilter::EarlierThisWeek => {
+                rust_i18n::t!("history.date_this_week").to_string()
+            }
+            HistoryDateFilter::EarlierThisMonth => {
+                rust_i18n::t!("history.date_this_month").to_string()
+            }
+            HistoryDateFilter::Older => rust_i18n::t!("history.date_older").to_string(),
+        }
+    }
+}
+
+pub fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn civil_year_month(days: i64) -> (i64, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (year, m as u32)
+}
+
+pub fn classify_date_bucket(updated_ms: u64, now_ms: u64) -> HistoryDateFilter {
+    const MS_PER_DAY: u64 = 86_400_000;
+    let item_day = (updated_ms / MS_PER_DAY) as i64;
+    let today_day = (now_ms / MS_PER_DAY) as i64;
+    if item_day >= today_day {
+        return HistoryDateFilter::Today;
+    }
+    if item_day + 1 == today_day {
+        return HistoryDateFilter::Yesterday;
+    }
+    let weekday_mon0 = (today_day + 3).rem_euclid(7);
+    let week_start = today_day - weekday_mon0;
+    if item_day >= week_start {
+        return HistoryDateFilter::EarlierThisWeek;
+    }
+    if civil_year_month(item_day) == civil_year_month(today_day) {
+        return HistoryDateFilter::EarlierThisMonth;
+    }
+    HistoryDateFilter::Older
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryFlatRow {
     GroupHeader {
@@ -99,6 +177,24 @@ pub fn filter_and_group_sessions(
     tab: HistoryFilterTab,
     collapsed: &HashSet<String>,
 ) -> Vec<HistoryFlatRow> {
+    filter_and_group_sessions_with_date(
+        sessions,
+        query,
+        tab,
+        HistoryDateFilter::All,
+        now_unix_ms(),
+        collapsed,
+    )
+}
+
+pub fn filter_and_group_sessions_with_date(
+    sessions: &[HistorySessionItem],
+    query: &str,
+    tab: HistoryFilterTab,
+    date_filter: HistoryDateFilter,
+    now_ms: u64,
+    collapsed: &HashSet<String>,
+) -> Vec<HistoryFlatRow> {
     let q = query.trim().to_lowercase();
     let mut grouped: BTreeMap<String, Vec<HistorySessionItem>> = BTreeMap::new();
     for s in sessions {
@@ -108,6 +204,11 @@ pub fn filter_and_group_sessions(
             HistoryFilterTab::Empty => s.message_count == 0,
         };
         if !tab_ok {
+            continue;
+        }
+        if date_filter != HistoryDateFilter::All
+            && classify_date_bucket(s.updated_ms, now_ms) != date_filter
+        {
             continue;
         }
         if !q.is_empty()
@@ -172,5 +273,31 @@ mod tests {
         let empty_rows =
             filter_and_group_sessions(&parsed, "", HistoryFilterTab::Empty, &collapsed);
         assert_eq!(empty_rows.len(), 2);
+    }
+
+    #[test]
+    fn history_date_buckets_match_windows_explorer_groups() {
+        const MS_PER_DAY: u64 = 86_400_000;
+        let now_ms = 20_810 * MS_PER_DAY + 3_600_000;
+        assert_eq!(
+            classify_date_bucket(now_ms, now_ms),
+            HistoryDateFilter::Today
+        );
+        assert_eq!(
+            classify_date_bucket(now_ms - MS_PER_DAY, now_ms),
+            HistoryDateFilter::Yesterday
+        );
+        assert_eq!(
+            classify_date_bucket(now_ms - 2 * MS_PER_DAY, now_ms),
+            HistoryDateFilter::EarlierThisWeek
+        );
+        assert_eq!(
+            classify_date_bucket(now_ms - 10 * MS_PER_DAY, now_ms),
+            HistoryDateFilter::EarlierThisMonth
+        );
+        assert_eq!(
+            classify_date_bucket(now_ms - 40 * MS_PER_DAY, now_ms),
+            HistoryDateFilter::Older
+        );
     }
 }

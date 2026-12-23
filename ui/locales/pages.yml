@@ -63,6 +63,24 @@ history:
   filter_empty:
     en: Empty
     id: Kosong
+  date_all:
+    en: All Dates
+    id: Semua Waktu
+  date_today:
+    en: Today
+    id: Hari Ini
+  date_yesterday:
+    en: Yesterday
+    id: Kemarin
+  date_this_week:
+    en: Earlier this week
+    id: Awal minggu ini
+  date_this_month:
+    en: Earlier this month
+    id: Awal bulan ini
+  date_older:
+    en: Older
+    id: Lebih lama
   empty_title:
     en: No Matching Sessions
     id: Tidak Ada Sesi yang Cocok
