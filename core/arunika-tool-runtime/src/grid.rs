@@ -291,7 +291,25 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
     };
 
     let verification = arunika_grid::verify_grid_model(&eng.model);
-    let compressed_map = arunika_grid::compress_sheet_for_llm(&eng.model, 12).to_compact_prompt();
+    let comp_start = std::time::Instant::now();
+    let comp = arunika_grid::compress_sheet_for_llm(&eng.model, 12);
+    let comp_elapsed = comp_start.elapsed();
+    let (compressed_map, compressed_map_note): (Value, Value) = if comp_elapsed.as_secs_f64() > 2.0 {
+        (
+            Value::Null,
+            Value::String(format!(
+                "compressed_map skipped: exceeded 2s budget ({:?})",
+                comp_elapsed
+            )),
+        )
+    } else if comp.truncated {
+        (
+            Value::String(comp.to_compact_prompt()),
+            Value::String("compressed_map dipangkas karena jumlah sel melebihi anggaran.".to_string()),
+        )
+    } else {
+        (Value::String(comp.to_compact_prompt()), Value::Null)
+    };
 
     Ok(json!({
         "ok": true,
@@ -304,6 +322,7 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         "warnings": active_warnings,
         "verification": verification,
         "compressed_map": compressed_map,
+        "compressed_map_note": compressed_map_note,
     }))
 }
 

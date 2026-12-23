@@ -40,6 +40,8 @@ pub struct FormatRangeSummary {
     pub count: usize,
 }
 
+pub const MAX_COMPRESS_CELLS: usize = 200_000;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CompressedSheet {
     pub sheet_name: String,
@@ -51,6 +53,8 @@ pub struct CompressedSheet {
     pub format_ranges: Vec<FormatRangeSummary>,
     pub inverted_index: Vec<(String, Vec<String>)>,
     pub formula_cells: Vec<(String, String)>,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 fn classify_cell(model: &GridModel, addr: CellRef, val: &GridValue) -> CellSemanticType {
@@ -104,20 +108,54 @@ pub fn compress_sheet_for_llm(model: &GridModel, max_sample_rows: usize) -> Comp
     let mut non_empty_cols: BTreeSet<u32> = BTreeSet::new();
     let mut by_col: BTreeMap<u32, Vec<(u32, CellSemanticType)>> = BTreeMap::new();
     let mut text_locs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut row_sigs: BTreeMap<u32, Vec<(u32, CellSemanticType)>> = BTreeMap::new();
+    let mut stored_count: usize = 0;
+    let mut max_r: u32 = 0;
+    let mut max_c: u32 = 0;
+    let mut truncated = false;
+    let total_est = model.cells.len().saturating_add(model.formulas.len());
+    let over_budget = total_est > MAX_COMPRESS_CELLS;
 
-    let max_r = model.row_count.saturating_sub(1);
-    let max_c = model.col_count.saturating_sub(1);
-    for r in 0..=max_r {
-        for c in 0..=max_c {
-            let addr = CellRef::new(r, c);
-            let val = model.get_cell(addr);
+    if over_budget {
+        truncated = true;
+        let sample_limit = max_sample_rows.max(8) * 16;
+        for (addr, val) in model.cells.iter() {
+            if stored_count >= sample_limit && addr.row != 0 {
+                break;
+            }
             if val.is_empty() && !model.formulas.contains_key(&addr) {
                 continue;
             }
-            non_empty_rows.insert(r);
-            non_empty_cols.insert(c);
-            let st = classify_cell(model, addr, &val);
-            by_col.entry(c).or_default().push((r, st));
+            stored_count += 1;
+            max_r = max_r.max(addr.row);
+            max_c = max_c.max(addr.col);
+            non_empty_rows.insert(addr.row);
+            non_empty_cols.insert(addr.col);
+            let st = classify_cell(model, addr, val);
+            by_col.entry(addr.col).or_default().push((addr.row, st));
+            if row_sigs.len() < max_sample_rows.max(8) * 2 || row_sigs.contains_key(&addr.row) {
+                row_sigs.entry(addr.row).or_default().push((addr.col, st));
+            }
+        }
+        for &addr in model.formulas.keys().take(40) {
+            max_r = max_r.max(addr.row);
+            max_c = max_c.max(addr.col);
+            non_empty_rows.insert(addr.row);
+            non_empty_cols.insert(addr.col);
+        }
+    } else {
+        for (addr, val) in model.cells.iter() {
+            if val.is_empty() && !model.formulas.contains_key(&addr) {
+                continue;
+            }
+            stored_count += 1;
+            max_r = max_r.max(addr.row);
+            max_c = max_c.max(addr.col);
+            non_empty_rows.insert(addr.row);
+            non_empty_cols.insert(addr.col);
+            let st = classify_cell(model, addr, val);
+            by_col.entry(addr.col).or_default().push((addr.row, st));
+            row_sigs.entry(addr.row).or_default().push((addr.col, st));
             if let GridValue::Text(ref t) = val {
                 let key = t.trim();
                 if !key.is_empty() && key.len() <= 48 {
@@ -125,6 +163,37 @@ pub fn compress_sheet_for_llm(model: &GridModel, max_sample_rows: usize) -> Comp
                 }
             }
         }
+        for &addr in model.formulas.keys() {
+            if model.cells.get(addr).is_some() {
+                continue;
+            }
+            stored_count += 1;
+            max_r = max_r.max(addr.row);
+            max_c = max_c.max(addr.col);
+            non_empty_rows.insert(addr.row);
+            non_empty_cols.insert(addr.col);
+            by_col.entry(addr.col).or_default().push((addr.row, CellSemanticType::Formula));
+            row_sigs.entry(addr.row).or_default().push((addr.col, CellSemanticType::Formula));
+        }
+    }
+
+    if stored_count == 0 {
+        return CompressedSheet {
+            sheet_name: model.name.clone(),
+            total_rows: model.row_count,
+            total_cols: model.col_count,
+            anchor_rows: Vec::new(),
+            omitted_row_ranges: Vec::new(),
+            header_samples: Vec::new(),
+            format_ranges: Vec::new(),
+            inverted_index: Vec::new(),
+            formula_cells: Vec::new(),
+            truncated,
+        };
+    }
+
+    for items in by_col.values_mut() {
+        items.sort_by_key(|&(r, _)| r);
     }
 
     let mut anchor_set: BTreeSet<u32> = BTreeSet::new();
@@ -137,25 +206,17 @@ pub fn compress_sheet_for_llm(model: &GridModel, max_sample_rows: usize) -> Comp
     for &addr in model.formulas.keys() {
         if anchor_set.len() < max_sample_rows.max(4) {
             anchor_set.insert(addr.row);
+        } else {
+            break;
         }
     }
 
-    let all_rows: Vec<u32> = non_empty_rows.into_iter().collect();
-    if !all_rows.is_empty() {
-        let mut prev_sig = Vec::new();
-        for &r in &all_rows {
-            let sig: Vec<CellSemanticType> = non_empty_cols
-                .iter()
-                .map(|&c| {
-                    let addr = CellRef::new(r, c);
-                    classify_cell(model, addr, &model.get_cell(addr))
-                })
-                .collect();
-            if sig != prev_sig && anchor_set.len() < max_sample_rows.max(6) {
-                anchor_set.insert(r);
-            }
-            prev_sig = sig;
+    let mut prev_sig: Vec<(u32, CellSemanticType)> = Vec::new();
+    for (&r, sig) in &row_sigs {
+        if *sig != prev_sig && anchor_set.len() < max_sample_rows.max(6) {
+            anchor_set.insert(r);
         }
+        prev_sig = sig.clone();
     }
 
     let anchor_rows: Vec<u32> = anchor_set.into_iter().collect();
@@ -211,7 +272,7 @@ pub fn compress_sheet_for_llm(model: &GridModel, max_sample_rows: usize) -> Comp
         .into_iter()
         .filter(|(_, locs)| locs.len() >= 2)
         .collect();
-    inverted_index.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    inverted_index.sort_by_key(|(_, locs)| std::cmp::Reverse(locs.len()));
     inverted_index.truncate(20);
 
     let formula_cells: Vec<(String, String)> = model
@@ -231,6 +292,7 @@ pub fn compress_sheet_for_llm(model: &GridModel, max_sample_rows: usize) -> Comp
         format_ranges,
         inverted_index,
         formula_cells,
+        truncated,
     }
 }
 
@@ -286,6 +348,9 @@ impl CompressedSheet {
                 .collect();
             out.push_str(&format!("Formulas: {}\n", fm.join("; ")));
         }
+        if self.truncated {
+            out.push_str("Catatan: peta dipangkas karena jumlah sel melebihi anggaran.\n");
+        }
         out
     }
 }
@@ -317,20 +382,15 @@ pub fn verify_grid_model(model: &GridModel) -> GridVerificationReport {
     let error_tokens = ["#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#CIRC!"];
     let mut issues = Vec::new();
     let mut has_external_ref = false;
-    let max_r = model.row_count.saturating_sub(1);
-    let max_c = model.col_count.saturating_sub(1);
 
-    for r in 0..=max_r {
-        for c in 0..=max_c {
-            let addr = CellRef::new(r, c);
-            if let GridValue::Text(ref t) = model.get_cell(addr) {
-                if let Some(tok) = error_tokens.iter().find(|&&e| t.starts_with(e)) {
-                    issues.push(VerificationIssue {
-                        locator: format!("{}!{}", model.name, addr.a1()),
-                        code: tok.to_string(),
-                        message: format!("Cell contains formula error {}", t),
-                    });
-                }
+    for (addr, val) in model.cells.iter() {
+        if let GridValue::Text(ref t) = val {
+            if let Some(tok) = error_tokens.iter().find(|&&e| t.starts_with(e)) {
+                issues.push(VerificationIssue {
+                    locator: format!("{}!{}", model.name, addr.a1()),
+                    code: tok.to_string(),
+                    message: format!("Cell contains formula error {}", t),
+                });
             }
         }
     }
