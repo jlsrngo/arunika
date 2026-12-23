@@ -117,6 +117,14 @@ fn config_path_for_workspace(workspace_dir: &str) -> Option<PathBuf> {
     if trimmed.is_empty() {
         return None;
     }
+    Some(PathBuf::from(trimmed).join(".arunika").join("arunika.json"))
+}
+
+fn legacy_config_path_for_workspace(workspace_dir: &str) -> Option<PathBuf> {
+    let trimmed = workspace_dir.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     Some(PathBuf::from(trimmed).join("arunika.json"))
 }
 
@@ -124,7 +132,12 @@ pub fn load_busy_turn_mode(workspace_dir: &str) -> String {
     let Some(path) = config_path_for_workspace(workspace_dir) else {
         return "queue".to_string();
     };
-    let Ok(raw) = std::fs::read_to_string(&path) else {
+    let raw = std::fs::read_to_string(&path).or_else(|_| {
+        legacy_config_path_for_workspace(workspace_dir)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
+            .and_then(std::fs::read_to_string)
+    });
+    let Ok(raw) = raw else {
         return "queue".to_string();
     };
     let Ok(val) = serde_json::from_str::<Value>(&raw) else {
@@ -152,6 +165,12 @@ pub fn save_busy_turn_mode(workspace_dir: &str, mode: &str) -> Result<(), String
     let mut obj = if let Ok(raw) = std::fs::read_to_string(&path) {
         serde_json::from_str::<Value>(&raw)
             .ok()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default()
+    } else if let Some(legacy) = legacy_config_path_for_workspace(workspace_dir) {
+        std::fs::read_to_string(&legacy)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
             .and_then(|v| v.as_object().cloned())
             .unwrap_or_default()
     } else {
@@ -418,7 +437,7 @@ impl WorkspaceSettingsModal {
         self.busy_turn_mode = mode.to_string();
         match save_busy_turn_mode(&self.workspace_dir, mode) {
             Ok(()) => {
-                self.set_banner(true, "Saved to arunika.json", cx);
+                self.set_banner(true, "Saved to .arunika/arunika.json", cx);
             }
             Err(e) => {
                 self.set_banner(false, format!("Failed to save: {}", e), cx);
@@ -3378,16 +3397,19 @@ mod tests {
             std::env::temp_dir().join(format!("arunika_ws_settings_ui_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("arunika.json"), r#"{"theme":"dark"}"#).unwrap();
+        let cfg_dir = dir.join(".arunika");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("arunika.json");
+        std::fs::write(&cfg_path, r#"{"theme":"dark"}"#).unwrap();
         let ws = dir.to_string_lossy().to_string();
         assert_eq!(load_busy_turn_mode(&ws), "queue");
         save_busy_turn_mode(&ws, "interrupt").unwrap();
         assert_eq!(load_busy_turn_mode(&ws), "interrupt");
         let saved: Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("arunika.json")).unwrap())
-                .unwrap();
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
         assert_eq!(saved["theme"], "dark");
         assert_eq!(saved["busyTurnMode"], "interrupt");
+        assert!(!dir.join("arunika.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
