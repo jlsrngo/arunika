@@ -3763,6 +3763,73 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn chat_composer_calc_replaces_in_place_on_eq_tab_and_enter(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use super::ChatPanel;
+        use crate::engine_bridge::EngineBridge;
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::{AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+
+        cx.executor().allow_parking();
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_arunika_theme(cx);
+        });
+
+        let (handle, panel) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(640.), px(640.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| ChatPanel::new(bridge.clone(), None, window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open chat window");
+
+        for (expr, key, expected) in [
+            ("150+20", "=", "170"),
+            ("25*4", "tab", "100"),
+            ("100-35", "enter", "65"),
+        ] {
+            cx.update_window(handle.into(), |_, window, cx| {
+                panel.update(cx, |p, cx| {
+                    let composer = p.composer_entity();
+                    composer.update(cx, |state, cx| {
+                        state.set_value(expr, window, cx);
+                        state.focus(window, cx);
+                    });
+                });
+            })
+            .unwrap();
+
+            cx.simulate_keystrokes(handle.into(), key);
+
+            let (text, msg_count) = cx
+                .update_window(handle.into(), |_, _, cx| {
+                    let p = panel.read(cx);
+                    (
+                        p.composer_entity().read(cx).value().to_string(),
+                        p.messages.len(),
+                    )
+                })
+                .unwrap();
+            assert_eq!(text, expected, "expr={expr} key={key}");
+            assert_eq!(msg_count, 0, "calc must not push chat messages");
+        }
+    }
+
+    #[gpui_kit::test]
     async fn chat_composer_narrow_width_never_overlaps_controls(cx: &mut gpui_kit::TestAppContext) {
         use super::ChatPanel;
         use crate::engine_bridge::EngineBridge;
