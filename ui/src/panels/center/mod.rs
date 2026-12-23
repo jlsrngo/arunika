@@ -1504,6 +1504,40 @@ impl Render for CenterPanel {
                         }
                         Some(_) => this,
                     })
+                    .when_some(self.active_tab().cloned(), |this, tab| {
+                        let (cursor_line, cursor_col) = self
+                            .editor_states
+                            .get(&tab.id)
+                            .map(|ed| {
+                                let pos = ed.read(cx).cursor_position();
+                                ((pos.line as usize) + 1, (pos.character as usize) + 1)
+                            })
+                            .unwrap_or((1, 1));
+                        let lang_mode: SharedString = match tab.kind {
+                            TabKind::Grid => "Spreadsheet".into(),
+                            TabKind::Word => "Document".into(),
+                            TabKind::Pdf => "PDF".into(),
+                            TabKind::Deck => "Presentation".into(),
+                            TabKind::Diff => rust_i18n::t!(
+                                "shell.status.diff_prefix",
+                                name = tab.title
+                            )
+                            .to_string()
+                            .into(),
+                            TabKind::Canvas => "Canvas".into(),
+                            TabKind::File => {
+                                let name = tab.path.as_deref().unwrap_or(tab.title.as_ref());
+                                crate::shell::detect_lang_label(name).into()
+                            }
+                        };
+                        this.child(crate::shell::status_bar::render_editor_status_bar(
+                            cursor_line,
+                            cursor_col,
+                            self.word_wrap,
+                            &lang_mode,
+                            cx,
+                        ))
+                    })
             })
     }
 }

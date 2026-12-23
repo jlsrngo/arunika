@@ -32,6 +32,53 @@ impl Default for ShellStatusState {
     }
 }
 
+pub fn render_editor_status_bar(
+    cursor_line: usize,
+    cursor_col: usize,
+    word_wrap: bool,
+    lang_mode: &SharedString,
+    cx: &App,
+) -> impl IntoElement {
+    let lang_label: SharedString = if lang_mode.is_empty() {
+        rust_i18n::t!("shell.status.plain_text").to_string().into()
+    } else {
+        lang_mode.clone()
+    };
+    let wrap_label: SharedString = if word_wrap {
+        rust_i18n::t!("shell.status.wrap").to_string().into()
+    } else {
+        rust_i18n::t!("shell.status.no_wrap").to_string().into()
+    };
+    let cursor_label = format!("Ln {}, Col {}", cursor_line, cursor_col);
+
+    div()
+        .h_flex()
+        .w_full()
+        .h(px(24.))
+        .px_3()
+        .flex_shrink_0()
+        .items_center()
+        .justify_end()
+        .bg(cx.theme().tab_bar)
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .text_size(px(11.))
+        .text_color(cx.theme().secondary_foreground)
+        .font_features(tabular_nums())
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap_3p5()
+                .child(cursor_label)
+                .child("Spaces: 4")
+                .child("UTF-8")
+                .child("CRLF")
+                .child(wrap_label)
+                .child(lang_label),
+        )
+}
+
 pub fn render_status_bar<R>(
     active_route: AppRoute,
     status: &ShellStatusState,
@@ -51,60 +98,11 @@ where
     } else {
         status.workspace_label.clone()
     };
-    let lang_label: SharedString = if status.lang_mode.is_empty() {
-        rust_i18n::t!("shell.status.plain_text").to_string().into()
-    } else {
-        status.lang_mode.clone()
-    };
-    let wrap_label: SharedString = if status.word_wrap {
-        rust_i18n::t!("shell.status.wrap").to_string().into()
-    } else {
-        rust_i18n::t!("shell.status.no_wrap").to_string().into()
-    };
-    let cursor_label = format!("Ln {}, Col {}", status.cursor_line, status.cursor_col);
-    let diff_label = status.diff_count.to_string();
 
     div()
         .v_flex()
         .w_full()
         .flex_shrink_0()
-        .when(active_route == AppRoute::Workstation, |this| {
-            this.child(
-                div()
-                    .h_flex()
-                    .w_full()
-                    .h(px(24.))
-                    .px_4()
-                    .items_center()
-                    .justify_between()
-                    .bg(cx.theme().tab_bar)
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .text_size(px(11.))
-                    .text_color(cx.theme().secondary_foreground)
-                    .font_features(tabular_nums())
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(Icon::new(IconName::TriangleAlert).size(px(12.)))
-                            .child(diff_label),
-                    )
-                    .child(
-                        div()
-                            .h_flex()
-                            .items_center()
-                            .gap_3p5()
-                            .child(cursor_label)
-                            .child("Spaces: 4")
-                            .child("UTF-8")
-                            .child("CRLF")
-                            .child(wrap_label)
-                            .child(lang_label),
-                    ),
-            )
-        })
         .child(
             div()
                 .h_flex()
