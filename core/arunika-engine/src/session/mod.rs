@@ -777,6 +777,21 @@ async fn handle_patch(
         }
     });
     if let Some(s) = updated {
+        if let Some(t) = body.get("title").and_then(|v| v.as_str()) {
+            let dir = s
+                .get("directory")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let payload = json!({
+                "sessionID": id,
+                "title": t,
+                "session": s,
+            });
+            match rt {
+                Some(Extension(ref r)) => r.events.emit(dir, "session.updated", payload),
+                None => emit_event(dir, "session.updated", payload),
+            }
+        }
         Json(json!({ "data": s })).into_response()
     } else {
         (

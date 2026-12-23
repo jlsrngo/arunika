@@ -6,7 +6,7 @@ use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::plot::shape::{Arc as RingArc, ArcData};
 use gpui_kit::component::popover::Popover;
@@ -346,6 +346,8 @@ pub struct ChatPanel {
     workspace_root: Option<String>,
     active_session_id: Option<String>,
     active_title: SharedString,
+    editing_title: bool,
+    rename_input: Entity<InputState>,
     messages: Vec<ChatMessageView>,
     questions: Vec<PendingQuestionItem>,
     permissions: Vec<PendingPermissionItem>,
@@ -418,6 +420,16 @@ impl ChatPanel {
             _ => {}
         });
 
+        let rename_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(rust_i18n::t!("history.rename_placeholder").to_string())
+        });
+        let rename_sub = cx.subscribe(&rename_input, |this, _, event, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.commit_rename(cx);
+            }
+        });
+
         let ctrl_j_composer = composer.clone();
         let ctrl_j_sub = cx.intercept_keystrokes(move |event, window, cx| {
             let ks = &event.keystroke;
@@ -449,6 +461,8 @@ impl ChatPanel {
             workspace_root: workspace_root.clone(),
             active_session_id: None,
             active_title: rust_i18n::t!("chat.new_chat").to_string().into(),
+            editing_title: false,
+            rename_input,
             messages: Vec::new(),
             questions: Vec::new(),
             permissions: Vec::new(),
@@ -484,7 +498,7 @@ impl ChatPanel {
             messages_scroll: ScrollHandle::new(),
             show_scroll_bottom: false,
             pending_scroll_bottom: false,
-            _subscriptions: vec![sub, ctrl_j_sub],
+            _subscriptions: vec![sub, rename_sub, ctrl_j_sub],
         };
         panel.refresh_models(cx);
         panel.bootstrap_workspace_data(cx);
@@ -493,6 +507,56 @@ impl ChatPanel {
 
     pub fn active_session_id(&self) -> Option<&str> {
         self.active_session_id.as_deref()
+    }
+
+    fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_session_id.is_none() {
+            return;
+        }
+        let current = self.active_title.to_string();
+        self.editing_title = true;
+        self.rename_input.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        if self.editing_title {
+            self.editing_title = false;
+            cx.notify();
+        }
+    }
+
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let next_title = self.rename_input.read(cx).value().trim().to_string();
+        self.editing_title = false;
+        if next_title.is_empty() {
+            cx.notify();
+            return;
+        }
+        let Some(sid) = self.active_session_id.clone() else {
+            cx.notify();
+            return;
+        };
+        let prev_title = self.active_title.clone();
+        self.active_title = next_title.clone().into();
+        cx.notify();
+        let eng = self.engine.clone();
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().rename_session(&sid, &next_title));
+        cx.spawn(async move |this, cx| {
+            let res = rx.await;
+            if !matches!(res, Ok(Some(_))) {
+                let _ = this.update(cx, |panel, cx| {
+                    panel.active_title = prev_title;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     #[cfg(test)]
@@ -1493,16 +1557,59 @@ impl Render for ChatPanel {
                                         cx.emit(ChatPanelEvent::RequestClosePanel);
                                     })),
                             )
-                            .child(
+                            .child(if self.editing_title {
                                 div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(Input::new(&self.rename_input).xsmall()),
+                                    )
+                                    .child(
+                                        Button::new("chat-rename-save")
+                                            .icon(IconName::Check)
+                                            .ghost()
+                                            .xsmall()
+                                            .tooltip(rust_i18n::t!("history.save").to_string())
+                                            .on_click(cx.listener(|panel, _, _, cx| {
+                                                panel.commit_rename(cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("chat-rename-cancel")
+                                            .icon(IconName::Close)
+                                            .ghost()
+                                            .xsmall()
+                                            .tooltip(rust_i18n::t!("history.cancel").to_string())
+                                            .on_click(cx.listener(|panel, _, _, cx| {
+                                                panel.cancel_rename(cx);
+                                            })),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .id("chat-active-title")
                                     .flex_1()
                                     .min_w_0()
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(cx.theme().foreground)
                                     .truncate()
-                                    .child(self.active_title.clone()),
-                            ),
+                                    .when(self.active_session_id.is_some(), |this| {
+                                        this.cursor_pointer().on_click(cx.listener(
+                                            |panel, _, window, cx| {
+                                                panel.start_rename(window, cx);
+                                            },
+                                        ))
+                                    })
+                                    .child(self.active_title.clone())
+                                    .into_any_element()
+                            }),
                     )
                     .child(
                         div()
@@ -1564,12 +1671,12 @@ impl Render for ChatPanel {
                                     .tooltip(rust_i18n::t!("chat.session_options").to_string())
                                     .dropdown_menu(move |menu, _, _| {
                                         let e_del = entity.clone();
-                                        let e_hist = entity.clone();
+                                        let e_ren = entity.clone();
                                         menu.item(
                                             PopupMenuItem::new(rust_i18n::t!("chat.rename_session").to_string()).on_click(
-                                                move |_, _, cx| {
-                                                    e_hist.update(cx, |_, cx| {
-                                                        cx.emit(ChatPanelEvent::OpenSearchSessions);
+                                                move |_, window, cx| {
+                                                    e_ren.update(cx, |panel, cx| {
+                                                        panel.start_rename(window, cx);
                                                     });
                                                 },
                                             ),
@@ -1594,6 +1701,7 @@ impl Render for ChatPanel {
                                                         }
                                                         panel.messages.clear();
                                                         panel.active_title = rust_i18n::t!("chat.new_session").to_string().into();
+                                                        panel.editing_title = false;
                                                         cx.notify();
                                                     });
                                                 },

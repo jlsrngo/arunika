@@ -243,14 +243,29 @@ impl EngineRuntime {
     }
 
     pub fn rename_session(&self, session_id: &str, title: &str) -> Option<Value> {
-        self.session_state.with_store(|store| {
+        let renamed = self.session_state.with_store(|store| {
             let s = store.sessions.get_mut(session_id)?;
             s["title"] = Value::String(title.to_string());
             s["time"]["updated"] = json!(now_ms());
             let cloned = s.clone();
             self.session_state.save_store(store);
             Some(cloned)
-        })
+        })?;
+        let dir = renamed
+            .get("directory")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        self.events.emit(
+            &dir,
+            "session.updated",
+            json!({
+                "sessionID": session_id,
+                "title": title,
+                "session": renamed,
+            }),
+        );
+        Some(renamed)
     }
 
     pub fn delete_session(&self, session_id: &str) {
