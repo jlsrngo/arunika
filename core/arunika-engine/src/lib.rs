@@ -140,7 +140,6 @@ pub async fn init_engine_and_bind(
     port: u16,
 ) -> (tokio::net::TcpListener, String, u16) {
     ensure_runtime_registered();
-    harvest_all();
     register_local_cli_to_config(LOCAL_CLI_BRIDGE_PORT);
     if let Err(e) = start_bridge_server(LOCAL_CLI_BRIDGE_PORT).await {
         eprintln!(
@@ -160,12 +159,20 @@ pub async fn init_engine_and_bind(
     let srv_user = std::env::var("Arunika_SERVER_USERNAME")
         .or_else(|_| std::env::var("ARUNIKA_SERVER_USERNAME"))
         .unwrap_or_else(|_| "arunika".to_string());
-    if let Ok(srv_pass) = std::env::var("Arunika_SERVER_PASSWORD")
-        .or_else(|_| std::env::var("ARUNIKA_SERVER_PASSWORD"))
-    {
-        if !srv_pass.is_empty() {
-            let pw_file = arunika_dot_dir().join("dev-server-password");
-            let _ = std::fs::write(pw_file, format!("{}:{}", srv_user, srv_pass));
+    if std::env::var("ARUNIKA_DEV").as_deref() == Ok("1") {
+        if let Ok(srv_pass) = std::env::var("Arunika_SERVER_PASSWORD")
+            .or_else(|_| std::env::var("ARUNIKA_SERVER_PASSWORD"))
+        {
+            if !srv_pass.is_empty() {
+                let pw_file = arunika_dot_dir().join("dev-server-password");
+                if std::fs::write(&pw_file, format!("{}:{}", srv_user, srv_pass)).is_ok() {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(&pw_file, std::fs::Permissions::from_mode(0o600));
+                    }
+                }
+            }
         }
     }
 
