@@ -155,6 +155,113 @@ pub fn build_excel_map(file_path: &str) -> Result<String, String> {
     build_excel_map_from_bytes(file_path, &bytes)
 }
 
+fn is_builtin_date_numfmt(id: u32) -> bool {
+    matches!(id, 14..=17 | 22 | 27..=36 | 45..=47 | 50..=58)
+}
+
+fn is_date_format_code(code: &str) -> bool {
+    let mut cleaned = String::with_capacity(code.len());
+    let chars: Vec<char> = code.chars().collect();
+    let mut i = 0;
+    let mut in_quotes = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_quotes {
+            if ch == '"' {
+                in_quotes = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = true;
+            i += 1;
+            continue;
+        }
+        if ch == '\\' {
+            i += 2;
+            continue;
+        }
+        if ch == '[' {
+            while i < chars.len() && chars[i] != ']' {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        cleaned.push(ch.to_ascii_lowercase());
+        i += 1;
+    }
+    cleaned.contains('y') || cleaned.contains('d') || (cleaned.contains('m') && (cleaned.contains('/') || cleaned.contains('-')))
+}
+
+fn parse_date_style_indices(styles_xml: &str) -> Vec<bool> {
+    let mut custom_fmts: HashMap<u32, String> = HashMap::new();
+    for (open_tag, _) in find_tag_blocks_with_open(styles_xml, "<numFmt", "</numFmt>") {
+        if let (Some(id_str), Some(code)) = (extract_attr(open_tag, "numFmtId"), extract_attr(open_tag, "formatCode")) {
+            if let Ok(id) = id_str.parse::<u32>() {
+                custom_fmts.insert(id, xml_unescape(&code));
+            }
+        }
+    }
+    let mut date_styles = Vec::new();
+    if let Some((_, _, xfs_content)) = find_tag_blocks(styles_xml, "<cellXfs", "</cellXfs>").first() {
+        for (open_tag, _) in find_tag_blocks_with_open(xfs_content, "<xf", "</xf>") {
+            let fmt_id = extract_attr(open_tag, "numFmtId")
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            let is_date = is_builtin_date_numfmt(fmt_id)
+                || custom_fmts
+                    .get(&fmt_id)
+                    .map(|c| is_date_format_code(c))
+                    .unwrap_or(false);
+            date_styles.push(is_date);
+        }
+    }
+    date_styles
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m, d)
+}
+
+pub fn excel_serial_to_iso_date(serial: f64, date_1904: bool) -> Option<String> {
+    if !serial.is_finite() || serial < 1.0 || serial > 2_958_465.0 {
+        return None;
+    }
+    let whole = serial.floor() as i64;
+    let (y, m, d) = if date_1904 {
+        civil_from_days(days_from_civil(1904, 1, 1) + whole)
+    } else if whole == 60 {
+        (1900, 2, 29)
+    } else if whole < 60 {
+        civil_from_days(days_from_civil(1899, 12, 31) + whole)
+    } else {
+        civil_from_days(days_from_civil(1899, 12, 30) + whole)
+    };
+    Some(format!("{:04}-{:02}-{:02}", y, m, d))
+}
+
 pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<String, String> {
     if file_path.to_ascii_lowercase().ends_with(".csv") || !bytes.starts_with(b"PK\x03\x04") {
         let text = String::from_utf8_lossy(bytes);
@@ -197,12 +304,26 @@ pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<Strin
         }
     }
 
+    let mut date_styles: Vec<bool> = Vec::new();
+    if let Ok(mut styles_file) = archive.by_name("xl/styles.xml") {
+        let mut styles_xml = String::new();
+        if styles_file.read_to_string(&mut styles_xml).is_ok() {
+            date_styles = parse_date_style_indices(&styles_xml);
+        }
+    }
+
     let mut wb_xml = String::new();
     archive
         .by_name("xl/workbook.xml")
         .map_err(|_| "not an .xlsx (no xl/workbook.xml)".to_string())?
         .read_to_string(&mut wb_xml)
         .map_err(|e| e.to_string())?;
+
+    let date_1904 = find_tag_blocks_with_open(&wb_xml, "<workbookPr", "</workbookPr>")
+        .first()
+        .and_then(|(open_tag, _)| extract_attr(open_tag, "date1904"))
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
 
     let mut sheet_metas: Vec<(String, String)> = Vec::new();
     for (idx, (open_tag, _)) in find_tag_blocks_with_open(&wb_xml, "<sheet", "</sheet>")
@@ -242,6 +363,7 @@ pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<Strin
                 continue;
             };
             let cell_type = extract_attr(c_open, "t");
+            let style_idx = extract_attr(c_open, "s").and_then(|s| s.parse::<usize>().ok());
             let formula = find_tag_blocks(c_content, "<f", "</f>")
                 .first()
                 .map(|(_, _, f)| xml_unescape(f));
@@ -307,7 +429,19 @@ pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<Strin
                 _ => {
                     if let Some(v) = raw_v {
                         if let Ok(num) = v.parse::<f64>() {
-                            (v.clone(), json_escape(&num.to_string()), "n")
+                            let is_date = style_idx
+                                .and_then(|i| date_styles.get(i))
+                                .copied()
+                                .unwrap_or(false);
+                            if is_date {
+                                if let Some(iso) = excel_serial_to_iso_date(num, date_1904) {
+                                    (v.clone(), json_escape(&iso), "d")
+                                } else {
+                                    (v.clone(), json_escape(&num.to_string()), "n")
+                                }
+                            } else {
+                                (v.clone(), json_escape(&num.to_string()), "n")
+                            }
                         } else {
                             let esc = json_escape(&v);
                             (esc.clone(), esc, "s")
@@ -380,4 +514,43 @@ pub fn build_excel_map_from_bytes(file_path: &str, bytes: &[u8]) -> Result<Strin
         json_escape(file_path),
         sheets_json.join(",")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::FileOptions;
+
+    #[test]
+    fn converts_excel_serial_dates_accurately() {
+        assert_eq!(excel_serial_to_iso_date(46375.0, false).as_deref(), Some("2026-12-19"));
+        assert_eq!(excel_serial_to_iso_date(46379.0, false).as_deref(), Some("2026-12-23"));
+        assert_eq!(excel_serial_to_iso_date(46385.0, false).as_deref(), Some("2026-12-29"));
+        assert_eq!(excel_serial_to_iso_date(1.0, false).as_deref(), Some("1900-01-01"));
+        assert_eq!(excel_serial_to_iso_date(60.0, false).as_deref(), Some("1900-02-29"));
+        assert_eq!(excel_serial_to_iso_date(61.0, false).as_deref(), Some("1900-03-01"));
+    }
+
+    #[test]
+    fn formats_date_styled_xlsx_cells_as_iso_text() {
+        let mut buf = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let opts = FileOptions::default();
+            zip.start_file("xl/workbook.xml", opts).unwrap();
+            zip.write_all(br#"<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#).unwrap();
+            zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+            zip.write_all(br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#).unwrap();
+            zip.start_file("xl/styles.xml", opts).unwrap();
+            zip.write_all(br#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="dd-mmm-yy"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/></cellXfs></styleSheet>"#).unwrap();
+            zip.start_file("xl/worksheets/sheet1.xml", opts).unwrap();
+            zip.write_all(br#"<worksheet><sheetData><row r="1"><c r="X1" s="1"><v>46379</v></c><c r="AD1" s="2"><v>46385</v></c><c r="X2" s="0"><v>150000</v></c></row></sheetData></worksheet>"#).unwrap();
+            zip.finish().unwrap();
+        }
+        let map = build_excel_map_from_bytes("rekap.xlsx", &buf).unwrap();
+        assert!(map.contains(r#""ref":"X1","value":46379,"text":"2026-12-23","type":"d""#), "{map}");
+        assert!(map.contains(r#""ref":"AD1","value":46385,"text":"2026-12-29","type":"d""#), "{map}");
+        assert!(map.contains(r#""ref":"X2","value":150000,"text":"150000","type":"n""#), "{map}");
+    }
 }
