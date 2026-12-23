@@ -5,7 +5,7 @@ mod codex;
 mod kiro;
 pub mod schema;
 
-use crate::cred_store::{ensure_fresh_credential, get_all_credentials, harvest_all};
+use crate::cred_store::{ensure_fresh_credential, get_all_credentials};
 use arunika_contracts::paths::{gen_id, now_ms};
 use axum::{
     body::Body,
