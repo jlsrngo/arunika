@@ -5,7 +5,7 @@ use arunika_ui::engine_bridge::EngineBridge;
 use arunika_ui::shell::{WorkstationShell, register_shell_keybindings};
 use arunika_ui::theme::apply_arunika_theme;
 use gpui_kit::component::TitleBar;
-use gpui_kit::{AppContext as _, TaskExt as _, WindowOptions};
+use gpui_kit::{AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowOptions, px, size};
 
 fn main() {
     let process_start = std::time::Instant::now();
@@ -24,7 +24,22 @@ fn main() {
             });
 
             let engine_for_window = engine.clone();
+            let initial_size = if let Some(display) = cx.primary_display() {
+                let b = display.bounds().size;
+                let dw = f32::from(b.width);
+                let dh = f32::from(b.height);
+                let w = (dw * 0.80).clamp(960.0_f32.min(dw), (dw - 96.0).max(640.0));
+                let h = (dh * 0.80).clamp(600.0_f32.min(dh), (dh - 96.0).max(480.0));
+                size(px(w), px(h))
+            } else {
+                size(px(1200.), px(760.))
+            };
             let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    initial_size,
+                    cx,
+                ))),
                 ..TitleBar::window_options()
             };
             arunika_ui::engine_api::perf::timed("ui.main.open_window", || {
