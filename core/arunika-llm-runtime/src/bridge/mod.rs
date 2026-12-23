@@ -5,7 +5,7 @@ mod codex;
 mod kiro;
 pub mod schema;
 
-use crate::cred_store::{ensure_fresh_credential, get_all_credentials, harvest_all};
+use crate::cred_store::{ensure_fresh_credential, get_all_credentials};
 use arunika_contracts::paths::{gen_id, now_ms};
 use axum::{
     body::Body,
@@ -62,8 +62,6 @@ async fn origin_guard_middleware(req: Request, next: Next) -> Response {
 }
 
 pub async fn start_bridge_server(preferred_port: u16) -> Result<u16, String> {
-    harvest_all();
-
     let probe_url = format!("http://127.0.0.1:{}/health", preferred_port);
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(300))
@@ -71,11 +69,15 @@ pub async fn start_bridge_server(preferred_port: u16) -> Result<u16, String> {
     if let Ok(c) = client {
         if let Ok(resp) = c.get(&probe_url).send().await {
             if resp.status().is_success() {
-                println!(
-                    "[arunika-bridge] Existing bridge instance detected on port {}, reusing.",
-                    preferred_port
-                );
-                return Ok(preferred_port);
+                if let Ok(data) = resp.json::<Value>().await {
+                    if data.get("service").and_then(|v| v.as_str()) == Some("arunika-local-cli-bridge") {
+                        println!(
+                            "[arunika-bridge] Existing bridge instance detected on port {}, reusing.",
+                            preferred_port
+                        );
+                        return Ok(preferred_port);
+                    }
+                }
             }
         }
     }
@@ -191,6 +193,7 @@ async fn handle_health() -> impl IntoResponse {
     let creds = get_all_credentials();
     Json(json!({
         "ok": true,
+        "service": "arunika-local-cli-bridge",
         "codex": creds.contains_key("codex"),
         "claude": creds.contains_key("claude"),
         "opencode": creds.contains_key("opencode"),

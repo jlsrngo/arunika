@@ -33,37 +33,39 @@ pub fn run_native_ocr(image_path: &Path) -> Result<String, String> {
         Ok(p) => p.to_string_lossy().to_string(),
         Err(_) => image_path.to_string_lossy().to_string(),
     };
-    let clean_path = abs_path.trim_start_matches(r"\\?\").replace('\'', "''");
+    let clean_path = abs_path.trim_start_matches(r"\\?\");
+    if clean_path.chars().any(|c| c.is_control()) {
+        return Err("Image path contains invalid control characters".to_string());
+    }
 
-    let ps_code = format!(
-        r#"Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0]
-Function Await($t, $r) {{
+    let ps_code = r#"Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0]
+Function Await($t, $r) {
     $asTask = $asTaskGeneric.MakeGenericMethod($r)
     $netTask = $asTask.Invoke($null, @($t))
     $netTask.Wait(-1) | Out-Null
     $netTask.Result
-}}
+}
 [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
 [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
 [Windows.Storage.StorageFile, Windows.Foundation, ContentType = WindowsRuntime] | Out-Null
 
-$imagePath = '{clean_path}'
+$imagePath = $env:ARUNIKA_OCR_IMAGE_PATH
 $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($imagePath)) ([Windows.Storage.StorageFile])
 $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
 $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if (-not $engine) {{
+if (-not $engine) {
     $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US'))
-}}
+}
 $ocrResult = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 Write-Output $ocrResult.Text
-"#
-    );
+"#;
 
     let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &ps_code]);
+    cmd.env("ARUNIKA_OCR_IMAGE_PATH", clean_path);
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_code]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -90,29 +90,49 @@ impl GridEngine {
     }
 
     pub fn recalc_workbook(&mut self) {
-        let formulas: Vec<(CellRef, String)> = self
-            .model
-            .formulas
-            .iter()
-            .map(|(k, v)| (*k, v.clone()))
-            .collect();
-        if formulas.is_empty() {
-            return;
-        }
-        let mut updates = Vec::with_capacity(formulas.len());
+        let mut updates = Vec::new();
+        let mut active_cycles = Vec::new();
         {
             let sheets_refs: Vec<&GridModel> = self.all_sheets();
-            for (addr, expr) in formulas {
-                let val = crate::calc::eval_formula_array_in_workbook(
-                    &self.model,
-                    &sheets_refs,
-                    &expr,
-                );
-                updates.push((addr, val));
+            let (order, cycles) = crate::calc::topo_sort_workbook(&sheets_refs);
+            if order.is_empty() && cycles.is_empty() {
+                return;
+            }
+            let active_idx = self.active_sheet;
+            let mut cache: std::collections::HashMap<(String, CellRef), Result<GridValue, String>> =
+                std::collections::HashMap::with_capacity(order.len() + cycles.len());
+            for (si, addr) in cycles {
+                let key = (sheets_refs[si].name.to_ascii_lowercase(), addr);
+                cache.insert(key, Err("#CIRC!".to_string()));
+                if si == active_idx {
+                    active_cycles.push(addr);
+                }
+            }
+            for (si, addr) in order {
+                let target = sheets_refs[si];
+                if let Some(expr) = target.formulas.get(&addr) {
+                    let val = crate::calc::eval_formula_array_with_cache(
+                        target,
+                        &sheets_refs,
+                        expr,
+                        &mut cache,
+                    );
+                    let scalar_res = match &val {
+                        Ok((vals, _, _)) => Ok(vals.first().cloned().unwrap_or(GridValue::Empty)),
+                        Err(e) => Err(e.clone()),
+                    };
+                    cache.insert((target.name.to_ascii_lowercase(), addr), scalar_res);
+                    if si == active_idx {
+                        updates.push((addr, val));
+                    }
+                }
             }
         }
         for (addr, val) in updates {
             self.model.apply_eval_result(addr, val);
+        }
+        for addr in active_cycles {
+            self.model.apply_eval_result(addr, Err("#CIRC!".to_string()));
         }
     }
 

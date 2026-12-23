@@ -331,15 +331,29 @@ pub fn schedule_graph_refresh_debounced(workspace_dir: &str) {
 }
 
 pub fn start_folder_watcher_daemon() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let in_flight = Arc::new(AtomicBool::new(false));
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(5));
         loop {
             interval.tick().await;
-            if let Some(dir_str) = get_active_workspace_root() {
-                if !dir_str.is_empty() && Path::new(&dir_str).is_dir() {
-                    let _ = scan_workspace_directory(&dir_str, false);
-                }
+            if in_flight.swap(true, Ordering::SeqCst) {
+                continue;
             }
+            let Some(dir_str) = get_active_workspace_root() else {
+                in_flight.store(false, Ordering::SeqCst);
+                continue;
+            };
+            if dir_str.is_empty() || !Path::new(&dir_str).is_dir() {
+                in_flight.store(false, Ordering::SeqCst);
+                continue;
+            }
+            let flag = Arc::clone(&in_flight);
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = scan_workspace_directory(&dir_str, false);
+                flag.store(false, Ordering::SeqCst);
+            });
         }
     });
 }

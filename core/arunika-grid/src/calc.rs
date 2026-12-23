@@ -1,7 +1,7 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::model::GridModel;
 use crate::value::{normalize_15_sig_digits, GridValue};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -251,20 +251,6 @@ fn values_equal(a: &GridValue, b: &GridValue) -> bool {
     }
 }
 
-fn has_unescaped_wildcard(pattern: &str) -> bool {
-    let mut chars = pattern.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '~' {
-            let _ = chars.next();
-            continue;
-        }
-        if ch == '*' || ch == '?' {
-            return true;
-        }
-    }
-    false
-}
-
 fn wildcard_match(text: &str, pattern: &str) -> bool {
     let t: Vec<char> = text.chars().flat_map(|c| c.to_lowercase()).collect();
     let mut p_tokens: Vec<(bool, char)> = Vec::new();
@@ -308,84 +294,132 @@ fn wildcard_match(text: &str, pattern: &str) -> bool {
     dp[m][n]
 }
 
-fn unescape_excel_pattern(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    let mut chars = pattern.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '~' {
-            if let Some(esc) = chars.next() {
-                out.push(esc);
-            } else {
-                out.push('~');
+enum CompiledCriteria {
+    NumGe(f64),
+    NumLe(f64),
+    NumGt(f64),
+    NumLt(f64),
+    NumEq(f64),
+    NumNever,
+    NotEmpty,
+    NotPattern(String, bool, Option<f64>),
+    Pattern(String, bool, Option<f64>),
+    EmptyOrZero,
+    Exact(GridValue),
+}
+
+impl CompiledCriteria {
+    fn compile(criteria: &GridValue) -> Self {
+        if let GridValue::Text(crit) = criteria {
+            let s = crit.as_ref();
+            if let Some(rest) = s.strip_prefix(">=") {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumGe);
             }
-        } else {
-            out.push(ch);
+            if let Some(rest) = s.strip_prefix("<=") {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumLe);
+            }
+            if let Some(rest) = s.strip_prefix("<>") {
+                if rest.trim().is_empty() {
+                    return Self::NotEmpty;
+                }
+                let has_wc = rest.contains('*') || rest.contains('?');
+                let num = if has_wc { None } else { rest.trim().parse::<f64>().ok() };
+                return Self::NotPattern(rest.to_lowercase(), has_wc, num);
+            }
+            if let Some(rest) = s.strip_prefix('>') {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumGt);
+            }
+            if let Some(rest) = s.strip_prefix('<') {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumLt);
+            }
+            let pat = s.strip_prefix('=').unwrap_or(s);
+            let has_wc = pat.contains('*') || pat.contains('?');
+            let num = if has_wc { None } else { pat.trim().parse::<f64>().ok() };
+            return Self::Pattern(pat.to_lowercase(), has_wc, num);
+        }
+        if criteria.is_empty() {
+            return Self::EmptyOrZero;
+        }
+        if let GridValue::Number(n) = criteria {
+            return Self::NumEq(*n);
+        }
+        Self::Exact(criteria.clone())
+    }
+
+    #[inline]
+    fn matches_pattern(val: &GridValue, pat_lower: &str, has_wc: bool, num: Option<f64>) -> bool {
+        if let Some(target_num) = num {
+            return match val {
+                GridValue::Number(n) => (*n - target_num).abs() < 1e-12,
+                GridValue::Text(t) => {
+                    t.trim().parse::<f64>().map_or(false, |n| (n - target_num).abs() < 1e-12)
+                }
+                GridValue::Empty => false,
+                GridValue::Bool(_) => false,
+            };
+        }
+        if has_wc {
+            return match val {
+                GridValue::Empty => wildcard_match("", pat_lower),
+                GridValue::Text(t) => wildcard_match(&t.to_lowercase(), pat_lower),
+                GridValue::Number(n) => wildcard_match(&n.to_string().to_lowercase(), pat_lower),
+                GridValue::Bool(b) => wildcard_match(if *b { "true" } else { "false" }, pat_lower),
+            };
+        }
+        match val {
+            GridValue::Empty => pat_lower.is_empty(),
+            GridValue::Text(t) => t.to_lowercase() == pat_lower,
+            GridValue::Number(n) => n.to_string().to_lowercase() == pat_lower,
+            GridValue::Bool(b) => {
+                (if *b { "true" } else { "false" }) == pat_lower
+            }
         }
     }
-    out
+
+    #[inline]
+    fn matches(&self, val: &GridValue) -> bool {
+        match self {
+            Self::NumGe(target) => match val {
+                GridValue::Number(n) => *n >= *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n >= *target),
+                _ => false,
+            },
+            Self::NumLe(target) => match val {
+                GridValue::Number(n) => *n <= *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n <= *target),
+                _ => false,
+            },
+            Self::NumGt(target) => match val {
+                GridValue::Number(n) => *n > *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n > *target),
+                _ => false,
+            },
+            Self::NumLt(target) => match val {
+                GridValue::Number(n) => *n < *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n < *target),
+                _ => false,
+            },
+            Self::NumEq(target) => match val {
+                GridValue::Number(n) => (*n - *target).abs() < 1e-12,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| (n - *target).abs() < 1e-12),
+                _ => false,
+            },
+            Self::NumNever => false,
+            Self::NotEmpty => !val.is_empty(),
+            Self::NotPattern(pat, has_wc, num) => !Self::matches_pattern(val, pat, *has_wc, *num),
+            Self::Pattern(pat, has_wc, num) => Self::matches_pattern(val, pat, *has_wc, *num),
+            Self::EmptyOrZero => {
+                matches!(val, GridValue::Empty)
+                    || matches!(val, GridValue::Number(n) if *n == 0.0)
+            }
+            Self::Exact(target) => values_equal(val, target),
+        }
+    }
 }
 
-fn criteria_value_matches_pattern(val: &GridValue, pattern: &str) -> bool {
-    if has_unescaped_wildcard(pattern) {
-        return match val {
-            GridValue::Text(s) => wildcard_match(s, pattern),
-            _ => false,
-        };
-    }
-    let clean = unescape_excel_pattern(pattern);
-    if clean.is_empty() {
-        return match val {
-            GridValue::Empty => true,
-            GridValue::Text(s) => s.is_empty(),
-            _ => false,
-        };
-    }
-    let rhs = GridValue::from_input(&clean);
-    values_equal(val, &rhs)
-}
-
-fn criteria_numeric_cmp(val: &GridValue, rhs_str: &str, cmp: impl Fn(f64, f64) -> bool) -> bool {
-    let Ok(rhs_num) = rhs_str.trim().parse::<f64>() else {
-        return false;
-    };
-    match val {
-        GridValue::Number(n) => cmp(*n, rhs_num),
-        _ => false,
-    }
-}
-
+#[allow(dead_code)]
 fn matches_criteria(val: &GridValue, criteria: &GridValue) -> bool {
-    if let GridValue::Text(crit) = criteria {
-        let s = crit.as_ref();
-        if let Some(rest) = s.strip_prefix(">=") {
-            return criteria_numeric_cmp(val, rest, |a, b| a >= b);
-        }
-        if let Some(rest) = s.strip_prefix("<=") {
-            return criteria_numeric_cmp(val, rest, |a, b| a <= b);
-        }
-        if let Some(rest) = s.strip_prefix("<>") {
-            let trimmed = rest.trim();
-            if trimmed.is_empty() {
-                return !val.is_empty();
-            }
-            return !criteria_value_matches_pattern(val, rest);
-        }
-        if let Some(rest) = s.strip_prefix('>') {
-            return criteria_numeric_cmp(val, rest, |a, b| a > b);
-        }
-        if let Some(rest) = s.strip_prefix('<') {
-            return criteria_numeric_cmp(val, rest, |a, b| a < b);
-        }
-        if let Some(rest) = s.strip_prefix('=') {
-            return criteria_value_matches_pattern(val, rest);
-        }
-        return criteria_value_matches_pattern(val, s);
-    }
-    if criteria.is_empty() {
-        return matches!(val, GridValue::Empty)
-            || matches!(val, GridValue::Number(n) if *n == 0.0);
-    }
-    values_equal(val, criteria)
+    CompiledCriteria::compile(criteria).matches(val)
 }
 
 fn collect_multi_criteria_indices(
@@ -407,7 +441,8 @@ fn collect_multi_criteria_indices(
             return Err("#VALUE!".to_string());
         }
         flat_ranges.push(r.flat_vals());
-        crits.push(pairs[i + 1].clone().into_scalar());
+        let crit_val = pairs[i + 1].clone().into_scalar();
+        crits.push(CompiledCriteria::compile(&crit_val));
         i += 2;
     }
     let len = expected_dims.0 * expected_dims.1;
@@ -416,7 +451,7 @@ fn collect_multi_criteria_indices(
         let ok = flat_ranges
             .iter()
             .zip(crits.iter())
-            .all(|(vals, crit)| matches_criteria(&vals[idx], crit));
+            .all(|(vals, crit)| crit.matches(&vals[idx]));
         if ok {
             out.push(idx);
         }
@@ -472,6 +507,7 @@ struct Parser<'a> {
     model: &'a GridModel,
     sheets: &'a [&'a GridModel],
     visiting: &'a mut HashSet<(String, CellRef)>,
+    cache: &'a mut HashMap<(String, CellRef), Result<GridValue, String>>,
 }
 
 fn compare_scalars(op: &Tok, lv: &GridValue, rv: &GridValue) -> bool {
@@ -608,12 +644,16 @@ impl<'a> Parser<'a> {
     fn eval_cell_on(&mut self, target: &'a GridModel, addr: CellRef) -> Result<GridValue, String> {
         if let Some(expr) = target.formulas.get(&addr) {
             let key = (target.name.to_ascii_lowercase(), addr);
+            if let Some(cached) = self.cache.get(&key) {
+                return cached.clone();
+            }
             if self.visiting.contains(&key) {
                 return Err("#CIRC!".to_string());
             }
             self.visiting.insert(key.clone());
-            let res = eval_formula_with_visiting(target, self.sheets, expr, self.visiting);
+            let res = eval_formula_with_visiting(target, self.sheets, expr, self.visiting, self.cache);
             self.visiting.remove(&key);
+            self.cache.insert(key, res.clone());
             res
         } else {
             Ok(target.get_cell(addr))
@@ -1685,9 +1725,10 @@ impl<'a> Parser<'a> {
                     .get(1)
                     .map(|a| a.clone().into_scalar())
                     .unwrap_or(GridValue::Empty);
+                let compiled = CompiledCriteria::compile(&crit);
                 let count = range_vals
                     .iter()
-                    .filter(|v| matches_criteria(v, &crit))
+                    .filter(|v| compiled.matches(v))
                     .count();
                 Ok(ArgVal::Scalar(GridValue::Number(count as f64)))
             }
@@ -1697,13 +1738,14 @@ impl<'a> Parser<'a> {
                     .get(1)
                     .map(|a| a.clone().into_scalar())
                     .unwrap_or(GridValue::Empty);
+                let compiled = CompiledCriteria::compile(&crit);
                 let sum_vals = args
                     .get(2)
                     .map(|a| a.flat_vals())
                     .unwrap_or_else(|| range_vals.clone());
                 let mut matched_nums = Vec::new();
                 for (idx, v) in range_vals.iter().enumerate() {
-                    if matches_criteria(v, &crit) {
+                    if compiled.matches(v) {
                         if let Some(GridValue::Number(n)) = sum_vals.get(idx) {
                             matched_nums.push(*n);
                         }
@@ -1741,13 +1783,14 @@ impl<'a> Parser<'a> {
                 }
                 let range_vals = args[0].flat_vals();
                 let crit = args[1].clone().into_scalar();
+                let compiled = CompiledCriteria::compile(&crit);
                 let avg_vals = args
                     .get(2)
                     .map(|a| a.flat_vals())
                     .unwrap_or_else(|| range_vals.clone());
                 let mut matched_nums = Vec::new();
                 for (idx, v) in range_vals.iter().enumerate() {
-                    if matches_criteria(v, &crit) {
+                    if compiled.matches(v) {
                         if let Some(GridValue::Number(n)) = avg_vals.get(idx) {
                             matched_nums.push(*n);
                         }
@@ -1798,13 +1841,31 @@ impl<'a> Parser<'a> {
                     return Err("#N/A".to_string());
                 }
                 let target = to_num(&needle);
+                if haystack.iter().all(|v| matches!(v, GridValue::Empty)) {
+                    return Err("#N/A".to_string());
+                }
+                let mut lo = 0usize;
+                let mut hi = haystack.len();
                 let mut best: Option<usize> = None;
-                for (idx, v) in haystack.iter().enumerate() {
-                    let cur = to_num(v);
-                    if match_type > 0 && cur <= target {
-                        best = Some(idx + 1);
-                    } else if match_type < 0 && cur >= target {
-                        best = Some(idx + 1);
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if matches!(haystack[mid], GridValue::Empty) {
+                        hi = mid;
+                        continue;
+                    }
+                    let cur = to_num(&haystack[mid]);
+                    if match_type > 0 {
+                        if cur <= target {
+                            best = Some(mid + 1);
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    } else if cur >= target {
+                        best = Some(mid + 1);
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
                     }
                 }
                 best.map(|p| ArgVal::Scalar(GridValue::Number(p as f64)))
@@ -2162,6 +2223,7 @@ fn eval_formula_arg_with_visiting(
     sheets: &[&GridModel],
     expr: &str,
     visiting: &mut HashSet<(String, CellRef)>,
+    cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
 ) -> Result<ArgVal, String> {
     let toks = tokenize(expr)?;
     if toks.is_empty() {
@@ -2173,6 +2235,7 @@ fn eval_formula_arg_with_visiting(
         model,
         sheets,
         visiting,
+        cache,
     };
     parser.parse_cmp()
 }
@@ -2182,8 +2245,22 @@ fn eval_formula_with_visiting(
     sheets: &[&GridModel],
     expr: &str,
     visiting: &mut HashSet<(String, CellRef)>,
+    cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
 ) -> Result<GridValue, String> {
-    Ok(eval_formula_arg_with_visiting(model, sheets, expr, visiting)?.into_scalar())
+    Ok(eval_formula_arg_with_visiting(model, sheets, expr, visiting, cache)?.into_scalar())
+}
+
+pub fn eval_formula_array_with_cache(
+    model: &GridModel,
+    sheets: &[&GridModel],
+    expr: &str,
+    cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
+) -> Result<(Vec<GridValue>, usize, usize), String> {
+    let mut visiting = HashSet::new();
+    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting, cache)? {
+        ArgVal::Scalar(v) => Ok((vec![v], 1, 1)),
+        ArgVal::Range { vals, rows, cols, .. } => Ok((vals, rows, cols)),
+    }
 }
 
 pub fn eval_formula_array_in_workbook(
@@ -2191,11 +2268,8 @@ pub fn eval_formula_array_in_workbook(
     sheets: &[&GridModel],
     expr: &str,
 ) -> Result<(Vec<GridValue>, usize, usize), String> {
-    let mut visiting = HashSet::new();
-    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting)? {
-        ArgVal::Scalar(v) => Ok((vec![v], 1, 1)),
-        ArgVal::Range { vals, rows, cols, .. } => Ok((vals, rows, cols)),
-    }
+    let mut cache = HashMap::new();
+    eval_formula_array_with_cache(model, sheets, expr, &mut cache)
 }
 
 pub fn eval_formula_array(model: &GridModel, expr: &str) -> Result<(Vec<GridValue>, usize, usize), String> {
@@ -2212,68 +2286,91 @@ pub fn eval_formula_in_workbook(
     expr: &str,
 ) -> GridValue {
     let mut visiting = HashSet::new();
-    match eval_formula_with_visiting(model, sheets, expr, &mut visiting) {
+    let mut cache = HashMap::new();
+    match eval_formula_with_visiting(model, sheets, expr, &mut visiting, &mut cache) {
         Ok(v) => v,
         Err(err) => GridValue::Text(Arc::from(err)),
     }
 }
 
-fn collect_formula_deps(expr: &str, model: &GridModel) -> (Vec<CellRef>, Vec<RangeRef>) {
+fn collect_formula_deps_qualified(
+    expr: &str,
+    model: &GridModel,
+) -> (Vec<(String, CellRef)>, Vec<(String, RangeRef)>) {
     let Ok(tokens) = tokenize(expr) else {
         return (Vec::new(), Vec::new());
     };
+    let self_name = model.name.to_ascii_lowercase();
     let mut cells = Vec::new();
     let mut ranges = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
-        let prev_bang = i > 0 && tokens[i - 1] == Tok::Bang;
-        match &tokens[i] {
-            Tok::Ident(name) => {
-                if i + 1 < tokens.len() && tokens[i + 1] == Tok::LParen {
-                    i += 1;
+        let mut sheet_name = self_name.clone();
+        let mut idx = i;
+        if idx + 1 < tokens.len() && tokens[idx + 1] == Tok::Bang {
+            match &tokens[idx] {
+                Tok::Ident(s) | Tok::QuotedIdent(s) => {
+                    sheet_name = s.to_ascii_lowercase();
+                    idx += 2;
+                }
+                _ => {}
+            }
+        }
+        match tokens.get(idx) {
+            Some(Tok::Ident(name)) => {
+                if idx + 1 < tokens.len() && tokens[idx + 1] == Tok::LParen {
+                    i = idx + 1;
                     continue;
                 }
-                if i + 1 < tokens.len() && tokens[i + 1] == Tok::Bang {
-                    i += 2;
-                    continue;
-                }
-                if prev_bang {
-                    i += 1;
-                    continue;
-                }
-                if i + 2 < tokens.len() && tokens[i + 1] == Tok::Colon {
-                    if let Tok::Ident(end_name) = &tokens[i + 2] {
+                if idx + 2 < tokens.len() && tokens[idx + 1] == Tok::Colon {
+                    if let Some(Tok::Ident(end_name)) = tokens.get(idx + 2) {
                         let start_clean = name.replace('$', "");
                         let end_clean = end_name.replace('$', "");
                         if let Some(r) = RangeRef::parse(&format!("{start_clean}:{end_clean}")) {
-                            ranges.push(r);
-                            i += 3;
+                            ranges.push((sheet_name, r));
+                            i = idx + 3;
                             continue;
                         }
                     }
                 }
                 let clean = name.replace('$', "");
                 if let Some(addr) = CellRef::parse(&clean) {
-                    cells.push(addr);
-                } else if let Some((_, nr)) = model
-                    .named_ranges
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                {
-                    ranges.push(*nr);
+                    cells.push((sheet_name, addr));
+                } else if sheet_name == self_name {
+                    if let Some((_, nr)) = model
+                        .named_ranges
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    {
+                        ranges.push((sheet_name, *nr));
+                    }
                 }
+                i = idx + 1;
             }
-            Tok::QuotedIdent(_) => {
-                if i + 1 < tokens.len() && tokens[i + 1] == Tok::Bang {
-                    i += 2;
-                    continue;
-                }
+            _ => {
+                i = idx + 1;
             }
-            _ => {}
         }
-        i += 1;
     }
     (cells, ranges)
+}
+
+fn collect_range_hits(
+    by_col: &HashMap<u32, Vec<u32>>,
+    range: RangeRef,
+    out: &mut Vec<CellRef>,
+) {
+    for col in range.start.col..=range.end.col {
+        if let Some(rows) = by_col.get(&col) {
+            let start_idx = rows.partition_point(|&r| r < range.start.row);
+            for &row in &rows[start_idx..] {
+                if row > range.end.row {
+                    break;
+                }
+                out.push(CellRef::new(row, col));
+            }
+        }
+    }
 }
 
 pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
@@ -2283,24 +2380,36 @@ pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
     if formula_keys.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let formula_set: BTreeSet<CellRef> = formula_keys.iter().copied().collect();
-    let mut indegree: BTreeMap<CellRef, usize> = formula_keys.iter().map(|&k| (k, 0)).collect();
-    let mut dependents: BTreeMap<CellRef, Vec<CellRef>> = BTreeMap::new();
+    let formula_set: HashSet<CellRef> = formula_keys.iter().copied().collect();
+    let mut by_col: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &k in &formula_keys {
+        by_col.entry(k.col).or_default().push(k.row);
+    }
+    for rows in by_col.values_mut() {
+        rows.sort_unstable();
+    }
+
+    let self_name = model.name.to_ascii_lowercase();
+    let mut indegree: HashMap<CellRef, usize> = formula_keys.iter().map(|&k| (k, 0)).collect();
+    let mut dependents: HashMap<CellRef, Vec<CellRef>> = HashMap::new();
+    let mut hits = Vec::new();
 
     for &node in &formula_keys {
         let Some(expr) = model.formulas.get(&node) else {
             continue;
         };
-        let (cell_deps, range_deps) = collect_formula_deps(expr, model);
-        let mut unique_deps: BTreeSet<CellRef> = BTreeSet::new();
-        for c in cell_deps {
-            if formula_set.contains(&c) {
+        let (cell_deps, range_deps) = collect_formula_deps_qualified(expr, model);
+        let mut unique_deps: HashSet<CellRef> = HashSet::new();
+        for (sh, c) in cell_deps {
+            if sh == self_name && formula_set.contains(&c) {
                 unique_deps.insert(c);
             }
         }
-        if !range_deps.is_empty() {
-            for &cand in &formula_keys {
-                if range_deps.iter().any(|r| r.contains(cand)) {
+        for (sh, r) in range_deps {
+            if sh == self_name {
+                hits.clear();
+                collect_range_hits(&by_col, r, &mut hits);
+                for cand in hits.drain(..) {
                     unique_deps.insert(cand);
                 }
             }
@@ -2337,6 +2446,100 @@ pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
     let cycles: Vec<CellRef> = formula_keys
         .into_iter()
         .filter(|k| !visited.contains(k))
+        .collect();
+    let _ = BTreeMap::<(), ()>::new();
+    (order, cycles)
+}
+
+pub fn topo_sort_workbook(sheets: &[&GridModel]) -> (Vec<(usize, CellRef)>, Vec<(usize, CellRef)>) {
+    use std::collections::VecDeque;
+
+    let mut sheet_idx_by_name: HashMap<String, usize> = HashMap::new();
+    let mut nodes: Vec<(usize, CellRef)> = Vec::new();
+    let mut node_id: HashMap<(usize, CellRef), usize> = HashMap::new();
+    let mut by_sheet_col: Vec<HashMap<u32, Vec<u32>>> = Vec::with_capacity(sheets.len());
+
+    for (si, sh) in sheets.iter().enumerate() {
+        sheet_idx_by_name.insert(sh.name.to_ascii_lowercase(), si);
+        let mut by_col: HashMap<u32, Vec<u32>> = HashMap::new();
+        for &addr in sh.formulas.keys() {
+            let id = nodes.len();
+            nodes.push((si, addr));
+            node_id.insert((si, addr), id);
+            by_col.entry(addr.col).or_default().push(addr.row);
+        }
+        for rows in by_col.values_mut() {
+            rows.sort_unstable();
+        }
+        by_sheet_col.push(by_col);
+    }
+
+    if nodes.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    let mut indegree = vec![0usize; nodes.len()];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    let mut hits = Vec::new();
+    let mut unique_deps: HashSet<usize> = HashSet::new();
+
+    for (id, &(si, addr)) in nodes.iter().enumerate() {
+        let sh = sheets[si];
+        let Some(expr) = sh.formulas.get(&addr) else {
+            continue;
+        };
+        let (cell_deps, range_deps) = collect_formula_deps_qualified(expr, sh);
+        unique_deps.clear();
+        for (sname, c) in cell_deps {
+            if let Some(&target_si) = sheet_idx_by_name.get(&sname) {
+                if let Some(&dep_id) = node_id.get(&(target_si, c)) {
+                    unique_deps.insert(dep_id);
+                }
+            }
+        }
+        for (sname, r) in range_deps {
+            if let Some(&target_si) = sheet_idx_by_name.get(&sname) {
+                hits.clear();
+                collect_range_hits(&by_sheet_col[target_si], r, &mut hits);
+                for cand in hits.drain(..) {
+                    if let Some(&dep_id) = node_id.get(&(target_si, cand)) {
+                        unique_deps.insert(dep_id);
+                    }
+                }
+            }
+        }
+        indegree[id] = unique_deps.len();
+        for &dep_id in &unique_deps {
+            dependents[dep_id].push(id);
+        }
+    }
+
+    let mut ready = VecDeque::new();
+    for (id, &deg) in indegree.iter().enumerate() {
+        if deg == 0 {
+            ready.push_back(id);
+        }
+    }
+
+    let mut order_ids = Vec::with_capacity(nodes.len());
+    let mut visited = vec![false; nodes.len()];
+    while let Some(id) = ready.pop_front() {
+        visited[id] = true;
+        order_ids.push(id);
+        for &child in &dependents[id] {
+            indegree[child] = indegree[child].saturating_sub(1);
+            if indegree[child] == 0 {
+                ready.push_back(child);
+            }
+        }
+    }
+
+    let order = order_ids.into_iter().map(|id| nodes[id]).collect();
+    let cycles = nodes
+        .into_iter()
+        .enumerate()
+        .filter(|(id, _)| !visited[*id])
+        .map(|(_, n)| n)
         .collect();
     (order, cycles)
 }
