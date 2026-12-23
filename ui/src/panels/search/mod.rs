@@ -3,6 +3,7 @@ pub mod model;
 use crate::components::search_input_box;
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -616,7 +617,7 @@ impl QuickOpenModal {
                 .as_deref()
                 .map(|r| eng.engine().find_files(std::path::Path::new(r), "", 300))
                 .unwrap_or_default();
-            let sessions = eng.engine().list_sessions(ws.as_deref(), 50);
+            let sessions = eng.engine().list_sessions(None, 200);
             (files, sessions)
         });
         cx.spawn(async move |this, cx| {
@@ -673,9 +674,9 @@ impl Render for QuickOpenModal {
                 div()
                     .id("quick-open-card")
                     .v_flex()
-                    .w(px(560.))
-                    .max_h(px(440.))
-                    .rounded_lg()
+                    .w(px(620.))
+                    .max_h(px(460.))
+                    .rounded_xl()
                     .bg(cx.theme().popover)
                     .border_1()
                     .border_color(cx.theme().border)
@@ -685,43 +686,103 @@ impl Render for QuickOpenModal {
                     })
                     .child(
                         div()
-                            .p_2()
+                            .px_3()
+                            .py_2p5()
                             .h_flex()
                             .items_center()
-                            .gap_2()
+                            .gap_2p5()
                             .border_b_1()
                             .border_color(cx.theme().border)
                             .child(
-                                Button::new("qo-mode-files")
-                                    .label(rust_i18n::t!("workspace.quick_open.files").to_string())
-                                    .xsmall()
-                                    .with_variant(if is_files {
-                                        gpui_kit::component::button::ButtonVariant::Secondary
-                                    } else {
-                                        gpui_kit::component::button::ButtonVariant::Ghost
-                                    })
-                                    .on_click(cx.listener(|modal, _, window, cx| {
-                                        modal.open_mode(QuickOpenMode::Files, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("qo-mode-sessions")
-                                    .label(rust_i18n::t!("workspace.quick_open.sessions").to_string())
-                                    .xsmall()
-                                    .with_variant(if !is_files {
-                                        gpui_kit::component::button::ButtonVariant::Secondary
-                                    } else {
-                                        gpui_kit::component::button::ButtonVariant::Ghost
-                                    })
-                                    .on_click(cx.listener(|modal, _, window, cx| {
-                                        modal.open_mode(QuickOpenMode::Sessions, window, cx);
-                                    })),
+                                Icon::new(IconName::Search)
+                                    .size(px(15.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .flex_shrink_0(),
                             )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Input::new(&self.query_input).small().cleanable(true)),
+                                    .child(
+                                        Input::new(&self.query_input)
+                                            .appearance(false)
+                                            .small()
+                                            .cleanable(true),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .p_0p5()
+                                    .rounded_lg()
+                                    .bg(cx.theme().sidebar)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .flex_shrink_0()
+                                    .child(
+                                        div()
+                                            .id("qo-mode-files")
+                                            .h(px(24.))
+                                            .px_2p5()
+                                            .h_flex()
+                                            .items_center()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .text_size(px(11.5))
+                                            .when(is_files, |d| {
+                                                d.bg(cx.theme().secondary)
+                                                    .text_color(cx.theme().foreground)
+                                                    .font_semibold()
+                                            })
+                                            .when(!is_files, |d| {
+                                                d.text_color(cx.theme().muted_foreground)
+                                                    .hover(|s| {
+                                                        s.text_color(cx.theme().foreground)
+                                                    })
+                                            })
+                                            .on_click(cx.listener(|modal, _, window, cx| {
+                                                modal.open_mode(QuickOpenMode::Files, window, cx);
+                                            }))
+                                            .child(
+                                                rust_i18n::t!("workspace.quick_open.files")
+                                                    .to_string(),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("qo-mode-sessions")
+                                            .h(px(24.))
+                                            .px_2p5()
+                                            .h_flex()
+                                            .items_center()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .text_size(px(11.5))
+                                            .when(!is_files, |d| {
+                                                d.bg(cx.theme().secondary)
+                                                    .text_color(cx.theme().foreground)
+                                                    .font_semibold()
+                                            })
+                                            .when(is_files, |d| {
+                                                d.text_color(cx.theme().muted_foreground)
+                                                    .hover(|s| {
+                                                        s.text_color(cx.theme().foreground)
+                                                    })
+                                            })
+                                            .on_click(cx.listener(|modal, _, window, cx| {
+                                                modal.open_mode(
+                                                    QuickOpenMode::Sessions,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(
+                                                rust_i18n::t!("workspace.quick_open.sessions")
+                                                    .to_string(),
+                                            ),
+                                    ),
                             )
                             .child(
                                 Button::new("qo-close")
@@ -736,16 +797,34 @@ impl Render for QuickOpenModal {
                     .child(
                         div()
                             .flex_1()
-                            .min_h(px(220.))
+                            .min_h(px(240.))
                             .max_h(px(360.))
                             .overflow_hidden()
                             .when(item_count == 0, |this| {
                                 this.child(
                                     div()
-                                        .p_6()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(rust_i18n::t!("workspace.quick_open.no_matches").to_string()),
+                                        .size_full()
+                                        .v_flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_1p5()
+                                        .p_8()
+                                        .child(
+                                            Icon::new(IconName::Search)
+                                                .size(px(20.))
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(
+                                                    rust_i18n::t!(
+                                                        "workspace.quick_open.no_matches"
+                                                    )
+                                                    .to_string(),
+                                                ),
+                                        ),
                                 )
                             })
                             .when(item_count > 0, |this| {
@@ -763,8 +842,10 @@ impl Render for QuickOpenModal {
                                                             Some(
                                                                 div()
                                                                     .id(("qo-file", ix))
-                                                                    .h(px(30.))
+                                                                    .w_full()
+                                                                    .h(px(34.))
                                                                     .px_3()
+                                                                    .rounded_md()
                                                                     .h_flex()
                                                                     .items_center()
                                                                     .justify_between()
@@ -787,6 +868,7 @@ impl Render for QuickOpenModal {
                                                                     .child(
                                                                         div()
                                                                             .h_flex()
+                                                                            .flex_1()
                                                                             .items_center()
                                                                             .gap_2()
                                                                             .min_w_0()
@@ -794,9 +876,13 @@ impl Render for QuickOpenModal {
                                                                                 crate::assets::file_icon(
                                                                                     item.name.as_ref(),
                                                                                     "",
-                                                                                    cx.theme().muted_foreground,
+                                                                                    if selected {
+                                                                                        cx.theme().foreground
+                                                                                    } else {
+                                                                                        cx.theme().muted_foreground
+                                                                                    },
                                                                                 )
-                                                                                .size_3()
+                                                                                .size_3p5()
                                                                                 .flex_shrink_0(),
                                                                             )
                                                                             .child(
@@ -818,10 +904,15 @@ impl Render for QuickOpenModal {
                                                                     .when(item.is_recent, |d| {
                                                                         d.child(
                                                                             div()
-                                                                                .px_1()
+                                                                                .px_1p5()
+                                                                                .py(px(1.))
                                                                                 .rounded_sm()
                                                                                 .bg(cx.theme().secondary)
-                                                                                .text_size(px(11.))
+                                                                                .border_1()
+                                                                                .border_color(cx.theme().border)
+                                                                                .text_size(px(10.5))
+                                                                                .text_color(cx.theme().secondary_foreground)
+                                                                                .flex_shrink_0()
                                                                                 .child(rust_i18n::t!("workspace.quick_open.recent").to_string()),
                                                                         )
                                                                     }),
@@ -829,15 +920,22 @@ impl Render for QuickOpenModal {
                                                         }
                                                         QuickOpenMode::Sessions => {
                                                             let item = modal.filtered_sessions.get(ix)?.clone();
+                                                            let sub_text = if !item.folder.is_empty() {
+                                                                item.folder.clone()
+                                                            } else {
+                                                                item.preview.clone()
+                                                            };
                                                             Some(
                                                                 div()
                                                                     .id(("qo-ses", ix))
-                                                                    .h(px(34.))
+                                                                    .w_full()
+                                                                    .h(px(44.))
                                                                     .px_3()
+                                                                    .rounded_md()
                                                                     .h_flex()
                                                                     .items_center()
                                                                     .justify_between()
-                                                                    .gap_2()
+                                                                    .gap_3()
                                                                     .cursor_pointer()
                                                                     .when(selected, |d| {
                                                                         d.bg(cx.theme().list_active)
@@ -856,19 +954,72 @@ impl Render for QuickOpenModal {
                                                                     .child(
                                                                         div()
                                                                             .h_flex()
+                                                                            .flex_1()
                                                                             .items_center()
-                                                                            .gap_2()
+                                                                            .gap_2p5()
                                                                             .min_w_0()
-                                                                            .child(Icon::new(IconName::Bot).size_3())
                                                                             .child(
                                                                                 div()
-                                                                                    .text_xs()
-                                                                                    .font_medium()
-                                                                                    .text_color(cx.theme().foreground)
-                                                                                    .truncate()
-                                                                                    .child(item.title),
+                                                                                    .w(px(26.))
+                                                                                    .h(px(26.))
+                                                                                    .rounded_md()
+                                                                                    .bg(cx.theme().secondary)
+                                                                                    .border_1()
+                                                                                    .border_color(cx.theme().border)
+                                                                                    .flex()
+                                                                                    .items_center()
+                                                                                    .justify_center()
+                                                                                    .flex_shrink_0()
+                                                                                    .child(
+                                                                                        Icon::new(AssetIcon::MessageSquare)
+                                                                                            .size(px(13.))
+                                                                                            .text_color(if selected {
+                                                                                                cx.theme().foreground
+                                                                                            } else {
+                                                                                                cx.theme().muted_foreground
+                                                                                            }),
+                                                                                    ),
+                                                                            )
+                                                                            .child(
+                                                                                div()
+                                                                                    .v_flex()
+                                                                                    .flex_1()
+                                                                                    .min_w_0()
+                                                                                    .gap_0p5()
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .text_xs()
+                                                                                            .font_medium()
+                                                                                            .text_color(cx.theme().foreground)
+                                                                                            .truncate()
+                                                                                            .child(item.title),
+                                                                                    )
+                                                                                    .when(!sub_text.is_empty(), |d| {
+                                                                                        d.child(
+                                                                                            div()
+                                                                                                .text_size(px(11.))
+                                                                                                .text_color(cx.theme().muted_foreground)
+                                                                                                .truncate()
+                                                                                                .child(sub_text),
+                                                                                        )
+                                                                                    }),
                                                                             ),
-                                                                    ),
+                                                                    )
+                                                                    .when(item.message_count > 0, |d| {
+                                                                        d.child(
+                                                                            div()
+                                                                                .px_1p5()
+                                                                                .py(px(1.))
+                                                                                .rounded_sm()
+                                                                                .bg(cx.theme().secondary)
+                                                                                .border_1()
+                                                                                .border_color(cx.theme().border)
+                                                                                .text_size(px(10.5))
+                                                                                .text_color(cx.theme().muted_foreground)
+                                                                                .flex_shrink_0()
+                                                                                .child(format!("{} msgs", item.message_count)),
+                                                                        )
+                                                                    }),
                                                             )
                                                         }
                                                     }
@@ -877,9 +1028,28 @@ impl Render for QuickOpenModal {
                                         }),
                                     )
                                     .size_full()
-                                    .p_1(),
+                                    .p_2(),
                                 )
                             }),
+                    )
+                    .child(
+                        div()
+                            .h(px(30.))
+                            .px_3()
+                            .h_flex()
+                            .items_center()
+                            .justify_between()
+                            .bg(cx.theme().sidebar)
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .text_size(px(11.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "{} {}",
+                                item_count,
+                                if is_files { "files" } else { "sessions" }
+                            ))
+                            .child("↑↓ Navigate  ·  Enter Open  ·  Esc Close"),
                     )
                     .into_any_element(),
             )

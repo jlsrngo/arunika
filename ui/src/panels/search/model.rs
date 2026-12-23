@@ -45,6 +45,9 @@ pub struct SessionQuickEntry {
     pub id: String,
     pub title: SharedString,
     pub preview: SharedString,
+    pub folder: SharedString,
+    pub updated_ms: u64,
+    pub message_count: usize,
 }
 
 pub fn group_text_matches(matches: &[TextSearchMatch]) -> Vec<ContentMatchGroup> {
@@ -178,7 +181,7 @@ fn build_quick_entry(norm_path: String, is_recent: bool) -> QuickOpenEntry {
 
 pub fn filter_session_entries(query: &str, sessions: &[Value]) -> Vec<SessionQuickEntry> {
     let q = query.trim().to_lowercase();
-    sessions
+    let mut entries: Vec<SessionQuickEntry> = sessions
         .iter()
         .filter_map(|s| {
             let id = s.get("id")?.as_str()?.to_string();
@@ -193,9 +196,33 @@ pub fn filter_session_entries(query: &str, sessions: &[Value]) -> Vec<SessionQui
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let directory = s
+                .pointer("/location/directory")
+                .or_else(|| s.get("directory"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let folder = std::path::Path::new(directory)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|f| !f.is_empty())
+                .unwrap_or("")
+                .to_string();
+            let updated_ms = s
+                .pointer("/time/updated")
+                .or_else(|| s.pointer("/time/created"))
+                .and_then(|n| n.as_u64())
+                .unwrap_or(0);
+            let message_count = s
+                .get("messageCount")
+                .or_else(|| s.get("messagesCount"))
+                .and_then(|n| n.as_u64())
+                .map(|n| n as usize)
+                .unwrap_or(0);
             if !q.is_empty()
                 && !title.to_lowercase().contains(&q)
                 && !preview.to_lowercase().contains(&q)
+                && !folder.to_lowercase().contains(&q)
+                && !directory.to_lowercase().contains(&q)
             {
                 return None;
             }
@@ -203,7 +230,12 @@ pub fn filter_session_entries(query: &str, sessions: &[Value]) -> Vec<SessionQui
                 id,
                 title: title.into(),
                 preview: preview.into(),
+                folder: folder.into(),
+                updated_ms,
+                message_count,
             })
         })
-        .collect()
+        .collect();
+    entries.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+    entries
 }
