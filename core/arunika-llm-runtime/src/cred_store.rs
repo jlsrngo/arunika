@@ -356,7 +356,31 @@ fn save_store_to_path(path: &std::path::Path, store: &CredentialStore) {
     }
 
     if let Ok(raw) = serde_json::to_string_pretty(&Value::Object(root_map)) {
-        let _ = std::fs::write(path, raw);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        let tmp_name = format!(
+            ".{}.tmp.{}.{}",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("cred"),
+            std::process::id(),
+            now_ms()
+        );
+        let tmp_path = path.with_file_name(tmp_name);
+        if std::fs::write(&tmp_path, raw.as_bytes()).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
+            }
+            if std::fs::rename(&tmp_path, path).is_err() {
+                let _ = std::fs::remove_file(&tmp_path);
+            }
+        }
     }
 }
 
@@ -2074,7 +2098,21 @@ pub fn get_oauth_status(request_id: &str) -> Option<OauthResult> {
     m.lock().ok()?.get(request_id).cloned()
 }
 
+pub fn is_safe_browser_url(url: &str) -> bool {
+    if url.is_empty() || url.len() > 2048 {
+        return false;
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return false;
+    }
+    !url.chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '&' | '|' | '^' | '%' | '"' | '\'' | '`' | '<' | '>'))
+}
+
 pub fn open_browser_url(url: &str) {
+    if !is_safe_browser_url(url) {
+        return;
+    }
     #[cfg(windows)]
     {
         let _ = std::process::Command::new("rundll32.exe")
