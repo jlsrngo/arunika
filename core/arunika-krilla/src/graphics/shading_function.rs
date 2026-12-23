@@ -400,7 +400,7 @@ fn select_postscript_function(
     } else if properties.gradient_type == GradientType::Sweep {
         serialize_sweep_postscript(properties, chunk, sc, bump, use_opacities)
     } else {
-        todo!();
+        serialize_linear_postscript(properties, chunk, sc, use_opacities)
     }
 }
 

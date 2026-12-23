@@ -716,7 +716,7 @@ fn handle_u8_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, Bi
             deflate_encode(&buf)
         }
 
-        _ => unimplemented!(),
+        _ => deflate_encode(data),
     };
 
     let alpha_channel = if !alphas.is_empty() && alphas.iter().any(|v| *v != 255) {
@@ -755,7 +755,7 @@ fn handle_u16_image(data: &[u8], cs: ColorSpace) -> (Vec<u8>, Option<Vec<u8>>, B
             deflate_encode(&buf)
         }
 
-        _ => unimplemented!(),
+        _ => deflate_encode(data),
     };
 
     let encoded_mask = if !alphas.is_empty() {
