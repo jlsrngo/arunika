@@ -290,6 +290,9 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         None
     };
 
+    let verification = arunika_grid::verify_grid_model(&eng.model);
+    let compressed_map = arunika_grid::compress_sheet_for_llm(&eng.model, 12).to_compact_prompt();
+
     Ok(json!({
         "ok": true,
         "id": id,
@@ -299,6 +302,8 @@ fn execute_grid_ir_inner(workspace_dir: &str, arguments: &Value) -> Result<Value
         "requested_output_path": requested_output_path,
         "saved_as_copy": saved_as_copy,
         "warnings": active_warnings,
+        "verification": verification,
+        "compressed_map": compressed_map,
     }))
 }
 
@@ -467,6 +472,8 @@ mod tests {
         );
         assert_eq!(overwrite_save["ok"], true);
         assert_eq!(overwrite_save["saved_as_copy"], false);
+        assert_eq!(overwrite_save["verification"]["verdict"], "Yes");
+        assert!(overwrite_save["compressed_map"].as_str().is_some_and(|s| s.contains("Sheet:")));
         assert_ne!(std::fs::read(tmp.join("original.xlsx")).unwrap(), orig_bytes);
 
         let _ = std::fs::remove_dir_all(&tmp);
