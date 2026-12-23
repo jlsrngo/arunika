@@ -114,8 +114,8 @@ fn compile_styles(sheets: &[&GridModel]) -> CompiledStyles {
     let mut borders: Vec<Option<BorderKey>> = vec![None];
     let mut border_map: BTreeMap<BorderKey, usize> = BTreeMap::new();
 
-    let mut xfs: Vec<(u32, usize, usize, usize, Option<TextAlign>, bool, u8)> =
-        vec![(0, 0, 0, 0, None, false, 0)];
+    type XfKey = (u32, usize, usize, usize, Option<TextAlign>, bool, u8);
+    let mut xfs: Vec<XfKey> = vec![(0, 0, 0, 0, None, false, 0)];
     let mut xf_map: BTreeMap<CellStyle, usize> = BTreeMap::new();
     let mut cell_xf_per_sheet: Vec<BTreeMap<CellRef, usize>> = Vec::with_capacity(sheets.len());
 
@@ -1904,10 +1904,9 @@ fn parse_chart_xml(
         )
     } else if let Some(l) = extract_local_tag_inner(chart_xml, "lineChart") {
         (ChartType::Line, l)
-    } else if let Some(p) = extract_local_tag_inner(chart_xml, "pieChart") {
-        (ChartType::Pie, p)
     } else {
-        return None;
+        let p = extract_local_tag_inner(chart_xml, "pieChart")?;
+        (ChartType::Pie, p)
     };
 
     let val_range = extract_local_tag_inner(plot_body, "val")
@@ -2467,7 +2466,7 @@ fn parse_styles_xml(xml: &str, theme_palette: &[String; 12]) -> Vec<CellStyle> {
             let font_family = block.find("<name ").and_then(|pos| {
                 let tail = &block[pos..];
                 let end = tail.find('>')?;
-                extract_attr(&tail[..end], "val").map(|s| xml_unescape(s))
+                extract_attr(&tail[..end], "val").map(xml_unescape)
             });
             let font_size = block.find("<sz ").and_then(|pos| {
                 let tail = &block[pos..];

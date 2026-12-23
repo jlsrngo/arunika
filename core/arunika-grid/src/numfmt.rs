@@ -129,9 +129,7 @@ fn format_number_section(num: f64, raw_section: &str, explicit_neg_section: bool
     let is_percent = clean.contains('%');
     let mut scaled = if is_percent { num * 100.0 } else { num };
     let negative = scaled < 0.0;
-    if negative && (explicit_neg_section || clean.starts_with('(')) {
-        scaled = scaled.abs();
-    } else if negative {
+    if negative {
         scaled = scaled.abs();
     }
 
@@ -323,7 +321,7 @@ fn format_excel_datetime(serial: f64, clean: &str) -> String {
         if let Some(colon_idx) = out.find(':') {
             let after = &out[colon_idx + 1..];
             if let Some(replaced) = after.strip_prefix(&format!("{month:02}")) {
-                out = format!("{}:{}{}", &out[..colon_idx], format!("{min:02}"), replaced);
+                out = format!("{}:{min:02}{replaced}", &out[..colon_idx]);
             }
         }
     }

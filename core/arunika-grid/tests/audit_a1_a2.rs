@@ -93,7 +93,7 @@ fn a1_cross_sheet_chain_10000_small_stack() {
                     .formulas
                     .insert(CellRef::new(r, 0), format!("{prev_sheet}!A{}+1", r));
             }
-            let last_sheet = if (n - 1) % 2 == 0 { "S1" } else { "S2" };
+            let last_sheet = if (n - 1).is_multiple_of(2) { "S1" } else { "S2" };
             engine.switch_sheet(last_sheet).unwrap();
             engine.recalc_workbook();
             assert_eq!(

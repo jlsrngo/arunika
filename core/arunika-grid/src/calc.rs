@@ -352,7 +352,7 @@ impl CompiledCriteria {
             return match val {
                 GridValue::Number(n) => (*n - target_num).abs() < 1e-12,
                 GridValue::Text(t) => {
-                    t.trim().parse::<f64>().map_or(false, |n| (n - target_num).abs() < 1e-12)
+                    t.trim().parse::<f64>().is_ok_and(|n| (n - target_num).abs() < 1e-12)
                 }
                 GridValue::Empty => false,
                 GridValue::Bool(_) => false,
@@ -381,27 +381,27 @@ impl CompiledCriteria {
         match self {
             Self::NumGe(target) => match val {
                 GridValue::Number(n) => *n >= *target,
-                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n >= *target),
+                GridValue::Text(t) => t.trim().parse::<f64>().is_ok_and(|n| n >= *target),
                 _ => false,
             },
             Self::NumLe(target) => match val {
                 GridValue::Number(n) => *n <= *target,
-                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n <= *target),
+                GridValue::Text(t) => t.trim().parse::<f64>().is_ok_and(|n| n <= *target),
                 _ => false,
             },
             Self::NumGt(target) => match val {
                 GridValue::Number(n) => *n > *target,
-                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n > *target),
+                GridValue::Text(t) => t.trim().parse::<f64>().is_ok_and(|n| n > *target),
                 _ => false,
             },
             Self::NumLt(target) => match val {
                 GridValue::Number(n) => *n < *target,
-                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n < *target),
+                GridValue::Text(t) => t.trim().parse::<f64>().is_ok_and(|n| n < *target),
                 _ => false,
             },
             Self::NumEq(target) => match val {
                 GridValue::Number(n) => (*n - *target).abs() < 1e-12,
-                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| (n - *target).abs() < 1e-12),
+                GridValue::Text(t) => t.trim().parse::<f64>().is_ok_and(|n| (n - *target).abs() < 1e-12),
                 _ => false,
             },
             Self::NumNever => false,
@@ -426,7 +426,7 @@ fn collect_multi_criteria_indices(
     target_range: Option<&ArgVal>,
     pairs: &[ArgVal],
 ) -> Result<Vec<usize>, String> {
-    if pairs.len() < 2 || pairs.len() % 2 != 0 {
+    if pairs.len() < 2 || !pairs.len().is_multiple_of(2) {
         return Err("#VALUE!".to_string());
     }
     let expected_dims = target_range
@@ -1633,7 +1633,7 @@ impl<'a> Parser<'a> {
                 let Some(target_arg) = args.first() else {
                     return Err("#VALUE!".to_string());
                 };
-                if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+                if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
                     return Err("#VALUE!".to_string());
                 }
                 let matched = collect_multi_criteria_indices(Some(target_arg), &args[1..])?;
@@ -1779,7 +1779,7 @@ impl<'a> Parser<'a> {
                 let Some(sum_arg) = args.first() else {
                     return Err("#VALUE!".to_string());
                 };
-                if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+                if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
                     return Err("#VALUE!".to_string());
                 }
                 let matched = collect_multi_criteria_indices(Some(sum_arg), &args[1..])?;
@@ -1793,7 +1793,7 @@ impl<'a> Parser<'a> {
                 Ok(ArgVal::Scalar(GridValue::Number(neumaier_sum(&matched_nums))))
             }
             "COUNTIFS" => {
-                if args.len() < 2 || args.len() % 2 != 0 {
+                if args.len() < 2 || !args.len().is_multiple_of(2) {
                     return Err("#VALUE!".to_string());
                 }
                 let matched = collect_multi_criteria_indices(None, &args)?;
@@ -1829,7 +1829,7 @@ impl<'a> Parser<'a> {
                 let Some(avg_arg) = args.first() else {
                     return Err("#VALUE!".to_string());
                 };
-                if args.len() < 3 || (args.len() - 1) % 2 != 0 {
+                if args.len() < 3 || !(args.len() - 1).is_multiple_of(2) {
                     return Err("#VALUE!".to_string());
                 }
                 let matched = collect_multi_criteria_indices(Some(avg_arg), &args[1..])?;
@@ -1932,8 +1932,8 @@ impl<'a> Parser<'a> {
                 } else {
                     let target = to_num(&needle);
                     let mut best_col: Option<usize> = None;
-                    for c in 0..*cols {
-                        if to_num(&vals[c]) <= target {
+                    for (c, v) in vals.iter().take(*cols).enumerate() {
+                        if to_num(v) <= target {
                             best_col = Some(c);
                         }
                     }
@@ -2044,8 +2044,8 @@ impl<'a> Parser<'a> {
                     })
                 } else if by_col {
                     let mut keep_cols = Vec::new();
-                    for c in 0..acols {
-                        if to_bool(&ivals[c]) {
+                    for (c, iv) in ivals.iter().take(acols).enumerate() {
+                        if to_bool(iv) {
                             keep_cols.push(c);
                         }
                     }
@@ -2347,10 +2347,12 @@ pub(crate) fn collect_local_formula_deps(expr: &str, model: &GridModel) -> (Vec<
     (local_cells, local_ranges)
 }
 
+type QualifiedDeps = (Vec<(String, CellRef)>, Vec<(String, RangeRef)>);
+
 fn collect_formula_deps_qualified(
     expr: &str,
     model: &GridModel,
-) -> (Vec<(String, CellRef)>, Vec<(String, RangeRef)>) {
+) -> QualifiedDeps {
     let Ok(tokens) = tokenize(expr) else {
         return (Vec::new(), Vec::new());
     };
@@ -2505,7 +2507,9 @@ pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
     (order, cycles)
 }
 
-pub fn topo_sort_workbook(sheets: &[&GridModel]) -> (Vec<(usize, CellRef)>, Vec<(usize, CellRef)>) {
+pub type WorkbookTopo = (Vec<(usize, CellRef)>, Vec<(usize, CellRef)>);
+
+pub fn topo_sort_workbook(sheets: &[&GridModel]) -> WorkbookTopo {
     use std::collections::VecDeque;
 
     let mut sheet_idx_by_name: HashMap<String, usize> = HashMap::new();

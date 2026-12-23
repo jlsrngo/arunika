@@ -251,7 +251,7 @@ fn date_functions_excel_1900_system_and_xlsx_roundtrip() {
     assert_eq!(eval_str(&m, "EDATE(-1, 1)"), "#NUM!");
 
     let today_serial = eval_num(&m, "TODAY()");
-    assert!(today_serial >= 45000.0 && today_serial <= 60000.0, "today plausible: {today_serial}");
+    assert!((45000.0..=60000.0).contains(&today_serial), "today plausible: {today_serial}");
 
     let mut eng = GridEngine::new("Dates", 3, 2);
     eng.set_cell(CellRef::new(0, 0), GridValue::from_input("=DATE(2024,1,15)"));
