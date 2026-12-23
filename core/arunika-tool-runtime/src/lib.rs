@@ -359,21 +359,56 @@ fn detect_bash_external_paths(workspace_dir: &str, command: &str, workdir: Optio
             external.push(wd.trim().to_string());
         }
     }
-    for raw_tok in command.split_whitespace() {
-        let tok = raw_tok.trim_matches(|c| c == '"' || c == '\'' || c == ',' || c == ';');
+    let mut raw_tokens = Vec::new();
+    let mut cur = String::new();
+    for ch in command.chars() {
+        if ch.is_whitespace() || matches!(ch, '>' | '<' | '|' | '&' | ';' | '(' | ')' | ',') {
+            if !cur.is_empty() {
+                raw_tokens.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        raw_tokens.push(cur);
+    }
+
+    let mut candidates = Vec::new();
+    for raw in raw_tokens {
+        let trimmed = raw.trim_matches(|c| c == '"' || c == '\'');
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((_, val)) = trimmed.split_once('=') {
+            let v = val.trim_matches(|c| c == '"' || c == '\'');
+            if !v.is_empty() {
+                candidates.push(v.to_string());
+            }
+        }
+        candidates.push(trimmed.to_string());
+    }
+
+    for tok in candidates {
         if tok.is_empty() || tok.starts_with("http://") || tok.starts_with("https://") {
             continue;
         }
-        let looks_like_path = tok.contains("..")
+        let has_var = tok.contains("$env:")
+            || tok.starts_with('~')
+            || (tok.starts_with('$') && tok.len() > 1 && (tok.contains('/') || tok.contains('\\')))
+            || (tok.contains("${") && tok.contains('}'))
+            || (tok.starts_with('%') && tok.len() > 2 && tok[1..].contains('%'));
+        let is_unc = tok.starts_with(r"\\") || tok.starts_with("//");
+        let looks_like_path = has_var
+            || is_unc
+            || tok.contains("..")
             || tok.starts_with('/')
-            || tok.starts_with("~/")
-            || tok.starts_with("~\\")
             || (tok.len() >= 3
                 && tok.as_bytes()[0].is_ascii_alphabetic()
                 && tok.as_bytes()[1] == b':'
                 && (tok.as_bytes()[2] == b'\\' || tok.as_bytes()[2] == b'/'));
-        if looks_like_path && is_outside_workspace(workspace_dir, tok) {
-            external.push(tok.to_string());
+        if looks_like_path && (has_var || is_unc || is_outside_workspace(workspace_dir, &tok)) {
+            external.push(tok);
         }
     }
     external.sort();
