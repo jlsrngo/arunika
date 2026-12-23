@@ -2862,22 +2862,61 @@ impl Render for ChatPanel {
                             })
                             .child({
                                 let panel_entity = cx.entity();
+                                let inline_calc =
+                                    if self.calc_enabled && self.attached_files.is_empty() {
+                                        let txt = self.composer.read(cx).value();
+                                        try_eval_arithmetic(txt.trim())
+                                    } else {
+                                        None
+                                    };
                                 div()
                                     .debug_selector(|| "chat-composer-input".into())
+                                    .h_flex()
                                     .w_full()
                                     .min_w_0()
+                                    .items_center()
+                                    .gap_2()
                                     .child(
-                                        Textarea::new(&self.composer)
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .w_full()
-                                            .text_size(px(12.))
-                                            .on_paste(move |item, _, cx| {
-                                                panel_entity.update(cx, |p, cx| {
-                                                    p.handle_paste_item(item, cx)
-                                                })
-                                            }),
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                Textarea::new(&self.composer)
+                                                    .appearance(false)
+                                                    .bordered(false)
+                                                    .w_full()
+                                                    .text_size(px(12.))
+                                                    .on_paste(move |item, _, cx| {
+                                                        panel_entity.update(cx, |p, cx| {
+                                                            p.handle_paste_item(item, cx)
+                                                        })
+                                                    }),
+                                            ),
                                     )
+                                    .when_some(inline_calc, |d, result| {
+                                        let apply_res = result.clone();
+                                        d.child(
+                                            div()
+                                                .id("chat-calc-inline")
+                                                .flex_shrink_0()
+                                                .pr_1()
+                                                .text_size(px(12.))
+                                                .font_semibold()
+                                                .font_features(tabular_nums())
+                                                .text_color(cx.theme().muted_foreground)
+                                                .cursor_pointer()
+                                                .hover(|s| s.text_color(cx.theme().foreground))
+                                                .on_click(cx.listener(move |p, _, window, cx| {
+                                                    let val = apply_res.clone();
+                                                    p.composer.update(cx, |c, cx| {
+                                                        c.set_value(val, window, cx);
+                                                        c.focus(window, cx);
+                                                    });
+                                                    cx.notify();
+                                                }))
+                                                .child(format!("= {}", result)),
+                                        )
+                                    })
                             })
                             .child(
                                 div()
