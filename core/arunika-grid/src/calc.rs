@@ -251,20 +251,6 @@ fn values_equal(a: &GridValue, b: &GridValue) -> bool {
     }
 }
 
-fn has_unescaped_wildcard(pattern: &str) -> bool {
-    let mut chars = pattern.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '~' {
-            let _ = chars.next();
-            continue;
-        }
-        if ch == '*' || ch == '?' {
-            return true;
-        }
-    }
-    false
-}
-
 fn wildcard_match(text: &str, pattern: &str) -> bool {
     let t: Vec<char> = text.chars().flat_map(|c| c.to_lowercase()).collect();
     let mut p_tokens: Vec<(bool, char)> = Vec::new();
@@ -306,52 +292,6 @@ fn wildcard_match(text: &str, pattern: &str) -> bool {
         }
     }
     dp[m][n]
-}
-
-fn unescape_excel_pattern(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    let mut chars = pattern.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '~' {
-            if let Some(esc) = chars.next() {
-                out.push(esc);
-            } else {
-                out.push('~');
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-fn criteria_value_matches_pattern(val: &GridValue, pattern: &str) -> bool {
-    if has_unescaped_wildcard(pattern) {
-        return match val {
-            GridValue::Text(s) => wildcard_match(s, pattern),
-            _ => false,
-        };
-    }
-    let clean = unescape_excel_pattern(pattern);
-    if clean.is_empty() {
-        return match val {
-            GridValue::Empty => true,
-            GridValue::Text(s) => s.is_empty(),
-            _ => false,
-        };
-    }
-    let rhs = GridValue::from_input(&clean);
-    values_equal(val, &rhs)
-}
-
-fn criteria_numeric_cmp(val: &GridValue, rhs_str: &str, cmp: impl Fn(f64, f64) -> bool) -> bool {
-    let Ok(rhs_num) = rhs_str.trim().parse::<f64>() else {
-        return false;
-    };
-    match val {
-        GridValue::Number(n) => cmp(*n, rhs_num),
-        _ => false,
-    }
 }
 
 enum CompiledCriteria {
