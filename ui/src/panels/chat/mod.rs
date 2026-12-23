@@ -1665,7 +1665,7 @@ impl Render for ChatPanel {
                             .child({
                                 let entity = cx.entity().clone();
                                 Button::new("chat-session-menu")
-                                    .icon(IconName::Ellipsis)
+                                    .icon(AssetIcon::EllipsisVertical)
                                     .ghost()
                                     .xsmall()
                                     .tooltip(rust_i18n::t!("chat.session_options").to_string())
