@@ -157,6 +157,7 @@ pub fn register_shell_keybindings(cx: &mut App) {
 
 pub struct WorkstationShell {
     focus_handle: FocusHandle,
+    #[cfg_attr(any(not(feature = "engine"), feature = "no-engine"), allow(dead_code))]
     window_handle: gpui_kit::AnyWindowHandle,
     engine: EngineBridge,
     dock_area: Entity<DockArea>,

@@ -399,14 +399,6 @@ pub(crate) fn make_completion_response_with_reasoning(
     .into_response()
 }
 
-pub(crate) fn make_sse_response_from_result(
-    model: &str,
-    text: String,
-    tool_calls: Vec<Value>,
-) -> Response {
-    make_sse_response_with_reasoning(model, text, String::new(), tool_calls)
-}
-
 pub(crate) fn make_sse_response_with_reasoning(
     model: &str,
     text: String,
