@@ -7,7 +7,7 @@ use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::plot::shape::{Arc as RingArc, ArcData};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -411,6 +411,7 @@ pub struct ChatPanel {
     editing_title: bool,
     rename_input: Entity<InputState>,
     messages: Vec<ChatMessageView>,
+    hovered_msg_id: Option<String>,
     questions: Vec<PendingQuestionItem>,
     permissions: Vec<PendingPermissionItem>,
     queued_prompts: Vec<String>,
@@ -549,6 +550,7 @@ impl ChatPanel {
             editing_title: false,
             rename_input,
             messages: Vec::new(),
+            hovered_msg_id: None,
             questions: Vec::new(),
             permissions: Vec::new(),
             queued_prompts: Vec::new(),
@@ -637,6 +639,84 @@ impl ChatPanel {
             if !matches!(res, Ok(Some(_))) {
                 let _ = this.update(cx, |panel, cx| {
                     panel.active_title = prev_title;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn undo_user_message(
+        &mut self,
+        msg_id: String,
+        content: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if msg_id.trim().is_empty() {
+            return;
+        }
+        let Some(sid) = self.active_session_id.clone() else {
+            return;
+        };
+        let Some(idx) = self.messages.iter().position(|m| m.id == msg_id) else {
+            return;
+        };
+        let prev_messages = self.messages.clone();
+        self.messages.truncate(idx);
+        self.hovered_msg_id = None;
+        self.mention_query = None;
+        self.slash_query = None;
+        self.popup_selected_index = 0;
+        self.composer.update(cx, |input, cx| {
+            input.set_value(content.to_string(), window, cx);
+            input.focus(window, cx);
+        });
+        cx.emit(ChatPanelEvent::MessagesUpdated);
+        cx.notify();
+        let eng = self.engine.clone();
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().revert_session(&sid, &msg_id));
+        cx.spawn(async move |this, cx| {
+            let res = rx.await;
+            if !matches!(res, Ok(Some(_))) {
+                let _ = this.update(cx, |panel, cx| {
+                    panel.messages = prev_messages;
+                    cx.emit(ChatPanelEvent::MessagesUpdated);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn delete_user_message(&mut self, msg_id: String, cx: &mut Context<Self>) {
+        if msg_id.trim().is_empty() {
+            return;
+        }
+        let Some(sid) = self.active_session_id.clone() else {
+            return;
+        };
+        let prev_messages = self.messages.clone();
+        let before = self.messages.len();
+        self.messages.retain(|m| m.id != msg_id);
+        if self.messages.len() == before {
+            return;
+        }
+        self.hovered_msg_id = None;
+        cx.emit(ChatPanelEvent::MessagesUpdated);
+        cx.notify();
+        let eng = self.engine.clone();
+        let rx = self
+            .engine
+            .spawn_blocking(move || eng.engine().delete_message(&sid, &msg_id));
+        cx.spawn(async move |this, cx| {
+            let res = rx.await;
+            if !matches!(res, Ok(Some(_))) {
+                let _ = this.update(cx, |panel, cx| {
+                    panel.messages = prev_messages;
+                    cx.emit(ChatPanelEvent::MessagesUpdated);
                     cx.notify();
                 });
             }
@@ -992,6 +1072,16 @@ impl ChatPanel {
                     let trimmed = title.trim();
                     if !trimmed.is_empty() {
                         self.active_title = trimmed.to_string().into();
+                        cx.notify();
+                    }
+                }
+            }
+            "session.message.deleted" => {
+                if let Some(mid) = props.get("messageID").and_then(|v| v.as_str()) {
+                    let before = self.messages.len();
+                    self.messages.retain(|m| m.id != mid);
+                    if self.messages.len() != before {
+                        cx.emit(ChatPanelEvent::MessagesUpdated);
                         cx.notify();
                     }
                 }
@@ -1883,9 +1973,21 @@ impl Render for ChatPanel {
                         } else {
                             None
                         };
-                        let show_footer =
-                            msg.time_label.is_some() || duration_label.is_some() || !copy_text.is_empty();
-                        div()
+                        let show_footer = is_user
+                            || msg.time_label.is_some()
+                            || duration_label.is_some()
+                            || !copy_text.is_empty();
+                        let msg_id = msg.id.clone();
+                        let is_hovered =
+                            is_user && self.hovered_msg_id.as_deref() == Some(msg_id.as_str());
+                        let menu_panel = cx.entity().clone();
+                        let hover_msg_id = msg_id.clone();
+                        let ctx_msg_id = msg_id.clone();
+                        let ctx_undo_text = display_text.clone();
+                        let dd_msg_id = msg_id.clone();
+                        let dd_undo_text = display_text.clone();
+                        let dd_panel = cx.entity().clone();
+                        let row = div()
                             .id(("chat-msg", ix))
                             .v_flex()
                             .w_full()
@@ -1893,7 +1995,26 @@ impl Render for ChatPanel {
                             .gap_1()
                             .border_b_1()
                             .border_color(cx.theme().border)
-                            .when(is_user, |d| d.items_end())
+                            .when(is_user, |d| {
+                                d.items_end().on_hover(cx.listener(
+                                    move |panel, hovered: &bool, _, cx| {
+                                        if *hovered {
+                                            if panel.hovered_msg_id.as_deref()
+                                                != Some(hover_msg_id.as_str())
+                                            {
+                                                panel.hovered_msg_id =
+                                                    Some(hover_msg_id.clone());
+                                                cx.notify();
+                                            }
+                                        } else if panel.hovered_msg_id.as_deref()
+                                            == Some(hover_msg_id.as_str())
+                                        {
+                                            panel.hovered_msg_id = None;
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                            })
                             .when(!is_user, |d| d.items_start())
                             .when(!display_text.is_empty(), |d| {
                                 if !is_user && !is_error {
@@ -2145,9 +2266,115 @@ impl Render for ChatPanel {
                                                         );
                                                     }),
                                             )
+                                        })
+                                        .when(is_user, |f| {
+                                            f.child(
+                                                div()
+                                                    .opacity(if is_hovered { 1.0 } else { 0.0 })
+                                                    .child(
+                                                        Button::new(("chat-user-msg-menu", ix))
+                                                            .icon(AssetIcon::EllipsisVertical)
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .tooltip(
+                                                                rust_i18n::t!("chat.message_options")
+                                                                    .to_string(),
+                                                            )
+                                                            .dropdown_menu(move |menu, _, _| {
+                                                                let p_undo = dd_panel.clone();
+                                                                let p_del = dd_panel.clone();
+                                                                let id_undo = dd_msg_id.clone();
+                                                                let id_del = dd_msg_id.clone();
+                                                                let txt_undo = dd_undo_text.clone();
+                                                                menu.item(
+                                                                    PopupMenuItem::new(
+                                                                        rust_i18n::t!(
+                                                                            "chat.undo_message"
+                                                                        )
+                                                                        .to_string(),
+                                                                    )
+                                                                    .icon(AssetIcon::Undo2)
+                                                                    .on_click(
+                                                                        move |_, window, cx| {
+                                                                            p_undo.update(
+                                                                                cx,
+                                                                                |panel, cx| {
+                                                                                    panel.undo_user_message(
+                                                                                        id_undo.clone(),
+                                                                                        txt_undo.clone(),
+                                                                                        window,
+                                                                                        cx,
+                                                                                    );
+                                                                                },
+                                                                            );
+                                                                        },
+                                                                    ),
+                                                                )
+                                                                .item(
+                                                                    PopupMenuItem::new(
+                                                                        rust_i18n::t!(
+                                                                            "chat.delete_message"
+                                                                        )
+                                                                        .to_string(),
+                                                                    )
+                                                                    .icon(AssetIcon::Trash)
+                                                                    .on_click(move |_, _, cx| {
+                                                                        p_del.update(
+                                                                            cx,
+                                                                            |panel, cx| {
+                                                                                panel.delete_user_message(
+                                                                                    id_del.clone(),
+                                                                                    cx,
+                                                                                );
+                                                                            },
+                                                                        );
+                                                                    }),
+                                                                )
+                                                            }),
+                                                    ),
+                                            )
                                         }),
                                 )
+                            });
+                        if is_user {
+                            row.context_menu(move |menu, _, _| {
+                                let p_undo = menu_panel.clone();
+                                let p_del = menu_panel.clone();
+                                let id_undo = ctx_msg_id.clone();
+                                let id_del = ctx_msg_id.clone();
+                                let txt_undo = ctx_undo_text.clone();
+                                menu.item(
+                                    PopupMenuItem::new(
+                                        rust_i18n::t!("chat.undo_message").to_string(),
+                                    )
+                                    .icon(AssetIcon::Undo2)
+                                    .on_click(move |_, window, cx| {
+                                        p_undo.update(cx, |panel, cx| {
+                                            panel.undo_user_message(
+                                                id_undo.clone(),
+                                                txt_undo.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(
+                                        rust_i18n::t!("chat.delete_message").to_string(),
+                                    )
+                                    .icon(AssetIcon::Trash)
+                                    .on_click(move |_, _, cx| {
+                                        p_del.update(cx, |panel, cx| {
+                                            panel.delete_user_message(id_del.clone(), cx);
+                                        });
+                                    }),
+                                )
                             })
+                            .into_any_element()
+                        } else {
+                            row.into_any_element()
+                        }
                     }))
                     .when(self.is_streaming || self.is_compacting, |this| {
                         let elapsed = self.stream_elapsed_secs;

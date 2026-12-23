@@ -23,7 +23,7 @@ use axum::{
     extract::{Path as AxumPath, Query},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
@@ -76,6 +76,14 @@ pub fn router() -> Router {
         .route("/session/:id/revert", post(handle_revert))
         .route("/api/session/:id/unrevert", post(handle_unrevert))
         .route("/session/:id/unrevert", post(handle_unrevert))
+        .route(
+            "/api/session/:id/message/:message_id",
+            delete(handle_delete_message),
+        )
+        .route(
+            "/session/:id/message/:message_id",
+            delete(handle_delete_message),
+        )
         .route("/api/session/:id/canvases", get(handle_session_canvases))
         .route("/session/:id/canvases", get(handle_session_canvases))
         .route(
@@ -528,6 +536,58 @@ async fn handle_unrevert(
     match updated {
         Some(sess) => Json(sess).into_response(),
         None => (StatusCode::NOT_FOUND, Json(json!({ "error": "Session not found" }))).into_response(),
+    }
+}
+
+async fn handle_delete_message(
+    rt: Option<Extension<Arc<crate::EngineRuntime>>>,
+    AxumPath((id, message_id)): AxumPath<(String, String)>,
+) -> Response {
+    if message_id.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "message_id is required" })),
+        )
+            .into_response();
+    }
+    let state = match rt {
+        Some(Extension(ref r)) => r.session_state.as_ref(),
+        None => EngineSessionState::shared(),
+    };
+    let updated = state.with_store(|store| {
+        let msgs = store.messages.get_mut(&id)?;
+        let before = msgs.len();
+        msgs.retain(|m| m.pointer("/info/id").and_then(|v| v.as_str()) != Some(&message_id));
+        if msgs.len() == before {
+            return None;
+        }
+        let sess = store.sessions.get_mut(&id)?;
+        sess["time"]["updated"] = json!(now_ms());
+        let cloned = sess.clone();
+        state.save_store(store);
+        Some(cloned)
+    });
+    match updated {
+        Some(sess) => {
+            let dir = sess
+                .get("directory")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let payload = json!({
+                "sessionID": id,
+                "messageID": message_id,
+            });
+            match rt {
+                Some(Extension(ref r)) => r.events.emit(dir, "session.message.deleted", payload),
+                None => emit_event(dir, "session.message.deleted", payload),
+            }
+            Json(sess).into_response()
+        }
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Message not found" })),
+        )
+            .into_response(),
     }
 }
 

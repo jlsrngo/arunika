@@ -249,6 +249,9 @@ impl EngineRuntime {
     pub fn unrevert_session(&self, id: &str) -> Option<Value> {
         Some(json!({ "id": id }))
     }
+    pub fn delete_message(&self, id: &str, _message_id: &str) -> Option<Value> {
+        Some(json!({ "id": id }))
+    }
     pub fn get_session_todos(&self, _id: &str) -> Vec<Value> {
         Vec::new()
     }

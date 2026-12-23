@@ -390,6 +390,39 @@ impl EngineRuntime {
         })
     }
 
+    pub fn delete_message(&self, session_id: &str, message_id: &str) -> Option<Value> {
+        if message_id.trim().is_empty() {
+            return None;
+        }
+        let updated = self.session_state.with_store(|store| {
+            let msgs = store.messages.get_mut(session_id)?;
+            let before = msgs.len();
+            msgs.retain(|m| m.pointer("/info/id").and_then(|v| v.as_str()) != Some(message_id));
+            if msgs.len() == before {
+                return None;
+            }
+            let sess = store.sessions.get_mut(session_id)?;
+            sess["time"]["updated"] = json!(now_ms());
+            let cloned = sess.clone();
+            self.session_state.save_store(store);
+            Some(cloned)
+        })?;
+        let dir = updated
+            .get("directory")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        self.events.emit(
+            &dir,
+            "session.message.deleted",
+            json!({
+                "sessionID": session_id,
+                "messageID": message_id,
+            }),
+        );
+        Some(updated)
+    }
+
     pub fn list_session_children(&self, session_id: &str) -> Vec<Value> {
         self.session_state.with_store(|store| {
             let mut items: Vec<Value> = store

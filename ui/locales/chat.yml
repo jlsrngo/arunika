@@ -78,6 +78,15 @@ chat:
   copy:
     en: Copy
     id: Salin
+  message_options:
+    en: Message options
+    id: Opsi pesan
+  undo_message:
+    en: Undo
+    id: Urungkan
+  delete_message:
+    en: Delete
+    id: Hapus
   dismiss:
     en: Dismiss
     id: Abaikan
