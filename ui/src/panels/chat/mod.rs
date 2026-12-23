@@ -1395,6 +1395,26 @@ impl ChatPanel {
         let slash_matches = self.current_slash_matches();
         let total = mention_matches.len() + slash_matches.len();
         if total == 0 {
+            if self.calc_enabled && self.attached_files.is_empty() {
+                let key = ks.key.to_ascii_lowercase();
+                let is_eq = key == "=" || ks.key_char.as_deref() == Some("=");
+                let is_eval_key =
+                    is_eq || (!ks.modifiers.shift && (key == "enter" || key == "tab"));
+                if is_eval_key {
+                    let txt = self.composer.read(cx).value().to_string();
+                    if let Some(result) = try_eval_arithmetic(&txt) {
+                        self.composer.update(cx, |c, cx| {
+                            c.set_value(result, window, cx);
+                            c.focus(window, cx);
+                        });
+                        self.mention_query = None;
+                        self.slash_query = None;
+                        self.popup_selected_index = 0;
+                        cx.notify();
+                        return true;
+                    }
+                }
+            }
             return false;
         }
         match ks.key.to_ascii_lowercase().as_str() {

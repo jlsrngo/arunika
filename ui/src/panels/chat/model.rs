@@ -9,7 +9,9 @@ pub fn should_show_scroll_to_bottom(offset_y: f32, max_offset_y: f32) -> bool {
 }
 
 pub fn try_eval_arithmetic(input: &str) -> Option<String> {
-    let bytes = input.trim().as_bytes();
+    let trimmed = input.trim();
+    let expr = trimmed.strip_suffix('=').unwrap_or(trimmed).trim();
+    let bytes = expr.as_bytes();
     if bytes.is_empty() || bytes.len() > 200 {
         return None;
     }
@@ -901,6 +903,8 @@ mod tests {
     #[test]
     fn try_eval_arithmetic_basic_ops() {
         assert_eq!(try_eval_arithmetic("1+1"), Some("2".to_string()));
+        assert_eq!(try_eval_arithmetic("150+20"), Some("170".to_string()));
+        assert_eq!(try_eval_arithmetic("150+20="), Some("170".to_string()));
         assert_eq!(try_eval_arithmetic("5 - 3"), Some("2".to_string()));
         assert_eq!(try_eval_arithmetic("4*7"), Some("28".to_string()));
         assert_eq!(try_eval_arithmetic("10 / 2"), Some("5".to_string()));
