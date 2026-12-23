@@ -341,6 +341,68 @@ impl RenderOnce for DotRingLoader {
     }
 }
 
+fn shimmer_char_color(base: Hsla, shine: Hsla, pos: f32, delta: f32) -> Hsla {
+    let center = -0.35 + delta * 1.7;
+    let dist = (pos - center).abs();
+    let raw = (1.0 - dist / 0.28).clamp(0.0, 1.0);
+    let k = raw * raw * (3.0 - 2.0 * raw);
+    Hsla {
+        h: base.h + (shine.h - base.h) * k,
+        s: base.s + (shine.s - base.s) * k,
+        l: base.l + (shine.l - base.l) * k,
+        a: base.a + (shine.a - base.a) * k,
+    }
+}
+
+#[derive(IntoElement)]
+struct ShimmerText {
+    id: ElementId,
+    text: SharedString,
+    base_color: Hsla,
+    shine_color: Hsla,
+}
+
+impl ShimmerText {
+    fn new(id: impl Into<ElementId>, text: SharedString, base_color: Hsla, shine_color: Hsla) -> Self {
+        Self {
+            id: id.into(),
+            text,
+            base_color,
+            shine_color,
+        }
+    }
+}
+
+impl RenderOnce for ShimmerText {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let chars: Vec<char> = self.text.chars().collect();
+        let len = chars.len().max(1);
+        let base = self.base_color;
+        let shine = self.shine_color;
+        div()
+            .h_flex()
+            .items_center()
+            .flex_shrink_0()
+            .with_animation(
+                self.id,
+                Animation::new(std::time::Duration::from_millis(1600)).repeat(),
+                move |this, delta| {
+                    this.children(chars.iter().enumerate().map(|(i, ch)| {
+                        let pos = if len <= 1 {
+                            0.5
+                        } else {
+                            i as f32 / (len - 1) as f32
+                        };
+                        let color = shimmer_char_color(base, shine, pos, delta);
+                        let mut s = String::with_capacity(ch.len_utf8().max(2));
+                        s.push(if *ch == ' ' { '\u{00A0}' } else { *ch });
+                        div().text_color(color).child(s)
+                    }))
+                },
+            )
+    }
+}
+
 pub struct ChatPanel {
     engine: EngineBridge,
     workspace_root: Option<String>,
@@ -2116,11 +2178,12 @@ impl Render for ChatPanel {
                                     cx.theme().foreground,
                                     16.,
                                 ))
-                                .child(
-                                    div()
-                                        .text_color(cx.theme().foreground)
-                                        .child(status_label),
-                                )
+                                .child(ShimmerText::new(
+                                    "chat-thinking-shimmer",
+                                    status_label,
+                                    cx.theme().muted_foreground,
+                                    cx.theme().foreground,
+                                ))
                                 .when_some(elapsed_text, |d, t| {
                                     d.child(
                                         div()
