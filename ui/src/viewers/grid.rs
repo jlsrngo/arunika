@@ -161,6 +161,10 @@ impl GridViewer {
         }
     }
 
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
         if self.file_path.is_empty() {
             return;
@@ -178,11 +182,11 @@ impl GridViewer {
                     v.edit_cell = None;
                     match res {
                         Ok(wb) => {
+                            let keep_sheet = v.active_sheet.min(wb.sheets.len().saturating_sub(1));
                             v.sheets = wb.sheets;
                             v.warnings = wb.warnings;
                             v.workbook = Some(wb.engine);
-                            v.active_sheet = 0;
-                            v.selected_cell = None;
+                            v.active_sheet = keep_sheet;
                             v.error_msg = None;
                         }
                         Err(e) => {

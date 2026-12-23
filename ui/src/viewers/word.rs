@@ -112,6 +112,10 @@ impl WordViewer {
         }
     }
 
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
         if self.file_path.is_empty() {
             return;

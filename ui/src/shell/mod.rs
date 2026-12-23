@@ -157,6 +157,7 @@ pub fn register_shell_keybindings(cx: &mut App) {
 
 pub struct WorkstationShell {
     focus_handle: FocusHandle,
+    window_handle: gpui_kit::AnyWindowHandle,
     engine: EngineBridge,
     dock_area: Entity<DockArea>,
     explorer: Entity<ExplorerPanel>,
@@ -523,6 +524,7 @@ impl WorkstationShell {
 
         let mut shell = Self {
             focus_handle: cx.focus_handle(),
+            window_handle: window.window_handle(),
             engine,
             dock_area,
             explorer,
@@ -842,6 +844,25 @@ impl WorkstationShell {
                                     if evt_owned == "file.edited" {
                                         shell.explorer.update(cx, |exp, cx| exp.refresh(cx));
                                         shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
+                                        let mut changed_paths = Vec::new();
+                                        if let Some(p) = evt_props
+                                            .get("file")
+                                            .or_else(|| evt_props.get("path"))
+                                            .and_then(|v| v.as_str())
+                                        {
+                                            changed_paths.push(p.to_string());
+                                        }
+                                        if let Some(arr) = evt_props.get("files").and_then(|v| v.as_array()) {
+                                            for item in arr {
+                                                if let Some(p) = item.as_str() {
+                                                    changed_paths.push(p.to_string());
+                                                }
+                                            }
+                                        }
+                                        let win_handle = shell.window_handle;
+                                        shell.center_panel.update(cx, |cp, cx| {
+                                            cp.reload_open_files(&changed_paths, Some(win_handle), cx);
+                                        });
                                     }
                                     if evt_owned == "open_document_app" {
                                         shell.explorer.update(cx, |exp, cx| exp.refresh(cx));

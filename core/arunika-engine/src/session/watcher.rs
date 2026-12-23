@@ -207,7 +207,7 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
     let current_files = list_candidate_files(workspace_dir);
 
     let mut newly_detected: Vec<DetectedDocument> = Vec::new();
-    let mut modified_existing = false;
+    let mut modified_paths: Vec<String> = Vec::new();
     let mut pending_list: Vec<DetectedDocument> = Vec::new();
 
     if let Ok(mut reg) = registry().lock() {
@@ -236,7 +236,7 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
                     newly_detected.push(doc);
                 } else if entry.file_fingerprints.get(name).copied() != Some(fp) {
                     entry.file_fingerprints.insert(name.clone(), fp);
-                    modified_existing = true;
+                    modified_paths.push(full_path.replace('\\', "/"));
                 }
             }
         }
@@ -258,7 +258,18 @@ pub fn scan_workspace_directory(workspace_dir: &str, detect_all_on_first_scan: b
             }),
         );
         schedule_graph_refresh_debounced(&norm_dir);
-    } else if modified_existing {
+    }
+    if !modified_paths.is_empty() {
+        emit_event(
+            &norm_dir,
+            "file.edited",
+            json!({
+                "directory": norm_dir,
+                "files": modified_paths,
+                "origin": "watcher",
+                "timestamp": now_ms(),
+            }),
+        );
         schedule_graph_refresh_debounced(&norm_dir);
     }
 

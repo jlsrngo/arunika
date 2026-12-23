@@ -136,6 +136,135 @@ impl CenterPanel {
         self.tabs.iter().find(|t| t.id == id)
     }
 
+    pub fn reload_open_files(
+        &mut self,
+        changed_paths: &[String],
+        window_handle: Option<gpui_kit::AnyWindowHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        let targets: Vec<String> = changed_paths
+            .iter()
+            .map(|p| normalize_diff_path(p).to_ascii_lowercase())
+            .filter(|p| !p.is_empty())
+            .collect();
+        let ws_root = self.workspace_root.clone();
+
+        for tab in &self.tabs {
+            let Some(tab_path) = tab.path.as_deref() else {
+                continue;
+            };
+            if matches!(tab.kind, TabKind::Diff | TabKind::Canvas) {
+                continue;
+            }
+            let norm_tab = normalize_diff_path(tab_path).to_ascii_lowercase();
+            let norm_abs = normalize_diff_path(&self.resolve_abs_path(tab_path)).to_ascii_lowercase();
+            let matches = targets.is_empty()
+                || targets.iter().any(|t| {
+                    *t == norm_tab
+                        || *t == norm_abs
+                        || t.ends_with(&format!("/{}", norm_tab))
+                        || norm_abs.ends_with(&format!("/{}", t))
+                });
+            if !matches {
+                continue;
+            }
+            match tab.kind {
+                TabKind::Grid => {
+                    if let Some(gv) = self.grid_viewers.get(&tab.id).cloned() {
+                        if !gv.read(cx).is_dirty() {
+                            gv.update(cx, |v, cx| v.reload(cx));
+                        }
+                    }
+                }
+                TabKind::Word => {
+                    if let Some(wv) = self.word_viewers.get(&tab.id).cloned() {
+                        if !wv.read(cx).is_dirty() {
+                            wv.update(cx, |v, cx| v.reload(cx));
+                        }
+                    }
+                }
+                TabKind::Deck => {
+                    if let Some(dv) = self.deck_viewers.get(&tab.id).cloned() {
+                        dv.update(cx, |v, cx| v.reload(cx));
+                    }
+                }
+                TabKind::Pdf => {
+                    if let Some(pv) = self.pdf_viewers.get(&tab.id).cloned() {
+                        pv.update(cx, |v, cx| v.reload(cx));
+                    }
+                }
+                TabKind::File if !tab.dirty => {
+                    let Some(win_handle) = window_handle else {
+                        continue;
+                    };
+                    let eng = self.engine.clone();
+                    let ws = ws_root.clone();
+                    let read_path = tab_path.to_string();
+                    let tab_id_bg = tab.id.clone();
+                    let rx = self.engine.spawn_blocking(move || {
+                        let base = ws
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| {
+                                PathBuf::from(&read_path)
+                                    .parent()
+                                    .unwrap_or(PathBuf::from(".").as_path())
+                                    .to_path_buf()
+                            });
+                        eng.engine().read_file(&base, &read_path)
+                    });
+                    cx.spawn(async move |this, cx| {
+                        if let Ok(Ok(payload)) = rx.await {
+                            if payload.get("type").and_then(|v| v.as_str()) == Some("binary") {
+                                return;
+                            }
+                            let text = payload
+                                .get("content")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            _ = cx.update_window(win_handle, |_, window, app| {
+                                _ = this.update(app, |panel, cx| {
+                                    let changed = {
+                                        let Some(tab) =
+                                            panel.tabs.iter_mut().find(|t| t.id == tab_id_bg)
+                                        else {
+                                            return;
+                                        };
+                                        if tab.dirty || tab.original_content == text {
+                                            false
+                                        } else {
+                                            tab.content = text.clone();
+                                            tab.original_content = text.clone();
+                                            tab.line_count = text.lines().count().max(1);
+                                            true
+                                        }
+                                    };
+                                    if changed {
+                                        if let Some(ed) =
+                                            panel.editor_states.get(&tab_id_bg).cloned()
+                                        {
+                                            ed.update(cx, |st, cx| {
+                                                let prev_range = st.selected_range();
+                                                let len = text.len();
+                                                st.set_value(text, window, cx);
+                                                let s = prev_range.start.min(len);
+                                                let e = prev_range.end.min(len);
+                                                st.set_selected_range(s..e, cx);
+                                            });
+                                        }
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    })
+                    .detach();
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn open_file(
         &mut self,
         path: String,
