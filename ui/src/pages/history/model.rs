@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistorySessionItem {
@@ -29,39 +29,47 @@ impl HistoryFilterTab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum HistoryDateFilter {
-    #[default]
-    All,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryDateGroup {
     Today,
     Yesterday,
     EarlierThisWeek,
-    EarlierThisMonth,
-    Older,
+    LastWeek,
+    LastMonth,
+    ALongTimeAgo,
 }
 
-impl HistoryDateFilter {
-    pub const ALL_OPTIONS: [HistoryDateFilter; 6] = [
-        HistoryDateFilter::All,
-        HistoryDateFilter::Today,
-        HistoryDateFilter::Yesterday,
-        HistoryDateFilter::EarlierThisWeek,
-        HistoryDateFilter::EarlierThisMonth,
-        HistoryDateFilter::Older,
+impl HistoryDateGroup {
+    pub const ORDER: [HistoryDateGroup; 6] = [
+        HistoryDateGroup::Today,
+        HistoryDateGroup::Yesterday,
+        HistoryDateGroup::EarlierThisWeek,
+        HistoryDateGroup::LastWeek,
+        HistoryDateGroup::LastMonth,
+        HistoryDateGroup::ALongTimeAgo,
     ];
 
     pub fn label(self) -> String {
         match self {
-            HistoryDateFilter::All => rust_i18n::t!("history.date_all").to_string(),
-            HistoryDateFilter::Today => rust_i18n::t!("history.date_today").to_string(),
-            HistoryDateFilter::Yesterday => rust_i18n::t!("history.date_yesterday").to_string(),
-            HistoryDateFilter::EarlierThisWeek => {
+            HistoryDateGroup::Today => rust_i18n::t!("history.date_today").to_string(),
+            HistoryDateGroup::Yesterday => rust_i18n::t!("history.date_yesterday").to_string(),
+            HistoryDateGroup::EarlierThisWeek => {
                 rust_i18n::t!("history.date_this_week").to_string()
             }
-            HistoryDateFilter::EarlierThisMonth => {
-                rust_i18n::t!("history.date_this_month").to_string()
-            }
-            HistoryDateFilter::Older => rust_i18n::t!("history.date_older").to_string(),
+            HistoryDateGroup::LastWeek => rust_i18n::t!("history.date_last_week").to_string(),
+            HistoryDateGroup::LastMonth => rust_i18n::t!("history.date_last_month").to_string(),
+            HistoryDateGroup::ALongTimeAgo => rust_i18n::t!("history.date_long_ago").to_string(),
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            HistoryDateGroup::Today => 0,
+            HistoryDateGroup::Yesterday => 1,
+            HistoryDateGroup::EarlierThisWeek => 2,
+            HistoryDateGroup::LastWeek => 3,
+            HistoryDateGroup::LastMonth => 4,
+            HistoryDateGroup::ALongTimeAgo => 5,
         }
     }
 }
@@ -73,38 +81,29 @@ pub fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn civil_year_month(days: i64) -> (i64, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    (year, m as u32)
-}
-
-pub fn classify_date_bucket(updated_ms: u64, now_ms: u64) -> HistoryDateFilter {
+pub fn classify_date_group(updated_ms: u64, now_ms: u64) -> HistoryDateGroup {
     const MS_PER_DAY: u64 = 86_400_000;
-    let item_day = (updated_ms / MS_PER_DAY) as i64;
-    let today_day = (now_ms / MS_PER_DAY) as i64;
-    if item_day >= today_day {
-        return HistoryDateFilter::Today;
+    let today_start = (now_ms / MS_PER_DAY) * MS_PER_DAY;
+    let yesterday_start = today_start.saturating_sub(MS_PER_DAY);
+    let earlier_this_week_start = today_start.saturating_sub(6 * MS_PER_DAY);
+    let last_week_start = today_start.saturating_sub(13 * MS_PER_DAY);
+    let last_month_start = today_start.saturating_sub(30 * MS_PER_DAY);
+
+    if updated_ms == 0 {
+        HistoryDateGroup::ALongTimeAgo
+    } else if updated_ms >= today_start {
+        HistoryDateGroup::Today
+    } else if updated_ms >= yesterday_start {
+        HistoryDateGroup::Yesterday
+    } else if updated_ms >= earlier_this_week_start {
+        HistoryDateGroup::EarlierThisWeek
+    } else if updated_ms >= last_week_start {
+        HistoryDateGroup::LastWeek
+    } else if updated_ms >= last_month_start {
+        HistoryDateGroup::LastMonth
+    } else {
+        HistoryDateGroup::ALongTimeAgo
     }
-    if item_day + 1 == today_day {
-        return HistoryDateFilter::Yesterday;
-    }
-    let weekday_mon0 = (today_day + 3).rem_euclid(7);
-    let week_start = today_day - weekday_mon0;
-    if item_day >= week_start {
-        return HistoryDateFilter::EarlierThisWeek;
-    }
-    if civil_year_month(item_day) == civil_year_month(today_day) {
-        return HistoryDateFilter::EarlierThisMonth;
-    }
-    HistoryDateFilter::Older
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,52 +176,53 @@ pub fn filter_and_group_sessions(
     tab: HistoryFilterTab,
     collapsed: &HashSet<String>,
 ) -> Vec<HistoryFlatRow> {
-    filter_and_group_sessions_with_date(
-        sessions,
-        query,
-        tab,
-        HistoryDateFilter::All,
-        now_unix_ms(),
-        collapsed,
-    )
+    filter_and_group_sessions_at(sessions, query, tab, now_unix_ms(), collapsed)
 }
 
-pub fn filter_and_group_sessions_with_date(
+pub fn filter_and_group_sessions_at(
     sessions: &[HistorySessionItem],
     query: &str,
     tab: HistoryFilterTab,
-    date_filter: HistoryDateFilter,
     now_ms: u64,
     collapsed: &HashSet<String>,
 ) -> Vec<HistoryFlatRow> {
     let q = query.trim().to_lowercase();
-    let mut grouped: BTreeMap<String, Vec<HistorySessionItem>> = BTreeMap::new();
-    for s in sessions {
-        let tab_ok = match tab {
-            HistoryFilterTab::All => true,
-            HistoryFilterTab::Active => s.message_count > 0,
-            HistoryFilterTab::Empty => s.message_count == 0,
-        };
-        if !tab_ok {
-            continue;
-        }
-        if date_filter != HistoryDateFilter::All
-            && classify_date_bucket(s.updated_ms, now_ms) != date_filter
-        {
-            continue;
-        }
-        if !q.is_empty()
-            && !s.title.to_lowercase().contains(&q)
-            && !s.directory.to_lowercase().contains(&q)
-            && !s.id.to_lowercase().contains(&q)
-        {
-            continue;
-        }
-        grouped.entry(s.group_label.clone()).or_default().push(s.clone());
+    let mut filtered: Vec<&HistorySessionItem> = sessions
+        .iter()
+        .filter(|s| {
+            let tab_ok = match tab {
+                HistoryFilterTab::All => true,
+                HistoryFilterTab::Active => s.message_count > 0,
+                HistoryFilterTab::Empty => s.message_count == 0,
+            };
+            if !tab_ok {
+                return false;
+            }
+            if !q.is_empty()
+                && !s.title.to_lowercase().contains(&q)
+                && !s.directory.to_lowercase().contains(&q)
+                && !s.id.to_lowercase().contains(&q)
+            {
+                return false;
+            }
+            true
+        })
+        .collect();
+    filtered.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+
+    let mut buckets: [Vec<HistorySessionItem>; 6] = Default::default();
+    for s in filtered {
+        let group = classify_date_group(s.updated_ms, now_ms);
+        buckets[group.index()].push(s.clone());
     }
 
     let mut rows = Vec::new();
-    for (label, list) in grouped {
+    for group in HistoryDateGroup::ORDER {
+        let list = &buckets[group.index()];
+        if list.is_empty() {
+            continue;
+        }
+        let label = group.label();
         let is_collapsed = collapsed.contains(&label);
         rows.push(HistoryFlatRow::GroupHeader {
             label,
@@ -231,7 +231,7 @@ pub fn filter_and_group_sessions_with_date(
         });
         if !is_collapsed {
             for item in list {
-                rows.push(HistoryFlatRow::Session(item));
+                rows.push(HistoryFlatRow::Session(item.clone()));
             }
         }
     }
@@ -276,28 +276,38 @@ mod tests {
     }
 
     #[test]
-    fn history_date_buckets_match_windows_explorer_groups() {
+    fn history_date_groups_match_aetheria_thresholds() {
         const MS_PER_DAY: u64 = 86_400_000;
         let now_ms = 20_810 * MS_PER_DAY + 3_600_000;
+        let today_start = 20_810 * MS_PER_DAY;
+        assert_eq!(classify_date_group(now_ms, now_ms), HistoryDateGroup::Today);
         assert_eq!(
-            classify_date_bucket(now_ms, now_ms),
-            HistoryDateFilter::Today
+            classify_date_group(today_start, now_ms),
+            HistoryDateGroup::Today
         );
         assert_eq!(
-            classify_date_bucket(now_ms - MS_PER_DAY, now_ms),
-            HistoryDateFilter::Yesterday
+            classify_date_group(today_start - MS_PER_DAY, now_ms),
+            HistoryDateGroup::Yesterday
         );
         assert_eq!(
-            classify_date_bucket(now_ms - 2 * MS_PER_DAY, now_ms),
-            HistoryDateFilter::EarlierThisWeek
+            classify_date_group(today_start - 6 * MS_PER_DAY, now_ms),
+            HistoryDateGroup::EarlierThisWeek
         );
         assert_eq!(
-            classify_date_bucket(now_ms - 10 * MS_PER_DAY, now_ms),
-            HistoryDateFilter::EarlierThisMonth
+            classify_date_group(today_start - 13 * MS_PER_DAY, now_ms),
+            HistoryDateGroup::LastWeek
         );
         assert_eq!(
-            classify_date_bucket(now_ms - 40 * MS_PER_DAY, now_ms),
-            HistoryDateFilter::Older
+            classify_date_group(today_start - 30 * MS_PER_DAY, now_ms),
+            HistoryDateGroup::LastMonth
+        );
+        assert_eq!(
+            classify_date_group(today_start - 31 * MS_PER_DAY, now_ms),
+            HistoryDateGroup::ALongTimeAgo
+        );
+        assert_eq!(
+            classify_date_group(0, now_ms),
+            HistoryDateGroup::ALongTimeAgo
         );
     }
 }

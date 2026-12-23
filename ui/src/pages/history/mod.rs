@@ -15,8 +15,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use model::{
-    HistoryDateFilter, HistoryFilterTab, HistoryFlatRow, HistorySessionItem, classify_date_bucket,
-    filter_and_group_sessions_with_date, now_unix_ms, parse_history_sessions,
+    HistoryFilterTab, HistoryFlatRow, HistorySessionItem, filter_and_group_sessions,
+    parse_history_sessions,
 };
 use std::collections::HashSet;
 
@@ -35,7 +35,6 @@ pub struct HistoryPage {
     engine: EngineBridge,
     sessions: Vec<HistorySessionItem>,
     filter_tab: HistoryFilterTab,
-    date_filter: HistoryDateFilter,
     search_input: Entity<InputState>,
     search_query: String,
     collapsed_groups: HashSet<String>,
@@ -69,7 +68,6 @@ impl HistoryPage {
             engine,
             sessions: Vec::new(),
             filter_tab: HistoryFilterTab::All,
-            date_filter: HistoryDateFilter::All,
             search_input,
             search_query: String::new(),
             collapsed_groups: HashSet::new(),
@@ -251,27 +249,11 @@ impl Render for HistoryPage {
         let total_cnt = self.sessions.len();
         let active_cnt = self.sessions.iter().filter(|s| s.message_count > 0).count();
         let empty_cnt = total_cnt.saturating_sub(active_cnt);
-        let now_ms = now_unix_ms();
-        let mut date_counts = [0usize; 6];
-        date_counts[0] = total_cnt;
-        for s in &self.sessions {
-            let idx = match classify_date_bucket(s.updated_ms, now_ms) {
-                HistoryDateFilter::All => 0,
-                HistoryDateFilter::Today => 1,
-                HistoryDateFilter::Yesterday => 2,
-                HistoryDateFilter::EarlierThisWeek => 3,
-                HistoryDateFilter::EarlierThisMonth => 4,
-                HistoryDateFilter::Older => 5,
-            };
-            date_counts[idx] += 1;
-        }
         let editing_id = self.editing_session_id.clone();
-        let rows = filter_and_group_sessions_with_date(
+        let rows = filter_and_group_sessions(
             &self.sessions,
             &self.search_query,
             self.filter_tab,
-            self.date_filter,
-            now_ms,
             &self.collapsed_groups,
         );
         let row_count = rows.len();
@@ -612,60 +594,6 @@ impl Render for HistoryPage {
                                     })),
                             )
                         },
-                    ),
-            )
-            .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1p5()
-                    .mb_4()
-                    .font_features(tabular_nums())
-                    .children(
-                        HistoryDateFilter::ALL_OPTIONS
-                            .into_iter()
-                            .enumerate()
-                            .map(|(ix, target)| {
-                                let active = self.date_filter == target;
-                                let cnt = date_counts[ix];
-                                div()
-                                    .id(("hist-date-filter", ix))
-                                    .h(px(26.))
-                                    .px_3()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(if active {
-                                        cx.theme().input
-                                    } else {
-                                        cx.theme().border
-                                    })
-                                    .bg(if active {
-                                        cx.theme().secondary
-                                    } else {
-                                        cx.theme().sidebar
-                                    })
-                                    .when(active, |d| d.font_semibold())
-                                    .text_size(px(12.))
-                                    .text_color(if active {
-                                        cx.theme().foreground
-                                    } else {
-                                        cx.theme().secondary_foreground
-                                    })
-                                    .cursor_pointer()
-                                    .hover(|s| {
-                                        s.bg(cx.theme().list_hover)
-                                            .text_color(cx.theme().foreground)
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.date_filter = target;
-                                        cx.notify();
-                                    }))
-                                    .child(format!("{} ({})", target.label(), cnt))
-                            }),
                     ),
             )
             .child(
