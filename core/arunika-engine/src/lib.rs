@@ -657,10 +657,7 @@ pub async fn handle_fallback(req: Request) -> Response {
 }
 
 pub fn is_allowed_origin(origin: &str) -> bool {
-    origin.starts_with("tauri://")
-        || origin == "http://tauri.localhost"
-        || origin == "https://tauri.localhost"
-        || origin == "http://localhost"
+    origin == "http://localhost"
         || origin == "https://localhost"
         || origin.starts_with("http://localhost:")
         || origin.starts_with("https://localhost:")
@@ -688,7 +685,7 @@ pub fn is_loopback_host(host: &str) -> bool {
     };
     matches!(
         host_only.as_str(),
-        "127.0.0.1" | "localhost" | "[::1]" | "::1" | "tauri.localhost"
+        "127.0.0.1" | "localhost" | "[::1]" | "::1"
     )
 }
 
@@ -872,9 +869,6 @@ mod origin_tests {
     #[test]
     fn allows_own_ui_and_local_dev_origins() {
         for origin in [
-            "tauri://localhost",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
             "http://localhost",
             "http://localhost:5173",
             "http://127.0.0.1:4173",
@@ -969,7 +963,7 @@ mod origin_tests {
         assert!(super::is_loopback_host("127.0.0.1:4096"));
         assert!(super::is_loopback_host("localhost:5173"));
         assert!(super::is_loopback_host("[::1]:4096"));
-        assert!(super::is_loopback_host("tauri.localhost"));
+        assert!(!super::is_loopback_host("tauri.localhost"));
         assert!(!super::is_loopback_host("192.168.1.50:4096"));
         assert!(!super::is_loopback_host("my-device.ts.net"));
         assert!(!super::is_loopback_host("127.0.0.1.evil.com"));

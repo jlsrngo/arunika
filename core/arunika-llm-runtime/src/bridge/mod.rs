@@ -46,9 +46,7 @@ async fn origin_guard_middleware(req: Request, next: Next) -> Response {
             || origin == "https://localhost"
             || origin.starts_with("http://127.0.0.1:")
             || origin.starts_with("http://localhost:")
-            || origin == "http://127.0.0.1"
-            || origin.starts_with("tauri://")
-            || origin == "http://tauri.localhost";
+            || origin == "http://127.0.0.1";
 
         if !allowed {
             return Response::builder()
