@@ -1232,6 +1232,15 @@ impl SettingsPage {
                                 })
                                 .await;
                         }
+                        let _ = this.update(cx, |page, cx| {
+                            page.cli_busy = false;
+                            page.set_banner(
+                                false,
+                                format!("OAuth sign-in for {} timed out. Please try again.", target),
+                                cx,
+                            );
+                            cx.notify();
+                        });
                         return;
                     }
                     Err(e) => {
