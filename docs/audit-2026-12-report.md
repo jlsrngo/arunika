@@ -16,6 +16,10 @@ Branch kerja: `fix/audit-2026-12` (push bertahap dalam batch kecil ≤ 10 file p
 | **A7** | Diperbaiki | Memperbarui `detect_bash_external_paths` di `core/arunika-tool-runtime/src/lib.rs` untuk memecah metakarakter shell (`> < | & ; ( ) ,`), mengekstrak nilai `--opt=value`/`key=value`, menandai variabel lingkungan (`$VAR`, `${VAR}`, `%VAR%`, `$env:`, `~`), dan menandai UNC (`\\`, `//`). |
 | **A8** | Diperbaiki | `dev-server-password` di `core/arunika-engine/src/lib.rs` kini hanya ditulis bila `ARUNIKA_DEV=1` dan diberi izin `0o600` di Unix. |
 | **A9** | Dilewati | Tidak dikerjakan dalam batch ini (`MATCH` binary search, ekspor `#CIRC!` ke xlsx, clippy fix). |
+| **A10** | Diperbaiki (inti) | `core/arunika-engine/src/messaging/telegram.rs`: autentikasi pengirim fail-closed hanya dengan ID numerik (`allowedUserId`), menolak username, mendukung `/id`, memeriksa irisan `allowedChatIds`, sanitasi error `reqwest` dengan `.without_url()` + redaksi token, backoff eksponensial (5–120s) + `retry_after` pada 429, berhenti dengan `"token tidak valid"` pada 401, dan persistensi offset atomik ke `.arunika/telegram-offset.json`. |
+| **A11** | Diperbaiki | `core/arunika-engine/src/session/watcher.rs`: menjalankan `scan_workspace_directory` di dalam `tokio::task::spawn_blocking` dengan guard `AtomicBool` agar tidak tumpang tindih. |
+| **A12** | Diperbaiki | `core/arunika-llm-runtime/src/bridge/mod.rs`: menghapus `harvest_all()` otomatis dari `start_bridge_server`, menambahkan penanda `"service": "arunika-local-cli-bridge"` pada `/health`, dan memverifikasi penanda tersebut sebelum menggunakan ulang port. |
+| **A13** | Dilewati | Rute SSE `resync` pada `Lagged(n)` dan pembersihan proses anak pada `handle_quit` belum dikerjakan dalam batch ini. |
 | **B1–B8** | Dugaan / Belum diperiksa | Di luar kapasitas sesi Linux ini; tidak ada perubahan spekulatif dilakukan. |
 
 ## 2. Daftar Commit (`fix/audit-2026-12`)
@@ -25,6 +29,10 @@ Branch kerja: `fix/audit-2026-12` (push bertahap dalam batch kecil ≤ 10 file p
 - `5ab5340` — `fix(ps): harden PowerShell script escaping and pass OCR path via env (A3)` (3 file)
 - `5fe9001` — `fix(security): atomic cred store, drop startup harvest, remove open-url route, gate dev password (A4/A6/A8)` (4 file)
 - `21572a0` — `fix(tool-runtime): harden detect_bash_external_paths for metachars/vars/UNC (A7)` (1 file)
+- `bfba550` — `docs(audit): add December 2026 audit report` (1 file)
+- `fff20e5` — `fix(telegram): fail-closed numeric ID auth, redact token errors, backoff & persistent offset (A10)` (1 file)
+- `a2be0ea` — `fix(watcher): run workspace scan in spawn_blocking with overlap guard (A11)` (1 file)
+- `d666bbc` — `fix(bridge): verify Arunika service marker before reusing port (A12)` (1 file)
 
 ## 3. Hasil Tes
 
