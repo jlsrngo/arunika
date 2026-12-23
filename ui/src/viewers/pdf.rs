@@ -61,6 +61,18 @@ impl PdfViewer {
         }
     }
 
+    pub fn status_items(&self) -> Vec<SharedString> {
+        let mut items = Vec::new();
+        let total = self.doc.as_ref().map(|d| d.pages.len()).unwrap_or(0);
+        if total > 0 {
+            let idx = self.active_page.min(total - 1);
+            items.push(format!("Page {}/{}", idx + 1, total).into());
+        }
+        items.push(format!("{}%", self.zoom_pct).into());
+        items.push("PDF".into());
+        items
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
         if self.file_path.is_empty() {
             return;

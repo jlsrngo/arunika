@@ -1642,40 +1642,90 @@ impl Render for CenterPanel {
                         }
                         Some(_) => this,
                     })
-                    .when_some(self.active_tab().cloned(), |this, tab| {
-                        let (cursor_line, cursor_col) = self
+            })
+            .when_some(self.active_tab().cloned(), |this, tab| {
+                let items: Vec<SharedString> = match tab.kind {
+                    TabKind::Grid => self
+                        .grid_viewers
+                        .get(&tab.id)
+                        .map(|v| v.read(cx).status_items())
+                        .unwrap_or_else(|| vec!["Spreadsheet".into()]),
+                    TabKind::Word => self
+                        .word_viewers
+                        .get(&tab.id)
+                        .map(|v| v.read(cx).status_items())
+                        .unwrap_or_else(|| vec!["Document".into()]),
+                    TabKind::Deck => self
+                        .deck_viewers
+                        .get(&tab.id)
+                        .map(|v| v.read(cx).status_items())
+                        .unwrap_or_else(|| vec!["Presentation".into()]),
+                    TabKind::Pdf => self
+                        .pdf_viewers
+                        .get(&tab.id)
+                        .map(|v| v.read(cx).status_items())
+                        .unwrap_or_else(|| vec!["PDF".into()]),
+                    TabKind::Diff => vec![
+                        format!("+{} -{}", tab.diff_added, tab.diff_deleted).into(),
+                        rust_i18n::t!("shell.status.diff_prefix", name = tab.title)
+                            .to_string()
+                            .into(),
+                    ],
+                    TabKind::File | TabKind::Canvas => {
+                        let (cursor_line, cursor_col, char_count, sel_len, has_crlf) = self
                             .editor_states
                             .get(&tab.id)
                             .map(|ed| {
-                                let pos = ed.read(cx).cursor_position();
-                                ((pos.line as usize) + 1, (pos.character as usize) + 1)
+                                let st = ed.read(cx);
+                                let pos = st.cursor_position();
+                                let val = st.value();
+                                let total = val.chars().count();
+                                let sr = st.selected_range();
+                                let sel = if sr.end > sr.start && sr.end <= val.len() {
+                                    val.get(sr.start..sr.end)
+                                        .map(|s| s.chars().count())
+                                        .unwrap_or(0)
+                                } else {
+                                    0
+                                };
+                                let crlf = val.contains("\r\n");
+                                ((pos.line as usize) + 1, (pos.character as usize) + 1, total, sel, crlf)
                             })
-                            .unwrap_or((1, 1));
-                        let lang_mode: SharedString = match tab.kind {
-                            TabKind::Grid => "Spreadsheet".into(),
-                            TabKind::Word => "Document".into(),
-                            TabKind::Pdf => "PDF".into(),
-                            TabKind::Deck => "Presentation".into(),
-                            TabKind::Diff => rust_i18n::t!(
-                                "shell.status.diff_prefix",
-                                name = tab.title
-                            )
-                            .to_string()
-                            .into(),
-                            TabKind::Canvas => "Canvas".into(),
-                            TabKind::File => {
-                                let name = tab.path.as_deref().unwrap_or(tab.title.as_ref());
-                                crate::shell::detect_lang_label(name).into()
-                            }
+                            .unwrap_or((1, 1, 0, 0, true));
+                        let name = tab.path.as_deref().unwrap_or(tab.title.as_ref());
+                        let lang_label: SharedString = if tab.kind == TabKind::Canvas {
+                            "Canvas".into()
+                        } else {
+                            crate::shell::detect_lang_label(name).into()
                         };
-                        this.child(crate::shell::status_bar::render_editor_status_bar(
-                            cursor_line,
-                            cursor_col,
-                            self.word_wrap,
-                            &lang_mode,
-                            cx,
-                        ))
-                    })
+                        let chars_label: SharedString = if sel_len > 0 {
+                            format!("{} of {} chars", sel_len, char_count).into()
+                        } else {
+                            format!("{} chars", char_count).into()
+                        };
+                        let wrap_label: SharedString = if self.word_wrap {
+                            rust_i18n::t!("shell.status.wrap").to_string().into()
+                        } else {
+                            rust_i18n::t!("shell.status.no_wrap").to_string().into()
+                        };
+                        let eol = if has_crlf {
+                            "Windows (CRLF)"
+                        } else {
+                            "Unix (LF)"
+                        };
+                        vec![
+                            format!("Ln {}, Col {}", cursor_line, cursor_col).into(),
+                            chars_label,
+                            lang_label,
+                            wrap_label,
+                            eol.into(),
+                            "UTF-8".into(),
+                        ]
+                    }
+                };
+                this.child(crate::shell::status_bar::render_editor_status_bar(
+                    items, cx,
+                ))
             })
     }
 }

@@ -165,6 +165,20 @@ impl GridViewer {
         self.dirty
     }
 
+    pub fn status_items(&self) -> Vec<SharedString> {
+        let mut items = Vec::new();
+        let total = self.sheets.len();
+        if total > 0 {
+            let idx = self.active_sheet.min(total - 1);
+            let sh = &self.sheets[idx];
+            items.push(format!("Sheet {}/{} ({})", idx + 1, total, sh.name).into());
+            items.push(format!("{} × {}", sh.rows, sh.cols).into());
+        }
+        items.push(if self.dirty { "Modified" } else { "Saved" }.into());
+        items.push("Spreadsheet".into());
+        items
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
         if self.file_path.is_empty() {
             return;

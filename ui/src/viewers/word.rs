@@ -116,6 +116,20 @@ impl WordViewer {
         self.dirty
     }
 
+    pub fn status_items(&self) -> Vec<SharedString> {
+        let mut items = Vec::new();
+        if let Some(s) = &self.loaded {
+            items.push(format!("{} words", s.words).into());
+            items.push(format!("{} paragraphs", s.paragraphs).into());
+            if s.tables > 0 {
+                items.push(format!("{} tables", s.tables).into());
+            }
+        }
+        items.push(if self.dirty { "Modified" } else { "Saved" }.into());
+        items.push("Document".into());
+        items
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
         if self.file_path.is_empty() {
             return;

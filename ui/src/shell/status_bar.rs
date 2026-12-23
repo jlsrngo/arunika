@@ -34,51 +34,41 @@ impl Default for ShellStatusState {
     }
 }
 
-pub fn render_editor_status_bar(
-    cursor_line: usize,
-    cursor_col: usize,
-    word_wrap: bool,
-    lang_mode: &SharedString,
-    cx: &App,
-) -> impl IntoElement {
-    let lang_label: SharedString = if lang_mode.is_empty() {
-        rust_i18n::t!("shell.status.plain_text").to_string().into()
-    } else {
-        lang_mode.clone()
-    };
-    let wrap_label: SharedString = if word_wrap {
-        rust_i18n::t!("shell.status.wrap").to_string().into()
-    } else {
-        rust_i18n::t!("shell.status.no_wrap").to_string().into()
-    };
-    let cursor_label = format!("Ln {}, Col {}", cursor_line, cursor_col);
+pub fn render_editor_status_bar(items: Vec<SharedString>, cx: &App) -> impl IntoElement {
+    let mut row = div()
+        .h_flex()
+        .items_center()
+        .gap_2p5()
+        .whitespace_nowrap();
+    for (ix, item) in items.into_iter().enumerate() {
+        if ix > 0 {
+            row = row.child(
+                div()
+                    .w(px(1.))
+                    .h(px(12.))
+                    .bg(cx.theme().border)
+                    .flex_shrink_0(),
+            );
+        }
+        row = row.child(div().flex_shrink_0().child(item));
+    }
 
     div()
         .h_flex()
         .w_full()
-        .h(px(24.))
+        .h(px(26.))
         .px_3()
         .flex_shrink_0()
         .items_center()
-        .justify_end()
+        .justify_start()
+        .overflow_hidden()
         .bg(cx.theme().tab_bar)
         .border_t_1()
         .border_color(cx.theme().border)
         .text_size(px(11.))
-        .text_color(cx.theme().secondary_foreground)
+        .text_color(cx.theme().muted_foreground)
         .font_features(tabular_nums())
-        .child(
-            div()
-                .h_flex()
-                .items_center()
-                .gap_3p5()
-                .child(cursor_label)
-                .child("Spaces: 4")
-                .child("UTF-8")
-                .child("CRLF")
-                .child(wrap_label)
-                .child(lang_label),
-        )
+        .child(row)
 }
 
 pub fn render_status_bar<R>(

@@ -1,5 +1,4 @@
 use crate::components::icon_pill_button;
-use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
@@ -112,21 +111,25 @@ where
                             this.child(
                                 div()
                                     .absolute()
-                                    .top_0()
-                                    .right_1()
-                                    .h_flex()
+                                    .top(px(-1.))
+                                    .right(px(2.))
+                                    .flex()
                                     .items_center()
                                     .justify_center()
-                                    .h(px(18.))
-                                    .min_w(px(18.))
-                                    .when(wide_badge, |d| d.px_1())
+                                    .h(px(16.))
+                                    .when(!wide_badge, |d| d.w(px(16.)))
+                                    .when(wide_badge, |d| d.min_w(px(16.)).px_1())
                                     .rounded_full()
                                     .bg(cx.theme().primary)
                                     .text_color(cx.theme().primary_foreground)
-                                    .text_size(px(11.))
-                                    .font_medium()
-                                    .font_features(tabular_nums())
-                                    .child(badge_text.clone()),
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .line_height(px(10.))
+                                            .font_semibold()
+                                            .text_center()
+                                            .child(badge_text.clone()),
+                                    ),
                             )
                         })
                 })),

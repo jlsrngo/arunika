@@ -120,6 +120,17 @@ impl DeckViewer {
         .detach();
     }
 
+    pub fn status_items(&self) -> Vec<SharedString> {
+        let mut items = Vec::new();
+        let total = self.doc.as_ref().map(|d| d.slides.len()).unwrap_or(0);
+        if total > 0 {
+            let idx = self.active_slide.min(total - 1);
+            items.push(format!("Slide {}/{}", idx + 1, total).into());
+        }
+        items.push("Presentation".into());
+        items
+    }
+
     pub fn reload(&self, cx: &mut Context<Self>) {
         if self.file_path.is_empty() {
             return;
