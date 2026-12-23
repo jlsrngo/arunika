@@ -3,8 +3,95 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-fn ps_escape(s: &str) -> String {
-    s.replace('\'', "''")
+pub fn ps_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
+                out.push(ch);
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub fn validate_ps_path(path: &str) -> Result<(), String> {
+    if path.chars().any(|c| c.is_control()) {
+        return Err("Path contains invalid control characters".to_string());
+    }
+    Ok(())
+}
+
+pub fn validate_sheet_name(name: &str) -> Result<(), String> {
+    if name.chars().count() > 31 {
+        return Err("Sheet name exceeds 31 characters".to_string());
+    }
+    if name
+        .chars()
+        .any(|c| matches!(c, '\\' | '/' | '?' | '*' | '[' | ']' | ':') || c.is_control())
+    {
+        return Err("Sheet name contains invalid characters".to_string());
+    }
+    Ok(())
+}
+
+pub fn run_powershell_with_json_payload(
+    prefix: &str,
+    script: &str,
+    json_payload: &str,
+) -> Result<String, String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = std::env::temp_dir();
+    let script_path: PathBuf =
+        tmp_dir.join(format!("arunika-{}-{}-{}.ps1", prefix, std::process::id(), nanos));
+    let payload_path: PathBuf =
+        tmp_dir.join(format!("arunika-{}-{}-{}.json", prefix, std::process::id(), nanos));
+    let bom_script = if script.starts_with('\u{FEFF}') {
+        script.to_string()
+    } else {
+        format!("\u{FEFF}{}", script)
+    };
+    fs::write(&script_path, bom_script).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::write(&payload_path, json_payload.as_bytes()) {
+        let _ = fs::remove_file(&script_path);
+        return Err(e.to_string());
+    }
+
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
+    #[cfg(windows)]
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let mut cmd = Command::new("powershell");
+    cmd.env("ARUNIKA_PS_PAYLOAD", payload_path.as_os_str());
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        script_path.to_string_lossy().as_ref(),
+    ]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = cmd.output();
+
+    let _ = fs::remove_file(&script_path);
+    let _ = fs::remove_file(&payload_path);
+
+    let out = output.map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !stderr.is_empty() && stdout.is_empty() {
+        return Err(stderr);
+    }
+    Ok(stdout)
 }
 
 pub fn run_powershell_script(prefix: &str, script: &str) -> Result<String, String> {
