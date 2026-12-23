@@ -1,6 +1,6 @@
 pub mod model;
 
-use crate::assets::arunika_logo;
+use crate::assets::{arunika_logo, copy_thin_icon};
 use crate::engine_api::api::{CreateSessionOptions, SendPromptOptions};
 use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
@@ -2271,19 +2271,36 @@ impl Render for ChatPanel {
                                             )
                                         })
                                         .when(!copy_text.is_empty(), |f| {
+                                            let copy_tooltip: SharedString =
+                                                rust_i18n::t!("chat.copy").to_string().into();
                                             f.child(
-                                                Button::new(("chat-copy-msg", ix))
-                                                    .icon(IconName::Copy)
-                                                    .ghost()
-                                                    .xsmall()
-                                                    .tooltip(rust_i18n::t!("chat.copy").to_string())
+                                                div()
+                                                    .id(("chat-copy-msg", ix))
+                                                    .w(px(16.))
+                                                    .h(px(16.))
+                                                    .flex_shrink_0()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .rounded(px(4.))
+                                                    .cursor_pointer()
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .hover(|s| {
+                                                        s.bg(cx.theme().list_hover)
+                                                            .text_color(cx.theme().foreground)
+                                                    })
+                                                    .tooltip(move |window, cx| {
+                                                        Tooltip::new(copy_tooltip.clone())
+                                                            .build(window, cx)
+                                                    })
                                                     .on_click(move |_, _, cx| {
                                                         cx.write_to_clipboard(
                                                             ClipboardItem::new_string(
                                                                 copy_text.to_string(),
                                                             ),
                                                         );
-                                                    }),
+                                                    })
+                                                    .child(copy_thin_icon(px(10.))),
                                             )
                                         })
                                         .when(is_user, |f| {

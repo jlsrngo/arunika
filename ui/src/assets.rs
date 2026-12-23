@@ -9,12 +9,14 @@ pub const WIFI_ICON_PATH: &str = "icons/wifi.svg";
 pub const HISTORY_ICON_PATH: &str = "icons/history.svg";
 pub const MESSAGE_SQUARE_ICON_PATH: &str = "icons/message-square.svg";
 pub const KANBAN_ICON_PATH: &str = "icons/kanban.svg";
+pub const COPY_THIN_ICON_PATH: &str = "icons/copy-thin.svg";
 
 const ARUNIKA_LOGO_SVG: &[u8] = include_bytes!("../assets/arunika-logo.svg");
 const WIFI_ICON_SVG: &[u8] = include_bytes!("../assets/wifi.svg");
 const HISTORY_ICON_SVG: &[u8] = include_bytes!("../assets/history.svg");
 const MESSAGE_SQUARE_ICON_SVG: &[u8] = include_bytes!("../assets/message-square.svg");
 const KANBAN_ICON_SVG: &[u8] = include_bytes!("../assets/kanban.svg");
+const COPY_THIN_ICON_SVG: &[u8] = include_bytes!("../assets/copy-thin.svg");
 
 gpui_kit::assets::icon_assets!(
     ExtraLucideAssets,
@@ -83,6 +85,7 @@ impl AssetSource for ArunikaAssets {
             HISTORY_ICON_PATH => Ok(Some(Cow::Borrowed(HISTORY_ICON_SVG))),
             MESSAGE_SQUARE_ICON_PATH => Ok(Some(Cow::Borrowed(MESSAGE_SQUARE_ICON_SVG))),
             KANBAN_ICON_PATH => Ok(Some(Cow::Borrowed(KANBAN_ICON_SVG))),
+            COPY_THIN_ICON_PATH => Ok(Some(Cow::Borrowed(COPY_THIN_ICON_SVG))),
             _ => {
                 if let Some(bytes) = ExtraLucideAssets.load(path)? {
                     return Ok(Some(bytes));
@@ -100,6 +103,7 @@ impl AssetSource for ArunikaAssets {
             HISTORY_ICON_PATH,
             MESSAGE_SQUARE_ICON_PATH,
             KANBAN_ICON_PATH,
+            COPY_THIN_ICON_PATH,
         ] {
             if extra.starts_with(path) {
                 items.push(extra.into());
@@ -128,6 +132,10 @@ pub fn message_square_icon(size: Pixels) -> Svg {
 
 pub fn kanban_icon(size: Pixels) -> Svg {
     svg().path(KANBAN_ICON_PATH).flex_shrink_0().size(size)
+}
+
+pub fn copy_thin_icon(size: Pixels) -> Svg {
+    svg().path(COPY_THIN_ICON_PATH).flex_shrink_0().size(size)
 }
 
 pub const FOLDER_ICON_COLOR: u32 = 0xe5b567;
