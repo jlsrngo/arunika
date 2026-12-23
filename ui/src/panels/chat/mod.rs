@@ -1269,7 +1269,13 @@ impl ChatPanel {
                             .unwrap_or_default();
                         panel.queued_prompts = inbox_texts;
                     }
+                    let was_empty = panel.messages.is_empty();
+                    let has_msgs = !msgs.is_empty();
                     panel.messages = msgs;
+                    if has_msgs && (was_empty || !panel.show_scroll_bottom) {
+                        panel.pending_scroll_bottom = true;
+                        panel.show_scroll_bottom = false;
+                    }
                     panel.is_streaming = streaming;
                     if streaming {
                         panel.start_stream_timer(rust_i18n::t!("chat.thinking_ellipsis").to_string().into(), cx);
@@ -2577,10 +2583,15 @@ impl Render for ChatPanel {
                                         let weak = weak.clone();
                                         cx.defer(move |cx| {
                                             _ = weak.update(cx, |panel, cx| {
-                                                panel.messages_scroll.set_offset(point(px(0.), px(-max_y)));
-                                                panel.pending_scroll_bottom = false;
-                                                panel.show_scroll_bottom = false;
-                                                cx.notify();
+                                                if max_y > 0.0 {
+                                                    panel.messages_scroll.set_offset(point(px(0.), px(-max_y)));
+                                                    panel.pending_scroll_bottom = false;
+                                                    panel.show_scroll_bottom = false;
+                                                    cx.notify();
+                                                } else if panel.messages.is_empty() {
+                                                    panel.pending_scroll_bottom = false;
+                                                    panel.show_scroll_bottom = false;
+                                                }
                                             });
                                         });
                                         return;
