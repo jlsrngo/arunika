@@ -6,7 +6,10 @@ use axum::{
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use super::{extract_content_text, make_completion_response, make_sse_response_from_result};
+use super::{
+    extract_content_text, make_completion_response_with_reasoning,
+    make_sse_response_with_reasoning,
+};
 use crate::cred_store::{ensure_fresh_credential, refresh_credential_source};
 use arunika_contracts::paths::gen_id;
 
@@ -348,16 +351,17 @@ pub(crate) async fn handle_kiro_request(body: Value, model: &str, is_stream: boo
         }
     };
 
-    let (full_text, tool_calls) = parse_kiro_event_stream(&raw_bytes);
+    let (full_text, reasoning_text, tool_calls) = parse_kiro_event_stream(&raw_bytes);
     if is_stream {
-        make_sse_response_from_result(model, full_text, tool_calls)
+        make_sse_response_with_reasoning(model, full_text, reasoning_text, tool_calls)
     } else {
-        make_completion_response(model, full_text, tool_calls)
+        make_completion_response_with_reasoning(model, full_text, reasoning_text, tool_calls)
     }
 }
 
-fn parse_kiro_event_stream(buf: &[u8]) -> (String, Vec<Value>) {
+fn parse_kiro_event_stream(buf: &[u8]) -> (String, String, Vec<Value>) {
     let mut full_text = String::new();
+    let mut reasoning_text = String::new();
     let mut tool_order: Vec<String> = Vec::new();
     let mut tool_map: HashMap<String, (String, String)> = HashMap::new();
 
@@ -417,6 +421,28 @@ fn parse_kiro_event_stream(buf: &[u8]) -> (String, Vec<Value>) {
             }
 
             if let Ok(evt) = serde_json::from_slice::<Value>(&buf[payload_start..payload_end]) {
+                let reasoning_opt = evt
+                    .pointer("/reasoningContentEvent/text")
+                    .or_else(|| evt.pointer("/reasoningContentEvent/data"))
+                    .or_else(|| evt.pointer("/reasoningContentEvent/content"))
+                    .or_else(|| {
+                        if event_type == "reasoningContentEvent"
+                            || event_type == "reasoningEvent"
+                            || event_type == "thinkingEvent"
+                        {
+                            evt.get("text")
+                                .or_else(|| evt.get("data"))
+                                .or_else(|| evt.get("content"))
+                                .or_else(|| evt.get("thinking"))
+                        } else {
+                            None
+                        }
+                    })
+                    .and_then(|v| v.as_str());
+                if let Some(r) = reasoning_opt {
+                    reasoning_text.push_str(r);
+                }
+
                 let content_opt = evt
                     .pointer("/assistantResponseEvent/content")
                     .or_else(|| {
@@ -482,5 +508,50 @@ fn parse_kiro_event_stream(buf: &[u8]) -> (String, Vec<Value>) {
         }
     }
 
-    (full_text, tool_calls)
+    (full_text, reasoning_text, tool_calls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn encode_event_stream_frame(event_type: &str, payload: &[u8]) -> Vec<u8> {
+        let mut headers = Vec::new();
+        let name = b":event-type";
+        headers.push(name.len() as u8);
+        headers.extend_from_slice(name);
+        headers.push(7u8);
+        headers.extend_from_slice(&(event_type.len() as u16).to_be_bytes());
+        headers.extend_from_slice(event_type.as_bytes());
+        let total_len = 12 + headers.len() + payload.len() + 4;
+        let mut out = Vec::with_capacity(total_len);
+        out.extend_from_slice(&(total_len as u32).to_be_bytes());
+        out.extend_from_slice(&(headers.len() as u32).to_be_bytes());
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&headers);
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn parses_kiro_reasoning_content_events() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&encode_event_stream_frame(
+            "reasoningContentEvent",
+            br#"{"text":"Checking git status. "}"#,
+        ));
+        buf.extend_from_slice(&encode_event_stream_frame(
+            "assistantResponseEvent",
+            br#"{"reasoningContentEvent":{"data":"Running fetch."}}"#,
+        ));
+        buf.extend_from_slice(&encode_event_stream_frame(
+            "assistantResponseEvent",
+            br#"{"content":"Sudah terbaru."}"#,
+        ));
+        let (text, reasoning, tools) = parse_kiro_event_stream(&buf);
+        assert_eq!(text, "Sudah terbaru.");
+        assert_eq!(reasoning, "Checking git status. Running fetch.");
+        assert!(tools.is_empty());
+    }
 }

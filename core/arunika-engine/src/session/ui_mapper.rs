@@ -62,33 +62,35 @@ pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
     let mut thoughts = Vec::new();
     let mut remaining = text.to_string();
 
-    loop {
-        let lower = remaining.to_lowercase();
-        if let Some(start_idx) = lower.find("<think>") {
-            let after_open = start_idx + 7;
-            if let Some(end_offset) = lower[after_open..].find("</think>") {
-                let end_idx = after_open + end_offset;
-                let thought = remaining[after_open..end_idx].trim().to_string();
-                if !thought.is_empty() {
-                    thoughts.push(thought);
+    for (open_tag, close_tag) in [("<think>", "</think>"), ("<thinking>", "</thinking>")] {
+        loop {
+            let lower = remaining.to_lowercase();
+            if let Some(start_idx) = lower.find(open_tag) {
+                let after_open = start_idx + open_tag.len();
+                if let Some(end_offset) = lower[after_open..].find(close_tag) {
+                    let end_idx = after_open + end_offset;
+                    let thought = remaining[after_open..end_idx].trim().to_string();
+                    if !thought.is_empty() {
+                        thoughts.push(thought);
+                    }
+                    let mut next_str = remaining[..start_idx].to_string();
+                    next_str.push_str(&remaining[end_idx + close_tag.len()..]);
+                    remaining = next_str;
+                    continue;
                 }
-                let mut next_str = remaining[..start_idx].to_string();
-                next_str.push_str(&remaining[end_idx + 8..]);
-                remaining = next_str;
-                continue;
             }
+            break;
         }
-        break;
-    }
 
-    let lower = remaining.to_lowercase();
-    if let Some(start_idx) = lower.find("<think>") {
-        let after_open = start_idx + 7;
-        let thought = remaining[after_open..].trim().to_string();
-        if !thought.is_empty() {
-            thoughts.push(thought);
+        let lower = remaining.to_lowercase();
+        if let Some(start_idx) = lower.find(open_tag) {
+            let after_open = start_idx + open_tag.len();
+            let thought = remaining[after_open..].trim().to_string();
+            if !thought.is_empty() {
+                thoughts.push(thought);
+            }
+            remaining = remaining[..start_idx].to_string();
         }
-        remaining = remaining[..start_idx].to_string();
     }
 
     let clean = remaining
@@ -96,6 +98,10 @@ pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
         .replace("</THINK>", "")
         .replace("<think>", "")
         .replace("<THINK>", "")
+        .replace("</thinking>", "")
+        .replace("</THINKING>", "")
+        .replace("<thinking>", "")
+        .replace("<THINKING>", "")
         .trim()
         .to_string();
 
