@@ -19,7 +19,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, App, AppContext as _, Bounds, ClipboardEntry,
     ClipboardItem, Context, ElementId, Entity, EventEmitter, Focusable as _, Hsla, ImageFormat,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
+    InteractiveElement as _, IntoElement, Keystroke, MouseButton, ParentElement as _,
     PathPromptOptions, Pixels, Render, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, canvas,
     div, point, prelude::FluentBuilder as _, px, size,
@@ -456,6 +456,29 @@ impl ChatPanel {
             });
         });
 
+        let popup_composer = composer.clone();
+        let popup_panel = cx.entity().downgrade();
+        let popup_key_sub = cx.intercept_keystrokes(move |event, window, cx| {
+            let ks = &event.keystroke;
+            if ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform {
+                return;
+            }
+            if !popup_composer
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            {
+                return;
+            }
+            let handled = popup_panel
+                .update(cx, |panel, cx| panel.handle_popup_keystroke(ks, window, cx))
+                .unwrap_or(false);
+            if handled {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        });
+
         let mut panel = Self {
             engine,
             workspace_root: workspace_root.clone(),
@@ -498,7 +521,7 @@ impl ChatPanel {
             messages_scroll: ScrollHandle::new(),
             show_scroll_bottom: false,
             pending_scroll_bottom: false,
-            _subscriptions: vec![sub, rename_sub, ctrl_j_sub],
+            _subscriptions: vec![sub, rename_sub, ctrl_j_sub, popup_key_sub],
         };
         panel.refresh_models(cx);
         panel.bootstrap_workspace_data(cx);
@@ -1196,9 +1219,9 @@ impl ChatPanel {
         }
     }
 
-    fn handle_popup_key_down(
+    fn handle_popup_keystroke(
         &mut self,
-        evt: &KeyDownEvent,
+        ks: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -1208,15 +1231,15 @@ impl ChatPanel {
         if total == 0 {
             return false;
         }
-        match evt.keystroke.key.as_str() {
-            "down" => {
+        match ks.key.to_ascii_lowercase().as_str() {
+            "down" if !ks.modifiers.shift => {
                 let next = popup_next_index(self.popup_selected_index, total, 1);
                 self.popup_selected_index = next;
                 self.popup_scroll.scroll_to_item(next);
                 cx.notify();
                 true
             }
-            "up" => {
+            "up" if !ks.modifiers.shift => {
                 let next = popup_next_index(self.popup_selected_index, total, -1);
                 self.popup_selected_index = next;
                 self.popup_scroll.scroll_to_item(next);
@@ -1230,7 +1253,7 @@ impl ChatPanel {
                 cx.notify();
                 true
             }
-            "tab" | "enter" if !evt.keystroke.modifiers.shift => {
+            "tab" | "enter" if !ks.modifiers.shift => {
                 let idx = self.popup_selected_index.min(total - 1);
                 self.popup_selected_index = 0;
                 if idx < mention_matches.len() {
@@ -2499,12 +2522,6 @@ impl Render for ChatPanel {
                             } else {
                                 cx.theme().input
                             })
-                            .capture_key_down(cx.listener(|panel, evt: &KeyDownEvent, window, cx| {
-                                if panel.handle_popup_key_down(evt, window, cx) {
-                                    cx.stop_propagation();
-                                    window.prevent_default();
-                                }
-                            }))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|panel, _, window, cx| {
