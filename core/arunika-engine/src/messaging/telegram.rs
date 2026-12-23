@@ -143,7 +143,7 @@ pub fn start_telegram_worker() {
                             .lock()
                         {
                             guard.last_error = Some("token tidak valid".to_string());
-                            guard.running = false;
+                            guard.connected = false;
                         }
                         break;
                     }
@@ -305,13 +305,14 @@ pub async fn handle_telegram_message_on(
         .trim();
 
     if text == "/id" {
-        let _ = super::send_telegram_message(
-            client,
-            token,
-            chat_id,
-            &format!("ID pengirim Anda: {}", sender_id),
-        )
-        .await;
+        let _ = client
+            .post(format!("https://api.telegram.org/bot{}/sendMessage", token))
+            .json(&json!({
+                "chat_id": chat_id,
+                "text": format!("ID pengirim Anda: {}", sender_id)
+            }))
+            .send()
+            .await;
         return;
     }
 

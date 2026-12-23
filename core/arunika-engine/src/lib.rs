@@ -115,7 +115,7 @@ pub fn ensure_runtime_registered() {
 }
 
 use crate::bridge::{start_bridge_server, LOCAL_CLI_BRIDGE_PORT};
-use crate::cred_store::{harvest_all, register_local_cli_to_config};
+use crate::cred_store::register_local_cli_to_config;
 use crate::paths::{arunika_dot_dir, gen_id, now_ms};
 use crate::session::get_event_sender;
 use axum::{
