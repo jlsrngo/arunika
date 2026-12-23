@@ -306,6 +306,40 @@ pub(super) async fn finalize_agent_turn(params: FinalizeTurnParams<'_>) -> Strin
                 session_id,
                 last_user,
             );
+            if let Some((target, cleaned)) =
+                crate::arunika::candidates::detect_explicit_correction(last_user)
+            {
+                let _ = crate::arunika::background_review::stage_review_proposal(
+                    workspace_dir,
+                    session_id,
+                    "memory",
+                    target.as_str(),
+                    &cleaned,
+                );
+            }
+        }
+        let user_turns = chat_messages
+            .iter()
+            .filter(|m| m.get("role").and_then(|v| v.as_str()) == Some("user"))
+            .count();
+        let tool_iters = chat_messages
+            .iter()
+            .filter(|m| m.get("role").and_then(|v| v.as_str()) == Some("tool"))
+            .count();
+        let nudge_memory = crate::arunika::background_review::should_nudge_memory(user_turns);
+        let nudge_skill = crate::arunika::background_review::should_nudge_skill(tool_iters);
+        if nudge_memory || nudge_skill {
+            rt.emit_event(
+                workspace_dir,
+                "memory.nudge",
+                json!({
+                    "sessionID": session_id,
+                    "nudgeMemory": nudge_memory,
+                    "nudgeSkill": nudge_skill,
+                    "userTurns": user_turns,
+                    "toolIterations": tool_iters
+                }),
+            );
         }
     }
 

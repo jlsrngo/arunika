@@ -1,3 +1,6 @@
+use crate::arunika::background_review::{
+    approve_proposal, list_pending_proposals, reject_proposal,
+};
 use crate::arunika::candidates::{
     list_agents_proposals, load_candidates, resolve_agents_proposal,
 };
@@ -5,7 +8,8 @@ use crate::desktop::get_active_workspace_root;
 use crate::session::session::EngineSessionState;
 use arunika_contracts::memory::{
     append_daily_log, apply_memory_mutation, compact_memory_file, list_daily_logs,
-    load_agents_md_corpus, memory_file_path, memory_status_json, search_memory_bm25, MemoryTarget,
+    load_agents_md_corpus, memory_file_path, memory_status_json, read_ledger_entries,
+    rollback_ledger_entry, search_memory_bm25, MemoryTarget,
 };
 use axum::{
     extract::{Path as AxumPath, Query},
@@ -29,6 +33,20 @@ pub fn router() -> Router {
             post(handle_resolve_proposal),
         )
         .route("/memory/proposals/:id/resolve", post(handle_resolve_proposal))
+        .route("/api/memory/pending", get(handle_list_pending))
+        .route("/memory/pending", get(handle_list_pending))
+        .route(
+            "/api/memory/pending/:id/resolve",
+            post(handle_resolve_pending),
+        )
+        .route("/memory/pending/:id/resolve", post(handle_resolve_pending))
+        .route("/api/memory/ledger", get(handle_get_ledger))
+        .route("/memory/ledger", get(handle_get_ledger))
+        .route(
+            "/api/memory/ledger/:id/rollback",
+            post(handle_rollback_ledger),
+        )
+        .route("/memory/ledger/:id/rollback", post(handle_rollback_ledger))
 }
 
 fn resolve_ws(query_ws: Option<&str>, body_ws: Option<&str>) -> String {
@@ -60,6 +78,8 @@ async fn handle_get_memory(Query(q): Query<HashMap<String, String>>) -> Response
         .collect();
     let proposals = list_agents_proposals(&ws);
     let candidates = load_candidates(&ws);
+    let pending_learning = list_pending_proposals(&ws);
+    let ledger = read_ledger_entries(&ws, 50);
     Json(json!({
         "ok": true,
         "workspaceRoot": ws,
@@ -68,7 +88,9 @@ async fn handle_get_memory(Query(q): Query<HashMap<String, String>>) -> Response
         "workspace": workspace,
         "dailyLogs": daily_logs,
         "proposals": proposals,
-        "candidates": candidates
+        "candidates": candidates,
+        "pendingLearning": pending_learning,
+        "ledger": ledger
     }))
     .into_response()
 }
@@ -234,6 +256,64 @@ async fn handle_resolve_proposal(
         .unwrap_or(false);
     match resolve_agents_proposal(&ws, &id, approve) {
         Ok(msg) => Json(json!({ "ok": true, "message": msg })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+async fn handle_list_pending(Query(q): Query<HashMap<String, String>>) -> Response {
+    let ws = resolve_ws(q.get("workspace").map(|s| s.as_str()), None);
+    let items = list_pending_proposals(&ws);
+    Json(json!({ "ok": true, "pending": items })).into_response()
+}
+
+async fn handle_resolve_pending(
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ws = resolve_ws(
+        None,
+        body.get("workspace")
+            .or_else(|| body.get("directory"))
+            .and_then(|v| v.as_str()),
+    );
+    let approve = body
+        .get("approve")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let result = if approve {
+        approve_proposal(&ws, &id)
+    } else {
+        reject_proposal(&ws, &id)
+    };
+    match result {
+        Ok(item) => Json(json!({ "ok": true, "proposal": item })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
+    }
+}
+
+async fn handle_get_ledger(Query(q): Query<HashMap<String, String>>) -> Response {
+    let ws = resolve_ws(q.get("workspace").map(|s| s.as_str()), None);
+    let limit = q
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+    let items = read_ledger_entries(&ws, limit);
+    Json(json!({ "ok": true, "entries": items })).into_response()
+}
+
+async fn handle_rollback_ledger(
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ws = resolve_ws(
+        None,
+        body.get("workspace")
+            .or_else(|| body.get("directory"))
+            .and_then(|v| v.as_str()),
+    );
+    match rollback_ledger_entry(&ws, &id) {
+        Ok(entry) => Json(json!({ "ok": true, "rolledBack": entry })).into_response(),
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": e }))).into_response(),
     }
 }
