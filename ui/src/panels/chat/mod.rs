@@ -34,7 +34,8 @@ use model::{
     SlashSuggestion, builtin_slash_commands, detect_at_mention_query, detect_slash_query,
     format_duration_label, load_model_choices_from_settings, parse_pending_permissions,
     parse_pending_questions, parse_ui_messages, merge_slash_commands,
-    should_show_scroll_to_bottom, try_eval_arithmetic,
+    should_show_scroll_to_bottom, try_eval_arithmetic, apply_inline_arithmetic,
+    find_inline_arithmetic,
 };
 use serde_json::json;
 
@@ -1399,6 +1400,59 @@ impl ChatPanel {
         }
     }
 
+    fn set_composer_value_with_cursor(
+        &self,
+        value: String,
+        cursor_byte: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = cursor_byte.min(value.len());
+        self.composer.update(cx, |c, cx| {
+            c.set_value(value, window, cx);
+            c.set_selected_range(clamped..clamped, cx);
+            c.focus(window, cx);
+        });
+    }
+
+    fn apply_composer_inline_calc(
+        &mut self,
+        require_at_end: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (txt, cursor) = {
+            let state = self.composer.read(cx);
+            (state.value().to_string(), state.selected_range().end)
+        };
+        let eval_result = if cursor > 0 && cursor < txt.len() && txt.is_char_boundary(cursor) {
+            apply_inline_arithmetic(&txt[..cursor], require_at_end)
+                .map(|(prefix, next_cursor)| {
+                    let mut combined = prefix;
+                    combined.push_str(&txt[cursor..]);
+                    (combined, next_cursor)
+                })
+                .or_else(|| {
+                    if require_at_end {
+                        None
+                    } else {
+                        apply_inline_arithmetic(&txt, false)
+                    }
+                })
+        } else {
+            apply_inline_arithmetic(&txt, require_at_end)
+        };
+        if let Some((next, next_cursor)) = eval_result {
+            self.set_composer_value_with_cursor(next, next_cursor, window, cx);
+            self.mention_query = None;
+            self.slash_query = None;
+            self.popup_selected_index = 0;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
     fn handle_popup_keystroke(
         &mut self,
         ks: &Keystroke,
@@ -1416,19 +1470,8 @@ impl ChatPanel {
                 let is_eval_key = is_eq
                     || is_space
                     || (!ks.modifiers.shift && (key == "enter" || key == "tab"));
-                if is_eval_key {
-                    let txt = self.composer.read(cx).value().to_string();
-                    if let Some(result) = try_eval_arithmetic(&txt) {
-                        self.composer.update(cx, |c, cx| {
-                            c.set_value(result, window, cx);
-                            c.focus(window, cx);
-                        });
-                        self.mention_query = None;
-                        self.slash_query = None;
-                        self.popup_selected_index = 0;
-                        cx.notify();
-                        return true;
-                    }
+                if is_eval_key && self.apply_composer_inline_calc(is_space, window, cx) {
+                    return true;
                 }
             }
             return false;
@@ -1484,8 +1527,8 @@ impl ChatPanel {
         } else {
             format!("{} ", replacement)
         };
-        self.composer
-            .update(cx, |c, cx| c.set_value(next, window, cx));
+        let end = next.len();
+        self.set_composer_value_with_cursor(next, end, window, cx);
         self.mention_query = None;
         self.slash_query = None;
         self.popup_selected_index = 0;
@@ -1500,10 +1543,8 @@ impl ChatPanel {
 
         if self.attached_files.is_empty() && self.calc_enabled {
             if let Some(result) = try_eval_arithmetic(&text) {
-                self.composer.update(cx, |c, cx| {
-                    c.set_value(result, window, cx);
-                    c.focus(window, cx);
-                });
+                let end = result.len();
+                self.set_composer_value_with_cursor(result, end, window, cx);
                 self.mention_query = None;
                 self.slash_query = None;
                 cx.notify();
@@ -3111,7 +3152,7 @@ impl Render for ChatPanel {
                                 let inline_calc =
                                     if self.calc_enabled && self.attached_files.is_empty() {
                                         let txt = self.composer.read(cx).value();
-                                        try_eval_arithmetic(txt.trim())
+                                        find_inline_arithmetic(txt.as_ref()).map(|(_, val)| val)
                                     } else {
                                         None
                                     };
@@ -3140,7 +3181,6 @@ impl Render for ChatPanel {
                                             ),
                                     )
                                     .when_some(inline_calc, |d, result| {
-                                        let apply_res = result.clone();
                                         d.child(
                                             div()
                                                 .id("chat-calc-inline")
@@ -3153,12 +3193,7 @@ impl Render for ChatPanel {
                                                 .cursor_pointer()
                                                 .hover(|s| s.text_color(cx.theme().foreground))
                                                 .on_click(cx.listener(move |p, _, window, cx| {
-                                                    let val = apply_res.clone();
-                                                    p.composer.update(cx, |c, cx| {
-                                                        c.set_value(val, window, cx);
-                                                        c.focus(window, cx);
-                                                    });
-                                                    cx.notify();
+                                                    p.apply_composer_inline_calc(false, window, cx);
                                                 }))
                                                 .child(format!("= {}", result)),
                                         )
@@ -4153,18 +4188,23 @@ mod tests {
             .await
             .expect("open chat window");
 
-        for (expr, key, expected) in [
-            ("150+20", "space", "170"),
-            ("150 + 20", "space", "170"),
-            ("150+20", "=", "170"),
-            ("25*4", "tab", "100"),
-            ("100-35", "enter", "65"),
+        for (expr, key, expected, expected_cursor) in [
+            ("150+20", "space", "170", 3usize),
+            ("150 + 20", "space", "170", 3),
+            ("150+20", "=", "170", 3),
+            ("25*4", "tab", "100", 3),
+            ("100-35", "enter", "65", 2),
+            ("tolong hitung 100+50", "space", "tolong hitung 150", 17),
+            ("tolong hitung 100+50", "=", "tolong hitung 150", 17),
+            ("harga 10+20 rupiah", "tab", "harga 30 rupiah", 8),
         ] {
             cx.update_window(handle.into(), |_, window, cx| {
                 panel.update(cx, |p, cx| {
                     let composer = p.composer_entity();
                     composer.update(cx, |state, cx| {
                         state.set_value(expr, window, cx);
+                        let end = expr.len();
+                        state.set_selected_range(end..end, cx);
                         state.focus(window, cx);
                     });
                 });
@@ -4173,18 +4213,37 @@ mod tests {
 
             cx.simulate_keystrokes(handle.into(), key);
 
-            let (text, msg_count) = cx
+            let (text, cursor, msg_count) = cx
                 .update_window(handle.into(), |_, _, cx| {
                     let p = panel.read(cx);
+                    let st = p.composer_entity().read(cx);
                     (
-                        p.composer_entity().read(cx).value().to_string(),
+                        st.value().to_string(),
+                        st.selected_range().end,
                         p.messages.len(),
                     )
                 })
                 .unwrap();
             assert_eq!(text, expected, "expr={expr} key={key}");
+            assert_eq!(cursor, expected_cursor, "cursor for expr={expr} key={key}");
             assert_eq!(msg_count, 0, "calc must not push chat messages");
         }
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            panel.update(cx, |p, cx| {
+                p.composer_entity().update(cx, |state, cx| {
+                    state.set_value("cek @lap", window, cx);
+                    let end = "cek @lap".len();
+                    state.set_selected_range(end..end, cx);
+                });
+                p.insert_suggestion("@laporan.xlsx", window, cx);
+                let st = p.composer_entity().read(cx);
+                let val = st.value().to_string();
+                assert_eq!(val, "cek @laporan.xlsx ");
+                assert_eq!(st.selected_range().end, val.len());
+            });
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

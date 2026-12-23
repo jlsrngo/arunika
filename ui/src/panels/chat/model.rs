@@ -28,6 +28,108 @@ pub fn try_eval_arithmetic(input: &str) -> Option<String> {
     Some(format_arith_result(val))
 }
 
+fn is_arith_char(b: u8) -> bool {
+    b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-' | b'*' | b'/' | b'(' | b')' | b' ')
+}
+
+fn is_valid_left_boundary(bytes: &[u8], start: usize) -> bool {
+    if start == 0 {
+        return true;
+    }
+    let prev = bytes[start - 1];
+    prev.is_ascii_whitespace() || matches!(prev, b':' | b',' | b';' | b'=' | b'(' | b'[' | b'{')
+}
+
+fn is_valid_right_boundary(bytes: &[u8], end: usize) -> bool {
+    if end >= bytes.len() {
+        return true;
+    }
+    let next = bytes[end];
+    next.is_ascii_whitespace()
+        || matches!(
+            next,
+            b'=' | b')' | b',' | b'.' | b';' | b':' | b'?' | b'!' | b']' | b'}'
+        )
+}
+
+fn is_date_like(expr: &str) -> bool {
+    if expr.contains(' ') || expr.contains('+') || expr.contains('*') || expr.contains('(') {
+        return false;
+    }
+    let sep = if expr.contains('-') && !expr.contains('/') {
+        '-'
+    } else if expr.contains('/') && !expr.contains('-') {
+        '/'
+    } else {
+        return false;
+    };
+    let parts: Vec<&str> = expr.split(sep).collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+pub fn find_inline_arithmetic(input: &str) -> Option<(std::ops::Range<usize>, String)> {
+    if let Some(val) = try_eval_arithmetic(input) {
+        return Some((0..input.len(), val));
+    }
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    let mut best: Option<(std::ops::Range<usize>, String)> = None;
+    while i < bytes.len() {
+        if !is_arith_char(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let run_start = i;
+        while i < bytes.len() && is_arith_char(bytes[i]) {
+            i += 1;
+        }
+        let run_end = i;
+        let mut s = run_start;
+        let mut e = run_end;
+        while s < e && bytes[s] == b' ' {
+            s += 1;
+        }
+        while e > s && (bytes[e - 1] == b' ' || bytes[e - 1] == b'.') {
+            e -= 1;
+        }
+        if s >= e {
+            continue;
+        }
+        if !is_valid_left_boundary(bytes, s) || !is_valid_right_boundary(bytes, e) {
+            continue;
+        }
+        let expr = &input[s..e];
+        if is_date_like(expr) {
+            continue;
+        }
+        if let Some(val) = try_eval_arithmetic(expr) {
+            let replace_end = if e < bytes.len() && bytes[e] == b'=' {
+                e + 1
+            } else {
+                e
+            };
+            best = Some((s..replace_end, val));
+        }
+    }
+    best
+}
+
+pub fn apply_inline_arithmetic(input: &str, require_at_end: bool) -> Option<(String, usize)> {
+    let (range, val) = find_inline_arithmetic(input)?;
+    if require_at_end && range.end < input.trim_end().len() {
+        return None;
+    }
+    let mut next = String::with_capacity(input.len() + val.len());
+    next.push_str(&input[..range.start]);
+    next.push_str(&val);
+    let cursor = next.len();
+    next.push_str(&input[range.end..]);
+    Some((next, cursor))
+}
+
 struct ArithParser<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -986,6 +1088,37 @@ mod tests {
         assert_eq!(try_eval_arithmetic("42"), None);
         assert_eq!(try_eval_arithmetic("hello"), None);
         assert_eq!(try_eval_arithmetic("1 + foo"), None);
+    }
+
+    #[test]
+    fn find_and_apply_inline_arithmetic_with_surrounding_text() {
+        assert_eq!(
+            apply_inline_arithmetic("tolong hitung 100+50", false),
+            Some(("tolong hitung 150".to_string(), 17))
+        );
+        assert_eq!(
+            apply_inline_arithmetic("tolong hitung 100+50=", false),
+            Some(("tolong hitung 150".to_string(), 17))
+        );
+        assert_eq!(
+            apply_inline_arithmetic("harga 10+20 rupiah", false),
+            Some(("harga 30 rupiah".to_string(), 8))
+        );
+        assert_eq!(
+            apply_inline_arithmetic("harga 10+20 rupiah", true),
+            None
+        );
+        assert_eq!(
+            apply_inline_arithmetic("tolong hitung 100+50", true),
+            Some(("tolong hitung 150".to_string(), 17))
+        );
+        assert_eq!(
+            apply_inline_arithmetic("totalnya (2 + 3) * 4 pcs", false),
+            Some(("totalnya 20 pcs".to_string(), 11))
+        );
+        assert_eq!(find_inline_arithmetic("tanggal 2026-12-23"), None);
+        assert_eq!(find_inline_arithmetic("tgl 23/12/2026"), None);
+        assert_eq!(find_inline_arithmetic("cek foo-1+2 bar"), None);
     }
 
     #[test]
