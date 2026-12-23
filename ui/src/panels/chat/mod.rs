@@ -44,6 +44,7 @@ pub enum ChatPanelEvent {
 }
 
 const REASONING_EFFORTS: [&str; 4] = ["low", "medium", "high", "tiered"];
+const CTRL_J_INDENT_SPACES: usize = 15;
 
 #[derive(IntoElement)]
 struct ModelPickerTrigger {
@@ -417,6 +418,32 @@ impl ChatPanel {
             _ => {}
         });
 
+        let ctrl_j_composer = composer.clone();
+        let ctrl_j_sub = cx.intercept_keystrokes(move |event, window, cx| {
+            let ks = &event.keystroke;
+            if !ks.key.eq_ignore_ascii_case("j")
+                || !ks.modifiers.control
+                || ks.modifiers.alt
+                || ks.modifiers.shift
+                || ks.modifiers.platform
+            {
+                return;
+            }
+            if !ctrl_j_composer
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            let spaces = " ".repeat(CTRL_J_INDENT_SPACES);
+            ctrl_j_composer.update(cx, |state, cx| {
+                state.replace(spaces, window, cx);
+            });
+        });
+
         let mut panel = Self {
             engine,
             workspace_root: workspace_root.clone(),
@@ -457,7 +484,7 @@ impl ChatPanel {
             messages_scroll: ScrollHandle::new(),
             show_scroll_bottom: false,
             pending_scroll_bottom: false,
-            _subscriptions: vec![sub],
+            _subscriptions: vec![sub, ctrl_j_sub],
         };
         panel.refresh_models(cx);
         panel.bootstrap_workspace_data(cx);
@@ -3245,6 +3272,68 @@ mod tests {
             .expect("pasted image attachment");
         assert!(std::path::Path::new(&pasted.1).exists());
         let _ = std::fs::remove_file(&pasted.1);
+    }
+
+    #[gpui_kit::test]
+    async fn chat_composer_ctrl_j_inserts_indent_spaces(cx: &mut gpui_kit::TestAppContext) {
+        use super::ChatPanel;
+        use crate::engine_bridge::EngineBridge;
+        use crate::theme::apply_arunika_theme;
+        use gpui_kit::{
+            AppContext as _, Bounds, WindowBounds, WindowOptions, px, size,
+        };
+
+        cx.executor().allow_parking();
+        let bridge = EngineBridge::in_memory();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_arunika_theme(cx);
+        });
+
+        let (handle, panel) = cx
+            .update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                            Default::default(),
+                            size(px(640.), px(640.)),
+                        ))),
+                        ..gpui_kit::component::TitleBar::window_options()
+                    },
+                    cx,
+                    move |window, cx| {
+                        cx.new(|cx| ChatPanel::new(bridge.clone(), None, window, cx))
+                    },
+                )
+            })
+            .await
+            .expect("open chat window");
+
+        cx.update_window(handle.into(), |_, window, cx| {
+            panel.update(cx, |p, cx| {
+                let composer = p.composer_entity();
+                composer.update(cx, |state, cx| {
+                    state.set_value("hello world", window, cx);
+                    state.set_selected_range(5..5, cx);
+                    state.focus(window, cx);
+                });
+            });
+        })
+        .unwrap();
+
+        cx.simulate_keystrokes(handle.into(), "ctrl-j");
+
+        let text = cx
+            .update_window(handle.into(), |_, _, cx| {
+                panel
+                    .read(cx)
+                    .composer_entity()
+                    .read(cx)
+                    .value()
+                    .to_string()
+            })
+            .unwrap();
+        assert_eq!(text, format!("hello{} world", " ".repeat(15)));
     }
 
     #[gpui_kit::test]
