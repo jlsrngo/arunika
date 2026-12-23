@@ -5,10 +5,16 @@ pub mod ir;
 pub mod model;
 pub mod numfmt;
 pub mod selection;
+pub mod sheet_intel;
 pub mod store;
 pub mod style;
 pub mod value;
 pub mod xlsx;
+
+pub use sheet_intel::{
+    compress_sheet_for_llm, verify_grid_model, CellSemanticType, CompressedSheet,
+    FormatRangeSummary, GridVerificationReport, Verdict, VerificationIssue,
+};
 
 pub use addr::{col_to_letters, letters_to_col, parse_a1_prefix, CellRef, RangeRef, MAX_COLS, MAX_ROWS};
 pub use engine::{GridEngine, VisibleWindow};
