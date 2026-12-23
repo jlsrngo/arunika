@@ -63,7 +63,7 @@ pub fn memory_tool_definition() -> Value {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["add", "replace", "remove", "log", "read", "compact"],
+                        "enum": ["add", "patch", "replace", "remove", "log", "read", "compact"],
                         "description": "Memory operation to perform."
                     },
                     "target": {

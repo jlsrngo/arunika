@@ -250,6 +250,7 @@ pub fn build_tool_definitions_filtered(include_zen: bool) -> Vec<Value> {
         task::task_tool_definition(),
         task::subagent_tool_definition(),
         skill::skill_tool_definition(),
+        skill::skill_manage_tool_definition(),
         plan::plan_enter_tool_definition(),
         plan::plan_exit_tool_definition(),
         lsp::lsp_tool_definition(),
@@ -734,6 +735,7 @@ async fn execute_tool_call_inner(
         "websearch" => websearch::execute_websearch(arguments).await,
         "webfetch" => webfetch::execute_webfetch(arguments).await,
         "skill" => skill::execute_skill(host, session_id, workspace_dir, arguments).await,
+        "skill_manage" => skill::execute_skill_manage(session_id, workspace_dir, arguments),
         "plan_enter" => {
             plan::execute_plan_enter(host, session_id, assistant_msg_id, call_id, workspace_dir).await
         }
