@@ -1841,11 +1841,18 @@ impl<'a> Parser<'a> {
                     return Err("#N/A".to_string());
                 }
                 let target = to_num(&needle);
+                if haystack.iter().all(|v| matches!(v, GridValue::Empty)) {
+                    return Err("#N/A".to_string());
+                }
                 let mut lo = 0usize;
                 let mut hi = haystack.len();
                 let mut best: Option<usize> = None;
                 while lo < hi {
                     let mid = lo + (hi - lo) / 2;
+                    if matches!(haystack[mid], GridValue::Empty) {
+                        hi = mid;
+                        continue;
+                    }
                     let cur = to_num(&haystack[mid]);
                     if match_type > 0 {
                         if cur <= target {
