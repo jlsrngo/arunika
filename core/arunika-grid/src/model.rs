@@ -345,11 +345,32 @@ impl GridModel {
 
     pub fn recalculate(&mut self) {
         let (order, cycles) = crate::calc::topo_sort_formulas(self);
-        for addr in order {
-            if let Some(expr) = self.formulas.get(&addr).cloned() {
-                let evaluated = eval_formula_array(self, &expr);
-                self.apply_eval_result(addr, evaluated);
+        let sheet_key = self.name.to_ascii_lowercase();
+        let mut cache: std::collections::HashMap<(String, CellRef), Result<GridValue, String>> =
+            std::collections::HashMap::with_capacity(order.len() + cycles.len());
+        let mut updates: Vec<(CellRef, Result<(Vec<GridValue>, usize, usize), String>)> =
+            Vec::with_capacity(order.len());
+        {
+            let sheets = [self as &GridModel];
+            for addr in &order {
+                if let Some(expr) = self.formulas.get(addr) {
+                    let evaluated = crate::calc::eval_formula_array_with_cache(
+                        self,
+                        &sheets,
+                        expr,
+                        &mut cache,
+                    );
+                    let scalar_res = match &evaluated {
+                        Ok((vals, _, _)) => Ok(vals.first().cloned().unwrap_or(GridValue::Empty)),
+                        Err(e) => Err(e.clone()),
+                    };
+                    cache.insert((sheet_key.clone(), *addr), scalar_res);
+                    updates.push((*addr, evaluated));
+                }
             }
+        }
+        for (addr, evaluated) in updates {
+            self.apply_eval_result(addr, evaluated);
         }
         for addr in cycles {
             self.clear_spill_from(addr);

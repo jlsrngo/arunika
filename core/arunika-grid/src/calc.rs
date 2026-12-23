@@ -1,7 +1,7 @@
 use crate::addr::{CellRef, RangeRef};
 use crate::model::GridModel;
 use crate::value::{normalize_15_sig_digits, GridValue};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -472,6 +472,7 @@ struct Parser<'a> {
     model: &'a GridModel,
     sheets: &'a [&'a GridModel],
     visiting: &'a mut HashSet<(String, CellRef)>,
+    cache: &'a mut HashMap<(String, CellRef), Result<GridValue, String>>,
 }
 
 fn compare_scalars(op: &Tok, lv: &GridValue, rv: &GridValue) -> bool {
@@ -608,12 +609,16 @@ impl<'a> Parser<'a> {
     fn eval_cell_on(&mut self, target: &'a GridModel, addr: CellRef) -> Result<GridValue, String> {
         if let Some(expr) = target.formulas.get(&addr) {
             let key = (target.name.to_ascii_lowercase(), addr);
+            if let Some(cached) = self.cache.get(&key) {
+                return cached.clone();
+            }
             if self.visiting.contains(&key) {
                 return Err("#CIRC!".to_string());
             }
             self.visiting.insert(key.clone());
-            let res = eval_formula_with_visiting(target, self.sheets, expr, self.visiting);
+            let res = eval_formula_with_visiting(target, self.sheets, expr, self.visiting, self.cache);
             self.visiting.remove(&key);
+            self.cache.insert(key, res.clone());
             res
         } else {
             Ok(target.get_cell(addr))
@@ -2162,6 +2167,7 @@ fn eval_formula_arg_with_visiting(
     sheets: &[&GridModel],
     expr: &str,
     visiting: &mut HashSet<(String, CellRef)>,
+    cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
 ) -> Result<ArgVal, String> {
     let toks = tokenize(expr)?;
     if toks.is_empty() {
@@ -2173,6 +2179,7 @@ fn eval_formula_arg_with_visiting(
         model,
         sheets,
         visiting,
+        cache,
     };
     parser.parse_cmp()
 }
@@ -2182,8 +2189,22 @@ fn eval_formula_with_visiting(
     sheets: &[&GridModel],
     expr: &str,
     visiting: &mut HashSet<(String, CellRef)>,
+    cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
 ) -> Result<GridValue, String> {
-    Ok(eval_formula_arg_with_visiting(model, sheets, expr, visiting)?.into_scalar())
+    Ok(eval_formula_arg_with_visiting(model, sheets, expr, visiting, cache)?.into_scalar())
+}
+
+pub fn eval_formula_array_with_cache(
+    model: &GridModel,
+    sheets: &[&GridModel],
+    expr: &str,
+    cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
+) -> Result<(Vec<GridValue>, usize, usize), String> {
+    let mut visiting = HashSet::new();
+    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting, cache)? {
+        ArgVal::Scalar(v) => Ok((vec![v], 1, 1)),
+        ArgVal::Range { vals, rows, cols, .. } => Ok((vals, rows, cols)),
+    }
 }
 
 pub fn eval_formula_array_in_workbook(
@@ -2191,11 +2212,8 @@ pub fn eval_formula_array_in_workbook(
     sheets: &[&GridModel],
     expr: &str,
 ) -> Result<(Vec<GridValue>, usize, usize), String> {
-    let mut visiting = HashSet::new();
-    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting)? {
-        ArgVal::Scalar(v) => Ok((vec![v], 1, 1)),
-        ArgVal::Range { vals, rows, cols, .. } => Ok((vals, rows, cols)),
-    }
+    let mut cache = HashMap::new();
+    eval_formula_array_with_cache(model, sheets, expr, &mut cache)
 }
 
 pub fn eval_formula_array(model: &GridModel, expr: &str) -> Result<(Vec<GridValue>, usize, usize), String> {
@@ -2212,68 +2230,91 @@ pub fn eval_formula_in_workbook(
     expr: &str,
 ) -> GridValue {
     let mut visiting = HashSet::new();
-    match eval_formula_with_visiting(model, sheets, expr, &mut visiting) {
+    let mut cache = HashMap::new();
+    match eval_formula_with_visiting(model, sheets, expr, &mut visiting, &mut cache) {
         Ok(v) => v,
         Err(err) => GridValue::Text(Arc::from(err)),
     }
 }
 
-fn collect_formula_deps(expr: &str, model: &GridModel) -> (Vec<CellRef>, Vec<RangeRef>) {
+fn collect_formula_deps_qualified(
+    expr: &str,
+    model: &GridModel,
+) -> (Vec<(String, CellRef)>, Vec<(String, RangeRef)>) {
     let Ok(tokens) = tokenize(expr) else {
         return (Vec::new(), Vec::new());
     };
+    let self_name = model.name.to_ascii_lowercase();
     let mut cells = Vec::new();
     let mut ranges = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
-        let prev_bang = i > 0 && tokens[i - 1] == Tok::Bang;
-        match &tokens[i] {
-            Tok::Ident(name) => {
-                if i + 1 < tokens.len() && tokens[i + 1] == Tok::LParen {
-                    i += 1;
+        let mut sheet_name = self_name.clone();
+        let mut idx = i;
+        if idx + 1 < tokens.len() && tokens[idx + 1] == Tok::Bang {
+            match &tokens[idx] {
+                Tok::Ident(s) | Tok::QuotedIdent(s) => {
+                    sheet_name = s.to_ascii_lowercase();
+                    idx += 2;
+                }
+                _ => {}
+            }
+        }
+        match tokens.get(idx) {
+            Some(Tok::Ident(name)) => {
+                if idx + 1 < tokens.len() && tokens[idx + 1] == Tok::LParen {
+                    i = idx + 1;
                     continue;
                 }
-                if i + 1 < tokens.len() && tokens[i + 1] == Tok::Bang {
-                    i += 2;
-                    continue;
-                }
-                if prev_bang {
-                    i += 1;
-                    continue;
-                }
-                if i + 2 < tokens.len() && tokens[i + 1] == Tok::Colon {
-                    if let Tok::Ident(end_name) = &tokens[i + 2] {
+                if idx + 2 < tokens.len() && tokens[idx + 1] == Tok::Colon {
+                    if let Some(Tok::Ident(end_name)) = tokens.get(idx + 2) {
                         let start_clean = name.replace('$', "");
                         let end_clean = end_name.replace('$', "");
                         if let Some(r) = RangeRef::parse(&format!("{start_clean}:{end_clean}")) {
-                            ranges.push(r);
-                            i += 3;
+                            ranges.push((sheet_name, r));
+                            i = idx + 3;
                             continue;
                         }
                     }
                 }
                 let clean = name.replace('$', "");
                 if let Some(addr) = CellRef::parse(&clean) {
-                    cells.push(addr);
-                } else if let Some((_, nr)) = model
-                    .named_ranges
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                {
-                    ranges.push(*nr);
+                    cells.push((sheet_name, addr));
+                } else if sheet_name == self_name {
+                    if let Some((_, nr)) = model
+                        .named_ranges
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    {
+                        ranges.push((sheet_name, *nr));
+                    }
                 }
+                i = idx + 1;
             }
-            Tok::QuotedIdent(_) => {
-                if i + 1 < tokens.len() && tokens[i + 1] == Tok::Bang {
-                    i += 2;
-                    continue;
-                }
+            _ => {
+                i = idx + 1;
             }
-            _ => {}
         }
-        i += 1;
     }
     (cells, ranges)
+}
+
+fn collect_range_hits(
+    by_col: &HashMap<u32, Vec<u32>>,
+    range: RangeRef,
+    out: &mut Vec<CellRef>,
+) {
+    for col in range.start.col..=range.end.col {
+        if let Some(rows) = by_col.get(&col) {
+            let start_idx = rows.partition_point(|&r| r < range.start.row);
+            for &row in &rows[start_idx..] {
+                if row > range.end.row {
+                    break;
+                }
+                out.push(CellRef::new(row, col));
+            }
+        }
+    }
 }
 
 pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
@@ -2283,24 +2324,36 @@ pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
     if formula_keys.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let formula_set: BTreeSet<CellRef> = formula_keys.iter().copied().collect();
-    let mut indegree: BTreeMap<CellRef, usize> = formula_keys.iter().map(|&k| (k, 0)).collect();
-    let mut dependents: BTreeMap<CellRef, Vec<CellRef>> = BTreeMap::new();
+    let formula_set: HashSet<CellRef> = formula_keys.iter().copied().collect();
+    let mut by_col: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &k in &formula_keys {
+        by_col.entry(k.col).or_default().push(k.row);
+    }
+    for rows in by_col.values_mut() {
+        rows.sort_unstable();
+    }
+
+    let self_name = model.name.to_ascii_lowercase();
+    let mut indegree: HashMap<CellRef, usize> = formula_keys.iter().map(|&k| (k, 0)).collect();
+    let mut dependents: HashMap<CellRef, Vec<CellRef>> = HashMap::new();
+    let mut hits = Vec::new();
 
     for &node in &formula_keys {
         let Some(expr) = model.formulas.get(&node) else {
             continue;
         };
-        let (cell_deps, range_deps) = collect_formula_deps(expr, model);
-        let mut unique_deps: BTreeSet<CellRef> = BTreeSet::new();
-        for c in cell_deps {
-            if formula_set.contains(&c) {
+        let (cell_deps, range_deps) = collect_formula_deps_qualified(expr, model);
+        let mut unique_deps: HashSet<CellRef> = HashSet::new();
+        for (sh, c) in cell_deps {
+            if sh == self_name && formula_set.contains(&c) {
                 unique_deps.insert(c);
             }
         }
-        if !range_deps.is_empty() {
-            for &cand in &formula_keys {
-                if range_deps.iter().any(|r| r.contains(cand)) {
+        for (sh, r) in range_deps {
+            if sh == self_name {
+                hits.clear();
+                collect_range_hits(&by_col, r, &mut hits);
+                for cand in hits.drain(..) {
                     unique_deps.insert(cand);
                 }
             }
@@ -2337,6 +2390,100 @@ pub fn topo_sort_formulas(model: &GridModel) -> (Vec<CellRef>, Vec<CellRef>) {
     let cycles: Vec<CellRef> = formula_keys
         .into_iter()
         .filter(|k| !visited.contains(k))
+        .collect();
+    let _ = BTreeMap::<(), ()>::new();
+    (order, cycles)
+}
+
+pub fn topo_sort_workbook(sheets: &[&GridModel]) -> (Vec<(usize, CellRef)>, Vec<(usize, CellRef)>) {
+    use std::collections::VecDeque;
+
+    let mut sheet_idx_by_name: HashMap<String, usize> = HashMap::new();
+    let mut nodes: Vec<(usize, CellRef)> = Vec::new();
+    let mut node_id: HashMap<(usize, CellRef), usize> = HashMap::new();
+    let mut by_sheet_col: Vec<HashMap<u32, Vec<u32>>> = Vec::with_capacity(sheets.len());
+
+    for (si, sh) in sheets.iter().enumerate() {
+        sheet_idx_by_name.insert(sh.name.to_ascii_lowercase(), si);
+        let mut by_col: HashMap<u32, Vec<u32>> = HashMap::new();
+        for &addr in sh.formulas.keys() {
+            let id = nodes.len();
+            nodes.push((si, addr));
+            node_id.insert((si, addr), id);
+            by_col.entry(addr.col).or_default().push(addr.row);
+        }
+        for rows in by_col.values_mut() {
+            rows.sort_unstable();
+        }
+        by_sheet_col.push(by_col);
+    }
+
+    if nodes.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+
+    let mut indegree = vec![0usize; nodes.len()];
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    let mut hits = Vec::new();
+    let mut unique_deps: HashSet<usize> = HashSet::new();
+
+    for (id, &(si, addr)) in nodes.iter().enumerate() {
+        let sh = sheets[si];
+        let Some(expr) = sh.formulas.get(&addr) else {
+            continue;
+        };
+        let (cell_deps, range_deps) = collect_formula_deps_qualified(expr, sh);
+        unique_deps.clear();
+        for (sname, c) in cell_deps {
+            if let Some(&target_si) = sheet_idx_by_name.get(&sname) {
+                if let Some(&dep_id) = node_id.get(&(target_si, c)) {
+                    unique_deps.insert(dep_id);
+                }
+            }
+        }
+        for (sname, r) in range_deps {
+            if let Some(&target_si) = sheet_idx_by_name.get(&sname) {
+                hits.clear();
+                collect_range_hits(&by_sheet_col[target_si], r, &mut hits);
+                for cand in hits.drain(..) {
+                    if let Some(&dep_id) = node_id.get(&(target_si, cand)) {
+                        unique_deps.insert(dep_id);
+                    }
+                }
+            }
+        }
+        indegree[id] = unique_deps.len();
+        for &dep_id in &unique_deps {
+            dependents[dep_id].push(id);
+        }
+    }
+
+    let mut ready = VecDeque::new();
+    for (id, &deg) in indegree.iter().enumerate() {
+        if deg == 0 {
+            ready.push_back(id);
+        }
+    }
+
+    let mut order_ids = Vec::with_capacity(nodes.len());
+    let mut visited = vec![false; nodes.len()];
+    while let Some(id) = ready.pop_front() {
+        visited[id] = true;
+        order_ids.push(id);
+        for &child in &dependents[id] {
+            indegree[child] = indegree[child].saturating_sub(1);
+            if indegree[child] == 0 {
+                ready.push_back(child);
+            }
+        }
+    }
+
+    let order = order_ids.into_iter().map(|id| nodes[id]).collect();
+    let cycles = nodes
+        .into_iter()
+        .enumerate()
+        .filter(|(id, _)| !visited[*id])
+        .map(|(_, n)| n)
         .collect();
     (order, cycles)
 }
