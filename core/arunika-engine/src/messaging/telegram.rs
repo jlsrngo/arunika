@@ -127,7 +127,8 @@ pub fn start_telegram_worker() {
             }
         }
 
-        let mut offset: i64 = 0;
+        let mut offset: i64 = load_telegram_offset();
+        let mut backoff_secs: u64 = 5;
         while TG_GENERATION.load(Ordering::SeqCst) == gen {
             let poll_url = format!(
                 "https://api.telegram.org/bot{}/getUpdates?offset={}&timeout=25",
@@ -135,31 +136,128 @@ pub fn start_telegram_worker() {
             );
             match client.get(&poll_url).send().await {
                 Ok(resp) => {
-                    if let Ok(data) = resp.json::<Value>().await {
-                        if let Some(updates) = data.get("result").and_then(|v| v.as_array()) {
+                    let status = resp.status();
+                    if status == reqwest::StatusCode::UNAUTHORIZED {
+                        if let Ok(mut guard) = TG_STATE
+                            .get_or_init(|| Mutex::new(TelegramRuntimeState::default()))
+                            .lock()
+                        {
+                            guard.last_error = Some("token tidak valid".to_string());
+                            guard.running = false;
+                        }
+                        break;
+                    }
+                    let body = resp.json::<Value>().await;
+                    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                        let wait = body
+                            .as_ref()
+                            .ok()
+                            .and_then(|d| d.pointer("/parameters/retry_after"))
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(backoff_secs)
+                            .min(120);
+                        if let Ok(mut guard) = TG_STATE
+                            .get_or_init(|| Mutex::new(TelegramRuntimeState::default()))
+                            .lock()
+                        {
+                            guard.last_error = Some(format!("HTTP 429 (retry_after={wait}s)"));
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                        backoff_secs = (backoff_secs * 2).min(120);
+                        continue;
+                    }
+                    if status != reqwest::StatusCode::OK {
+                        if let Ok(mut guard) = TG_STATE
+                            .get_or_init(|| Mutex::new(TelegramRuntimeState::default()))
+                            .lock()
+                        {
+                            guard.last_error = Some(format!("HTTP {}", status.as_u16()));
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+                        backoff_secs = (backoff_secs * 2).min(120);
+                        continue;
+                    }
+                    match body {
+                        Ok(data)
+                            if data.get("ok").and_then(|v| v.as_bool()) == Some(true)
+                                && data.get("result").and_then(|v| v.as_array()).is_some() =>
+                        {
+                            backoff_secs = 5;
+                            let updates = data["result"].as_array().cloned().unwrap_or_default();
                             for upd in updates {
-                                if let Some(uid) = upd.get("update_id").and_then(|v| v.as_i64()) {
-                                    offset = uid + 1;
-                                }
+                                let next_offset = upd
+                                    .get("update_id")
+                                    .and_then(|v| v.as_i64())
+                                    .map(|uid| uid + 1);
                                 if let Some(msg) = upd.get("message") {
                                     handle_telegram_message(&client, &token, msg).await;
                                 }
+                                if let Some(off) = next_offset {
+                                    offset = off;
+                                    save_telegram_offset(offset);
+                                }
                             }
+                        }
+                        _ => {
+                            if let Ok(mut guard) = TG_STATE
+                                .get_or_init(|| Mutex::new(TelegramRuntimeState::default()))
+                                .lock()
+                            {
+                                guard.last_error = Some("Telegram API returned invalid payload".to_string());
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+                            backoff_secs = (backoff_secs * 2).min(120);
                         }
                     }
                 }
                 Err(e) => {
+                    let safe_err = sanitize_telegram_error(&e.without_url().to_string(), &token);
                     if let Ok(mut guard) = TG_STATE
                         .get_or_init(|| Mutex::new(TelegramRuntimeState::default()))
                         .lock()
                     {
-                        guard.last_error = Some(e.to_string());
+                        guard.last_error = Some(safe_err);
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+                    backoff_secs = (backoff_secs * 2).min(120);
                 }
             }
         }
     });
+}
+
+fn sanitize_telegram_error(msg: &str, token: &str) -> String {
+    if token.is_empty() {
+        msg.to_string()
+    } else {
+        msg.replace(token, "[REDACTED]")
+    }
+}
+
+fn telegram_offset_path() -> std::path::PathBuf {
+    crate::arunika_dot_dir().join("telegram-offset.json")
+}
+
+fn load_telegram_offset() -> i64 {
+    let path = telegram_offset_path();
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get("offset").and_then(|o| o.as_i64()))
+        .unwrap_or(0)
+}
+
+fn save_telegram_offset(offset: i64) {
+    let path = telegram_offset_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if let Ok(payload) = serde_json::to_string(&json!({ "offset": offset })) {
+        if std::fs::write(&tmp, payload.as_bytes()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
 }
 
 pub async fn handle_telegram_message(client: &reqwest::Client, token: &str, msg: &Value) {
@@ -206,18 +304,41 @@ pub async fn handle_telegram_message_on(
         .unwrap_or("")
         .trim();
 
-    if !allowed.is_empty() {
-        let allowed_clean = allowed.trim_start_matches('@').to_lowercase();
-        let matches = sender_id == allowed_clean
-            || (!sender_username.is_empty() && sender_username.to_lowercase() == allowed_clean);
-        if !matches {
-            return;
-        }
-
-        let mut cfg_mut = cfg.clone();
-        cfg_mut["telegram"]["activeChatId"] = json!(chat_id.to_string());
-        super::write_config(&cfg_mut);
+    if text == "/id" {
+        let _ = super::send_telegram_message(
+            client,
+            token,
+            chat_id,
+            &format!("ID pengirim Anda: {}", sender_id),
+        )
+        .await;
+        return;
     }
+
+    let allowed_is_numeric = !allowed.is_empty() && allowed.chars().all(|c| c.is_ascii_digit());
+    if !allowed_is_numeric {
+        return;
+    }
+    if sender_id != allowed {
+        return;
+    }
+    if let Some(chat_ids) = cfg.pointer("/telegram/allowedChatIds").and_then(|v| v.as_array()) {
+        if !chat_ids.is_empty() {
+            let chat_str = chat_id.to_string();
+            let chat_allowed = chat_ids.iter().any(|v| {
+                v.as_str().map(|s| s.trim() == chat_str).unwrap_or(false)
+                    || v.as_i64().map(|n| n == chat_id).unwrap_or(false)
+            });
+            if !chat_allowed {
+                return;
+            }
+        }
+    }
+    let _ = sender_username;
+
+    let mut cfg_mut = cfg.clone();
+    cfg_mut["telegram"]["activeChatId"] = json!(chat_id.to_string());
+    super::write_config(&cfg_mut);
 
     let target_dir = cfg
         .pointer("/telegram/targetFolder")
