@@ -1,4 +1,5 @@
 pub mod com;
+pub mod doc_intel;
 pub mod excel;
 pub mod pdf;
 pub mod ppt;
@@ -6,6 +7,7 @@ pub mod util;
 pub mod word;
 
 pub use com::*;
+pub use doc_intel::*;
 pub use excel::*;
 pub use pdf::*;
 pub use ppt::*;
