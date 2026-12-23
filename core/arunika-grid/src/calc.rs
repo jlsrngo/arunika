@@ -1841,13 +1841,24 @@ impl<'a> Parser<'a> {
                     return Err("#N/A".to_string());
                 }
                 let target = to_num(&needle);
+                let mut lo = 0usize;
+                let mut hi = haystack.len();
                 let mut best: Option<usize> = None;
-                for (idx, v) in haystack.iter().enumerate() {
-                    let cur = to_num(v);
-                    if match_type > 0 && cur <= target {
-                        best = Some(idx + 1);
-                    } else if match_type < 0 && cur >= target {
-                        best = Some(idx + 1);
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    let cur = to_num(&haystack[mid]);
+                    if match_type > 0 {
+                        if cur <= target {
+                            best = Some(mid + 1);
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    } else if cur >= target {
+                        best = Some(mid + 1);
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
                     }
                 }
                 best.map(|p| ArgVal::Scalar(GridValue::Number(p as f64)))

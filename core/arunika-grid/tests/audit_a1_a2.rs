@@ -128,3 +128,27 @@ fn a1_cycles_direct_indirect_cross_sheet() {
         GridValue::Text("#CIRC!".into())
     );
 }
+
+#[test]
+fn a9_match_binary_search_sorted_ranges() {
+    let mut m = GridModel::new("Match", 20, 4);
+    for (i, v) in [10.0, 20.0, 30.0, 40.0, 50.0].into_iter().enumerate() {
+        m.set_cell(CellRef::new(i as u32, 0), GridValue::Number(v));
+    }
+    for (i, v) in [50.0, 40.0, 30.0, 20.0, 10.0].into_iter().enumerate() {
+        m.set_cell(CellRef::new(i as u32, 1), GridValue::Number(v));
+    }
+    m.formulas.insert(CellRef::new(0, 2), "MATCH(30,A1:A5,1)".to_string());
+    m.formulas.insert(CellRef::new(1, 2), "MATCH(35,A1:A5,1)".to_string());
+    m.formulas.insert(CellRef::new(2, 2), "MATCH(5,A1:A5,1)".to_string());
+    m.formulas.insert(CellRef::new(3, 2), "MATCH(30,B1:B5,-1)".to_string());
+    m.formulas.insert(CellRef::new(4, 2), "MATCH(35,B1:B5,-1)".to_string());
+    m.formulas.insert(CellRef::new(5, 2), "MATCH(60,B1:B5,-1)".to_string());
+    m.recalculate();
+    assert_eq!(m.get_cell(CellRef::new(0, 2)), GridValue::Number(3.0));
+    assert_eq!(m.get_cell(CellRef::new(1, 2)), GridValue::Number(3.0));
+    assert_eq!(m.get_cell(CellRef::new(2, 2)), GridValue::Text("#N/A".into()));
+    assert_eq!(m.get_cell(CellRef::new(3, 2)), GridValue::Number(3.0));
+    assert_eq!(m.get_cell(CellRef::new(4, 2)), GridValue::Number(2.0));
+    assert_eq!(m.get_cell(CellRef::new(5, 2)), GridValue::Text("#N/A".into()));
+}
