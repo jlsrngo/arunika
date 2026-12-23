@@ -981,8 +981,9 @@ impl ChatPanel {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos())
                     .unwrap_or(0);
+                let notice_id = format!("calc-toggle-{}", stamp);
                 self.messages.push(ChatMessageView {
-                    id: format!("calc-toggle-{}", stamp),
+                    id: notice_id.clone(),
                     role: ChatRole::Assistant,
                     content: rust_i18n::t!(status_key).to_string().into(),
                     reasoning: None,
@@ -997,6 +998,19 @@ impl ChatPanel {
                 self.pending_scroll_bottom = true;
                 self.show_scroll_bottom = false;
                 cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(3))
+                        .await;
+                    let _ = this.update(cx, |panel, cx| {
+                        let before = panel.messages.len();
+                        panel.messages.retain(|m| m.id != notice_id);
+                        if panel.messages.len() != before {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
                 true
             }
             "compact" => {
@@ -1450,35 +1464,12 @@ impl ChatPanel {
 
         if self.attached_files.is_empty() && self.calc_enabled {
             if let Some(result) = try_eval_arithmetic(&text) {
-                self.composer.update(cx, |c, cx| c.set_value("", window, cx));
+                self.composer.update(cx, |c, cx| {
+                    c.set_value(result, window, cx);
+                    c.focus(window, cx);
+                });
                 self.mention_query = None;
                 self.slash_query = None;
-                let stamp = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0);
-                self.messages.push(ChatMessageView {
-                    id: format!("calc-{}", stamp),
-                    role: ChatRole::User,
-                    content: text.clone().into(),
-                    reasoning: None,
-                    steps: Vec::new(),
-                    files: Vec::new(),
-                    time_label: None,
-                    duration_ms: None,
-                });
-                self.messages.push(ChatMessageView {
-                    id: format!("calc-result-{}", stamp),
-                    role: ChatRole::Assistant,
-                    content: result.into(),
-                    reasoning: None,
-                    steps: Vec::new(),
-                    files: Vec::new(),
-                    time_label: None,
-                    duration_ms: Some(0),
-                });
-                self.pending_scroll_bottom = true;
-                self.show_scroll_bottom = false;
                 cx.notify();
                 return;
             }
@@ -2868,52 +2859,6 @@ impl Render for ChatPanel {
                                             }),
                                     )
                             })
-                            .when_some(
-                                if self.calc_enabled && self.attached_files.is_empty() {
-                                    let txt = self.composer.read(cx).value();
-                                    try_eval_arithmetic(txt.trim())
-                                } else {
-                                    None
-                                },
-                                |this, result| {
-                                    let copy_res = result.clone();
-                                    this.child(
-                                        div()
-                                            .id("chat-calc-preview")
-                                            .h_flex()
-                                            .w_full()
-                                            .items_center()
-                                            .justify_between()
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_md()
-                                            .bg(cx.theme().background)
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .font_features(tabular_nums())
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(cx.theme().list_hover))
-                                            .on_click(move |_, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    copy_res.clone(),
-                                                ));
-                                            })
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.))
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child("Calc"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(format!("= {}", result)),
-                                            ),
-                                    )
-                                },
-                            )
                             .child(
                                 div()
                                     .h_flex()
