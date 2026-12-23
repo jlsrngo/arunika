@@ -12,7 +12,9 @@ const HOOK_TIMEOUT_MS: u64 = 10_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PluginKind {
     Direct,
+    #[cfg_attr(not(windows), allow(dead_code))]
     Cmd,
+    #[cfg_attr(not(windows), allow(dead_code))]
     PowerShell,
     NodeJs,
 }
