@@ -17,13 +17,25 @@ pub struct VisibleWindow {
 }
 
 #[derive(Clone, Debug)]
+enum UndoEntry {
+    Full(Box<GridModel>),
+    Cell {
+        addr: CellRef,
+        value: GridValue,
+        formula: Option<String>,
+        row_count: u32,
+        col_count: u32,
+    },
+}
+
+#[derive(Clone, Debug)]
 pub struct GridEngine {
     pub model: GridModel,
     pub selection: Selection,
     pub active_sheet: usize,
     inactive_sheets: BTreeMap<usize, GridModel>,
-    undo_stack: Vec<GridModel>,
-    redo_stack: Vec<GridModel>,
+    undo_stack: Vec<UndoEntry>,
+    redo_stack: Vec<UndoEntry>,
 }
 
 impl GridEngine {
@@ -140,7 +152,23 @@ impl GridEngine {
         if self.undo_stack.len() >= MAX_UNDO_DEPTH {
             self.undo_stack.remove(0);
         }
-        self.undo_stack.push(self.model.clone());
+        self.undo_stack.push(UndoEntry::Full(Box::new(self.model.clone())));
+        self.redo_stack.clear();
+    }
+
+    fn push_undo_cell(&mut self, addr: CellRef) {
+        if self.undo_stack.len() >= MAX_UNDO_DEPTH {
+            self.undo_stack.remove(0);
+        }
+        let value = self.model.get_cell(addr);
+        let formula = self.model.formulas.get(&addr).cloned();
+        self.undo_stack.push(UndoEntry::Cell {
+            addr,
+            value,
+            formula,
+            row_count: self.model.row_count,
+            col_count: self.model.col_count,
+        });
         self.redo_stack.clear();
     }
 
@@ -150,7 +178,9 @@ impl GridEngine {
     }
 
     pub fn set_cell(&mut self, addr: CellRef, value: GridValue) {
-        self.push_undo();
+        if addr.is_valid() {
+            self.push_undo_cell(addr);
+        }
         self.model.set_cell(addr, value);
     }
 
@@ -203,12 +233,44 @@ impl GridEngine {
         self.model.resize_column(index, width);
     }
 
+    fn apply_undo_entry(&mut self, entry: UndoEntry) -> UndoEntry {
+        match entry {
+            UndoEntry::Full(prev_model) => {
+                let cur = std::mem::replace(&mut self.model, *prev_model);
+                UndoEntry::Full(Box::new(cur))
+            }
+            UndoEntry::Cell {
+                addr,
+                value,
+                formula,
+                row_count,
+                col_count,
+            } => {
+                let cur = UndoEntry::Cell {
+                    addr,
+                    value: self.model.get_cell(addr),
+                    formula: self.model.formulas.get(&addr).cloned(),
+                    row_count: self.model.row_count,
+                    col_count: self.model.col_count,
+                };
+                self.model.row_count = row_count;
+                self.model.col_count = col_count;
+                if let Some(expr) = formula {
+                    self.model.set_cell(addr, GridValue::Text(format!("={expr}").into()));
+                } else {
+                    self.model.set_cell(addr, value);
+                }
+                cur
+            }
+        }
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo_stack.pop() else {
             return false;
         };
-        self.redo_stack.push(self.model.clone());
-        self.model = prev;
+        let inv = self.apply_undo_entry(prev);
+        self.redo_stack.push(inv);
         true
     }
 
@@ -216,8 +278,8 @@ impl GridEngine {
         let Some(next) = self.redo_stack.pop() else {
             return false;
         };
-        self.undo_stack.push(self.model.clone());
-        self.model = next;
+        let inv = self.apply_undo_entry(next);
+        self.undo_stack.push(inv);
         true
     }
 

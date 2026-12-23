@@ -1,5 +1,4 @@
 use crate::addr::{CellRef, RangeRef};
-use crate::calc::eval_formula_array;
 use crate::store::CellStore;
 use crate::style::{CellStyle, CondFormat};
 use crate::value::GridValue;
@@ -177,7 +176,32 @@ pub struct GridModel {
     pub pivot_package: Option<Arc<PivotPackage>>,
     #[serde(default)]
     pub spill_sources: BTreeMap<CellRef, RangeRef>,
+    #[serde(skip)]
+    bulk_depth: u32,
+    #[serde(skip)]
+    dep_graph: DepGraph,
     pub config: GridConfig,
+}
+
+#[derive(Debug, Default)]
+struct DepGraph {
+    ready: bool,
+    formula_count: usize,
+    fwd_cells: std::collections::HashMap<CellRef, Vec<CellRef>>,
+    fwd_ranges: BTreeMap<CellRef, Vec<RangeRef>>,
+    rev_cells: std::collections::HashMap<CellRef, std::collections::HashSet<CellRef>>,
+}
+
+impl Clone for DepGraph {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for DepGraph {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 impl GridModel {
@@ -218,6 +242,8 @@ impl GridModel {
             sheet_code_name: None,
             pivot_package: None,
             spill_sources: BTreeMap::new(),
+            bulk_depth: 0,
+            dep_graph: DepGraph::default(),
             config: GridConfig::default(),
         }
     }
@@ -317,6 +343,247 @@ impl GridModel {
         }
     }
 
+    pub fn begin_bulk(&mut self) {
+        self.bulk_depth = self.bulk_depth.saturating_add(1);
+    }
+
+    pub fn end_bulk(&mut self) {
+        if self.bulk_depth == 0 {
+            return;
+        }
+        self.bulk_depth -= 1;
+        if self.bulk_depth == 0 {
+            self.recalculate();
+        }
+    }
+
+    pub fn set_formula_deferred(&mut self, addr: CellRef, expr: &str) {
+        if !addr.is_valid() {
+            return;
+        }
+        if addr.row >= self.row_count {
+            self.row_count = addr.row + 1;
+        }
+        if addr.col >= self.col_count {
+            self.col_count = addr.col + 1;
+        }
+        self.formulas.insert(addr, expr.trim().to_string());
+        self.dep_graph.ready = false;
+    }
+
+    fn ensure_dep_graph(&mut self) {
+        if self.dep_graph.ready && self.dep_graph.formula_count == self.formulas.len() {
+            return;
+        }
+        let mut graph = DepGraph {
+            ready: true,
+            formula_count: self.formulas.len(),
+            ..DepGraph::default()
+        };
+        for (&node, expr) in &self.formulas {
+            let (cells, ranges) = crate::calc::collect_local_formula_deps(expr, self);
+            if !cells.is_empty() {
+                for &dep in &cells {
+                    graph.rev_cells.entry(dep).or_default().insert(node);
+                }
+                graph.fwd_cells.insert(node, cells);
+            }
+            if !ranges.is_empty() {
+                graph.fwd_ranges.insert(node, ranges);
+            }
+        }
+        self.dep_graph = graph;
+    }
+
+    fn update_dep_graph_node(&mut self, addr: CellRef, new_expr: Option<&str>) {
+        if !self.dep_graph.ready {
+            return;
+        }
+        if let Some(old_cells) = self.dep_graph.fwd_cells.remove(&addr) {
+            for dep in old_cells {
+                if let Some(set) = self.dep_graph.rev_cells.get_mut(&dep) {
+                    set.remove(&addr);
+                    if set.is_empty() {
+                        self.dep_graph.rev_cells.remove(&dep);
+                    }
+                }
+            }
+        }
+        self.dep_graph.fwd_ranges.remove(&addr);
+        if let Some(expr) = new_expr {
+            let (cells, ranges) = crate::calc::collect_local_formula_deps(expr, self);
+            if !cells.is_empty() {
+                for &dep in &cells {
+                    self.dep_graph.rev_cells.entry(dep).or_default().insert(addr);
+                }
+                self.dep_graph.fwd_cells.insert(addr, cells);
+            }
+            if !ranges.is_empty() {
+                self.dep_graph.fwd_ranges.insert(addr, ranges);
+            }
+        }
+        self.dep_graph.formula_count = self.formulas.len();
+    }
+
+    fn direct_dependents(&self, cur: CellRef, out: &mut Vec<CellRef>) {
+        if let Some(set) = self.dep_graph.rev_cells.get(&cur) {
+            out.extend(set.iter().copied());
+        }
+        if !self.dep_graph.fwd_ranges.is_empty() {
+            for (&owner, ranges) in &self.dep_graph.fwd_ranges {
+                if ranges.iter().any(|r| r.contains(cur)) {
+                    out.push(owner);
+                }
+            }
+        }
+    }
+
+    pub fn recalculate_from(&mut self, root: CellRef) {
+        if self.formulas.is_empty() {
+            return;
+        }
+        self.ensure_dep_graph();
+
+        let mut affected: std::collections::HashSet<CellRef> = std::collections::HashSet::new();
+        let mut queue = std::collections::VecDeque::new();
+        if self.formulas.contains_key(&root) {
+            affected.insert(root);
+        }
+        queue.push_back(root);
+        let mut tmp_deps = Vec::new();
+        while let Some(cur) = queue.pop_front() {
+            tmp_deps.clear();
+            self.direct_dependents(cur, &mut tmp_deps);
+            for dep in tmp_deps.drain(..) {
+                if self.formulas.contains_key(&dep) && affected.insert(dep) {
+                    queue.push_back(dep);
+                }
+            }
+        }
+
+        if affected.is_empty() {
+            return;
+        }
+
+        if affected.len() == 1 {
+            let addr = *affected.iter().next().unwrap();
+            let mut is_self_cycle = false;
+            if let Some(cells) = self.dep_graph.fwd_cells.get(&addr) {
+                is_self_cycle = cells.contains(&addr);
+            }
+            if !is_self_cycle {
+                if let Some(ranges) = self.dep_graph.fwd_ranges.get(&addr) {
+                    is_self_cycle = ranges.iter().any(|r| r.contains(addr));
+                }
+            }
+            if is_self_cycle {
+                self.clear_spill_from(addr);
+                self.cells.set(addr, GridValue::Text(Arc::from("#CIRC!")));
+                return;
+            }
+            if let Some(expr) = self.formulas.get(&addr).cloned() {
+                let mut cache = std::collections::HashMap::new();
+                let sheets = [self as &GridModel];
+                let evaluated = crate::calc::eval_formula_array_from_stored(
+                    self,
+                    &sheets,
+                    &expr,
+                    &mut cache,
+                );
+                self.apply_eval_result(addr, evaluated);
+            }
+            return;
+        }
+
+        let mut indegree: std::collections::HashMap<CellRef, usize> =
+            affected.iter().map(|&k| (k, 0)).collect();
+        let mut sub_children: std::collections::HashMap<CellRef, Vec<CellRef>> =
+            std::collections::HashMap::new();
+        let mut unique_deps: std::collections::HashSet<CellRef> = std::collections::HashSet::new();
+        for &node in &affected {
+            unique_deps.clear();
+            if let Some(cells) = self.dep_graph.fwd_cells.get(&node) {
+                for &d in cells {
+                    if affected.contains(&d) {
+                        unique_deps.insert(d);
+                    }
+                }
+            }
+            if let Some(ranges) = self.dep_graph.fwd_ranges.get(&node) {
+                for &cand in &affected {
+                    if ranges.iter().any(|r| r.contains(cand)) {
+                        unique_deps.insert(cand);
+                    }
+                }
+            }
+            indegree.insert(node, unique_deps.len());
+            for &d in &unique_deps {
+                sub_children.entry(d).or_default().push(node);
+            }
+        }
+
+        let mut ready = std::collections::VecDeque::new();
+        for (&node, &deg) in &indegree {
+            if deg == 0 {
+                ready.push_back(node);
+            }
+        }
+        let mut order = Vec::with_capacity(affected.len());
+        let mut done = std::collections::HashSet::with_capacity(affected.len());
+        while let Some(node) = ready.pop_front() {
+            done.insert(node);
+            order.push(node);
+            if let Some(children) = sub_children.get(&node) {
+                for &child in children {
+                    if let Some(deg) = indegree.get_mut(&child) {
+                        *deg = deg.saturating_sub(1);
+                        if *deg == 0 {
+                            ready.push_back(child);
+                        }
+                    }
+                }
+            }
+        }
+        let cycles: Vec<CellRef> = affected
+            .into_iter()
+            .filter(|k| !done.contains(k))
+            .collect();
+
+        let sheet_key = self.name.to_ascii_lowercase();
+        let mut cache: std::collections::HashMap<(String, CellRef), Result<GridValue, String>> =
+            std::collections::HashMap::with_capacity(order.len() + cycles.len());
+        for &addr in &cycles {
+            cache.insert((sheet_key.clone(), addr), Err("#CIRC!".to_string()));
+        }
+        let mut updates = Vec::with_capacity(order.len());
+        {
+            let sheets = [self as &GridModel];
+            for addr in &order {
+                if let Some(expr) = self.formulas.get(addr) {
+                    let evaluated = crate::calc::eval_formula_array_from_stored(
+                        self,
+                        &sheets,
+                        expr,
+                        &mut cache,
+                    );
+                    let scalar_res = match &evaluated {
+                        Ok((vals, _, _)) => Ok(vals.first().cloned().unwrap_or(GridValue::Empty)),
+                        Err(e) => Err(e.clone()),
+                    };
+                    cache.insert((sheet_key.clone(), *addr), scalar_res);
+                    updates.push((*addr, evaluated));
+                }
+            }
+        }
+        for (addr, evaluated) in updates {
+            self.apply_eval_result(addr, evaluated);
+        }
+        for addr in cycles {
+            self.clear_spill_from(addr);
+            self.cells.set(addr, GridValue::Text(Arc::from("#CIRC!")));
+        }
+    }
+
     pub fn set_cell(&mut self, addr: CellRef, value: GridValue) {
         if !addr.is_valid() {
             return;
@@ -329,18 +596,33 @@ impl GridModel {
         }
         if let GridValue::Text(ref raw) = value {
             if let Some(expr) = raw.trim().strip_prefix('=') {
-                self.formulas.insert(addr, expr.trim().to_string());
-                let evaluated = eval_formula_array(self, expr.trim());
-                self.apply_eval_result(addr, evaluated);
+                let expr_trimmed = expr.trim().to_string();
+                self.formulas.insert(addr, expr_trimmed.clone());
+                if self.bulk_depth > 0 {
+                    self.dep_graph.ready = false;
+                    return;
+                }
+                self.update_dep_graph_node(addr, Some(&expr_trimmed));
+                self.recalculate_from(addr);
                 return;
             }
         }
         self.clear_spill_from(addr);
-        self.formulas.remove(&addr);
+        let had_formula = self.formulas.remove(&addr).is_some();
         self.rich_text.remove(&addr);
         self.array_formulas.remove(&addr);
         self.data_table_formulas.remove(&addr);
         self.cells.set(addr, value);
+        if self.bulk_depth > 0 {
+            if had_formula {
+                self.dep_graph.ready = false;
+            }
+            return;
+        }
+        if had_formula {
+            self.update_dep_graph_node(addr, None);
+        }
+        self.recalculate_from(addr);
     }
 
     pub fn recalculate(&mut self) {
@@ -348,6 +630,9 @@ impl GridModel {
         let sheet_key = self.name.to_ascii_lowercase();
         let mut cache: std::collections::HashMap<(String, CellRef), Result<GridValue, String>> =
             std::collections::HashMap::with_capacity(order.len() + cycles.len());
+        for &addr in &cycles {
+            cache.insert((sheet_key.clone(), addr), Err("#CIRC!".to_string()));
+        }
         let mut updates: Vec<(CellRef, Result<(Vec<GridValue>, usize, usize), String>)> =
             Vec::with_capacity(order.len());
         {

@@ -2774,6 +2774,8 @@ fn populate_sheet_from_xml(
 
     let mut cell_rest = xml;
     let default_style = CellStyle::default();
+    let mut cached_formula_vals: Vec<(CellRef, GridValue)> = Vec::new();
+    model.begin_bulk();
     while let Some(pos) = cell_rest.find("<c ") {
         let after = &cell_rest[pos..];
         let Some(gt) = after.find('>') else {
@@ -2844,19 +2846,14 @@ fn populate_sheet_from_xml(
                         }
                     });
                     let f_unesc = xml_unescape(formula);
-                    model.set_cell(addr, GridValue::from_input(&format!("={f_unesc}")));
+                    model.set_formula_deferred(addr, &f_unesc);
                     if let Some(arr_ref) = array_ref {
                         model.array_formulas.insert(addr, arr_ref);
                     }
-                    let cur = model.get_cell(addr);
-                    let failed = matches!(&cur, GridValue::Empty)
-                        || matches!(&cur, GridValue::Text(s) if s.starts_with('#'));
-                    if failed {
-                        if let Some(v_body) = extract_tag_inner(cell_body, "v") {
-                            let v_unesc = xml_unescape(v_body);
-                            if !v_unesc.is_empty() {
-                                model.cells.set(addr, GridValue::from_input(&v_unesc));
-                            }
+                    if let Some(v_body) = extract_tag_inner(cell_body, "v") {
+                        let v_unesc = xml_unescape(v_body);
+                        if !v_unesc.is_empty() {
+                            cached_formula_vals.push((addr, GridValue::from_input(&v_unesc)));
                         }
                     }
                 } else if cell_type == "inlineStr" {
@@ -2898,15 +2895,13 @@ fn populate_sheet_from_xml(
         cell_rest = &after[advance..];
     }
 
-    let keys: Vec<CellRef> = model.formulas.keys().copied().collect();
-    for addr in keys {
-        if let Some(expr) = model.formulas.get(&addr).cloned() {
-            let evaluated = crate::calc::eval_formula(model, &expr);
-            let ok = !matches!(&evaluated, GridValue::Empty)
-                && !matches!(&evaluated, GridValue::Text(s) if s.starts_with('#'));
-            if ok {
-                model.cells.set(addr, evaluated);
-            }
+    model.end_bulk();
+    for (addr, cached) in cached_formula_vals {
+        let cur = model.get_cell(addr);
+        let restore = matches!(&cur, GridValue::Empty)
+            || matches!(&cur, GridValue::Text(s) if s.starts_with('#') && !s.starts_with("#CIRC!"));
+        if restore {
+            model.cells.set(addr, cached);
         }
     }
     evaluate_data_tables(model);

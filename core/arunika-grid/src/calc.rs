@@ -501,6 +501,8 @@ fn to_bool(v: &GridValue) -> bool {
     }
 }
 
+const MAX_EVAL_DEPTH: usize = 256;
+
 struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,
@@ -508,6 +510,7 @@ struct Parser<'a> {
     sheets: &'a [&'a GridModel],
     visiting: &'a mut HashSet<(String, CellRef)>,
     cache: &'a mut HashMap<(String, CellRef), Result<GridValue, String>>,
+    prefer_cached: bool,
 }
 
 fn compare_scalars(op: &Tok, lv: &GridValue, rv: &GridValue) -> bool {
@@ -647,11 +650,30 @@ impl<'a> Parser<'a> {
             if let Some(cached) = self.cache.get(&key) {
                 return cached.clone();
             }
+            if self.prefer_cached {
+                let stored = target.get_cell(addr);
+                if let GridValue::Text(ref s) = stored {
+                    if s.starts_with('#') {
+                        return Err(s.to_string());
+                    }
+                }
+                return Ok(stored);
+            }
             if self.visiting.contains(&key) {
                 return Err("#CIRC!".to_string());
             }
+            if self.visiting.len() >= MAX_EVAL_DEPTH {
+                return Err("#REF!".to_string());
+            }
             self.visiting.insert(key.clone());
-            let res = eval_formula_with_visiting(target, self.sheets, expr, self.visiting, self.cache);
+            let res = eval_formula_with_visiting(
+                target,
+                self.sheets,
+                expr,
+                self.visiting,
+                self.cache,
+                self.prefer_cached,
+            );
             self.visiting.remove(&key);
             self.cache.insert(key, res.clone());
             res
@@ -2224,6 +2246,7 @@ fn eval_formula_arg_with_visiting(
     expr: &str,
     visiting: &mut HashSet<(String, CellRef)>,
     cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
+    prefer_cached: bool,
 ) -> Result<ArgVal, String> {
     let toks = tokenize(expr)?;
     if toks.is_empty() {
@@ -2236,6 +2259,7 @@ fn eval_formula_arg_with_visiting(
         sheets,
         visiting,
         cache,
+        prefer_cached,
     };
     parser.parse_cmp()
 }
@@ -2246,8 +2270,9 @@ fn eval_formula_with_visiting(
     expr: &str,
     visiting: &mut HashSet<(String, CellRef)>,
     cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
+    prefer_cached: bool,
 ) -> Result<GridValue, String> {
-    Ok(eval_formula_arg_with_visiting(model, sheets, expr, visiting, cache)?.into_scalar())
+    Ok(eval_formula_arg_with_visiting(model, sheets, expr, visiting, cache, prefer_cached)?.into_scalar())
 }
 
 pub fn eval_formula_array_with_cache(
@@ -2257,7 +2282,20 @@ pub fn eval_formula_array_with_cache(
     cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
 ) -> Result<(Vec<GridValue>, usize, usize), String> {
     let mut visiting = HashSet::new();
-    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting, cache)? {
+    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting, cache, false)? {
+        ArgVal::Scalar(v) => Ok((vec![v], 1, 1)),
+        ArgVal::Range { vals, rows, cols, .. } => Ok((vals, rows, cols)),
+    }
+}
+
+pub fn eval_formula_array_from_stored(
+    model: &GridModel,
+    sheets: &[&GridModel],
+    expr: &str,
+    cache: &mut HashMap<(String, CellRef), Result<GridValue, String>>,
+) -> Result<(Vec<GridValue>, usize, usize), String> {
+    let mut visiting = HashSet::new();
+    match eval_formula_arg_with_visiting(model, sheets, expr, &mut visiting, cache, true)? {
         ArgVal::Scalar(v) => Ok((vec![v], 1, 1)),
         ArgVal::Range { vals, rows, cols, .. } => Ok((vals, rows, cols)),
     }
@@ -2287,10 +2325,26 @@ pub fn eval_formula_in_workbook(
 ) -> GridValue {
     let mut visiting = HashSet::new();
     let mut cache = HashMap::new();
-    match eval_formula_with_visiting(model, sheets, expr, &mut visiting, &mut cache) {
+    match eval_formula_with_visiting(model, sheets, expr, &mut visiting, &mut cache, false) {
         Ok(v) => v,
         Err(err) => GridValue::Text(Arc::from(err)),
     }
+}
+
+pub(crate) fn collect_local_formula_deps(expr: &str, model: &GridModel) -> (Vec<CellRef>, Vec<RangeRef>) {
+    let self_name = model.name.to_ascii_lowercase();
+    let (cells, ranges) = collect_formula_deps_qualified(expr, model);
+    let local_cells = cells
+        .into_iter()
+        .filter(|(s, _)| *s == self_name)
+        .map(|(_, c)| c)
+        .collect();
+    let local_ranges = ranges
+        .into_iter()
+        .filter(|(s, _)| *s == self_name)
+        .map(|(_, r)| r)
+        .collect();
+    (local_cells, local_ranges)
 }
 
 fn collect_formula_deps_qualified(

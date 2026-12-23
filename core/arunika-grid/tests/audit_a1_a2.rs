@@ -37,6 +37,7 @@ fn a1_running_balance_50000_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let mut m = GridModel::new("Ledger", 50_010, 10);
+            m.begin_bulk();
             m.set_cell(CellRef::new(0, 0), GridValue::Number(0.0));
             m.set_cell(CellRef::new(0, 1), GridValue::Number(100.0));
             m.set_cell(CellRef::new(0, 2), GridValue::Number(100.0));
@@ -48,7 +49,7 @@ fn a1_running_balance_50000_small_stack() {
                     format!("C{}+B{}-A{}", r, r + 1, r + 1),
                 );
             }
-            m.recalculate();
+            m.end_bulk();
             assert_eq!(
                 m.get_cell(CellRef::new(49_999, 2)),
                 GridValue::Number(50_099.0)
