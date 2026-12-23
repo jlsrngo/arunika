@@ -354,38 +354,132 @@ fn criteria_numeric_cmp(val: &GridValue, rhs_str: &str, cmp: impl Fn(f64, f64) -
     }
 }
 
-fn matches_criteria(val: &GridValue, criteria: &GridValue) -> bool {
-    if let GridValue::Text(crit) = criteria {
-        let s = crit.as_ref();
-        if let Some(rest) = s.strip_prefix(">=") {
-            return criteria_numeric_cmp(val, rest, |a, b| a >= b);
-        }
-        if let Some(rest) = s.strip_prefix("<=") {
-            return criteria_numeric_cmp(val, rest, |a, b| a <= b);
-        }
-        if let Some(rest) = s.strip_prefix("<>") {
-            let trimmed = rest.trim();
-            if trimmed.is_empty() {
-                return !val.is_empty();
+enum CompiledCriteria {
+    NumGe(f64),
+    NumLe(f64),
+    NumGt(f64),
+    NumLt(f64),
+    NumEq(f64),
+    NumNever,
+    NotEmpty,
+    NotPattern(String, bool, Option<f64>),
+    Pattern(String, bool, Option<f64>),
+    EmptyOrZero,
+    Exact(GridValue),
+}
+
+impl CompiledCriteria {
+    fn compile(criteria: &GridValue) -> Self {
+        if let GridValue::Text(crit) = criteria {
+            let s = crit.as_ref();
+            if let Some(rest) = s.strip_prefix(">=") {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumGe);
             }
-            return !criteria_value_matches_pattern(val, rest);
+            if let Some(rest) = s.strip_prefix("<=") {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumLe);
+            }
+            if let Some(rest) = s.strip_prefix("<>") {
+                if rest.trim().is_empty() {
+                    return Self::NotEmpty;
+                }
+                let has_wc = rest.contains('*') || rest.contains('?');
+                let num = if has_wc { None } else { rest.trim().parse::<f64>().ok() };
+                return Self::NotPattern(rest.to_lowercase(), has_wc, num);
+            }
+            if let Some(rest) = s.strip_prefix('>') {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumGt);
+            }
+            if let Some(rest) = s.strip_prefix('<') {
+                return rest.trim().parse::<f64>().map_or(Self::NumNever, Self::NumLt);
+            }
+            let pat = s.strip_prefix('=').unwrap_or(s);
+            let has_wc = pat.contains('*') || pat.contains('?');
+            let num = if has_wc { None } else { pat.trim().parse::<f64>().ok() };
+            return Self::Pattern(pat.to_lowercase(), has_wc, num);
         }
-        if let Some(rest) = s.strip_prefix('>') {
-            return criteria_numeric_cmp(val, rest, |a, b| a > b);
+        if criteria.is_empty() {
+            return Self::EmptyOrZero;
         }
-        if let Some(rest) = s.strip_prefix('<') {
-            return criteria_numeric_cmp(val, rest, |a, b| a < b);
+        if let GridValue::Number(n) = criteria {
+            return Self::NumEq(*n);
         }
-        if let Some(rest) = s.strip_prefix('=') {
-            return criteria_value_matches_pattern(val, rest);
-        }
-        return criteria_value_matches_pattern(val, s);
+        Self::Exact(criteria.clone())
     }
-    if criteria.is_empty() {
-        return matches!(val, GridValue::Empty)
-            || matches!(val, GridValue::Number(n) if *n == 0.0);
+
+    #[inline]
+    fn matches_pattern(val: &GridValue, pat_lower: &str, has_wc: bool, num: Option<f64>) -> bool {
+        if let Some(target_num) = num {
+            return match val {
+                GridValue::Number(n) => (*n - target_num).abs() < 1e-12,
+                GridValue::Text(t) => {
+                    t.trim().parse::<f64>().map_or(false, |n| (n - target_num).abs() < 1e-12)
+                }
+                GridValue::Empty => false,
+                GridValue::Bool(_) => false,
+            };
+        }
+        if has_wc {
+            return match val {
+                GridValue::Empty => wildcard_match("", pat_lower),
+                GridValue::Text(t) => wildcard_match(&t.to_lowercase(), pat_lower),
+                GridValue::Number(n) => wildcard_match(&n.to_string().to_lowercase(), pat_lower),
+                GridValue::Bool(b) => wildcard_match(if *b { "true" } else { "false" }, pat_lower),
+            };
+        }
+        match val {
+            GridValue::Empty => pat_lower.is_empty(),
+            GridValue::Text(t) => t.to_lowercase() == pat_lower,
+            GridValue::Number(n) => n.to_string().to_lowercase() == pat_lower,
+            GridValue::Bool(b) => {
+                (if *b { "true" } else { "false" }) == pat_lower
+            }
+        }
     }
-    values_equal(val, criteria)
+
+    #[inline]
+    fn matches(&self, val: &GridValue) -> bool {
+        match self {
+            Self::NumGe(target) => match val {
+                GridValue::Number(n) => *n >= *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n >= *target),
+                _ => false,
+            },
+            Self::NumLe(target) => match val {
+                GridValue::Number(n) => *n <= *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n <= *target),
+                _ => false,
+            },
+            Self::NumGt(target) => match val {
+                GridValue::Number(n) => *n > *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n > *target),
+                _ => false,
+            },
+            Self::NumLt(target) => match val {
+                GridValue::Number(n) => *n < *target,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| n < *target),
+                _ => false,
+            },
+            Self::NumEq(target) => match val {
+                GridValue::Number(n) => (*n - *target).abs() < 1e-12,
+                GridValue::Text(t) => t.trim().parse::<f64>().map_or(false, |n| (n - *target).abs() < 1e-12),
+                _ => false,
+            },
+            Self::NumNever => false,
+            Self::NotEmpty => !val.is_empty(),
+            Self::NotPattern(pat, has_wc, num) => !Self::matches_pattern(val, pat, *has_wc, *num),
+            Self::Pattern(pat, has_wc, num) => Self::matches_pattern(val, pat, *has_wc, *num),
+            Self::EmptyOrZero => {
+                matches!(val, GridValue::Empty)
+                    || matches!(val, GridValue::Number(n) if *n == 0.0)
+            }
+            Self::Exact(target) => values_equal(val, target),
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn matches_criteria(val: &GridValue, criteria: &GridValue) -> bool {
+    CompiledCriteria::compile(criteria).matches(val)
 }
 
 fn collect_multi_criteria_indices(
@@ -407,7 +501,8 @@ fn collect_multi_criteria_indices(
             return Err("#VALUE!".to_string());
         }
         flat_ranges.push(r.flat_vals());
-        crits.push(pairs[i + 1].clone().into_scalar());
+        let crit_val = pairs[i + 1].clone().into_scalar();
+        crits.push(CompiledCriteria::compile(&crit_val));
         i += 2;
     }
     let len = expected_dims.0 * expected_dims.1;
@@ -416,7 +511,7 @@ fn collect_multi_criteria_indices(
         let ok = flat_ranges
             .iter()
             .zip(crits.iter())
-            .all(|(vals, crit)| matches_criteria(&vals[idx], crit));
+            .all(|(vals, crit)| crit.matches(&vals[idx]));
         if ok {
             out.push(idx);
         }
@@ -1690,9 +1785,10 @@ impl<'a> Parser<'a> {
                     .get(1)
                     .map(|a| a.clone().into_scalar())
                     .unwrap_or(GridValue::Empty);
+                let compiled = CompiledCriteria::compile(&crit);
                 let count = range_vals
                     .iter()
-                    .filter(|v| matches_criteria(v, &crit))
+                    .filter(|v| compiled.matches(v))
                     .count();
                 Ok(ArgVal::Scalar(GridValue::Number(count as f64)))
             }
@@ -1702,13 +1798,14 @@ impl<'a> Parser<'a> {
                     .get(1)
                     .map(|a| a.clone().into_scalar())
                     .unwrap_or(GridValue::Empty);
+                let compiled = CompiledCriteria::compile(&crit);
                 let sum_vals = args
                     .get(2)
                     .map(|a| a.flat_vals())
                     .unwrap_or_else(|| range_vals.clone());
                 let mut matched_nums = Vec::new();
                 for (idx, v) in range_vals.iter().enumerate() {
-                    if matches_criteria(v, &crit) {
+                    if compiled.matches(v) {
                         if let Some(GridValue::Number(n)) = sum_vals.get(idx) {
                             matched_nums.push(*n);
                         }
@@ -1746,13 +1843,14 @@ impl<'a> Parser<'a> {
                 }
                 let range_vals = args[0].flat_vals();
                 let crit = args[1].clone().into_scalar();
+                let compiled = CompiledCriteria::compile(&crit);
                 let avg_vals = args
                     .get(2)
                     .map(|a| a.flat_vals())
                     .unwrap_or_else(|| range_vals.clone());
                 let mut matched_nums = Vec::new();
                 for (idx, v) in range_vals.iter().enumerate() {
-                    if matches_criteria(v, &crit) {
+                    if compiled.matches(v) {
                         if let Some(GridValue::Number(n)) = avg_vals.get(idx) {
                             matched_nums.push(*n);
                         }
