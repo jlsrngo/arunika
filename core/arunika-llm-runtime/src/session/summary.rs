@@ -271,22 +271,7 @@ pub async fn handle_summarize(
     let compacted_count = rt.with_store(|s| {
         let mut count = 0;
         if let Some(list) = s.messages.get_mut(&sid) {
-            let total_orig = list.len();
-            if total_orig > 3 {
-                let first_user = list.first().cloned();
-                let last_messages: Vec<Value> = list.iter().rev().take(2).cloned().collect();
-                let mut new_list = Vec::new();
-                if let Some(fu) = first_user {
-                    new_list.push(fu);
-                }
-                new_list.push(summary_msg.clone());
-                for lm in last_messages.into_iter().rev() {
-                    new_list.push(lm);
-                }
-                *list = new_list;
-            } else {
-                list.push(summary_msg.clone());
-            }
+            list.push(summary_msg.clone());
             count = list.len();
         }
         if count > 0 {

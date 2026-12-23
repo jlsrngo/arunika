@@ -377,9 +377,16 @@ pub(super) fn strip_reminder_tags(raw: &str) -> String {
 
 pub(super) fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value]) -> Vec<Value> {
     let mut chat_messages = vec![json!({ "role": "system", "content": sys_prompt })];
-    for m in effective_history {
+    let start_idx = effective_history
+        .iter()
+        .rposition(|m| {
+            m.get("type").and_then(|v| v.as_str()) == Some("compaction")
+                || m.pointer("/info/compacted").and_then(|v| v.as_bool()) == Some(true)
+        })
+        .unwrap_or(0);
+    for m in &effective_history[start_idx..] {
         let mtype = m.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        if mtype == "synthetic" {
+        if mtype == "synthetic" || mtype == "compaction" {
             let txt = m.get("text").and_then(|v| v.as_str()).unwrap_or("");
             if !txt.is_empty() {
                 chat_messages.push(json!({ "role": "system", "content": txt }));
@@ -619,6 +626,33 @@ mod tests {
         let msgs = build_chat_messages_from_history("sys", &history);
         assert_eq!(msgs[3]["content"], "[Old tool result content cleared]");
         assert_eq!(msgs[4]["content"], "fresh contents");
+    }
+
+    #[test]
+    fn test_build_chat_messages_slices_at_latest_compaction_summary() {
+        let history = vec![
+            json!({ "type": "user", "text": "old question 1" }),
+            json!({
+                "type": "assistant",
+                "content": [{ "type": "text", "text": "old answer 1" }]
+            }),
+            json!({
+                "type": "compaction",
+                "summary": true,
+                "info": { "summary": true, "compacted": true },
+                "text": "Summary of earlier turns"
+            }),
+            json!({ "type": "user", "text": "follow up question" }),
+        ];
+
+        let msgs = build_chat_messages_from_history("sys", &history);
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[0]["role"], "system");
+        assert_eq!(msgs[0]["content"], "sys");
+        assert_eq!(msgs[1]["role"], "system");
+        assert_eq!(msgs[1]["content"], "Summary of earlier turns");
+        assert_eq!(msgs[2]["role"], "user");
+        assert_eq!(msgs[2]["content"], "follow up question");
     }
 
     #[test]
