@@ -31,6 +31,7 @@ pub(super) fn prepare_turn_context(
     let today_date_str = now.format("%Y-%m-%d").to_string();
     let day_of_week = now.format("%A").to_string();
     let current_time_str = now.format("%H:%M").to_string();
+    let current_tz_str = now.format("%:z").to_string();
 
     let mut sys_prompt = format!(
         "{}\n\nHere is some useful information about the environment you are running in:\n\
@@ -154,7 +155,10 @@ pub(super) fn prepare_turn_context(
         .iter()
         .rev()
         .find_map(|m| m.get("agent").and_then(|v| v.as_str()));
-    let mut turn_reminders = vec![format!("Current local time: {}", current_time_str)];
+    let mut turn_reminders = vec![format!(
+        "Current local date & time: {} ({}) {} UTC{}",
+        today_date_str, day_of_week, current_time_str, current_tz_str
+    )];
     if had_prev_hashes {
         if let Some(delta_text) = crate::session::instruction_delta::format_instruction_delta(&delta) {
             turn_reminders.push(delta_text);

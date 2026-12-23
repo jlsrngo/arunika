@@ -6,6 +6,9 @@ use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -663,6 +666,7 @@ impl Render for QuickOpenModal {
             .key_context("QuickOpen")
             .absolute()
             .inset_0()
+            .occlude()
             .bg(cx.theme().overlay)
             .flex()
             .justify_center()
@@ -681,6 +685,7 @@ impl Render for QuickOpenModal {
                     .border_1()
                     .border_color(cx.theme().border)
                     .overflow_hidden()
+                    .occlude()
                     .on_click(|_, _, cx| {
                         cx.stop_propagation();
                     })
@@ -691,8 +696,6 @@ impl Render for QuickOpenModal {
                             .h_flex()
                             .items_center()
                             .gap_2p5()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
                             .child(
                                 Icon::new(IconName::Search)
                                     .size(px(15.))
@@ -711,51 +714,30 @@ impl Render for QuickOpenModal {
                                     ),
                             )
                             .child(
-                                div()
-                                    .h_flex()
-                                    .items_center()
-                                    .gap_0p5()
-                                    .p_0p5()
-                                    .rounded_lg()
-                                    .bg(cx.theme().sidebar)
-                                    .border_1()
-                                    .border_color(cx.theme().border)
+                                TabBar::new("qo-mode-tabs")
+                                    .segmented()
+                                    .small()
                                     .flex_shrink_0()
+                                    .selected_index(if is_files { 0 } else { 1 })
+                                    .on_click(cx.listener(|modal, idx: &usize, window, cx| {
+                                        let next = if *idx == 0 {
+                                            QuickOpenMode::Files
+                                        } else {
+                                            QuickOpenMode::Sessions
+                                        };
+                                        modal.open_mode(next, window, cx);
+                                    }))
                                     .child(
-                                        Button::new("qo-mode-files")
-                                            .label(
-                                                rust_i18n::t!("workspace.quick_open.files")
-                                                    .to_string(),
-                                            )
-                                            .xsmall()
-                                            .with_variant(if is_files {
-                                                gpui_kit::component::button::ButtonVariant::Secondary
-                                            } else {
-                                                gpui_kit::component::button::ButtonVariant::Ghost
-                                            })
-                                            .on_click(cx.listener(|modal, _, window, cx| {
-                                                modal.open_mode(QuickOpenMode::Files, window, cx);
-                                            })),
+                                        Tab::new().label(
+                                            rust_i18n::t!("workspace.quick_open.files")
+                                                .to_string(),
+                                        ),
                                     )
                                     .child(
-                                        Button::new("qo-mode-sessions")
-                                            .label(
-                                                rust_i18n::t!("workspace.quick_open.sessions")
-                                                    .to_string(),
-                                            )
-                                            .xsmall()
-                                            .with_variant(if !is_files {
-                                                gpui_kit::component::button::ButtonVariant::Secondary
-                                            } else {
-                                                gpui_kit::component::button::ButtonVariant::Ghost
-                                            })
-                                            .on_click(cx.listener(|modal, _, window, cx| {
-                                                modal.open_mode(
-                                                    QuickOpenMode::Sessions,
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
+                                        Tab::new().label(
+                                            rust_i18n::t!("workspace.quick_open.sessions")
+                                                .to_string(),
+                                        ),
                                     ),
                             )
                             .child(
@@ -768,6 +750,7 @@ impl Render for QuickOpenModal {
                                     })),
                             ),
                     )
+                    .child(Separator::horizontal())
                     .child(
                         div()
                             .flex_1()
@@ -877,17 +860,16 @@ impl Render for QuickOpenModal {
                                                                     )
                                                                     .when(item.is_recent, |d| {
                                                                         d.child(
-                                                                            div()
-                                                                                .px_1p5()
-                                                                                .py(px(1.))
-                                                                                .rounded_sm()
-                                                                                .bg(cx.theme().secondary)
-                                                                                .border_1()
-                                                                                .border_color(cx.theme().border)
-                                                                                .text_size(px(10.5))
-                                                                                .text_color(cx.theme().secondary_foreground)
+                                                                            Tag::secondary()
+                                                                                .outline()
+                                                                                .small()
                                                                                 .flex_shrink_0()
-                                                                                .child(rust_i18n::t!("workspace.quick_open.recent").to_string()),
+                                                                                .child(
+                                                                                    rust_i18n::t!(
+                                                                                        "workspace.quick_open.recent"
+                                                                                    )
+                                                                                    .to_string(),
+                                                                                ),
                                                                         )
                                                                     }),
                                                             )
@@ -896,8 +878,18 @@ impl Render for QuickOpenModal {
                                                             let item = modal.filtered_sessions.get(ix)?.clone();
                                                             let sub_text = if !item.folder.is_empty() {
                                                                 item.folder.clone()
+                                                            } else if item.preview.starts_with("Error from AI provider:") {
+                                                                crate::panels::chat::model::format_provider_error_display(
+                                                                    item.preview.as_ref(),
+                                                                )
+                                                                .into()
                                                             } else {
                                                                 item.preview.clone()
+                                                            };
+                                                            let msg_label = if item.message_count == 1 {
+                                                                "1 msg".to_string()
+                                                            } else {
+                                                                format!("{} msgs", item.message_count)
                                                             };
                                                             Some(
                                                                 div()
@@ -981,17 +973,11 @@ impl Render for QuickOpenModal {
                                                                     )
                                                                     .when(item.message_count > 0, |d| {
                                                                         d.child(
-                                                                            div()
-                                                                                .px_1p5()
-                                                                                .py(px(1.))
-                                                                                .rounded_sm()
-                                                                                .bg(cx.theme().secondary)
-                                                                                .border_1()
-                                                                                .border_color(cx.theme().border)
-                                                                                .text_size(px(10.5))
-                                                                                .text_color(cx.theme().muted_foreground)
+                                                                            Tag::secondary()
+                                                                                .outline()
+                                                                                .small()
                                                                                 .flex_shrink_0()
-                                                                                .child(format!("{} msgs", item.message_count)),
+                                                                                .child(msg_label),
                                                                         )
                                                                     }),
                                                             )

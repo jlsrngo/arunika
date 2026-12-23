@@ -52,6 +52,7 @@ gpui_kit::assets::icon_assets!(
         MessageSquare,
         Kanban,
         Wifi,
+        WifiOff,
         Minimize2,
         Paperclip,
         FolderPlus,

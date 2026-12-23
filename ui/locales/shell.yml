@@ -46,6 +46,9 @@ shell:
     online:
       en: Online
       id: Daring
+    offline:
+      en: Offline
+      id: Luring
     plain_text:
       en: Plain Text
       id: Teks Biasa

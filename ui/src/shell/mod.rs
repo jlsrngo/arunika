@@ -191,6 +191,7 @@ pub struct WorkstationShell {
     workspace_settings_modal: Option<Entity<WorkspaceSettingsModal>>,
     _event_listener: Option<gpui_kit::Task<()>>,
     _metrics_task: Option<gpui_kit::Task<()>>,
+    _network_task: Option<gpui_kit::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -556,6 +557,7 @@ impl WorkstationShell {
             workspace_settings_modal: None,
             _event_listener: None,
             _metrics_task: None,
+            _network_task: None,
             _subscriptions: vec![
                 explorer_sub,
                 search_sub,
@@ -570,7 +572,46 @@ impl WorkstationShell {
         shell.refresh_metrics_async("shell.new", cx);
         shell.check_memory_onboarding(window, cx);
         shell.start_event_listener(cx);
+        shell.start_network_monitor(cx);
         shell
+    }
+
+    #[cfg(test)]
+    fn start_network_monitor(&mut self, _cx: &mut Context<Self>) {}
+
+    #[cfg(not(test))]
+    fn start_network_monitor(&mut self, cx: &mut Context<Self>) {
+        self._network_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let engine_opt = this.read_with(cx, |s, _| s.engine.clone()).ok();
+                let Some(eng) = engine_opt else {
+                    break;
+                };
+                let rx = eng.spawn_blocking(|| {
+                    let timeout = std::time::Duration::from_millis(1200);
+                    let targets = ["1.1.1.1:443", "8.8.8.8:53"];
+                    targets.iter().any(|addr| {
+                        addr.parse::<std::net::SocketAddr>()
+                            .ok()
+                            .is_some_and(|sa| std::net::TcpStream::connect_timeout(&sa, timeout).is_ok())
+                    })
+                });
+                if let Ok(online) = rx.await {
+                    let updated = this.update(cx, |shell, cx| {
+                        if shell.status.is_online != online {
+                            shell.status.is_online = online;
+                            cx.notify();
+                        }
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(8))
+                    .await;
+            }
+        }));
     }
 
     fn check_memory_onboarding(&self, window: &mut Window, cx: &mut Context<Self>) {

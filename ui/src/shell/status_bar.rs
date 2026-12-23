@@ -12,6 +12,7 @@ pub struct ShellStatusState {
     pub workspace_label: SharedString,
     pub diff_count: usize,
     pub active_runs: usize,
+    pub is_online: bool,
     pub cursor_line: usize,
     pub cursor_col: usize,
     pub word_wrap: bool,
@@ -24,6 +25,7 @@ impl Default for ShellStatusState {
             workspace_label: SharedString::default(),
             diff_count: 0,
             active_runs: 0,
+            is_online: true,
             cursor_line: 1,
             cursor_col: 1,
             word_wrap: true,
@@ -88,10 +90,24 @@ pub fn render_status_bar<R>(
 where
     R: Fn(AppRoute, &mut Window, &mut App) + Clone + 'static,
 {
-    let run_text: SharedString = if status.active_runs > 0 {
-        rust_i18n::t!("shell.status.working").to_string().into()
+    let (run_icon, run_text, run_color) = if !status.is_online {
+        (
+            AssetIcon::WifiOff,
+            SharedString::from(rust_i18n::t!("shell.status.offline").to_string()),
+            cx.theme().danger,
+        )
+    } else if status.active_runs > 0 {
+        (
+            AssetIcon::Wifi,
+            SharedString::from(rust_i18n::t!("shell.status.working").to_string()),
+            cx.theme().warning,
+        )
     } else {
-        rust_i18n::t!("shell.status.online").to_string().into()
+        (
+            AssetIcon::Wifi,
+            SharedString::from(rust_i18n::t!("shell.status.online").to_string()),
+            cx.theme().secondary_foreground,
+        )
     };
     let ws_label: SharedString = if status.workspace_label.is_empty() {
         rust_i18n::t!("shell.status.no_folder").to_string().into()
@@ -218,12 +234,12 @@ where
                                 .border_1()
                                 .border_color(cx.theme().border)
                                 .text_xs()
-                                .text_color(cx.theme().secondary_foreground)
+                                .text_color(run_color)
                                 .font_features(tabular_nums())
                                 .child(
-                                    Icon::new(AssetIcon::Wifi)
+                                    Icon::new(run_icon)
                                         .size(px(14.))
-                                        .text_color(cx.theme().secondary_foreground),
+                                        .text_color(run_color),
                                 )
                                 .child(run_text),
                         ),
