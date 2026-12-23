@@ -1398,8 +1398,10 @@ impl ChatPanel {
             if self.calc_enabled && self.attached_files.is_empty() {
                 let key = ks.key.to_ascii_lowercase();
                 let is_eq = key == "=" || ks.key_char.as_deref() == Some("=");
-                let is_eval_key =
-                    is_eq || (!ks.modifiers.shift && (key == "enter" || key == "tab"));
+                let is_space = key == "space" || ks.key_char.as_deref() == Some(" ");
+                let is_eval_key = is_eq
+                    || is_space
+                    || (!ks.modifiers.shift && (key == "enter" || key == "tab"));
                 if is_eval_key {
                     let txt = self.composer.read(cx).value().to_string();
                     if let Some(result) = try_eval_arithmetic(&txt) {
@@ -3837,6 +3839,8 @@ mod tests {
             .expect("open chat window");
 
         for (expr, key, expected) in [
+            ("150+20", "space", "170"),
+            ("150 + 20", "space", "170"),
             ("150+20", "=", "170"),
             ("25*4", "tab", "100"),
             ("100-35", "enter", "65"),
