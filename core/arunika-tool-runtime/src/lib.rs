@@ -399,15 +399,18 @@ fn detect_bash_external_paths(workspace_dir: &str, command: &str, workdir: Optio
             || (tok.contains("${") && tok.contains('}'))
             || (tok.starts_with('%') && tok.len() > 2 && tok[1..].contains('%'));
         let is_unc = tok.starts_with(r"\\") || tok.starts_with("//");
+        let is_win_drive = tok.len() >= 3
+            && tok.as_bytes()[0].is_ascii_alphabetic()
+            && tok.as_bytes()[1] == b':'
+            && (tok.as_bytes()[2] == b'\\' || tok.as_bytes()[2] == b'/');
         let looks_like_path = has_var
             || is_unc
             || tok.contains("..")
             || tok.starts_with('/')
-            || (tok.len() >= 3
-                && tok.as_bytes()[0].is_ascii_alphabetic()
-                && tok.as_bytes()[1] == b':'
-                && (tok.as_bytes()[2] == b'\\' || tok.as_bytes()[2] == b'/'));
-        if looks_like_path && (has_var || is_unc || is_outside_workspace(workspace_dir, &tok)) {
+            || is_win_drive;
+        if looks_like_path
+            && (has_var || is_unc || is_win_drive || is_outside_workspace(workspace_dir, &tok))
+        {
             external.push(tok);
         }
     }
@@ -1002,5 +1005,48 @@ mod tests {
             out["error"],
             "The arguments provided to the tool are invalid: bad json"
         );
+    }
+
+    #[test]
+    fn a7_detect_bash_external_paths_table() {
+        let ws = "/workspace/project";
+        let must_flag = [
+            "cat $HOME/.ssh/id_rsa",
+            "cat ${HOME}/secret.txt",
+            "type %USERPROFILE%\\secrets.txt",
+            "Get-Content $env:USERPROFILE\\a.txt",
+            "ls ~",
+            "cat ~/.bashrc",
+            "type \\\\server\\share\\file.txt",
+            "cat //server/share/file.txt",
+            "echo x>/etc/passwd",
+            "echo x>>/etc/hosts",
+            "cat a|/etc/something",
+            "ls;cat /etc/hosts",
+            "cmd --file=/etc/passwd",
+            "dd if=a of=/etc/x",
+            "cat --out=\"C:\\Windows\\System32\\x\"",
+            "cat ../secret.txt",
+            "cat ../../etc/passwd",
+        ];
+        for cmd in must_flag {
+            let hits = detect_bash_external_paths(ws, cmd, None);
+            assert!(!hits.is_empty(), "expected external path flagged for: {cmd}");
+        }
+
+        let must_allow = [
+            "ls",
+            "ls -la",
+            "cargo build",
+            "cargo test -p arunika-grid",
+            "echo hello world",
+            "git status -sb",
+            "curl https://example.com/api",
+            "curl http://localhost:4096/health",
+        ];
+        for cmd in must_allow {
+            let hits = detect_bash_external_paths(ws, cmd, None);
+            assert!(hits.is_empty(), "unexpected external path flagged for: {cmd} -> {hits:?}");
+        }
     }
 }
