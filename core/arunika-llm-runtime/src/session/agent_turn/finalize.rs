@@ -341,6 +341,52 @@ pub(super) async fn finalize_agent_turn(params: FinalizeTurnParams<'_>) -> Strin
                 }),
             );
         }
+
+        let bg_review_enabled = cfg
+            .pointer("/experimental/background_review")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if bg_review_enabled
+            && (user_turns >= 2 || tool_iters >= 1)
+            && !base_url.trim().is_empty()
+            && !model_id.trim().is_empty()
+        {
+            let bg_rt = rt.clone();
+            let bg_client = client.clone();
+            let bg_base = base_url.to_string();
+            let bg_key = api_key.to_string();
+            let bg_model = model_id.to_string();
+            let bg_sid = session_id.to_string();
+            let bg_ws = workspace_dir.to_string();
+            let mut bg_msgs = chat_messages.clone();
+            if !final_text.is_empty() {
+                bg_msgs.push(json!({ "role": "assistant", "content": final_text }));
+            }
+            tokio::spawn(async move {
+                if let Ok(staged) = crate::arunika::background_review::run_background_review_llm_call(
+                    &bg_client,
+                    &bg_base,
+                    &bg_key,
+                    &bg_model,
+                    &bg_sid,
+                    &bg_ws,
+                    &bg_msgs,
+                )
+                .await
+                {
+                    if staged > 0 {
+                        bg_rt.emit_event(
+                            &bg_ws,
+                            "memory.review.completed",
+                            json!({
+                                "sessionID": bg_sid,
+                                "staged": staged
+                            }),
+                        );
+                    }
+                }
+            });
+        }
     }
 
     rt.emit_event(

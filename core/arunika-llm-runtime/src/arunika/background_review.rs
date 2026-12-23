@@ -237,6 +237,138 @@ pub fn search_session_transcripts(
     hits
 }
 
+pub const REVIEW_TRANSCRIPT_MAX_CHARS: usize = 24_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewLesson {
+    pub kind: String,
+    pub target: String,
+    pub content: String,
+}
+
+pub fn build_background_review_messages(chat_messages: &[serde_json::Value], max_chars: usize) -> Vec<serde_json::Value> {
+    let mut transcript = String::new();
+    let cap = max_chars.max(512);
+    for m in chat_messages.iter().rev() {
+        let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        if role != "user" && role != "assistant" && role != "tool" {
+            continue;
+        }
+        let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if content.is_empty() {
+            continue;
+        }
+        let snippet: String = content.chars().take(1_200).collect();
+        let line = format!("[{}] {}\n", role, snippet);
+        if transcript.chars().count() + line.chars().count() > cap {
+            break;
+        }
+        transcript.insert_str(0, &line);
+    }
+
+    let system_prompt = "You are a post-turn background memory reviewer. Review the conversation and extract durable, reusable lessons only.\n\
+Signals to capture:\n\
+- User corrected style, tone, format, or verbosity -> kind=\"memory\", target=\"user\".\n\
+- User corrected workflow, project convention, or environment fact -> kind=\"memory\", target=\"workspace\".\n\
+- Non-trivial repeatable multi-step procedure or pitfall -> kind=\"skill\", target=\"<kebab-case-skill-name>\".\n\
+Do NOT save:\n\
+- Environment-dependent failures (missing binaries, unconfigured API keys).\n\
+- Negative claims about tools ('X does not work').\n\
+- Transient errors (timeouts, rate limits, 502/503).\n\
+- One-off task narratives.\n\
+Respond ONLY with valid JSON: {\"lessons\":[{\"kind\":\"memory\",\"target\":\"user|workspace\",\"content\":\"one concise imperative sentence\"}]}. Return {\"lessons\":[]} if nothing durable should be saved.";
+
+    vec![
+        serde_json::json!({ "role": "system", "content": system_prompt }),
+        serde_json::json!({ "role": "user", "content": transcript }),
+    ]
+}
+
+pub fn parse_review_response_json(raw: &str) -> Vec<ReviewLesson> {
+    let trimmed = raw.trim();
+    let stripped = if let Some(rest) = trimmed.strip_prefix("```json") {
+        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
+    } else if let Some(rest) = trimmed.strip_prefix("```") {
+        rest.trim().strip_suffix("```").unwrap_or(rest).trim()
+    } else {
+        trimmed
+    };
+    let parsed: serde_json::Value = match serde_json::from_str(stripped) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    let Some(arr) = parsed.get("lessons").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let kind = item.get("kind").and_then(|v| v.as_str())?.trim().to_ascii_lowercase();
+            let target = item.get("target").and_then(|v| v.as_str())?.trim().to_string();
+            let content = item.get("content").and_then(|v| v.as_str())?.trim().to_string();
+            if (kind == "memory" || kind == "skill") && !target.is_empty() && !content.is_empty() {
+                Some(ReviewLesson {
+                    kind,
+                    target,
+                    content,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub async fn run_background_review_llm_call(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: &str,
+    model_id: &str,
+    session_id: &str,
+    workspace_dir: &str,
+    chat_messages: &[serde_json::Value],
+) -> Result<usize, String> {
+    let messages = build_background_review_messages(chat_messages, REVIEW_TRANSCRIPT_MAX_CHARS);
+    if messages.len() < 2 {
+        return Ok(0);
+    }
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    let mut req = client
+        .post(&url)
+        .timeout(std::time::Duration::from_secs(30))
+        .json(&serde_json::json!({
+            "model": model_id,
+            "messages": messages,
+            "temperature": 0.0,
+            "max_tokens": 600
+        }));
+    if !api_key.trim().is_empty() {
+        req = req.bearer_auth(api_key.trim());
+    }
+    let resp = req.send().await.map_err(|e| e.without_url().to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("background review HTTP {}", resp.status().as_u16()));
+    }
+    let data: serde_json::Value = resp.json().await.map_err(|e| e.without_url().to_string())?;
+    let text = data
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let lessons = parse_review_response_json(text);
+    let mut staged = 0usize;
+    for lesson in lessons {
+        if let Ok(Some(_)) = stage_review_proposal(
+            workspace_dir,
+            session_id,
+            &lesson.kind,
+            &lesson.target,
+            &lesson.content,
+        ) {
+            staged += 1;
+        }
+    }
+    Ok(staged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
