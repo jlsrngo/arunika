@@ -251,11 +251,11 @@ mod runtime_isolation_tests {
             &self.sink
         }
         fn with_session_store(&self, f: &mut dyn FnMut(&mut SessionStoreData)) {
-            let mut g = self.store.lock().unwrap();
+            let mut g = self.store.lock().unwrap_or_else(|e| e.into_inner());
             f(&mut g);
         }
         fn set_active_run(&self, session_id: &str, running: bool) {
-            let mut g = self.runs.lock().unwrap();
+            let mut g = self.runs.lock().unwrap_or_else(|e| e.into_inner());
             if running {
                 g.insert(session_id.to_string(), true);
             } else {
@@ -263,7 +263,7 @@ mod runtime_isolation_tests {
             }
         }
         fn is_active_run(&self, session_id: &str) -> bool {
-            self.runs.lock().unwrap().get(session_id).copied().unwrap_or(false)
+            self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).copied().unwrap_or(false)
         }
     }
 

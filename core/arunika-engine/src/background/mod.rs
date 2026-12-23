@@ -599,7 +599,7 @@ mod tests {
                 on_promote: None,
                 run: Box::pin(async move {
                     gate1.notified().await;
-                    seen1.lock().unwrap().push("first".to_string());
+                    seen1.lock().unwrap_or_else(|e| e.into_inner()).push("first".to_string());
                     Ok("first-output".to_string())
                 }),
             },
@@ -611,7 +611,7 @@ mod tests {
             ExtendInput {
                 id: "job_chain".into(),
                 run: Box::pin(async move {
-                    seen2.lock().unwrap().push("second".to_string());
+                    seen2.lock().unwrap_or_else(|e| e.into_inner()).push("second".to_string());
                     Ok("second-output".to_string())
                 }),
             },
@@ -635,7 +635,7 @@ mod tests {
         assert_eq!(info.status, JobStatus::Completed);
         assert_eq!(info.output.as_deref(), Some("second-output"));
         assert_eq!(
-            *seen.lock().unwrap(),
+            *seen.lock().unwrap_or_else(|e| e.into_inner()),
             vec!["first".to_string(), "second".to_string()]
         );
         assert!(!state.extend(

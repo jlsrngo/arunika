@@ -907,7 +907,7 @@ mod tests {
         }
 
         fn recorded_events(&self) -> Vec<(String, String)> {
-            self.events.lock().unwrap().clone()
+            self.events.lock().unwrap_or_else(|e| e.into_inner()).clone()
         }
     }
 

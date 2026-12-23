@@ -650,7 +650,7 @@ mod tests {
                 &self.sink
             }
             fn with_session_store(&self, f: &mut dyn FnMut(&mut SessionStoreData)) {
-                let mut g = self.store.lock().unwrap();
+                let mut g = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 f(&mut g);
             }
             fn set_active_run(&self, _session_id: &str, _running: bool) {}

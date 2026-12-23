@@ -108,8 +108,8 @@ struct PtySession {
 
 impl PtySession {
     fn info(&self) -> PtyInfo {
-        let buf = self.buffer.lock().unwrap();
-        let title = self.title.lock().unwrap().clone();
+        let buf = self.buffer.lock().unwrap_or_else(|e| e.into_inner());
+        let title = self.title.lock().unwrap_or_else(|e| e.into_inner()).clone();
         PtyInfo {
             id: self.id.clone(),
             title,
@@ -358,7 +358,7 @@ pub fn create_pty_session(
                     Ok(n) => {
                         let text = String::from_utf8_lossy(&buf[..n]).to_string();
                         let cursor = {
-                            let mut guard = sess.buffer.lock().unwrap();
+                            let mut guard = sess.buffer.lock().unwrap_or_else(|e| e.into_inner());
                             guard.append(&buf[..n]);
                             guard.cursor
                         };
@@ -379,7 +379,7 @@ pub fn create_pty_session(
                     Ok(n) => {
                         let text = String::from_utf8_lossy(&buf[..n]).to_string();
                         let cursor = {
-                            let mut guard = sess.buffer.lock().unwrap();
+                            let mut guard = sess.buffer.lock().unwrap_or_else(|e| e.into_inner());
                             guard.append(&buf[..n]);
                             guard.cursor
                         };
@@ -402,7 +402,7 @@ pub fn create_pty_session(
             }
         };
         {
-            let mut guard = sess_wait.buffer.lock().unwrap();
+            let mut guard = sess_wait.buffer.lock().unwrap_or_else(|e| e.into_inner());
             guard.status = "exited".to_string();
             guard.exit_code = Some(exit_code);
         }
@@ -513,7 +513,7 @@ async fn handle_get(
             .into_response();
     };
     let req_cursor = q.get("cursor").and_then(|s| s.parse::<isize>().ok());
-    let (output, cursor) = sess.buffer.lock().unwrap().replay_from(req_cursor);
+    let (output, cursor) = sess.buffer.lock().unwrap_or_else(|e| e.into_inner()).replay_from(req_cursor);
     let mut info = serde_json::to_value(sess.info()).unwrap_or_else(|_| json!({}));
     info["output"] = json!(output);
     info["cursor"] = json!(cursor);
@@ -534,7 +534,7 @@ async fn handle_update(AxumPath(id): AxumPath<String>, Json(body): Json<Value>) 
     };
     if let Some(title) = body.get("title").and_then(|v| v.as_str()) {
         if !title.trim().is_empty() {
-            *sess.title.lock().unwrap() = title.trim().to_string();
+            *sess.title.lock().unwrap_or_else(|e| e.into_inner()) = title.trim().to_string();
         }
     }
     Json(sess.info()).into_response()
@@ -573,7 +573,7 @@ async fn handle_stream(
 
     let req_cursor = q.get("cursor").and_then(|s| s.parse::<isize>().ok());
     let rx = sess.tx.subscribe();
-    let (replay, cursor) = sess.buffer.lock().unwrap().replay_from(req_cursor);
+    let (replay, cursor) = sess.buffer.lock().unwrap_or_else(|e| e.into_inner()).replay_from(req_cursor);
 
     let initial = tokio_stream::iter(vec![Ok::<Event, Infallible>(
         Event::default()
@@ -618,7 +618,7 @@ async fn run_pty_socket(
 ) {
     let (mut sender, mut receiver) = socket.split();
     let rx = sess.tx.subscribe();
-    let (replay, cursor) = sess.buffer.lock().unwrap().replay_from(req_cursor);
+    let (replay, cursor) = sess.buffer.lock().unwrap_or_else(|e| e.into_inner()).replay_from(req_cursor);
     for chunk in replay_chunks(&replay) {
         if sender.send(Message::Text(chunk)).await.is_err() {
             return;
@@ -777,11 +777,11 @@ mod tests {
         };
         let info = create_pty_session(".", Some(cmd), args, Some("Test PTY")).unwrap();
         assert!(info.id.starts_with("pty"));
-        let sess = registry().lock().unwrap().get(&info.id).cloned().unwrap();
+        let sess = registry().lock().unwrap_or_else(|e| e.into_inner()).get(&info.id).cloned().unwrap();
         let mut output = String::new();
         let mut cursor = 0;
         for _ in 0..200 {
-            let (out, cur) = sess.buffer.lock().unwrap().replay_from(None);
+            let (out, cur) = sess.buffer.lock().unwrap_or_else(|e| e.into_inner()).replay_from(None);
             output = out;
             cursor = cur;
             if output.contains("arunika_pty_ok") {

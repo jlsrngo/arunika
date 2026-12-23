@@ -465,10 +465,10 @@ mod tests {
                 &self,
                 f: &mut dyn FnMut(&mut arunika_contracts::SessionStoreData),
             ) {
-                f(&mut self.store.lock().unwrap());
+                f(&mut self.store.lock().unwrap_or_else(|e| e.into_inner()));
             }
             fn set_active_run(&self, session_id: &str, running: bool) {
-                let mut g = self.runs.lock().unwrap();
+                let mut g = self.runs.lock().unwrap_or_else(|e| e.into_inner());
                 if running {
                     g.insert(session_id.to_string(), true);
                 } else {
@@ -476,7 +476,7 @@ mod tests {
                 }
             }
             fn is_active_run(&self, session_id: &str) -> bool {
-                self.runs.lock().unwrap().get(session_id).copied().unwrap_or(false)
+                self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(session_id).copied().unwrap_or(false)
             }
         }
         struct LocalTools;
