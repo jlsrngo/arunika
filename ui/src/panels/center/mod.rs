@@ -940,6 +940,7 @@ impl Render for CenterPanel {
 
                                     div()
                                         .id(("ctab", ix))
+                                        .relative()
                                         .h_full()
                                         .px_3()
                                         .h_flex()
@@ -949,11 +950,7 @@ impl Render for CenterPanel {
                                         .cursor_pointer()
                                         .border_r_1()
                                         .border_color(cx.theme().border)
-                                        .when(is_active, |d| {
-                                            d.bg(cx.theme().background)
-                                                .border_b_1()
-                                                .border_color(cx.theme().primary)
-                                        })
+                                        .when(is_active, |d| d.bg(cx.theme().background))
                                         .when(!is_active, |d| {
                                             d.hover(|s| s.bg(cx.theme().list_hover))
                                         })
@@ -993,6 +990,18 @@ impl Render for CenterPanel {
                                                     p.close_tab(&tid_cls, cx);
                                                 })),
                                         )
+                                        .when(is_active, |d| {
+                                            d.child(
+                                                div()
+                                                    .absolute()
+                                                    .bottom_0()
+                                                    .left_4()
+                                                    .right_4()
+                                                    .h(px(2.))
+                                                    .rounded_full()
+                                                    .bg(cx.theme().primary),
+                                            )
+                                        })
                                 })),
                         )
                         .child(

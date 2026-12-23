@@ -193,6 +193,7 @@ pub struct WorkstationShell {
     _event_listener: Option<gpui_kit::Task<()>>,
     _metrics_task: Option<gpui_kit::Task<()>>,
     _network_task: Option<gpui_kit::Task<()>>,
+    _toast_task: Option<gpui_kit::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -443,6 +444,17 @@ impl WorkstationShell {
                 });
                 if *had_pending_agent_change {
                     shell.checkpoint_toast = Some((path.clone(), undo_snapshot.clone()));
+                    shell._toast_task = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(5))
+                            .await;
+                        _ = this.update(cx, |s, cx| {
+                            if s.checkpoint_toast.is_some() {
+                                s.checkpoint_toast = None;
+                                cx.notify();
+                            }
+                        });
+                    }));
                     cx.notify();
                 }
                 let ws_refresh = shell.workspace_path.to_string();
@@ -560,6 +572,7 @@ impl WorkstationShell {
             _event_listener: None,
             _metrics_task: None,
             _network_task: None,
+            _toast_task: None,
             _subscriptions: vec![
                 explorer_sub,
                 search_sub,
@@ -1560,14 +1573,12 @@ impl Render for WorkstationShell {
                     }),
             )
             .child(render_status_bar(self.active_route, &self.status, on_route, cx))
-            .when_some(self.checkpoint_toast.clone(), |this, (toast_path, undo_snap)| {
+            .when_some(self.checkpoint_toast.clone(), |this, (toast_path, _)| {
                 let fname = std::path::Path::new(&toast_path)
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or(&toast_path)
                     .to_string();
-                let undo_path = toast_path.clone();
-                let undo_snap_clone = undo_snap.clone();
                 this.child(
                     div()
                         .id("checkpoint-undo-toast")
@@ -1590,41 +1601,13 @@ impl Render for WorkstationShell {
                                 .child(rust_i18n::t!("shell.toast.checkpoint_accepted", name = fname).to_string()),
                         )
                         .child(
-                            Button::new("toast-undo-checkpoint")
-                                .label(rust_i18n::t!("shell.toast.undo").to_string())
-                                .primary()
-                                .xsmall()
-                                .on_click(cx.listener(move |shell, _, _, cx| {
-                                    let ws = shell.workspace_path.to_string();
-                                    let eng = shell.engine.clone();
-                                    let p = undo_path.clone();
-                                    let s = undo_snap_clone.clone();
-                                    let rx = shell.engine.spawn_blocking(move || {
-                                        eng.engine().undo_checkpoint(
-                                            std::path::Path::new(&ws),
-                                            &p,
-                                            s.as_deref(),
-                                        )
-                                    });
-                                    shell.checkpoint_toast = None;
-                                    cx.notify();
-                                    cx.spawn(async move |this, cx| {
-                                        if rx.await.is_ok() {
-                                            _ = this.update(cx, |shell, cx| {
-                                                shell.source_control.update(cx, |sc, cx| sc.refresh(cx));
-                                            });
-                                        }
-                                    })
-                                    .detach();
-                                })),
-                        )
-                        .child(
                             Button::new("toast-dismiss-checkpoint")
                                 .icon(IconName::Close)
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(|shell, _, _, cx| {
                                     shell.checkpoint_toast = None;
+                                    shell._toast_task = None;
                                     cx.notify();
                                 })),
                         ),

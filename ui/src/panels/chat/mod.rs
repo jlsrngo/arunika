@@ -2027,7 +2027,9 @@ impl Render for ChatPanel {
                                 ),
                         )
                     })
-                    .children(self.messages.iter().enumerate().map(|(ix, msg)| {
+                    .children({
+                        let msg_count = self.messages.len();
+                        self.messages.iter().enumerate().map(|(ix, msg)| {
                         let is_user = msg.role == ChatRole::User;
                         let is_error = !is_user && msg.content.starts_with("Error from AI provider:");
                         let display_text: SharedString = if is_error {
@@ -2061,8 +2063,6 @@ impl Render for ChatPanel {
                             .w_full()
                             .py_2p5()
                             .gap_1()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
                             .when(is_user, |d| {
                                 d.items_end().on_hover(cx.listener(
                                     move |panel, hovered: &bool, _, cx| {
@@ -2479,7 +2479,10 @@ impl Render for ChatPanel {
                                                             ),
                                                         );
                                                     })
-                                                    .child(copy_thin_icon(px(10.))),
+                                                    .child(
+                                                        copy_thin_icon(px(10.))
+                                                            .text_color(cx.theme().muted_foreground),
+                                                    ),
                                             )
                                         })
                                         .when(is_user, |f| {
@@ -2551,7 +2554,7 @@ impl Render for ChatPanel {
                                         }),
                                 )
                             });
-                        if is_user {
+                        let elem = if is_user {
                             row.context_menu(move |menu, _, _| {
                                 let p_undo = menu_panel.clone();
                                 let p_del = menu_panel.clone();
@@ -2589,8 +2592,27 @@ impl Render for ChatPanel {
                             .into_any_element()
                         } else {
                             row.into_any_element()
+                        };
+                        if ix + 1 < msg_count {
+                            div()
+                                .v_flex()
+                                .w_full()
+                                .child(elem)
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h_flex()
+                                        .justify_center()
+                                        .child(
+                                            Separator::horizontal()
+                                                .w(gpui_kit::relative(0.45)),
+                                        ),
+                                )
+                                .into_any_element()
+                        } else {
+                            elem
                         }
-                    }))
+                    }).collect::<Vec<_>>()})
                     .when(self.is_streaming || self.is_compacting, |this| {
                         let elapsed = self.stream_elapsed_secs;
                         let elapsed_text = if self.is_compacting || elapsed == 0 {
