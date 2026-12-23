@@ -3,6 +3,20 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 
 pub fn is_internal_tool_target(val: &Value) -> bool {
+    let tool_name = val
+        .get("name")
+        .or_else(|| val.get("tool"))
+        .or_else(|| val.pointer("/toolInvocation/toolName"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        tool_name.as_str(),
+        "bash" | "run_command" | "powershell" | "shell" | "terminal" | "cmd"
+    ) {
+        return false;
+    }
+
     let input = val
         .get("state")
         .and_then(|s| s.get("input"))
@@ -596,6 +610,17 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                 }
             }
 
+            if let Some(new_steps) = m.get("executionSteps").and_then(|v| v.as_array()) {
+                if let Some(old_steps) = last
+                    .get_mut("executionSteps")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    old_steps.extend(new_steps.clone());
+                } else {
+                    last["executionSteps"] = json!(new_steps);
+                }
+            }
+
             if let Some(new_parts) = m.get("parts").and_then(|v| v.as_array()) {
                 if let Some(old_parts) = last.get_mut("parts").and_then(|v| v.as_array_mut()) {
                     old_parts.extend(new_parts.clone());
@@ -714,6 +739,41 @@ mod tests {
         let lbl = mapped[0].get("timeLabel").and_then(|v| v.as_str()).unwrap_or("");
         assert_eq!(lbl.len(), 5);
         assert_eq!(lbl.as_bytes()[2], b'.');
+    }
+
+    #[test]
+    fn merges_execution_steps_across_consecutive_assistant_turns() {
+        let raw = vec![
+            json!({
+                "id": "a1",
+                "role": "assistant",
+                "content": [{
+                    "type": "tool",
+                    "name": "bash",
+                    "state": {
+                        "status": "completed",
+                        "input": { "command": "python .arunika/scratch/read_rows3.py" },
+                        "output": "rows=42"
+                    }
+                }],
+                "time": { "created": 1000 }
+            }),
+            json!({
+                "id": "a2",
+                "role": "assistant",
+                "content": [{ "type": "text", "text": "Selesai membaca baris." }],
+                "time": { "created": 2000 }
+            }),
+        ];
+        let mapped = map_messages_for_ui(&raw);
+        assert_eq!(mapped.len(), 1);
+        let steps = mapped[0]
+            .get("executionSteps")
+            .and_then(|v| v.as_array())
+            .expect("executionSteps must survive assistant message merge");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].get("toolName").and_then(|v| v.as_str()), Some("bash"));
+        assert_eq!(steps[0].get("output").and_then(|v| v.as_str()), Some("rows=42"));
     }
 }
 

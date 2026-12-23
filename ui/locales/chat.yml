@@ -93,6 +93,9 @@ chat:
   permission_prefix:
     en: "Permission: %{name}"
     id: "Izin: %{name}"
+  permission_badge:
+    en: Approval required
+    id: Perlu izin
   allow_once:
     en: Allow Once
     id: Izinkan Sekali
@@ -129,6 +132,12 @@ chat:
   instructions_and_tools:
     en: Instructions and tools
     id: Instruksi dan alat
+  instructions_only:
+    en: Instructions
+    id: Instruksi
+  tool_results:
+    en: Tool results
+    id: Hasil alat
   conversation:
     en: Conversation
     id: Percakapan

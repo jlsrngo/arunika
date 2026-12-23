@@ -202,6 +202,65 @@ mod tests {
         assert!(usage["buckets"]["mcp"].as_u64().unwrap() > 0);
         assert!(usage["buckets"]["assistant"].as_u64().unwrap() > 0);
     }
+
+    #[test]
+    fn context_usage_slices_at_latest_compaction_summary() {
+        let old_big = "x".repeat(40_000);
+        let msgs = vec![
+            json!({ "type": "user", "text": old_big }),
+            json!({ "type": "compaction", "text": "Summary of earlier work." }),
+            json!({ "type": "user", "text": "Now show totals" }),
+        ];
+        let usage = compute_context_usage(&msgs);
+        let total = usage["totalTokens"].as_u64().unwrap();
+        assert!(total < 500, "expected sliced total < 500, got {}", total);
+        assert!(usage["buckets"]["system"].as_u64().unwrap() > 0);
+        assert!(usage["buckets"]["user"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn context_usage_applies_prune_tool_outputs_like_llm_payload() {
+        let huge = "a".repeat(120_000);
+        let msgs = vec![
+            json!({ "type": "user", "text": "step 1" }),
+            json!({
+                "type": "assistant",
+                "content": [{
+                    "type": "tool",
+                    "name": "bash",
+                    "state": {
+                        "status": "completed",
+                        "input": { "command": "python read.py" },
+                        "content": [{ "type": "text", "text": huge }]
+                    }
+                }]
+            }),
+            json!({ "type": "user", "text": "step 2" }),
+            json!({
+                "type": "assistant",
+                "content": [{
+                    "type": "tool",
+                    "name": "read",
+                    "state": {
+                        "status": "completed",
+                        "input": { "filePath": "a.xlsx" },
+                        "content": [{ "type": "text", "text": "b".repeat(180_000) }]
+                    }
+                }]
+            }),
+            json!({ "type": "user", "text": "step 3" }),
+            json!({ "type": "assistant", "content": [{ "type": "text", "text": "ok" }] }),
+            json!({ "type": "user", "text": "step 4" }),
+        ];
+        let usage = compute_context_usage(&msgs);
+        let pruned = usage["prunedToolOutputs"].as_u64().unwrap_or(0);
+        assert!(pruned >= 1, "expected old tool output to be pruned in usage estimate");
+        assert!(
+            usage["buckets"]["shell"].as_u64().unwrap() < 100,
+            "pruned shell output should only count cleared marker, got {}",
+            usage["buckets"]["shell"]
+        );
+    }
 }
 
 fn estimate_tokens_cpt(chars: usize, cpt: f64) -> u64 {
@@ -230,6 +289,34 @@ fn classify_tool_bucket(name: &str) -> &'static str {
     }
 }
 
+const CLEARED_TOOL_MARKER_LEN: usize = "[Old tool result content cleared]".len();
+
+fn tool_part_effective_chars(part: &Value) -> usize {
+    let args_len = part
+        .pointer("/state/input")
+        .map(|v| serde_json::to_string(v).map(|s| s.len()).unwrap_or(0))
+        .unwrap_or(0);
+    let out_len = if part.pointer("/state/time/compacted").is_some() {
+        CLEARED_TOOL_MARKER_LEN
+    } else {
+        part.pointer("/state/content/0/text")
+            .and_then(|v| v.as_str())
+            .map(|s| s.len())
+            .or_else(|| {
+                part.pointer("/state/structured")
+                    .and_then(|v| serde_json::to_string(v).ok())
+                    .map(|s| s.len())
+            })
+            .or_else(|| {
+                part.pointer("/state/output")
+                    .and_then(|v| serde_json::to_string(v).ok())
+                    .map(|s| s.len())
+            })
+            .unwrap_or(0)
+    };
+    args_len + out_len
+}
+
 pub fn compute_context_usage(messages: &[Value]) -> Value {
     let mut buckets: BTreeMap<&'static str, u64> = BTreeMap::new();
     for key in [
@@ -245,14 +332,32 @@ pub fn compute_context_usage(messages: &[Value]) -> Value {
         buckets.insert(key, 0);
     }
 
-    for msg in messages {
+    let start_idx = messages
+        .iter()
+        .rposition(|m| {
+            m.get("type").and_then(|v| v.as_str()) == Some("compaction")
+                || m.pointer("/info/compacted").and_then(|v| v.as_bool()) == Some(true)
+        })
+        .unwrap_or(0);
+
+    let mut effective = messages[start_idx..].to_vec();
+    let pruned_count = arunika_llm_runtime::session::compaction::prune_tool_outputs(
+        &mut effective,
+        crate::paths::now_ms(),
+    );
+
+    for msg in &effective {
         let role = msg
             .get("role")
             .and_then(|v| v.as_str())
             .or_else(|| msg.get("type").and_then(|v| v.as_str()))
             .unwrap_or("");
-        if role == "system" || msg.get("compacted").and_then(|v| v.as_bool()) == Some(true) {
-            let chars = msg.to_string().len();
+        if matches!(role, "system" | "compaction" | "synthetic")
+            || msg.get("compacted").and_then(|v| v.as_bool()) == Some(true)
+        {
+            let chars = extract_message_text(msg)
+                .map(|s| s.len())
+                .unwrap_or_else(|| msg.to_string().len());
             *buckets.entry("system").or_insert(0) += estimate_tokens_cpt(chars, 4.0);
             continue;
         }
@@ -269,12 +374,9 @@ pub fn compute_context_usage(messages: &[Value]) -> Value {
                 if ptype == "tool" || ptype == "tool_use" {
                     let tname = part.get("name").and_then(|v| v.as_str()).unwrap_or("");
                     let bucket = classify_tool_bucket(tname);
-                    let chars = part
-                        .get("state")
-                        .map(|s| s.to_string().len())
-                        .unwrap_or_else(|| part.to_string().len());
-                    *buckets.entry(bucket).or_insert(0) += estimate_tokens_cpt(chars, 3.5);
-                } else {
+                    let chars = tool_part_effective_chars(part);
+                    *buckets.entry(bucket).or_insert(0) += estimate_tokens_cpt(chars, 4.0);
+                } else if ptype == "text" || ptype.is_empty() {
                     let chars = part
                         .get("text")
                         .and_then(|v| v.as_str())
@@ -291,7 +393,8 @@ pub fn compute_context_usage(messages: &[Value]) -> Value {
     let total: u64 = buckets.values().sum();
     json!({
         "totalTokens": total,
-        "buckets": buckets
+        "buckets": buckets,
+        "prunedToolOutputs": pruned_count
     })
 }
 

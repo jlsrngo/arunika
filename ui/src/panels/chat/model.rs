@@ -159,6 +159,25 @@ pub struct ExecutionStep {
     pub label: SharedString,
     pub status: SharedString,
     pub detail: Option<SharedString>,
+    pub tool_name: Option<SharedString>,
+    pub command: Option<SharedString>,
+    pub output: Option<SharedString>,
+}
+
+impl ExecutionStep {
+    pub fn is_terminal(&self) -> bool {
+        if let Some(name) = self.tool_name.as_deref() {
+            let lower = name.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "bash" | "run_command" | "powershell" | "shell" | "terminal" | "cmd"
+            ) {
+                return true;
+            }
+        }
+        let lbl = self.label.as_ref();
+        lbl.starts_with("Ran ") || lbl.starts_with("Running ")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,6 +206,42 @@ fn format_step_value(val: &Value) -> Option<String> {
     serde_json::to_string_pretty(val)
         .ok()
         .map(|s| s.chars().take(1200).collect())
+}
+
+fn extract_terminal_command(s: &Value) -> Option<String> {
+    let inp = s.get("input").or_else(|| s.get("args"))?;
+    if let Some(text) = inp.as_str() {
+        let t = text.trim();
+        return if t.is_empty() { None } else { Some(t.to_string()) };
+    }
+    if let Some(obj) = inp.as_object() {
+        for key in ["CommandLine", "commandLine", "command", "cmd", "script"] {
+            if let Some(text) = obj.get(key).and_then(|v| v.as_str()) {
+                let t = text.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_terminal_output(s: &Value) -> Option<String> {
+    let out = s.get("output").or_else(|| s.get("result"))?;
+    if let Some(obj) = out.as_object() {
+        let mut chunks = Vec::new();
+        if let Some(stdout) = obj.get("stdout").and_then(format_step_value) {
+            chunks.push(stdout);
+        }
+        if let Some(stderr) = obj.get("stderr").and_then(format_step_value) {
+            chunks.push(stderr);
+        }
+        if !chunks.is_empty() {
+            return Some(chunks.join("\n"));
+        }
+    }
+    format_step_value(out)
 }
 
 fn extract_step_detail(s: &Value) -> Option<String> {
@@ -421,10 +476,22 @@ pub fn parse_ui_messages(raw: &[Value]) -> Vec<ChatMessageView> {
                                 .unwrap_or("done")
                                 .to_string();
                             let detail = extract_step_detail(s);
+                            let tool_name = s
+                                .get("toolName")
+                                .or_else(|| s.get("tool"))
+                                .and_then(|v| v.as_str())
+                                .map(|v| v.trim().to_string())
+                                .filter(|v| !v.is_empty())
+                                .map(Into::into);
+                            let command = extract_terminal_command(s).map(Into::into);
+                            let output = extract_terminal_output(s).map(Into::into);
                             Some(ExecutionStep {
                                 label: label.into(),
                                 status: status.into(),
                                 detail: detail.map(Into::into),
+                                tool_name,
+                                command,
+                                output,
                             })
                         })
                         .collect()

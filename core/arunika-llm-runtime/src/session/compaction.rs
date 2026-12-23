@@ -33,7 +33,11 @@ pub fn prune_tool_outputs(messages: &mut [Value], now: u64) -> usize {
     let mut to_prune: Vec<(usize, usize, bool)> = Vec::new();
 
     'outer: for (msg_idx, msg) in messages.iter().enumerate().rev() {
-        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let mtype = msg
+            .get("type")
+            .or_else(|| msg.get("role"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if mtype == "user" {
             turns += 1;
         }
@@ -473,7 +477,11 @@ fn synthesize_compact_summary(messages: &[Value]) -> String {
     let mut key_findings = Vec::new();
 
     for msg in messages {
-        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let mtype = msg
+            .get("type")
+            .or_else(|| msg.get("role"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if mtype == "user" {
             if let Some(txt) = msg.get("text").and_then(|v| v.as_str()) {
                 let first_line = txt.lines().next().unwrap_or("").trim();
@@ -487,7 +495,11 @@ fn synthesize_compact_summary(messages: &[Value]) -> String {
     }
 
     for msg in messages {
-        let mtype = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let mtype = msg
+            .get("type")
+            .or_else(|| msg.get("role"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if mtype == "assistant" {
             if let Some(parts) = msg.get("content").and_then(|v| v.as_array()) {
                 for p in parts {

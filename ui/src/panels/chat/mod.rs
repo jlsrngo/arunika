@@ -6,11 +6,15 @@ use crate::engine_bridge::EngineBridge;
 use crate::theme::tabular_nums;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::{Button, ButtonRounded, ButtonVariants as _};
+use gpui_kit::component::collapsible::Collapsible;
+use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::plot::shape::{Arc as RingArc, ArcData};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::separator::Separator;
+use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
@@ -432,6 +436,7 @@ pub struct ChatPanel {
     is_compacting: bool,
     context_tokens: u64,
     context_instructions_tokens: u64,
+    context_tools_tokens: u64,
     context_conversation_tokens: u64,
     context_menu_open: bool,
     todo_summary: Option<SharedString>,
@@ -571,6 +576,7 @@ impl ChatPanel {
             is_compacting: false,
             context_tokens: 0,
             context_instructions_tokens: 0,
+            context_tools_tokens: 0,
             context_conversation_tokens: 0,
             context_menu_open: false,
             todo_summary: None,
@@ -1197,6 +1203,7 @@ impl ChatPanel {
             self.stop_stream_timer();
             self.context_tokens = 0;
             self.context_instructions_tokens = 0;
+            self.context_tools_tokens = 0;
             self.context_conversation_tokens = 0;
             self.todo_summary = None;
             self.questions.clear();
@@ -1226,10 +1233,10 @@ impl ChatPanel {
                     serde_json::Value::Null,
                 )
                 .await;
-            let (tokens, inst_tokens, conv_tokens) = usage_res
+            let (tokens, inst_tokens, tools_tokens, conv_tokens) = usage_res
                 .ok()
                 .map(|v| parse_context_usage_buckets(&v))
-                .unwrap_or((0, 0, 0));
+                .unwrap_or((0, 0, 0, 0));
             if let Ok((session, msgs, streaming, qs, perms, todos)) = rx.await {
                 let todo_summary = if todos.is_empty() {
                     None
@@ -1284,6 +1291,7 @@ impl ChatPanel {
                     }
                     panel.context_tokens = tokens;
                     panel.context_instructions_tokens = inst_tokens;
+                    panel.context_tools_tokens = tools_tokens;
                     panel.context_conversation_tokens = conv_tokens;
                     panel.todo_summary = todo_summary;
                     panel.questions = qs;
@@ -2109,11 +2117,20 @@ impl Render for ChatPanel {
                             })
                             .when(!msg.steps.is_empty(), |d| {
                                 let msg_id = msg.id.clone();
+                                let mut terminal_steps: Vec<(usize, model::ExecutionStep)> = Vec::new();
+                                let mut other_steps: Vec<(usize, model::ExecutionStep)> = Vec::new();
+                                for (si, st) in msg.steps.iter().cloned().enumerate() {
+                                    if st.is_terminal() {
+                                        terminal_steps.push((si, st));
+                                    } else {
+                                        other_steps.push((si, st));
+                                    }
+                                }
                                 let group_open = self.expanded_work_groups.contains(&msg_id);
                                 let header_label: SharedString = match msg.duration_ms {
                                     Some(ms) => rust_i18n::t!("chat.worked_for", duration = format_duration_label(ms)).to_string().into(),
-                                    None if msg.steps.len() == 1 => rust_i18n::t!("chat.worked_one_step").to_string().into(),
-                                    None => rust_i18n::t!("chat.worked_steps", count = msg.steps.len()).to_string().into(),
+                                    None if other_steps.len() == 1 => rust_i18n::t!("chat.worked_one_step").to_string().into(),
+                                    None => rust_i18n::t!("chat.worked_steps", count = other_steps.len()).to_string().into(),
                                 };
                                 let chevron = if group_open {
                                     IconName::ChevronDown
@@ -2122,47 +2139,47 @@ impl Render for ChatPanel {
                                 };
                                 let entity_group = cx.entity().clone();
                                 let toggle_id = msg_id.clone();
-                                let steps_snapshot = msg.steps.clone();
                                 let expanded_steps_snapshot = self.expanded_steps.clone();
                                 let entity_steps = cx.entity().clone();
+                                let entity_terms = cx.entity().clone();
 
-                                d.child(
-                                    div()
-                                        .v_flex()
-                                        .w_full()
-                                        .gap_1()
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("work-group-{}", ix)))
-                                                .h_flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .cursor_pointer()
-                                                .text_size(px(12.))
-                                                .text_color(cx.theme().muted_foreground)
-                                                .on_click(move |_, _, cx| {
-                                                    entity_group.update(cx, |panel, cx| {
-                                                        if !panel.expanded_work_groups.remove(&toggle_id) {
-                                                            panel.expanded_work_groups.insert(toggle_id.clone());
-                                                        }
-                                                        cx.notify();
-                                                    });
-                                                })
-                                                .child(header_label)
-                                                .child(
-                                                    Icon::new(chevron)
-                                                        .size(px(12.))
-                                                        .text_color(cx.theme().muted_foreground),
-                                                ),
-                                        )
-                                        .when(group_open, |g| {
-                                            g.child(
+                                d.when(!other_steps.is_empty(), |d2| {
+                                    d2.child(
+                                        Collapsible::new()
+                                            .open(group_open)
+                                            .w_full()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!("work-group-{}", ix)))
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .cursor_pointer()
+                                                    .text_size(px(12.))
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .on_click(move |_, _, cx| {
+                                                        entity_group.update(cx, |panel, cx| {
+                                                            if !panel.expanded_work_groups.remove(&toggle_id) {
+                                                                panel.expanded_work_groups.insert(toggle_id.clone());
+                                                            }
+                                                            cx.notify();
+                                                        });
+                                                    })
+                                                    .child(header_label)
+                                                    .child(
+                                                        Icon::new(chevron)
+                                                            .size(px(12.))
+                                                            .text_color(cx.theme().muted_foreground),
+                                                    ),
+                                            )
+                                            .content(
                                                 div()
                                                     .v_flex()
                                                     .w_full()
                                                     .pl_3()
                                                     .gap_1()
-                                                    .children(steps_snapshot.into_iter().enumerate().map(|(si, st)| {
+                                                    .children(other_steps.into_iter().map(|(si, st)| {
                                                         let step_key = format!("{}:{}", msg_id, si);
                                                         let has_detail = st.detail.is_some();
                                                         let step_open = has_detail && expanded_steps_snapshot.contains(&step_key);
@@ -2173,8 +2190,8 @@ impl Render for ChatPanel {
                                                             IconName::ChevronRight
                                                         };
                                                         let row_id = SharedString::from(format!("work-step-{}-{}", ix, si));
-                                                        div()
-                                                            .v_flex()
+                                                        Collapsible::new()
+                                                            .open(step_open)
                                                             .w_full()
                                                             .gap_1()
                                                             .child(
@@ -2219,28 +2236,149 @@ impl Render for ChatPanel {
                                                                             .child(st.status.clone()),
                                                                     ),
                                                             )
-                                                            .when(step_open, |sd| {
-                                                                if let Some(detail) = st.detail.clone() {
-                                                                    sd.child(
+                                                            .content(
+                                                                GroupBox::new()
+                                                                    .fill()
+                                                                    .child(
                                                                         div()
-                                                                            .w_full()
-                                                                            .p_2()
-                                                                            .rounded(px(6.))
-                                                                            .bg(cx.theme().secondary)
-                                                                            .border_1()
-                                                                            .border_color(cx.theme().border)
                                                                             .text_size(px(11.))
                                                                             .text_color(cx.theme().foreground)
-                                                                            .child(detail),
-                                                                    )
-                                                                } else {
-                                                                    sd
-                                                                }
-                                                            })
+                                                                            .child(st.detail.clone().unwrap_or_default()),
+                                                                    ),
+                                                            )
                                                     })),
-                                            )
-                                        }),
-                                )
+                                            ),
+                                    )
+                                })
+                                .children(terminal_steps.into_iter().map(|(si, st)| {
+                                    let term_key = format!("{}:term:{}", msg_id, si);
+                                    let term_open = expanded_steps_snapshot.contains(&term_key);
+                                    let entity_tm = entity_terms.clone();
+                                    let term_chev = if term_open {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    };
+                                    let cmd_preview: SharedString = st
+                                        .command
+                                        .clone()
+                                        .unwrap_or_else(|| st.label.clone());
+                                    let status_lower = st.status.to_ascii_lowercase();
+                                    let status_tag = if status_lower == "failed" || status_lower == "error" {
+                                        Tag::danger().outline().small().child(st.status.clone())
+                                    } else if status_lower == "running" {
+                                        Tag::warning().outline().small().child(st.status.clone())
+                                    } else {
+                                        Tag::success().outline().small().child(st.status.clone())
+                                    };
+                                    let body_cmd = st.command.clone();
+                                    let body_out = st.output.clone().or_else(|| {
+                                        if body_cmd.is_none() {
+                                            st.detail.clone()
+                                        } else {
+                                            None
+                                        }
+                                    });
+                                    let term_id = SharedString::from(format!("term-step-{}-{}", ix, si));
+                                    let mut surface_style = StyleRefinement::default();
+                                    surface_style.padding.top = Some(px(8.).into());
+                                    surface_style.padding.bottom = Some(px(8.).into());
+                                    surface_style.padding.left = Some(px(10.).into());
+                                    surface_style.padding.right = Some(px(10.).into());
+                                    surface_style.gap.height = Some(px(6.).into());
+
+                                    Collapsible::new()
+                                        .open(term_open)
+                                        .w_full()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .id(term_id)
+                                                .h_flex()
+                                                .w_full()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .px_2p5()
+                                                .py_1p5()
+                                                .rounded(cx.theme().radius)
+                                                .bg(cx.theme().secondary)
+                                                .border_1()
+                                                .border_color(cx.theme().border)
+                                                .hover(|s| s.bg(cx.theme().list_hover))
+                                                .cursor_pointer()
+                                                .on_click(move |_, _, cx| {
+                                                    entity_tm.update(cx, |panel, cx| {
+                                                        if !panel.expanded_steps.remove(&term_key) {
+                                                            panel.expanded_steps.insert(term_key.clone());
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                })
+                                                .child(
+                                                    div()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .min_w_0()
+                                                        .flex_1()
+                                                        .child(
+                                                            Icon::new(AssetIcon::Terminal)
+                                                                .size(px(12.))
+                                                                .text_color(cx.theme().muted_foreground),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .min_w_0()
+                                                                .truncate()
+                                                                .font_family(cx.theme().mono_font_family.clone())
+                                                                .text_size(px(11.))
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(cmd_preview),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .h_flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .flex_shrink_0()
+                                                        .child(status_tag)
+                                                        .child(
+                                                            Icon::new(term_chev)
+                                                                .size(px(12.))
+                                                                .text_color(cx.theme().muted_foreground),
+                                                        ),
+                                                ),
+                                        )
+                                        .content(
+                                            GroupBox::new()
+                                                .fill()
+                                                .content_style(surface_style)
+                                                .when_some(body_cmd, |g, cmd| {
+                                                    g.child(
+                                                        div()
+                                                            .w_full()
+                                                            .font_family(cx.theme().mono_font_family.clone())
+                                                            .text_size(px(11.))
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(format!("$ {}", cmd)),
+                                                    )
+                                                })
+                                                .when_some(body_out, |g, out| {
+                                                    g.child(
+                                                        div()
+                                                            .w_full()
+                                                            .max_h(px(240.))
+                                                            .overflow_hidden()
+                                                            .font_family(cx.theme().mono_font_family.clone())
+                                                            .text_size(px(11.))
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(out),
+                                                    )
+                                                }),
+                                        )
+                                }))
                             })
                             .when(show_footer, |d| {
                                 d.child(
@@ -2517,41 +2655,108 @@ impl Render for ChatPanel {
                         let pid_once = perm.id.clone();
                         let pid_always = perm.id.clone();
                         let pid_reject = perm.id.clone();
-                        div()
+                        let perm_lower = perm.permission.to_ascii_lowercase();
+                        let is_shell = matches!(
+                            perm_lower.as_str(),
+                            "bash" | "run_command" | "powershell" | "shell" | "terminal" | "cmd"
+                        );
+                        let perm_icon = if is_shell {
+                            AssetIcon::Terminal
+                        } else {
+                            AssetIcon::Lock
+                        };
+                        let pattern_display: SharedString = if is_shell {
+                            format!("$ {}", perm.patterns).into()
+                        } else {
+                            perm.patterns.clone()
+                        };
+                        let mut card_style = StyleRefinement::default();
+                        card_style.padding.top = Some(px(10.).into());
+                        card_style.padding.bottom = Some(px(10.).into());
+                        card_style.padding.left = Some(px(12.).into());
+                        card_style.padding.right = Some(px(12.).into());
+                        card_style.gap.height = Some(px(8.).into());
+                        let mut cmd_style = StyleRefinement::default();
+                        cmd_style.padding.top = Some(px(6.).into());
+                        cmd_style.padding.bottom = Some(px(6.).into());
+                        cmd_style.padding.left = Some(px(10.).into());
+                        cmd_style.padding.right = Some(px(10.).into());
+                        cmd_style.gap.height = Some(px(4.).into());
+
+                        GroupBox::new()
+                            .outline()
                             .id(("chat-pcard", ix))
-                            .v_flex()
-                            .p_3()
-                            .gap_2()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(cx.theme().border)
-                            .bg(cx.theme().popover)
+                            .content_style(card_style)
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .child(rust_i18n::t!("chat.permission_prefix", name = perm.permission).to_string()),
+                                    .h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .min_w_0()
+                                            .child(
+                                                Icon::new(perm_icon)
+                                                    .size(px(13.))
+                                                    .text_color(cx.theme().warning),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(
+                                                        rust_i18n::t!(
+                                                            "chat.permission_prefix",
+                                                            name = perm.permission
+                                                        )
+                                                        .to_string(),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        Tag::warning()
+                                            .outline()
+                                            .small()
+                                            .child(rust_i18n::t!("chat.permission_badge").to_string()),
+                                    ),
                             )
+                            .child(Separator::horizontal())
                             .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(perm.patterns.clone()),
+                                GroupBox::new()
+                                    .fill()
+                                    .content_style(cmd_style)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .text_size(px(11.))
+                                            .text_color(cx.theme().foreground)
+                                            .child(pattern_display),
+                                    ),
                             )
                             .child(
                                 div()
                                     .h_flex()
-                                    .gap_1()
+                                    .w_full()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap_1p5()
                                     .child(
-                                        Button::new(("ponce", ix))
-                                            .label(rust_i18n::t!("chat.allow_once").to_string())
-                                            .secondary()
+                                        Button::new(("prej", ix))
+                                            .label(rust_i18n::t!("chat.deny").to_string())
+                                            .danger()
+                                            .outline()
                                             .xsmall()
                                             .on_click(cx.listener(move |p, _, _, cx| {
                                                 p.engine
                                                     .engine()
-                                                    .reply_permission(&pid_once, "once", None);
+                                                    .reply_permission(&pid_reject, "reject", None);
                                                 p.refresh_session_view(cx);
                                             })),
                                     )
@@ -2570,14 +2775,14 @@ impl Render for ChatPanel {
                                             })),
                                     )
                                     .child(
-                                        Button::new(("prej", ix))
-                                            .label(rust_i18n::t!("chat.deny").to_string())
-                                            .danger()
+                                        Button::new(("ponce", ix))
+                                            .label(rust_i18n::t!("chat.allow_once").to_string())
+                                            .primary()
                                             .xsmall()
                                             .on_click(cx.listener(move |p, _, _, cx| {
                                                 p.engine
                                                     .engine()
-                                                    .reply_permission(&pid_reject, "reject", None);
+                                                    .reply_permission(&pid_once, "once", None);
                                                 p.refresh_session_view(cx);
                                             })),
                                     ),
@@ -3211,6 +3416,7 @@ impl Render for ChatPanel {
                                                 let limit = model_context_limit(active_model_id);
                                                 let used = self.context_tokens;
                                                 let inst = self.context_instructions_tokens;
+                                                let tools = self.context_tools_tokens;
                                                 let conv = self.context_conversation_tokens;
                                                 let free = limit.saturating_sub(used);
                                                 let pct = if limit > 0 {
@@ -3226,9 +3432,19 @@ impl Render for ChatPanel {
                                                 } else {
                                                     0.0
                                                 };
+                                                let tools_frac = if limit > 0 {
+                                                    (tools as f64 / limit as f64)
+                                                        .clamp(0.0, (1.0 - inst_frac) as f64)
+                                                        as f32
+                                                } else {
+                                                    0.0
+                                                };
                                                 let conv_frac = if limit > 0 {
                                                     (conv as f64 / limit as f64)
-                                                        .clamp(0.0, (1.0 - inst_frac) as f64)
+                                                        .clamp(
+                                                            0.0,
+                                                            (1.0 - inst_frac - tools_frac) as f64,
+                                                        )
                                                         as f32
                                                 } else {
                                                     0.0
@@ -3237,6 +3453,7 @@ impl Render for ChatPanel {
                                                 let used_label = format_token_compact(used);
                                                 let limit_label = format_token_compact(limit);
                                                 let inst_label = format_token_compact(inst);
+                                                let tools_label = format_token_compact(tools);
                                                 let conv_label = format_token_compact(conv);
                                                 let free_label = format_token_compact(free);
                                                 let tooltip_text = format!(
@@ -3323,6 +3540,14 @@ impl Render for ChatPanel {
                                                                                 .bg(cx.theme().foreground),
                                                                         )
                                                                     })
+                                                                    .when(tools_frac > 0.0, |d| {
+                                                                        d.child(
+                                                                            div()
+                                                                                .h_full()
+                                                                                .w(gpui_kit::relative(tools_frac))
+                                                                                .bg(cx.theme().warning),
+                                                                        )
+                                                                    })
                                                                     .when(conv_frac > 0.0, |d| {
                                                                         d.child(
                                                                             div()
@@ -3358,13 +3583,42 @@ impl Render for ChatPanel {
                                                                                     .child(
                                                                                         div()
                                                                                             .text_color(cx.theme().secondary_foreground)
-                                                                                            .child(rust_i18n::t!("chat.instructions_and_tools").to_string()),
+                                                                                            .child(rust_i18n::t!("chat.instructions_only").to_string()),
                                                                                     ),
                                                                             )
                                                                             .child(
                                                                                 div()
                                                                                     .text_color(cx.theme().foreground)
                                                                                     .child(inst_label.clone()),
+                                                                            ),
+                                                                    )
+                                                                    .child(
+                                                                        div()
+                                                                            .h_flex()
+                                                                            .items_center()
+                                                                            .justify_between()
+                                                                            .child(
+                                                                                div()
+                                                                                    .h_flex()
+                                                                                    .items_center()
+                                                                                    .gap_2()
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .w(px(8.))
+                                                                                            .h(px(8.))
+                                                                                            .rounded_full()
+                                                                                            .bg(cx.theme().warning),
+                                                                                    )
+                                                                                    .child(
+                                                                                        div()
+                                                                                            .text_color(cx.theme().secondary_foreground)
+                                                                                            .child(rust_i18n::t!("chat.tool_results").to_string()),
+                                                                                    ),
+                                                                            )
+                                                                            .child(
+                                                                                div()
+                                                                                    .text_color(cx.theme().foreground)
+                                                                                    .child(tools_label.clone()),
                                                                             ),
                                                                     )
                                                                     .child(
@@ -3556,25 +3810,25 @@ fn image_format_ext(format: ImageFormat) -> &'static str {
     }
 }
 
-fn parse_context_usage_buckets(val: &serde_json::Value) -> (u64, u64, u64) {
+fn parse_context_usage_buckets(val: &serde_json::Value) -> (u64, u64, u64, u64) {
     let root = val.get("data").unwrap_or(val);
     let total = root
         .get("totalTokens")
         .and_then(|n| n.as_u64())
         .unwrap_or(0);
     let Some(buckets) = root.get("buckets").and_then(|b| b.as_object()) else {
-        return (total, 0, total);
+        return (total, 0, 0, total);
     };
     let read = |k: &str| buckets.get(k).and_then(|n| n.as_u64()).unwrap_or(0);
-    let inst = read("system")
-        + read("files")
+    let inst = read("system");
+    let tools = read("files")
         + read("shell")
         + read("mcp")
         + read("skills")
         + read("tools_other");
     let conv = read("user") + read("assistant");
-    let computed_total = if total > 0 { total } else { inst + conv };
-    (computed_total, inst, conv)
+    let computed_total = if total > 0 { total } else { inst + tools + conv };
+    (computed_total, inst, tools, conv)
 }
 
 fn model_context_limit(model_id: &str) -> u64 {
@@ -3646,6 +3900,27 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[0].role, ChatRole::User);
         assert_eq!(msgs[1].steps.len(), 1);
+        assert!(!msgs[1].steps[0].is_terminal());
+
+        let term_msgs = parse_ui_messages(&[json!({
+            "id": "m3",
+            "role": "assistant",
+            "content": "ok",
+            "executionSteps": [{
+                "label": "Ran python .arunika/scratch/read_rows3.py",
+                "status": "completed",
+                "toolName": "bash",
+                "input": { "command": "python .arunika/scratch/read_rows3.py" },
+                "output": "rows=42"
+            }]
+        })]);
+        assert_eq!(term_msgs[0].steps.len(), 1);
+        assert!(term_msgs[0].steps[0].is_terminal());
+        assert_eq!(
+            term_msgs[0].steps[0].command.as_deref(),
+            Some("python .arunika/scratch/read_rows3.py")
+        );
+        assert_eq!(term_msgs[0].steps[0].output.as_deref(), Some("rows=42"));
 
         let qs = parse_pending_questions(&[json!({
             "id": "req_1",
@@ -3671,9 +3946,10 @@ mod tests {
                 "assistant": 100_000
             }
         });
-        let (total, inst, conv) = super::parse_context_usage_buckets(&payload);
+        let (total, inst, tools, conv) = super::parse_context_usage_buckets(&payload);
         assert_eq!(total, 159_100);
-        assert_eq!(inst, 21_600);
+        assert_eq!(inst, 10_000);
+        assert_eq!(tools, 11_600);
         assert_eq!(conv, 137_500);
         assert_eq!(super::model_context_limit("claude-sonnet-4-6"), 200_000);
         assert_eq!(super::model_context_limit("gemini-3.8-pro-high"), 1_000_000);
