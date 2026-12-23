@@ -2022,7 +2022,7 @@ impl Render for ChatPanel {
                                         div()
                                             .w_full()
                                             .min_w_0()
-                                            .text_size(px(13.))
+                                            .text_size(px(12.))
                                             .text_color(cx.theme().foreground)
                                             .child(
                                                 TextView::markdown(("chat-md", ix), display_text)
@@ -2034,7 +2034,7 @@ impl Render for ChatPanel {
                                         div()
                                             .w_full()
                                             .when(is_user, |t| t.text_right())
-                                            .text_size(if is_error { px(11.) } else { px(13.) })
+                                            .text_size(if is_error { px(11.) } else { px(12.) })
                                             .text_color(if is_error {
                                                 cx.theme().danger
                                             } else {
@@ -2860,7 +2860,7 @@ impl Render for ChatPanel {
                                             .appearance(false)
                                             .bordered(false)
                                             .w_full()
-                                            .text_size(px(13.))
+                                            .text_size(px(12.))
                                             .on_paste(move |item, _, cx| {
                                                 panel_entity.update(cx, |p, cx| {
                                                     p.handle_paste_item(item, cx)
@@ -2868,6 +2868,52 @@ impl Render for ChatPanel {
                                             }),
                                     )
                             })
+                            .when_some(
+                                if self.calc_enabled && self.attached_files.is_empty() {
+                                    let txt = self.composer.read(cx).value();
+                                    try_eval_arithmetic(txt.trim())
+                                } else {
+                                    None
+                                },
+                                |this, result| {
+                                    let copy_res = result.clone();
+                                    this.child(
+                                        div()
+                                            .id("chat-calc-preview")
+                                            .h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .justify_between()
+                                            .px_2p5()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(cx.theme().background)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .font_features(tabular_nums())
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(cx.theme().list_hover))
+                                            .on_click(move |_, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    copy_res.clone(),
+                                                ));
+                                            })
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child("Calc"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(cx.theme().foreground)
+                                                    .child(format!("= {}", result)),
+                                            ),
+                                    )
+                                },
+                            )
                             .child(
                                 div()
                                     .h_flex()

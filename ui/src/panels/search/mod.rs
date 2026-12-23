@@ -722,54 +722,32 @@ impl Render for QuickOpenModal {
                                     .border_color(cx.theme().border)
                                     .flex_shrink_0()
                                     .child(
-                                        div()
-                                            .id("qo-mode-files")
-                                            .h(px(24.))
-                                            .px_2p5()
-                                            .h_flex()
-                                            .items_center()
-                                            .rounded_md()
-                                            .cursor_pointer()
-                                            .text_size(px(11.5))
-                                            .when(is_files, |d| {
-                                                d.bg(cx.theme().secondary)
-                                                    .text_color(cx.theme().foreground)
-                                                    .font_semibold()
-                                            })
-                                            .when(!is_files, |d| {
-                                                d.text_color(cx.theme().muted_foreground)
-                                                    .hover(|s| {
-                                                        s.text_color(cx.theme().foreground)
-                                                    })
+                                        Button::new("qo-mode-files")
+                                            .label(
+                                                rust_i18n::t!("workspace.quick_open.files")
+                                                    .to_string(),
+                                            )
+                                            .xsmall()
+                                            .with_variant(if is_files {
+                                                gpui_kit::component::button::ButtonVariant::Secondary
+                                            } else {
+                                                gpui_kit::component::button::ButtonVariant::Ghost
                                             })
                                             .on_click(cx.listener(|modal, _, window, cx| {
                                                 modal.open_mode(QuickOpenMode::Files, window, cx);
-                                            }))
-                                            .child(
-                                                rust_i18n::t!("workspace.quick_open.files")
-                                                    .to_string(),
-                                            ),
+                                            })),
                                     )
                                     .child(
-                                        div()
-                                            .id("qo-mode-sessions")
-                                            .h(px(24.))
-                                            .px_2p5()
-                                            .h_flex()
-                                            .items_center()
-                                            .rounded_md()
-                                            .cursor_pointer()
-                                            .text_size(px(11.5))
-                                            .when(!is_files, |d| {
-                                                d.bg(cx.theme().secondary)
-                                                    .text_color(cx.theme().foreground)
-                                                    .font_semibold()
-                                            })
-                                            .when(is_files, |d| {
-                                                d.text_color(cx.theme().muted_foreground)
-                                                    .hover(|s| {
-                                                        s.text_color(cx.theme().foreground)
-                                                    })
+                                        Button::new("qo-mode-sessions")
+                                            .label(
+                                                rust_i18n::t!("workspace.quick_open.sessions")
+                                                    .to_string(),
+                                            )
+                                            .xsmall()
+                                            .with_variant(if !is_files {
+                                                gpui_kit::component::button::ButtonVariant::Secondary
+                                            } else {
+                                                gpui_kit::component::button::ButtonVariant::Ghost
                                             })
                                             .on_click(cx.listener(|modal, _, window, cx| {
                                                 modal.open_mode(
@@ -777,11 +755,7 @@ impl Render for QuickOpenModal {
                                                     window,
                                                     cx,
                                                 );
-                                            }))
-                                            .child(
-                                                rust_i18n::t!("workspace.quick_open.sessions")
-                                                    .to_string(),
-                                            ),
+                                            })),
                                     ),
                             )
                             .child(
