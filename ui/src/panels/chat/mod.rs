@@ -2842,20 +2842,31 @@ impl Render for ChatPanel {
                             div()
                                 .absolute()
                                 .bottom(px(12.))
-                                .right(px(14.))
+                                .left_0()
+                                .right_0()
+                                .h_flex()
+                                .justify_center()
                                 .child(
-                                    Button::new("chat-scroll-to-bottom")
-                                        .icon(Icon::new(IconName::ArrowDown).size_4())
-                                        .secondary()
-                                        .outline()
-                                        .rounded(ButtonRounded::Size(px(999.)))
-                                        .w(px(30.))
-                                        .h(px(30.))
-                                        .p_0()
-                                        .tooltip(rust_i18n::t!("chat.scroll_to_bottom").to_string())
-                                        .on_click(cx.listener(|panel, _, _, cx| {
-                                            panel.scroll_messages_to_bottom(cx);
-                                        })),
+                                    div()
+                                        .rounded_full()
+                                        .bg(cx.theme().popover)
+                                        .child(
+                                            Button::new("chat-scroll-to-bottom")
+                                                .icon(Icon::new(IconName::ArrowDown).size_4())
+                                                .secondary()
+                                                .outline()
+                                                .rounded(ButtonRounded::Size(px(999.)))
+                                                .w(px(30.))
+                                                .h(px(30.))
+                                                .p_0()
+                                                .tooltip(
+                                                    rust_i18n::t!("chat.scroll_to_bottom")
+                                                        .to_string(),
+                                                )
+                                                .on_click(cx.listener(|panel, _, _, cx| {
+                                                    panel.scroll_messages_to_bottom(cx);
+                                                })),
+                                        ),
                                 ),
                         )
                     }),
