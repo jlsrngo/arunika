@@ -45,11 +45,27 @@ fn is_valid_right_boundary(bytes: &[u8], end: usize) -> bool {
         return true;
     }
     let next = bytes[end];
+    if next == b'.' {
+        return !(end + 1 < bytes.len() && bytes[end + 1].is_ascii_alphanumeric());
+    }
     next.is_ascii_whitespace()
         || matches!(
             next,
-            b'=' | b')' | b',' | b'.' | b';' | b':' | b'?' | b'!' | b']' | b'}'
+            b'=' | b')' | b',' | b';' | b':' | b'?' | b'!' | b']' | b'}'
         )
+}
+
+fn is_year_str(s: &str) -> bool {
+    s.len() == 4
+        && s.bytes().all(|b| b.is_ascii_digit())
+        && s.parse::<u32>()
+            .is_ok_and(|y| (1900..=2100).contains(&y))
+}
+
+fn is_month_str(s: &str) -> bool {
+    (1..=2).contains(&s.len())
+        && s.bytes().all(|b| b.is_ascii_digit())
+        && s.parse::<u32>().is_ok_and(|m| (1..=12).contains(&m))
 }
 
 fn is_date_like(expr: &str) -> bool {
@@ -64,15 +80,25 @@ fn is_date_like(expr: &str) -> bool {
         return false;
     };
     let parts: Vec<&str> = expr.split(sep).collect();
-    parts.len() == 3
-        && parts
+    if parts.len() == 3 {
+        return parts
             .iter()
-            .all(|p| !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()))
+            .all(|p| !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()));
+    }
+    if parts.len() == 2 {
+        return (is_month_str(parts[0]) && is_year_str(parts[1]))
+            || (is_year_str(parts[0]) && is_month_str(parts[1]));
+    }
+    false
 }
 
 pub fn find_inline_arithmetic(input: &str) -> Option<(std::ops::Range<usize>, String)> {
-    if let Some(val) = try_eval_arithmetic(input) {
-        return Some((0..input.len(), val));
+    let trimmed = input.trim();
+    let whole_skip = !trimmed.ends_with('=') && is_date_like(trimmed);
+    if !whole_skip {
+        if let Some(val) = try_eval_arithmetic(input) {
+            return Some((0..input.len(), val));
+        }
     }
     let bytes = input.as_bytes();
     let mut i = 0usize;
@@ -102,11 +128,12 @@ pub fn find_inline_arithmetic(input: &str) -> Option<(std::ops::Range<usize>, St
             continue;
         }
         let expr = &input[s..e];
-        if is_date_like(expr) {
+        let has_explicit_equals = e < bytes.len() && bytes[e] == b'=';
+        if !has_explicit_equals && is_date_like(expr) {
             continue;
         }
         if let Some(val) = try_eval_arithmetic(expr) {
-            let replace_end = if e < bytes.len() && bytes[e] == b'=' {
+            let replace_end = if has_explicit_equals {
                 e + 1
             } else {
                 e
@@ -1209,6 +1236,18 @@ mod tests {
         assert_eq!(find_inline_arithmetic("tanggal 2026-12-23"), None);
         assert_eq!(find_inline_arithmetic("tgl 23/12/2026"), None);
         assert_eq!(find_inline_arithmetic("cek foo-1+2 bar"), None);
+        assert_eq!(find_inline_arithmetic("@REKAP 10-2026.xlsx"), None);
+        assert_eq!(find_inline_arithmetic("REKAP 12-2026.xlsx"), None);
+        assert_eq!(find_inline_arithmetic("@Laporan 1+2.docx"), None);
+        assert_eq!(find_inline_arithmetic("@REKAP 10-2026"), None);
+        assert_eq!(
+            apply_inline_arithmetic("hitung 10-2026=", false),
+            Some(("hitung -2016".to_string(), 12))
+        );
+        assert_eq!(
+            apply_inline_arithmetic("harga 10.5+20.5.", false),
+            Some(("harga 31.".to_string(), 8))
+        );
     }
 
     #[test]
