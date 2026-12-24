@@ -28,11 +28,11 @@ fn main() {
                 let b = display.bounds().size;
                 let dw = f32::from(b.width);
                 let dh = f32::from(b.height);
-                let w = (dw * 0.80).clamp(960.0_f32.min(dw), (dw - 96.0).max(640.0));
+                let w = (dw * 0.68).clamp(920.0_f32.min(dw), (dw - 96.0).max(640.0).min(1280.0));
                 let h = (dh * 0.80).clamp(600.0_f32.min(dh), (dh - 96.0).max(480.0));
                 size(px(w), px(h))
             } else {
-                size(px(1200.), px(760.))
+                size(px(1080.), px(760.))
             };
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
