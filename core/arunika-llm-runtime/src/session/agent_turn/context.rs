@@ -281,26 +281,23 @@ pub(super) fn prepare_turn_context(
                     }
                 }
             } else if !uri.is_empty() {
-                let candidate = std::path::Path::new(workspace_dir).join(uri);
-                if candidate.exists() {
-                    let is_img = uri.ends_with(".png")
-                        || uri.ends_with(".jpg")
-                        || uri.ends_with(".jpeg")
-                        || uri.ends_with(".webp")
-                        || uri.ends_with(".bmp");
-                    if is_img {
-                        if let Ok(text) = rt
-                            .tools()
-                            .run_native_ocr(&candidate)
-                            .or_else(|_| rt.host().run_native_ocr(&candidate))
-                        {
-                            if !text.trim().is_empty() {
-                                ocr_transcriptions.push(format!(
-                                    "[Attached Image: {} (Native OCR Transcribed Content)]:\n\"\"\"\n{}\n\"\"\"",
-                                    file_name,
-                                    text.trim()
-                                ));
-                            }
+                if let Some((candidate, data_url)) = local_image_to_data_url(uri, workspace_dir) {
+                    let normalized_uri = rt
+                        .tools()
+                        .normalize_image_data_url(&data_url)
+                        .unwrap_or(data_url);
+                    image_urls.push(normalized_uri);
+                    if let Ok(text) = rt
+                        .tools()
+                        .run_native_ocr(&candidate)
+                        .or_else(|_| rt.host().run_native_ocr(&candidate))
+                    {
+                        if !text.trim().is_empty() {
+                            ocr_transcriptions.push(format!(
+                                "[Attached Image: {} (Native OCR Transcribed Content)]:\n\"\"\"\n{}\n\"\"\"",
+                                file_name,
+                                text.trim()
+                            ));
                         }
                     }
                 }
@@ -379,6 +376,58 @@ pub(super) fn strip_reminder_tags(raw: &str) -> String {
         .to_string()
 }
 
+fn image_mime_for_path(path: &str) -> Option<&'static str> {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        "bmp" => Some("image/bmp"),
+        _ => None,
+    }
+}
+
+pub(super) fn local_image_to_data_url(
+    uri: &str,
+    workspace_dir: &str,
+) -> Option<(std::path::PathBuf, String)> {
+    const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
+    let trimmed = uri.trim();
+    if trimmed.is_empty() || trimmed.starts_with("data:") || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return None;
+    }
+    let stripped = if let Some(rest) = trimmed.strip_prefix("file:///") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            rest.to_string()
+        } else {
+            format!("/{rest}")
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        rest.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    let mime = image_mime_for_path(&stripped)?;
+    let raw_path = std::path::Path::new(&stripped);
+    let candidate = if raw_path.is_absolute() || workspace_dir.is_empty() {
+        raw_path.to_path_buf()
+    } else {
+        std::path::Path::new(workspace_dir).join(raw_path)
+    };
+    let meta = std::fs::metadata(&candidate).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&candidate).ok()?;
+    use base64::prelude::*;
+    let b64 = BASE64_STANDARD.encode(&bytes);
+    Some((candidate, format!("data:{mime};base64,{b64}")))
+}
+
 pub(super) fn build_chat_messages_from_history(sys_prompt: &str, effective_history: &[Value]) -> Vec<Value> {
     let mut chat_messages = vec![json!({ "role": "system", "content": sys_prompt })];
     let start_idx = effective_history
@@ -409,6 +458,11 @@ pub(super) fn build_chat_messages_from_history(sys_prompt: &str, effective_histo
                             hist_parts.push(json!({
                                 "type": "image_url",
                                 "image_url": { "url": u }
+                            }));
+                        } else if let Some((_, data_url)) = local_image_to_data_url(u, "") {
+                            hist_parts.push(json!({
+                                "type": "image_url",
+                                "image_url": { "url": data_url }
                             }));
                         }
                     }
@@ -657,6 +711,35 @@ mod tests {
         assert_eq!(msgs[1]["content"], "Summary of earlier turns");
         assert_eq!(msgs[2]["role"], "user");
         assert_eq!(msgs[2]["content"], "follow up question");
+    }
+
+    #[test]
+    fn test_local_image_to_data_url_and_history_inclusion() {
+        let tmp = std::env::temp_dir().join(format!("arunika_ctx_img_{}.PNG", now_ms()));
+        let png_header = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        std::fs::write(&tmp, png_header).expect("write temp image");
+        let path_str = tmp.to_string_lossy().to_string();
+
+        let encoded = local_image_to_data_url(&path_str, "").expect("encode local png");
+        assert!(encoded.1.starts_with("data:image/png;base64,"));
+
+        let history = vec![json!({
+            "type": "user",
+            "text": "check this image",
+            "files": [{ "name": "shot.PNG", "uri": path_str }]
+        })];
+        let msgs = build_chat_messages_from_history("sys", &history);
+        let parts = msgs[1]["content"].as_array().expect("multimodal parts");
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert!(
+            parts[1]["image_url"]["url"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("data:image/png;base64,")
+        );
+        let _ = std::fs::remove_file(&tmp);
     }
 
     #[test]
