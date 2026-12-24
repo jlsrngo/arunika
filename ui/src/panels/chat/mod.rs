@@ -2208,19 +2208,24 @@ impl Render for ChatPanel {
                                             .min_w_0()
                                             .py_0p5()
                                             .pl_2p5()
-                                            .gap_4()
+                                            .gap_1p5()
                                             .border_l_2()
                                             .border_color(cx.theme().border)
                                             .font_family(cx.theme().mono_font_family.clone())
                                             .child(
                                                 div()
+                                                    .id(("thought-icon", ix))
                                                     .h_flex()
                                                     .items_center()
-                                                    .text_size(px(12.))
-                                                    .line_height(px(18.))
-                                                    .font_semibold()
-                                                    .text_color(cx.theme().warning)
-                                                    .child(thought_label),
+                                                    .tooltip(move |window, cx| {
+                                                        Tooltip::new(thought_label.clone())
+                                                            .build(window, cx)
+                                                    })
+                                                    .child(
+                                                        Icon::new(AssetIcon::Brain)
+                                                            .size(px(14.))
+                                                            .text_color(cx.theme().warning),
+                                                    ),
                                             )
                                             .child(
                                                 div()
