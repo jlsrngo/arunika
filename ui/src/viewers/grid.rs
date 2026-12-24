@@ -61,6 +61,69 @@ fn parse_hex_u32(hex: &str) -> Option<u32> {
     }
 }
 
+fn srgb_channel_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(r: f32, g: f32, b: f32) -> f32 {
+    0.2126 * srgb_channel_to_linear(r)
+        + 0.7152 * srgb_channel_to_linear(g)
+        + 0.0722 * srgb_channel_to_linear(b)
+}
+
+fn rgb_u32_luminance(rgb: u32) -> f32 {
+    let r = ((rgb >> 16) & 0xFF) as f32 / 255.0;
+    let g = ((rgb >> 8) & 0xFF) as f32 / 255.0;
+    let b = (rgb & 0xFF) as f32 / 255.0;
+    relative_luminance(r, g, b)
+}
+
+fn contrast_ratio(l1: f32, l2: f32) -> f32 {
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn resolve_cell_fg_color(
+    font_rgb: Option<u32>,
+    explicit_fill_rgb: Option<u32>,
+    bg_hsla: gpui_kit::Hsla,
+    theme_fg: gpui_kit::Hsla,
+) -> gpui_kit::Hsla {
+    let bg_rgba: gpui_kit::Rgba = bg_hsla.into();
+    let bg_lum = explicit_fill_rgb
+        .map(rgb_u32_luminance)
+        .unwrap_or_else(|| relative_luminance(bg_rgba.r, bg_rgba.g, bg_rgba.b));
+    let ink_for_fill = if bg_lum < 0.4 {
+        gpui_kit::rgb(0xFFFFFF).into()
+    } else {
+        gpui_kit::rgb(0x111827).into()
+    };
+    if let Some(rgb) = font_rgb {
+        let fg_lum = rgb_u32_luminance(rgb);
+        if contrast_ratio(fg_lum, bg_lum) >= 3.0 {
+            gpui_kit::rgb(rgb).into()
+        } else if explicit_fill_rgb.is_some() {
+            ink_for_fill
+        } else {
+            theme_fg
+        }
+    } else if explicit_fill_rgb.is_some() {
+        let tf_rgba: gpui_kit::Rgba = theme_fg.into();
+        let tf_lum = relative_luminance(tf_rgba.r, tf_rgba.g, tf_rgba.b);
+        if contrast_ratio(tf_lum, bg_lum) >= 3.0 {
+            theme_fg
+        } else {
+            ink_for_fill
+        }
+    } else {
+        theme_fg
+    }
+}
+
 const ROW_HDR_WIDTH: f32 = 48.0;
 const COL_WIDTH: f32 = 108.0;
 const HEADER_HEIGHT: f32 = 26.0;
@@ -1016,6 +1079,11 @@ impl Render for GridViewer {
                                                                     }
                                                                 }
                                                             };
+                                                            let explicit_fill = if is_sel {
+                                                                None
+                                                            } else {
+                                                                cell.fill_rgb
+                                                            };
                                                             let bg_color = if is_sel {
                                                                 Some(cx.theme().secondary)
                                                             } else if let Some(rgb) = cell.fill_rgb {
@@ -1025,10 +1093,14 @@ impl Render for GridViewer {
                                                             } else {
                                                                 None
                                                             };
-                                                            let fg_color = cell
-                                                                .font_rgb
-                                                                .map(|rgb| gpui_kit::rgb(rgb).into())
-                                                                .unwrap_or(cx.theme().foreground);
+                                                            let effective_bg = bg_color
+                                                                .unwrap_or(cx.theme().background);
+                                                            let fg_color = resolve_cell_fg_color(
+                                                                cell.font_rgb,
+                                                                explicit_fill,
+                                                                effective_bg,
+                                                                cx.theme().foreground,
+                                                            );
                                                             let is_cell_input = is_editing
                                                                 && edit_cell
                                                                     == Some((
@@ -1285,5 +1357,34 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(reloaded.sheets[0].cells[1][1].text, "25");
         assert_eq!(reloaded.sheets[0].cells[1][2].text, "75");
+    }
+
+    #[test]
+    fn resolves_readable_fg_color_across_dark_and_light_backgrounds() {
+        let dark_bg: gpui_kit::Hsla = gpui_kit::rgb(0x111114).into();
+        let light_fg: gpui_kit::Hsla = gpui_kit::rgb(0xF4F4F5).into();
+        let light_bg: gpui_kit::Hsla = gpui_kit::rgb(0xFFFFFF).into();
+        let dark_fg: gpui_kit::Hsla = gpui_kit::rgb(0x111827).into();
+
+        assert_eq!(
+            resolve_cell_fg_color(Some(0x000000), None, dark_bg, light_fg),
+            light_fg
+        );
+        assert_eq!(
+            resolve_cell_fg_color(Some(0x000000), Some(0xF8CBAD), gpui_kit::rgb(0xF8CBAD).into(), light_fg),
+            gpui_kit::rgb(0x000000).into()
+        );
+        assert_eq!(
+            resolve_cell_fg_color(None, Some(0xF8CBAD), gpui_kit::rgb(0xF8CBAD).into(), light_fg),
+            gpui_kit::rgb(0x111827).into()
+        );
+        assert_eq!(
+            resolve_cell_fg_color(Some(0xFFFFFF), None, light_bg, dark_fg),
+            dark_fg
+        );
+        assert_eq!(
+            resolve_cell_fg_color(Some(0xEF4444), None, dark_bg, light_fg),
+            gpui_kit::rgb(0xEF4444).into()
+        );
     }
 }

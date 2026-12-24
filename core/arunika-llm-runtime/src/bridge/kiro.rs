@@ -359,9 +359,18 @@ pub(crate) async fn handle_kiro_request(body: Value, model: &str, is_stream: boo
     }
 }
 
+fn is_placeholder_reasoning(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.is_empty()
+        || trimmed
+            .chars()
+            .all(|c| c == '.' || c == '…' || c.is_whitespace())
+}
+
 fn parse_kiro_event_stream(buf: &[u8]) -> (String, String, Vec<Value>) {
     let mut full_text = String::new();
     let mut reasoning_text = String::new();
+    let mut reasoning_event_keys: Vec<String> = Vec::new();
     let mut tool_order: Vec<String> = Vec::new();
     let mut tool_map: HashMap<String, (String, String)> = HashMap::new();
 
@@ -439,6 +448,18 @@ fn parse_kiro_event_stream(buf: &[u8]) -> (String, String, Vec<Value>) {
                         }
                     })
                     .and_then(|v| v.as_str());
+                if event_type == "reasoningContentEvent"
+                    || event_type == "reasoningEvent"
+                    || event_type == "thinkingEvent"
+                    || evt.get("reasoningContentEvent").is_some()
+                {
+                    if reasoning_event_keys.is_empty() {
+                        let target = evt.get("reasoningContentEvent").unwrap_or(&evt);
+                        if let Some(obj) = target.as_object() {
+                            reasoning_event_keys = obj.keys().cloned().collect();
+                        }
+                    }
+                }
                 if let Some(r) = reasoning_opt {
                     reasoning_text.push_str(r);
                 }
@@ -508,6 +529,20 @@ fn parse_kiro_event_stream(buf: &[u8]) -> (String, String, Vec<Value>) {
         }
     }
 
+    if is_placeholder_reasoning(&reasoning_text) {
+        if !reasoning_text.is_empty() || !reasoning_event_keys.is_empty() {
+            arunika_contracts::paths::log_engine(
+                "bridge",
+                &format!(
+                    "Kiro reasoning event omitted (placeholder/empty, len={}, keys={:?})",
+                    reasoning_text.len(),
+                    reasoning_event_keys
+                ),
+            );
+        }
+        reasoning_text.clear();
+    }
+
     (full_text, reasoning_text, tool_calls)
 }
 
@@ -552,6 +587,23 @@ mod tests {
         let (text, reasoning, tools) = parse_kiro_event_stream(&buf);
         assert_eq!(text, "Sudah terbaru.");
         assert_eq!(reasoning, "Checking git status. Running fetch.");
+        assert!(tools.is_empty());
+    }
+
+    #[test]
+    fn ignores_ellipsis_only_kiro_reasoning_events() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&encode_event_stream_frame(
+            "reasoningContentEvent",
+            br#"{"text":"..."}"#,
+        ));
+        buf.extend_from_slice(&encode_event_stream_frame(
+            "assistantResponseEvent",
+            br#"{"content":"Selesai."}"#,
+        ));
+        let (text, reasoning, tools) = parse_kiro_event_stream(&buf);
+        assert_eq!(text, "Selesai.");
+        assert!(reasoning.is_empty());
         assert!(tools.is_empty());
     }
 }

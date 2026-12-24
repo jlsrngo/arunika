@@ -2187,7 +2187,11 @@ impl Render for ChatPanel {
                                 }
                             })
                             .when(show_thinking, |d| {
-                                d.when_some(msg.reasoning.clone(), |d2, r| {
+                                d.when_some(
+                                    msg.reasoning
+                                        .clone()
+                                        .filter(|r| !r.trim().is_empty()),
+                                    |d2, r| {
                                     let thought_label: SharedString = match msg.duration_ms {
                                         Some(ms) => rust_i18n::t!(
                                             "chat.thought_for",

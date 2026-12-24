@@ -54,6 +54,14 @@ pub fn is_internal_tool_target(val: &Value) -> bool {
     false
 }
 
+fn is_placeholder_reasoning(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.is_empty()
+        || trimmed
+            .chars()
+            .all(|c| c == '.' || c == '…' || c.is_whitespace())
+}
+
 pub fn clean_reasoning_tags(text: &str) -> (String, Vec<String>) {
     if text.is_empty() {
         return (String::new(), Vec::new());
@@ -382,7 +390,12 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
                 let p_type = p.get("type").and_then(|v| v.as_str()).unwrap_or("");
                 if p_type == "reasoning" {
                     if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
-                        reasoning_chunks.push(t.to_string());
+                        let trimmed = t.trim();
+                        if !is_placeholder_reasoning(trimmed)
+                            && !reasoning_chunks.iter().any(|existing| existing == trimmed)
+                        {
+                            reasoning_chunks.push(trimmed.to_string());
+                        }
                     }
                     if let (Some(start), Some(end)) = (
                         p.pointer("/time/start").and_then(|v| v.as_u64()),
@@ -469,11 +482,16 @@ pub fn map_messages_for_ui(raw_messages: &[Value]) -> Vec<Value> {
         }
 
         let (cleaned_content, extracted_thoughts) = clean_reasoning_tags(&content);
-        if !extracted_thoughts.is_empty() {
+        let useful_thoughts: Vec<String> = extracted_thoughts
+            .into_iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !is_placeholder_reasoning(t))
+            .collect();
+        if !useful_thoughts.is_empty() {
             if !reasoning.is_empty() {
                 reasoning.push_str("\n\n");
             }
-            reasoning.push_str(&extracted_thoughts.join("\n\n"));
+            reasoning.push_str(&useful_thoughts.join("\n\n"));
         }
         content = cleaned_content;
         if role == "assistant" && content.trim().is_empty() {
@@ -780,6 +798,27 @@ mod tests {
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].get("toolName").and_then(|v| v.as_str()), Some("bash"));
         assert_eq!(steps[0].get("output").and_then(|v| v.as_str()), Some("rows=42"));
+    }
+
+    #[test]
+    fn skips_placeholder_ellipsis_and_deduplicates_reasoning_chunks() {
+        let raw = vec![json!({
+            "id": "m1",
+            "role": "assistant",
+            "content": [
+                { "type": "reasoning", "text": "..." },
+                { "type": "reasoning", "text": "  ...  " },
+                { "type": "reasoning", "text": "Mengecek kolom Y4." },
+                { "type": "reasoning", "text": "Mengecek kolom Y4." },
+                { "type": "text", "text": "Sudah diisi." }
+            ]
+        })];
+        let mapped = map_messages_for_ui(&raw);
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(
+            mapped[0].get("reasoning").and_then(|v| v.as_str()),
+            Some("Mengecek kolom Y4.")
+        );
     }
 }
 
