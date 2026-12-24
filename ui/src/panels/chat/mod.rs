@@ -23,17 +23,18 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, Animation, AnimationExt as _, App, AppContext as _, Bounds, ClipboardEntry,
     ClipboardItem, Context, ElementId, Entity, EventEmitter, Focusable as _, Hsla, ImageFormat,
-    InteractiveElement as _, IntoElement, Keystroke, MouseButton, ParentElement as _,
+    InteractiveElement as _, IntoElement, Keystroke, MouseButton, ObjectFit, ParentElement as _,
     PathPromptOptions, Pixels, Render, RenderOnce, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Window, canvas,
-    div, point, prelude::FluentBuilder as _, px, size,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, StyledImage as _, Subscription,
+    Window, canvas,
+    div, img, point, prelude::FluentBuilder as _, px, size,
 };
 use std::f32::consts::TAU;
 use model::{
-    ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem, PendingQuestionItem,
-    SlashSuggestion, builtin_slash_commands, detect_at_mention_query, detect_slash_query,
-    format_duration_label, load_model_choices_from_settings, parse_pending_permissions,
-    parse_pending_questions, parse_ui_messages, merge_slash_commands,
+    ChatAttachment, ChatMessageView, ChatRole, ModelChoice, PendingPermissionItem,
+    PendingQuestionItem, SlashSuggestion, builtin_slash_commands, detect_at_mention_query,
+    detect_slash_query, format_duration_label, image_local_path, load_model_choices_from_settings,
+    parse_pending_permissions, parse_pending_questions, parse_ui_messages, merge_slash_commands,
     should_show_scroll_to_bottom, try_eval_arithmetic, apply_inline_arithmetic,
     find_inline_arithmetic,
 };
@@ -444,6 +445,7 @@ pub struct ChatPanel {
     workspace_files: Vec<String>,
     slash_commands: Vec<SlashSuggestion>,
     attached_files: Vec<(String, String)>,
+    preview_image: Option<(SharedString, std::path::PathBuf)>,
     composer: Entity<TextareaState>,
     mention_query: Option<String>,
     slash_query: Option<String>,
@@ -584,6 +586,7 @@ impl ChatPanel {
             workspace_files: Vec::new(),
             slash_commands: builtin_slash_commands(true, true),
             attached_files: Vec::new(),
+            preview_image: None,
             composer,
             mention_query: None,
             slash_query: None,
@@ -1584,12 +1587,20 @@ impl ChatPanel {
             return;
         }
 
-        let files_val = if self.attached_files.is_empty() {
+        let drained_files: Vec<(String, String)> = self.attached_files.drain(..).collect();
+        let optimistic_files: Vec<ChatAttachment> = drained_files
+            .iter()
+            .map(|(name, uri)| ChatAttachment {
+                name: name.clone().into(),
+                uri: uri.clone().into(),
+            })
+            .collect();
+        let files_val = if drained_files.is_empty() {
             None
         } else {
             Some(json!(
-                self.attached_files
-                    .drain(..)
+                drained_files
+                    .into_iter()
                     .map(|(name, uri)| json!({ "name": name, "uri": uri }))
                     .collect::<Vec<_>>()
             ))
@@ -1603,7 +1614,7 @@ impl ChatPanel {
             content: text.clone().into(),
             reasoning: None,
             steps: Vec::new(),
-            files: Vec::new(),
+            files: optimistic_files,
             time_label: None,
             duration_ms: None,
         });
@@ -2084,6 +2095,69 @@ impl Render for ChatPanel {
                                 ))
                             })
                             .when(!is_user, |d| d.items_start())
+                            .when(!msg.files.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .h_flex()
+                                        .flex_wrap()
+                                        .gap_1p5()
+                                        .when(is_user, |r| r.justify_end())
+                                        .children(msg.files.iter().enumerate().map(|(fx, att)| {
+                                            if let Some(path) = att.local_image_path() {
+                                                let lb_name = att.name.clone();
+                                                let lb_path = path.clone();
+                                                div()
+                                                    .id(("chat-msg-img", ix * 1000 + fx))
+                                                    .w(px(180.))
+                                                    .h(px(120.))
+                                                    .rounded_lg()
+                                                    .overflow_hidden()
+                                                    .border_1()
+                                                    .border_color(cx.theme().border)
+                                                    .bg(cx.theme().secondary)
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.border_color(cx.theme().ring))
+                                                    .on_click(cx.listener(move |p, _, _, cx| {
+                                                        p.preview_image = Some((
+                                                            lb_name.clone(),
+                                                            lb_path.clone(),
+                                                        ));
+                                                        cx.notify();
+                                                    }))
+                                                    .child(
+                                                        img(path)
+                                                            .w_full()
+                                                            .h_full()
+                                                            .object_fit(ObjectFit::Cover),
+                                                    )
+                                                    .into_any_element()
+                                            } else {
+                                                div()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .px_2()
+                                                    .py(px(2.))
+                                                    .rounded_full()
+                                                    .bg(cx.theme().secondary)
+                                                    .border_1()
+                                                    .border_color(cx.theme().border)
+                                                    .text_size(px(11.))
+                                                    .text_color(cx.theme().secondary_foreground)
+                                                    .child(
+                                                        crate::assets::file_icon(
+                                                            att.name.as_ref(),
+                                                            "",
+                                                            cx.theme().muted_foreground,
+                                                        )
+                                                        .size_3(),
+                                                    )
+                                                    .child(att.name.clone())
+                                                    .into_any_element()
+                                            }
+                                        })),
+                                )
+                            })
                             .when(!display_text.is_empty(), |d| {
                                 if !is_user && !is_error {
                                     d.child(
@@ -3141,21 +3215,51 @@ impl Render for ChatPanel {
                                 }),
                             )
                             .when(!self.attached_files.is_empty(), |d| {
-                                d.child(div().h_flex().flex_wrap().gap_1().children(
-                                    self.attached_files.iter().enumerate().map(|(ix, (name, _))| {
+                                d.child(div().h_flex().flex_wrap().gap_1p5().children(
+                                    self.attached_files.iter().enumerate().map(|(ix, (name, uri))| {
+                                        let thumb_path = image_local_path(uri);
+                                        let lb_name: SharedString = name.clone().into();
                                         div()
                                             .h_flex()
                                             .items_center()
-                                            .gap_1()
-                                            .pl_2()
+                                            .gap_1p5()
+                                            .pl(if thumb_path.is_some() { px(4.) } else { px(8.) })
                                             .pr_1()
-                                            .py(px(2.))
-                                            .rounded_full()
+                                            .py(px(3.))
+                                            .rounded_lg()
                                             .bg(cx.theme().background)
                                             .border_1()
                                             .border_color(cx.theme().border)
                                             .text_size(px(11.))
                                             .text_color(cx.theme().secondary_foreground)
+                                            .when_some(thumb_path, |chip, path| {
+                                                let lb_path = path.clone();
+                                                chip.child(
+                                                    div()
+                                                        .id(("chat-attach-thumb", ix))
+                                                        .w(px(28.))
+                                                        .h(px(28.))
+                                                        .rounded_md()
+                                                        .overflow_hidden()
+                                                        .border_1()
+                                                        .border_color(cx.theme().border)
+                                                        .flex_shrink_0()
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(move |p, _, _, cx| {
+                                                            p.preview_image = Some((
+                                                                lb_name.clone(),
+                                                                lb_path.clone(),
+                                                            ));
+                                                            cx.notify();
+                                                        }))
+                                                        .child(
+                                                            img(path)
+                                                                .w_full()
+                                                                .h_full()
+                                                                .object_fit(ObjectFit::Cover),
+                                                        ),
+                                                )
+                                            })
                                             .child(name.clone())
                                             .child(
                                                 Button::new(("chat-attach-rm", ix))
@@ -3785,6 +3889,81 @@ impl Render for ChatPanel {
                             ),
                     ),
             )
+            .when_some(self.preview_image.clone(), |this, (lb_name, lb_path)| {
+                this.child(
+                    div()
+                        .id("chat-image-lightbox")
+                        .absolute()
+                        .inset_0()
+                        .bg(cx.theme().overlay)
+                        .v_flex()
+                        .items_center()
+                        .justify_center()
+                        .p_4()
+                        .on_click(cx.listener(|p, _, _, cx| {
+                            p.preview_image = None;
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .id("chat-image-lightbox-card")
+                                .v_flex()
+                                .max_w_full()
+                                .max_h_full()
+                                .rounded_xl()
+                                .bg(cx.theme().popover)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .overflow_hidden()
+                                .on_click(|_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_3()
+                                        .px_3()
+                                        .py_2()
+                                        .border_b_1()
+                                        .border_color(cx.theme().border)
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_semibold()
+                                                .text_color(cx.theme().foreground)
+                                                .truncate()
+                                                .child(lb_name),
+                                        )
+                                        .child(
+                                            Button::new("chat-lightbox-close")
+                                                .icon(IconName::Close)
+                                                .ghost()
+                                                .xsmall()
+                                                .on_click(cx.listener(|p, _, _, cx| {
+                                                    p.preview_image = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .p_3()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            img(lb_path)
+                                                .max_w(px(760.))
+                                                .max_h(px(540.))
+                                                .object_fit(ObjectFit::Contain)
+                                                .rounded_md(),
+                                        ),
+                                ),
+                        ),
+                )
+            })
     }
 }
 

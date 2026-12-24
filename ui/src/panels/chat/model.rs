@@ -282,6 +282,71 @@ impl ExecutionStep {
     }
 }
 
+pub fn is_image_path_or_uri(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.starts_with("data:image/") {
+        return true;
+    }
+    let clean = trimmed
+        .split('?')
+        .next()
+        .unwrap_or(trimmed)
+        .to_ascii_lowercase();
+    clean.ends_with(".png")
+        || clean.ends_with(".jpg")
+        || clean.ends_with(".jpeg")
+        || clean.ends_with(".webp")
+        || clean.ends_with(".gif")
+        || clean.ends_with(".bmp")
+}
+
+pub fn image_local_path(uri: &str) -> Option<std::path::PathBuf> {
+    let trimmed = uri.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("data:")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+    {
+        return None;
+    }
+    let stripped = if let Some(rest) = trimmed.strip_prefix("file:///") {
+        if rest.as_bytes().get(1) == Some(&b':') {
+            rest.to_string()
+        } else {
+            format!("/{rest}")
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        rest.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    if !is_image_path_or_uri(&stripped) {
+        return None;
+    }
+    let p = std::path::PathBuf::from(stripped);
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatAttachment {
+    pub name: SharedString,
+    pub uri: SharedString,
+}
+
+impl ChatAttachment {
+    pub fn is_image(&self) -> bool {
+        is_image_path_or_uri(self.uri.as_ref()) || is_image_path_or_uri(self.name.as_ref())
+    }
+
+    pub fn local_image_path(&self) -> Option<std::path::PathBuf> {
+        image_local_path(self.uri.as_ref())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessageView {
     pub id: String,
@@ -289,7 +354,7 @@ pub struct ChatMessageView {
     pub content: SharedString,
     pub reasoning: Option<SharedString>,
     pub steps: Vec<ExecutionStep>,
-    pub files: Vec<SharedString>,
+    pub files: Vec<ChatAttachment>,
     pub time_label: Option<SharedString>,
     pub duration_ms: Option<u64>,
 }
@@ -605,10 +670,35 @@ pub fn parse_ui_messages(raw: &[Value]) -> Vec<ChatMessageView> {
                 .map(|arr| {
                     arr.iter()
                         .filter_map(|f| {
-                            f.get("name")
-                                .or_else(|| f.get("uri"))
+                            let uri = f
+                                .get("uri")
+                                .or_else(|| f.get("url"))
                                 .and_then(|v| v.as_str())
-                                .map(|s| SharedString::from(s.to_string()))
+                                .unwrap_or("")
+                                .to_string();
+                            let name = f
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.trim().is_empty())
+                                .map(|s| s.to_string())
+                                .or_else(|| {
+                                    if uri.is_empty() || uri.starts_with("data:") {
+                                        None
+                                    } else {
+                                        std::path::Path::new(&uri)
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .map(|s| s.to_string())
+                                    }
+                                })
+                                .unwrap_or_else(|| "attachment".to_string());
+                            if uri.is_empty() && name == "attachment" {
+                                return None;
+                            }
+                            Some(ChatAttachment {
+                                name: name.into(),
+                                uri: uri.into(),
+                            })
                         })
                         .collect()
                 })
